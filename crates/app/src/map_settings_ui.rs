@@ -1484,7 +1484,10 @@ mod tests {
                     form.show_layout_toolbar(ui, editor);
                     ui.columns(3, |columns| {
                         form.show_layout_components(&mut columns[0]);
-                        form.show_layout_properties(&mut columns[2], Some(&scene.mission_resources));
+                        form.show_layout_properties(
+                            &mut columns[2],
+                            Some(&scene.mission_resources),
+                        );
                         form.show_layout_workspace(&mut columns[1], &ctx, editor, &scene);
                     });
                 },

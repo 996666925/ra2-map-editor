@@ -319,9 +319,9 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
         .pointer_hover_pos()
         .is_some_and(|p| ui.max_rect().contains(p));
     if pending_index.is_some()
-        && ui.ctx().input_mut(|input| {
-            input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-        })
+        && ui
+            .ctx()
+            .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
     }

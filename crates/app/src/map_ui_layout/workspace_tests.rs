@@ -2008,7 +2008,6 @@ fn pending_png_import_blocks_save_as_navigation_and_queued_history_commands() {
     finish(harness);
 }
 
-
 #[test]
 fn canvas_wheel_zoom_works_over_components_without_changing_the_map() {
     let _language = crate::i18n::enter(crate::i18n::Language::Chinese);

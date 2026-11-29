@@ -836,7 +836,11 @@ fn session_config_uses_selected_ini_roots_and_keeps_original_art_available() {
     let extra = root.join("extra");
     fs::create_dir(&extra).unwrap();
     fs::write(extra.join("custom.ini"), b"[CUSTOM]\nHeight=7\n").unwrap();
-    fs::write(extra.join("custom-theme.ini"), b"[Themes]\n0=CUSTOM_THEME\n").unwrap();
+    fs::write(
+        extra.join("custom-theme.ini"),
+        b"[Themes]\n0=CUSTOM_THEME\n",
+    )
+    .unwrap();
     let source = root.join("mission.map");
     MapResources {
         directories: vec![ResourcePath::map(&extra)],
@@ -877,7 +881,10 @@ fn session_config_uses_selected_ini_roots_and_keeps_original_art_available() {
     .with_selected_ini_roots(roots);
     let art = ra2_map_assets::assets::read_ini(&manager, manager.ini_roots().art()).unwrap();
     let theme = ra2_map_assets::assets::read_ini(&manager, manager.ini_roots().theme()).unwrap();
-    assert_eq!(theme.section_or_empty("Themes").read_string("0", "", 128), "CUSTOM_THEME");
+    assert_eq!(
+        theme.section_or_empty("Themes").read_string("0", "", 128),
+        "CUSTOM_THEME"
+    );
     assert_eq!(
         ra2_map_assets::assets::read_ini(&manager, "artmd.ini")
             .unwrap()

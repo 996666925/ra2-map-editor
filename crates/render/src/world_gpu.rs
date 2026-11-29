@@ -260,9 +260,8 @@ impl WorldGpu {
                     if !s.unlit.is_empty() {
                         // Surface masks are boolean bytes; R8Unorm samples
                         // 1 as 1/255, not 1.0. Normalize nonzero flags here.
-                        for (out, &flag) in unlit[dst..dst + w]
-                            .iter_mut()
-                            .zip(&s.unlit[src..src + w])
+                        for (out, &flag) in
+                            unlit[dst..dst + w].iter_mut().zip(&s.unlit[src..src + w])
                         {
                             *out = if flag == 0 { 0 } else { 255 };
                         }

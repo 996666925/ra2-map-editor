@@ -1838,8 +1838,7 @@ fn map_canvas_header_stays_compact() {
             header_height.get()
         );
         assert!(
-            interface.left() >= flat.right()
-                && (flat.center().y - interface.center().y).abs() < 1.,
+            interface.left() >= flat.right() && (flat.center().y - interface.center().y).abs() < 1.,
             "interface entry must stay beside flat mode: {flat:?}, {interface:?}"
         );
         if let Some(fit) = harness.query_by_label("适应地图") {
