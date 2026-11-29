@@ -13,6 +13,10 @@ use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 mod cut;
 pub use cut::{CliffCut, CutSide};
 
+#[path = "cliff_repair.rs"]
+mod repair;
+pub use repair::plan as repair;
+
 fn tile(scene: &MapScene, raw: i32) -> Option<u16> {
     scene.palette.raw_ids.get(&raw).copied()
 }

@@ -2595,5 +2595,11 @@
   "图像文件名": "Image file name",
   "图像预览": "Image preview",
   "无法预览": "Preview unavailable",
-  "关闭素材选择": "Close asset browser"
+  "关闭素材选择": "Close asset browser",
+  "修复悬崖线": "Repair cliff line",
+  "修复悬崖线（画笔）": "Repair cliff line (brush)",
+  "按两侧悬崖的朝向和高度连接缺口": "Connect the gap using the direction and height of adjacent cliffs",
+  "按住左键涂抹缺口或错接处，松开修复；Esc 或右键取消。支持缺失子块、断线、转角和手工斜向错接，未填高的悬崖线也能连接。": "Brush over a gap or misplaced join with the left mouse button, then release to repair; Esc or right-click cancels. Repairs missing subtiles, broken lines, corners, and manually misplaced diagonal joins, including outlines without raised ground.",
+  "按完整模板修补；手工错接会沿原线走势调整相连地块，绿色预览可能超出画笔。遇到道路、坡道或对象占用时不提交。": "Repairs whole templates. Misplaced manual joins are rebuilt along the original line, so the green preview may extend beyond the brush. Roads, ramps and occupied cells block the edit.",
+  "未找到可修补的连接，请将画笔覆盖缺口及两侧悬崖": "No repairable connection found. Brush over the gap and the cliffs on both sides."
 }

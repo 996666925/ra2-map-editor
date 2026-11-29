@@ -338,7 +338,37 @@ pub(crate) fn open_geometry(
     base: u8,
     edge: &BTreeSet<Cell>,
 ) -> Result<PlateauPlan> {
-    geometry_impl(doc, scene, interior, base, Some(edge), GeometryKind::Clip)
+    geometry_impl(
+        doc,
+        scene,
+        interior,
+        base,
+        Some(edge),
+        GeometryKind::Clip,
+        None,
+    )
+}
+
+/// Compile a repair against fixed neighboring template anchors. Applying the
+/// existing stamps during selection preserves their phase and corner stencil;
+/// discarding overlapping generated stamps afterwards leaves visible seams.
+pub(crate) fn repair_geometry(
+    doc: &MapDocument,
+    scene: &MapScene,
+    interior: BTreeSet<Cell>,
+    base: u8,
+    edge: &BTreeSet<Cell>,
+    fixed: &BTreeMap<Cell, u16>,
+) -> Result<PlateauPlan> {
+    geometry_impl(
+        doc,
+        scene,
+        interior,
+        base,
+        Some(edge),
+        GeometryKind::Clip,
+        Some(fixed),
+    )
 }
 
 /// Pure topology compiler, shared by new plateaus and existing-terrain edits.
@@ -348,7 +378,7 @@ pub(crate) fn geometry(
     interior: BTreeSet<Cell>,
     base: u8,
 ) -> Result<PlateauPlan> {
-    geometry_impl(doc, scene, interior, base, None, GeometryKind::Strict)
+    geometry_impl(doc, scene, interior, base, None, GeometryKind::Strict, None)
 }
 
 /// Materialize the drag shape first, then crop its output to the map diamond.
@@ -358,7 +388,7 @@ pub(super) fn drag_geometry(
     interior: BTreeSet<Cell>,
     base: u8,
 ) -> Result<PlateauPlan> {
-    geometry_impl(doc, scene, interior, base, None, GeometryKind::Clip)
+    geometry_impl(doc, scene, interior, base, None, GeometryKind::Clip, None)
 }
 
 pub(super) fn cut_geometry(
@@ -367,7 +397,7 @@ pub(super) fn cut_geometry(
     interior: BTreeSet<Cell>,
     base: u8,
 ) -> Result<PlateauPlan> {
-    geometry_impl(doc, scene, interior, base, None, GeometryKind::Cut)
+    geometry_impl(doc, scene, interior, base, None, GeometryKind::Cut, None)
 }
 
 /// Inward-facing cliffs with a lowered floor; ordinary exterior ground is
@@ -378,7 +408,15 @@ pub(crate) fn pit_geometry(
     interior: BTreeSet<Cell>,
     base: u8,
 ) -> Result<PlateauPlan> {
-    geometry_impl(doc, scene, interior, base, None, GeometryKind::ClipPit)
+    geometry_impl(
+        doc,
+        scene,
+        interior,
+        base,
+        None,
+        GeometryKind::ClipPit,
+        None,
+    )
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -396,6 +434,7 @@ fn geometry_impl(
     base: u8,
     edge: Option<&BTreeSet<Cell>>,
     kind: GeometryKind,
+    fixed: Option<&BTreeMap<Cell, u16>>,
 ) -> Result<PlateauPlan> {
     let low_inside = kind == GeometryKind::ClipPit;
     let cut = kind == GeometryKind::Cut;
@@ -472,6 +511,24 @@ fn geometry_impl(
         .flatten()
         .copied()
         .chain(dense.into_iter().flatten());
+    let reserved: BTreeMap<_, _> = fixed
+        .into_iter()
+        .flat_map(|fixed| fixed.iter())
+        .flat_map(|(&origin, &tile)| {
+            let t = &scene.palette.templates[&(tile, 0)];
+            t.cells.iter().enumerate().filter_map(move |(sub, c)| {
+                c.map(|_| {
+                    (
+                        [
+                            origin[0] + sub as u16 % t.width,
+                            origin[1] + sub as u16 / t.width,
+                        ],
+                        origin,
+                    )
+                })
+            })
+        })
+        .collect();
     let mut stamped = BTreeMap::new();
     let mut cliffs = Vec::new();
     for (x, y) in coords {
@@ -481,20 +538,28 @@ fn geometry_impl(
         if edge.is_some_and(|edge| !edge.contains(&[x as u16, y as u16])) {
             continue;
         }
+        let fixed_tile = fixed
+            .and_then(|fixed| fixed.get(&[x as u16, y as u16]))
+            .copied();
         let state = levels.get((x, y)).unwrap();
-        if state != base {
+        if fixed_tile.is_none() && state != base {
             continue;
         }
         let m = levels.facing((x, y));
-        if m == 0 {
+        if fixed_tile.is_none() && m == 0 {
             continue;
         }
-        let Some(selected) = piece(
-            m,
-            levels.facing((x, y + 1)),
-            levels.facing((x + 1, y)),
-            levels.facing((x + 1, y + 1)),
-        ) else {
+        let selected = fixed_tile
+            .and_then(|tile| crate::coastal_cliffs::piece(scene, tile).map(|p| p.0 + 1))
+            .or_else(|| {
+                piece(
+                    m,
+                    levels.facing((x, y + 1)),
+                    levels.facing((x + 1, y)),
+                    levels.facing((x + 1, y + 1)),
+                )
+            });
+        let Some(selected) = selected else {
             continue;
         };
         // Use the narrow member of each straight family. Larger 2-cell
@@ -509,7 +574,8 @@ fn geometry_impl(
         // On staircase edges the preceding face may already own a corner's
         // low cell. The stock single-cell corner completes that join without
         // replacing any part of the preceding complete template.
-        if selected == 9
+        if fixed_tile.is_none()
+            && selected == 9
             && let Some(t) = scene.palette.templates.get(&(cliff_base + 8, 0))
             && t.cells.iter().enumerate().any(|(sub, s)| {
                 s.is_some()
@@ -521,11 +587,13 @@ fn geometry_impl(
         {
             selected = 34;
         }
-        let tile = cliff_base
-            .checked_add(selected - 1)
-            .context("悬崖编号溢出")?;
+        let tile = fixed_tile.unwrap_or(
+            cliff_base
+                .checked_add(selected - 1)
+                .context("悬崖编号溢出")?,
+        );
         ensure!(
-            crate::coastal_cliffs::same_tileset(scene, cliff_base, tile),
+            fixed_tile.is_some() || crate::coastal_cliffs::same_tileset(scene, cliff_base, tile),
             "当前 CliffSet 缺少自动围合所需的第 {selected} 块悬崖"
         );
         let t = scene
@@ -539,7 +607,18 @@ fn geometry_impl(
             .get(&tile)
             .copied()
             .context("悬崖模板无法映射到地图编号")?;
-        let anchor = state;
+        if fixed_tile.is_none()
+            && t.cells.iter().enumerate().any(|(sub, c)| {
+                c.is_some()
+                    && reserved.contains_key(&[
+                        x as u16 + sub as u16 % t.width,
+                        y as u16 + sub as u16 / t.width,
+                    ])
+            })
+        {
+            continue;
+        }
+        let anchor = if fixed_tile.is_some() { base } else { state };
         let mut cells = Vec::new();
         for (sub, metadata) in t.cells.iter().enumerate() {
             let Some(metadata) = metadata else {

@@ -52,6 +52,7 @@ pub enum TerrainMode {
     Flatten,
     HeightFill,
     CliffHeightRepair,
+    CliffRepair,
     Plateau,
     CliffOutline,
     CliffPolyline,
@@ -72,7 +73,7 @@ pub enum TerrainMode {
     CoastalCliff,
 }
 impl TerrainMode {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Subtile,
         Self::Template,
         Self::Fill,
@@ -81,6 +82,7 @@ impl TerrainMode {
         Self::Flatten,
         Self::HeightFill,
         Self::CliffHeightRepair,
+        Self::CliffRepair,
         Self::Plateau,
         Self::CliffOutline,
         Self::CliffPolyline,
@@ -110,6 +112,7 @@ impl TerrainMode {
             Self::Flatten => "平整",
             Self::HeightFill => "填高地（保留悬崖）",
             Self::CliffHeightRepair => "修正悬崖高度（保留子块）",
+            Self::CliffRepair => "修复悬崖线（画笔）",
             Self::Plateau => "矩形高台（自动悬崖）",
             Self::CliffOutline => "围合高台（自动拐角）",
             Self::CliffPolyline => "折线悬崖",
@@ -142,6 +145,7 @@ impl TerrainMode {
                 self,
                 Self::HeightFill
                     | Self::CliffHeightRepair
+                    | Self::CliffRepair
                     | Self::Plateau
                     | Self::CliffOutline
                     | Self::CliffPolyline

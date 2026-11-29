@@ -23,6 +23,7 @@ impl TerrainPage {
             | TerrainMode::Flatten => Self::Ground,
             TerrainMode::HeightFill
             | TerrainMode::CliffHeightRepair
+            | TerrainMode::CliffRepair
             | TerrainMode::Plateau
             | TerrainMode::CliffOutline
             | TerrainMode::CliffPolyline
@@ -58,6 +59,7 @@ impl TerrainPage {
             Self::Cliffs => &[
                 (HeightFill, "填高地"),
                 (CliffHeightRepair, "修正悬崖高度"),
+                (CliffRepair, "修复悬崖线"),
                 (CliffOutline, "围合悬崖 C"),
                 (CliffPolyline, "折线悬崖"),
                 (Plateau, "矩形高台 H"),

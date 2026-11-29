@@ -122,17 +122,17 @@ struct Gesture {
     road: RoadStyle,
     road_axis_lock: bool,
     road_leg_pressed: bool,
-    shore_brush: Option<ShoreBrush>,
+    repair_brush: Option<RepairBrush>,
     cut: Option<CutDraft>,
 }
 
-struct ShoreBrush {
+struct RepairBrush {
     width: u16,
     last: Option<Cell>,
     cells: BTreeSet<Cell>,
 }
 
-impl ShoreBrush {
+impl RepairBrush {
     fn footprint(doc: &MapDocument, at: Cell, width: u16) -> impl Iterator<Item = Cell> + '_ {
         let low = at.map(|v| v.saturating_sub(width / 2));
         let high = at.map(|v| v.saturating_add((width - 1) / 2));
@@ -379,7 +379,9 @@ impl PlateauEdit {
                 }
                 // Water previews show the exact closure Enter will commit. Hover
                 // only draws a guide for the next edge until that point is clicked.
-                TerrainMode::WaterPolyline | TerrainMode::ShoreRepair => g.path.clone(),
+                TerrainMode::WaterPolyline
+                | TerrainMode::ShoreRepair
+                | TerrainMode::CliffRepair => g.path.clone(),
                 TerrainMode::HeightFill => vec![g.start, g.start],
                 _ => vec![g.start, at],
             }
@@ -441,7 +443,15 @@ impl PlateauEdit {
                         key.road_axis_lock,
                     )?));
                 }
-                if let Some(brush) = &g.shore_brush {
+                if let Some(brush) = &g.repair_brush {
+                    if key.mode == TerrainMode::CliffRepair {
+                        let plan = cliff_authoring::repair(doc, scene, &brush.cells)?;
+                        anyhow::ensure!(
+                            !plan.edits.is_empty(),
+                            "未找到可修补的连接，请将画笔覆盖缺口及两侧悬崖"
+                        );
+                        return Ok(Arc::new(plan));
+                    }
                     return Ok(Arc::new(ra2_map_scene::shore_tools::plan(
                         doc,
                         scene,
@@ -768,8 +778,16 @@ impl Editor {
                 bridge: self.bridge_kind,
                 road: self.road_style,
                 road_axis_lock: self.brush_shift,
-                shore_brush: (self.terrain_mode == TerrainMode::ShoreRepair).then(|| ShoreBrush {
-                    width: self.shore_brush_width,
+                repair_brush: matches!(
+                    self.terrain_mode,
+                    TerrainMode::ShoreRepair | TerrainMode::CliffRepair
+                )
+                .then(|| RepairBrush {
+                    width: if self.terrain_mode == TerrainMode::CliffRepair {
+                        self.cliff_brush_width
+                    } else {
+                        self.shore_brush_width
+                    },
                     last: None,
                     cells: BTreeSet::new(),
                 }),
@@ -787,7 +805,7 @@ impl Editor {
             if g.mode == TerrainMode::Road {
                 g.road_axis_lock = self.brush_shift;
             }
-            if let Some(brush) = &mut g.shore_brush {
+            if let Some(brush) = &mut g.repair_brush {
                 if (down || press || release) && brush.sample(self.doc.as_ref().unwrap(), at) {
                     self.plateau.preview = None;
                 }
@@ -834,6 +852,7 @@ impl Editor {
         match self.terrain_mode {
             TerrainMode::HeightFill => self.flatten_level,
             TerrainMode::CliffHeightRepair => self.cliff_repair_base,
+            TerrainMode::CliffRepair => terrain_tools::value(doc, scene, at).level,
             mode => self.template_level.unwrap_or_else(|| {
                 if mode == TerrainMode::CliffPolyline {
                     self.cliff_polyline_reference_level(scene, at)
@@ -891,8 +910,16 @@ impl Editor {
         };
         let valid_color = Color32::from_rgb(80, 220, 170);
         if self.plateau.gesture.is_none() {
-            if self.terrain_mode == TerrainMode::ShoreRepair {
-                for cell in ShoreBrush::footprint(doc, at, self.shore_brush_width) {
+            if matches!(
+                self.terrain_mode,
+                TerrainMode::ShoreRepair | TerrainMode::CliffRepair
+            ) {
+                let width = if self.terrain_mode == TerrainMode::CliffRepair {
+                    self.cliff_brush_width
+                } else {
+                    self.shore_brush_width
+                };
+                for cell in RepairBrush::footprint(doc, at, width) {
                     brush_guide(cell, valid_color);
                 }
             }
@@ -959,7 +986,7 @@ impl Editor {
             .plateau
             .gesture
             .as_ref()
-            .and_then(|g| g.shore_brush.as_ref())
+            .and_then(|g| g.repair_brush.as_ref())
         {
             for &cell in &brush.cells {
                 brush_guide(cell, guide_color);
@@ -1210,6 +1237,8 @@ impl Editor {
                         arg0 = g.base,
                         arg1 = plan.base + 4
                     )
+                } else if g.mode == TerrainMode::CliffRepair {
+                    tr!("按两侧悬崖的朝向和高度连接缺口").into()
                 } else if g.mode == TerrainMode::ShoreRepair {
                     let adjusted = plan
                         .edits
@@ -1290,7 +1319,8 @@ impl Editor {
                     }
                     TerrainMode::WaterPolyline
                     | TerrainMode::RoadPolyline
-                    | TerrainMode::ShoreRepair => {}
+                    | TerrainMode::ShoreRepair
+                    | TerrainMode::CliffRepair => {}
                     _ => {
                         for (a, b) in g
                             .path
@@ -1555,6 +1585,17 @@ impl Editor {
             ui.small(tr!(
                 "箭头始终指向所选高侧；闭合后按绕行方向生成高台或坑，内外相差 4 层，外侧地面保持原高。"
             ));
+        }
+        if self.terrain_mode == TerrainMode::CliffRepair {
+            ui.add_enabled(
+                !self.stroking,
+                egui::Slider::new(&mut self.cliff_brush_width, 1..=21)
+                    .step_by(2.)
+                    .text(tr!("画笔宽度（格）")),
+            );
+            ui.small(tr!("按住左键涂抹缺口或错接处，松开修复；Esc 或右键取消。支持缺失子块、断线、转角和手工斜向错接，未填高的悬崖线也能连接。"));
+            ui.small(tr!("按完整模板修补；手工错接会沿原线走势调整相连地块，绿色预览可能超出画笔。遇到道路、坡道或对象占用时不提交。"));
+            return;
         }
         if self.terrain_mode == TerrainMode::CliffHeightRepair {
             ui.add(egui::Slider::new(&mut self.cliff_repair_base, 0..=123).text(tr!("低地高度")));

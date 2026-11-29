@@ -1129,8 +1129,11 @@ impl MapView {
         let preview_after_pointer = self.editor.rectangular_plateau_cut_selected()
             || self.editor.fill_brushing()
             || (self.editor.tool == crate::editing::Tool::Terrain
-                && self.editor.terrain_mode
-                    == ra2_map_scene::terrain_tools::TerrainMode::ShoreRepair);
+                && matches!(
+                    self.editor.terrain_mode,
+                    ra2_map_scene::terrain_tools::TerrainMode::ShoreRepair
+                        | ra2_map_scene::terrain_tools::TerrainMode::CliffRepair
+                ));
         if self.editor.flat_view {
             if !preview_after_pointer {
                 draw_terrain_preview(&mut self.editor);
