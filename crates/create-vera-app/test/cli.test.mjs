@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const cli = join(root, 'cli.mjs');
 const sdk = '@ra2-map-editor/mission-sdk';
@@ -33,13 +35,13 @@ function filesUnder(directory, prefix = '') {
 
 function assertDependencies(pkg) {
   assert.deepEqual(pkg.dependencies, {
-    [sdk]: '0.1.3',
-    '@vera20k/sdk': '0.1.0',
+    [sdk]: '^0.1.4',
+    '@vera20k/sdk': '^0.1.0',
   });
   assert.deepEqual(pkg.devDependencies, {
-    [builder]: '0.1.3',
-    assemblyscript: '0.28.20',
-    typescript: '5.9.3',
+    [builder]: '^0.1.4',
+    assemblyscript: '^0.28.20',
+    typescript: '^5.9.3',
   });
 }
 
@@ -82,7 +84,7 @@ test('scaffold always creates one shared extension project', t => {
   assert.doesNotMatch(shared, /\bimport\b|@vera20k|@ra2-map-editor|\bClient\b|\bconsole\b/);
   assert.equal(existsSync(join(project, 'vendor')), false);
   assert.deepEqual(filesUnder(project), [
-    '.gitignore', 'README.md', 'package.json',
+    '.gitignore', '.vscode/settings.json', 'README.md', 'package.json',
     'rules/src/main.ts', 'rules/vera.json',
     'shared/protocol.ts', 'tsconfig.json',
     'ui/src/main.ts', 'ui/vera.json',
@@ -99,8 +101,8 @@ test('packages-dir rewrites SDK and builder dependencies to local tarballs', () 
     const projectParent = join(parent, 'projects');
     mkdirSync(packages);
     mkdirSync(projectParent);
-    const sdkTarball = join(packages, 'ra2-map-editor-mission-sdk-0.1.3.tgz');
-    const builderTarball = join(packages, 'ra2-map-editor-mission-wasm-build-0.1.3.tgz');
+    const sdkTarball = join(packages, 'ra2-map-editor-mission-sdk-0.1.4.tgz');
+    const builderTarball = join(packages, 'ra2-map-editor-mission-wasm-build-0.1.4.tgz');
     writeFileSync(sdkTarball, 'test archive placeholder');
     writeFileSync(builderTarball, 'test archive placeholder');
 
@@ -132,7 +134,7 @@ test('packages-dir recognizes unscoped TypeScript tarballs as well as scoped SDK
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const packages = join(parent, 'packages');
   mkdirSync(packages);
-  for (const file of ['ra2-map-editor-mission-sdk-0.1.3.tgz', 'ra2-map-editor-mission-wasm-build-0.1.3.tgz', 'typescript-5.9.3.tgz']) {
+  for (const file of ['ra2-map-editor-mission-sdk-0.1.4.tgz', 'ra2-map-editor-mission-wasm-build-0.1.4.tgz', 'typescript-5.9.3.tgz']) {
     writeFileSync(join(packages, file), 'test archive placeholder');
   }
   const project = create(parent, 'project', '--packages-dir', packages);
@@ -180,9 +182,9 @@ test('packages-dir localizes all dependencies, including paths with spaces', t =
   const packages = join(parent, 'packages with spaces');
   mkdirSync(packages);
   const archives = {
-    [sdk]: 'ra2-map-editor-mission-sdk-0.1.3.tgz',
+    [sdk]: 'ra2-map-editor-mission-sdk-0.1.4.tgz',
     '@vera20k/sdk': 'vera20k-sdk-0.1.0.tgz',
-    [builder]: 'ra2-map-editor-mission-wasm-build-0.1.3.tgz',
+    [builder]: 'ra2-map-editor-mission-wasm-build-0.1.4.tgz',
     assemblyscript: 'assemblyscript-0.28.20.tgz',
     typescript: 'typescript-5.9.3.tgz',
   };
@@ -199,18 +201,18 @@ test('missing required local tarballs fail before creating the destination', t =
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const packages = join(parent, 'packages');
   mkdirSync(packages);
-  writeFileSync(join(packages, 'ra2-map-editor-mission-sdk-0.1.3.tgz'), 'test archive placeholder');
+  writeFileSync(join(packages, 'ra2-map-editor-mission-sdk-0.1.4.tgz'), 'test archive placeholder');
   const destination = join(parent, 'project');
   const result = spawnSync(process.execPath, [cli, destination, '--packages-dir', packages], { encoding: 'utf8' });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Missing package .*ra2-map-editor-mission-wasm-build-0\.1\.3\.tgz/);
+  assert.match(result.stderr, /Missing package .*ra2-map-editor-mission-wasm-build-0\.1\.4\.tgz/);
   assert.equal(existsSync(destination), false);
 });
 
 test('template resources contain only the extension tree and common files', () => {
   assert.deepEqual(filesUnder(join(root, 'template')), [
     'README.md', '_gitignore',
-    'extension/_package.json', 'extension/tsconfig.json',
+    'extension/_package.json', 'extension/.vscode/settings.json', 'extension/tsconfig.json',
     'extension/rules/vera.json', 'extension/rules/src/main.ts',
     'extension/ui/vera.json', 'extension/ui/src/main.ts',
     'extension/shared/protocol.ts',
@@ -218,7 +220,7 @@ test('template resources contain only the extension tree and common files', () =
   const pkg = readJson(root, 'template/extension/_package.json');
   assertDependencies(pkg);
   assert.deepEqual(pkg.vera, { kind: 'extension' });
-  assert.equal(readJson(root, 'package.json').version, '0.1.3');
+  assert.equal(readJson(root, 'package.json').version, '0.1.4');
 });
 
 test('help documents fixed extension creation and only supported options', () => {
@@ -244,3 +246,44 @@ for (const args of [
     assert.equal(existsSync(destination), false);
   });
 }
+
+test('generated rules, ui and shared sources type-check with inherited SDK editor additions', t => {
+  const parent = mkdtempSync(join(tmpdir(), 'vera-scaffold-types-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const project = create(parent, 'type-check');
+  for (const name of [sdk, '@vera20k/sdk', 'assemblyscript', 'typescript']) {
+    const source = dirname(require.resolve(`${name}/package.json`));
+    const destination = join(project, 'node_modules', name);
+    mkdirSync(dirname(destination), { recursive: true });
+    symlinkSync(source, destination, process.platform === 'win32' ? 'junction' : 'dir');
+  }
+  const settings = readJson(project, '.vscode/settings.json');
+  // Current and older VS Code releases must select the same project compiler.
+  assert.equal(settings['js/ts.tsdk.path'], settings['typescript.tsdk']);
+  assert.equal(settings['js/ts.tsdk.promptToUseWorkspaceVersion'], true);
+  assert.equal(settings['typescript.enablePromptUseWorkspaceTsdk'], true);
+  assert.equal(settings['js/ts.experimental.useTsgo'], false);
+  assert.equal(settings['typescript.experimental.useTsgo'], false);
+  const compiler = join(project, settings['js/ts.tsdk.path'], 'tsc.js');
+  // All three source trees should get the additions without source imports or
+  // an extra include entry in the generated tsconfig.
+  const fixture = `
+export function editorTypes(value: i32): string {
+  const text = value.toString(16);
+  const single: f32 = 1.5;
+  const wide: i64 = -4294967296;
+  const flag: bool = true;
+  text.startsWith('a', 1);
+  text.endsWith('f', 2);
+  text.includes('b', 1);
+  return single.toString() + wide.toString() + flag.toString() + String.MAX_LENGTH.toString();
+}
+`;
+  for (const file of ['rules/src/editor-types.ts', 'ui/src/editor-types.ts', 'shared/editor-types.ts']) {
+    writeFileSync(join(project, file), fixture);
+  }
+  const result = spawnSync(process.execPath, [compiler, '--noEmit', '--skipLibCheck', 'false', '-p', project], {
+    cwd: project, encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});

@@ -13,7 +13,9 @@ Creates an AssemblyScript VERA20k extension with rules, ui and shared sources.
 function localizePackages(manifest, packagesDir) {
   for (const dependencies of [manifest.dependencies, manifest.devDependencies]) {
     for (const [name, version] of Object.entries(dependencies)) {
-      const filename = `${name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`;
+      // Local package bundles use the lower-bound release, not the range text.
+      const release = version.replace(/^\^/, '');
+      const filename = `${name.replace(/^@/, '').replace('/', '-')}-${release}.tgz`;
       const archive = resolve(packagesDir, filename);
       if (!statSync(archive, { throwIfNoEntry: false })?.isFile()) {
         if (name.startsWith('@ra2-map-editor/')) throw new Error(`Missing package ${archive}`);
@@ -44,7 +46,7 @@ function createProject(directory, packagesDir) {
     copyFileSync(new URL('README.md', template), join(target, 'README.md'));
     copyFileSync(new URL('_gitignore', template), join(target, '.gitignore'));
     for (const file of [
-      'tsconfig.json', 'shared/protocol.ts',
+      '.vscode/settings.json', 'tsconfig.json', 'shared/protocol.ts',
       'rules/vera.json', 'rules/src/main.ts',
       'ui/vera.json', 'ui/src/main.ts',
     ]) {

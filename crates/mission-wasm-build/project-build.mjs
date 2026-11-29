@@ -5,9 +5,10 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
-const engineVersion = '0.1.0';
-const facadeVersion = '0.1.3';
-const compilerVersion = '0.28.20';
+const { dependencies } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+const engineRange = dependencies['@vera20k/sdk'];
+const facadeRange = dependencies['@ra2-map-editor/mission-sdk'];
+const compilerRange = dependencies.assemblyscript;
 const facadePackage = '@ra2-map-editor/mission-sdk';
 const enginePackage = '@vera20k/sdk';
 const engineEntries = ['assembly', 'bin', 'client.ts', 'index.ts', 'tsconfig.base.json', 'README.md', 'template', 'package.json'];
@@ -41,14 +42,31 @@ function resolvePackage(require, name) {
   }
 }
 
-function installedPackage(manifestPath, name, entries, version) {
+// Our manifests use full stable versions with an optional caret. Do not silently
+// accept other range syntax: prereleases and incompatible upgrades remain out.
+function satisfiesVersionRange(version, range) {
+  const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+  if (typeof version !== 'string' || typeof range !== 'string') return false;
+  const actual = stable.exec(version)?.slice(1).map(Number);
+  const caret = range.startsWith('^');
+  const minimum = stable.exec(caret ? range.slice(1) : range)?.slice(1).map(Number);
+  if (!actual || !minimum || ![...actual, ...minimum].every(Number.isSafeInteger)) return false;
+  if (!caret) return actual.every((part, index) => part === minimum[index]);
+  const different = actual.findIndex((part, index) => part !== minimum[index]);
+  if (different >= 0 && actual[different] < minimum[different]) return false;
+  const firstNonzero = minimum.findIndex(part => part !== 0);
+  const fixedThrough = firstNonzero < 0 ? 2 : firstNonzero;
+  return actual.every((part, index) => index > fixedThrough || part === minimum[index]);
+}
+
+function installedPackage(manifestPath, name, entries, range) {
   const manifest = readJsonObject(manifestPath, name + '/package.json');
-  if (manifest.name !== name || manifest.version !== version) {
-    fail('Expected ' + name + '@' + version + ', found ' + manifest.name + '@' + manifest.version + '.');
+  if (manifest.name !== name || !satisfiesVersionRange(manifest.version, range)) {
+    fail('Expected ' + name + '@' + range + ', found ' + manifest.name + '@' + manifest.version + '.');
   }
   const root = dirname(manifestPath);
   for (const entry of entries) {
-    if (!existsSync(join(root, entry))) fail(name + '@' + version + ' is incomplete: missing ' + entry + '.');
+    if (!existsSync(join(root, entry))) fail(name + '@' + manifest.version + ' is incomplete: missing ' + entry + '.');
   }
   return { root, manifest };
 }
@@ -59,20 +77,21 @@ function findSdk(project) {
   for (const require of [createRequire(join(project, 'package.json')), createRequire(import.meta.url)]) {
     const manifestPath = resolvePackage(require, facadePackage);
     if (!manifestPath) continue;
-    const facade = installedPackage(manifestPath, facadePackage, [...facadeEntries, 'assembly/mission.ts'], facadeVersion);
-    if (facade.manifest.dependencies?.[enginePackage] !== engineVersion) {
-      fail(facadePackage + ' must depend on ' + enginePackage + '@' + engineVersion + ' exactly.');
-    }
+    const facade = installedPackage(manifestPath, facadePackage, [...facadeEntries, 'assembly/mission.ts'], facadeRange);
 
     // Pair the facade with its own dependency, even if another engine SDK is
     // installed in the project or a different ancestor node_modules directory.
     const engineManifestPath = resolvePackage(createRequire(manifestPath), enginePackage);
-    if (!engineManifestPath) fail('Install the ' + enginePackage + '@' + engineVersion + ' dependency of ' + facadePackage + '.');
+    if (!engineManifestPath) fail('Install the ' + enginePackage + '@' + engineRange + ' dependency of ' + facadePackage + '.');
     const engine = installedPackage(engineManifestPath, enginePackage,
-      [...engineEntries, 'bin/vera20k.js', 'bin/transform.js'], engineVersion);
+      [...engineEntries, 'bin/vera20k.js', 'bin/transform.js'], engineRange);
+    const facadeEngineRange = facade.manifest.dependencies?.[enginePackage];
+    if (!satisfiesVersionRange(engine.manifest.version, facadeEngineRange)) {
+      fail(facadePackage + ' requires ' + enginePackage + '@' + facadeEngineRange + ', found ' + engine.manifest.version + '.');
+    }
     return { engine: engine.root, facade: facade.root };
   }
-  fail('Install ' + facadePackage + '@' + facadeVersion + ' in the mission project or alongside the builder.');
+  fail('Install ' + facadePackage + '@' + facadeRange + ' in the mission project or alongside the builder.');
 }
 
 function stageSdk(source, directory) {
@@ -87,12 +106,12 @@ function stageSdk(source, directory) {
     cpSync(join(source.facade, name), join(facade, name), { recursive: true, force: true, dereference: true });
   }
 
-  // The staged CLI must use the builder's pinned compiler, including its real
+  // The staged CLI must use the builder's compatible compiler, including its real
   // transitive dependencies. A directory junction also works on Windows without
   // enabling developer-mode file symlinks.
   const require = createRequire(import.meta.url);
   const compiler = installedPackage(require.resolve('assemblyscript/package.json'), 'assemblyscript',
-    ['dist/asc.js', 'dist/transform.js', 'std/assembly.json'], compilerVersion).root;
+    ['dist/asc.js', 'dist/transform.js', 'std/assembly.json'], compilerRange).root;
   symlinkSync(compiler, join(directory, 'node_modules', 'assemblyscript'), process.platform === 'win32' ? 'junction' : 'dir');
 
   // asc 0.28.20 searches the project's node_modules and its ancestors BEFORE

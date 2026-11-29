@@ -22,7 +22,7 @@ npm run build
 
 `npm run check` 执行 `vera20k generate rules && vera20k generate ui && tsc --noEmit -p .`，先生成声明，再检查类型。`npm run build` 执行 `ra2-mission-project .`，生成两个 Wasm；也可用 `npm run build:rules`、`npm run build:ui` 单独构建，对应命令为 `ra2-mission-project rules dist/rules.wasm` 和 `ra2-mission-project ui dist/ui.wasm`。
 
-项目使用 `@ra2-map-editor/mission-sdk@0.1.3`、`@ra2-map-editor/mission-wasm-build@0.1.3`、`@vera20k/sdk@0.1.0`、`assemblyscript@0.28.20` 和 `typescript@5.9.3`。
+项目使用 `@ra2-map-editor/mission-sdk@^0.1.4`、`@ra2-map-editor/mission-wasm-build@^0.1.4`、`@vera20k/sdk@^0.1.0`、`assemblyscript@^0.28.20` 和 `typescript@^5.9.3`。
 
 ## 模块分工
 

@@ -27,7 +27,7 @@ function linkPackage(source, destination) {
   symlinkSync(source, destination, process.platform === 'win32' ? 'junction' : 'dir');
 }
 
-test('native npm pack publishes only the facade and pins the upstream SDK', t => {
+test('native npm pack publishes only the facade and declares compatible upstream SDK versions', t => {
   const { directory, source } = standalone(t);
   const npmCli = process.env.npm_execpath || join(dirname(require.resolve('npm/package.json', {
     paths: [dirname(process.execPath)],
@@ -37,11 +37,11 @@ test('native npm pack publishes only the facade and pins the upstream SDK', t =>
       cwd: source, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     }));
   assert.equal(packed.name, '@ra2-map-editor/mission-sdk');
-  assert.equal(packed.version, '0.1.3');
-  assert.equal(manifest.dependencies['@vera20k/sdk'], '0.1.0');
-  assert.equal(manifest.dependencies.assemblyscript, '0.28.20');
+  assert.equal(packed.version, '0.1.4');
+  assert.equal(manifest.dependencies['@vera20k/sdk'], '^0.1.0');
+  assert.equal(manifest.dependencies.assemblyscript, '^0.28.20');
   const files = new Set(packed.files.map(file => file.path));
-  for (const name of ['index.ts', 'client.ts', 'assembly/mission.ts', 'tsconfig.base.json', 'LICENSE']) {
+  for (const name of ['index.ts', 'client.ts', 'assembly/mission.ts', 'assemblyscript.d.ts', 'tsconfig.base.json', 'LICENSE']) {
     assert.ok(files.has(name), `missing facade file: ${name}`);
   }
   for (const name of ['assembly/core.ts', 'assembly/triggers.ts', 'bin/vera20k.js', 'package-release.mjs']) {

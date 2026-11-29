@@ -51,6 +51,10 @@ impl From<ModuleKind> for ProjectKind {
 pub fn create_project(target: &Path) -> Result<()> {
     let files: &[(&str, &[u8])] = &[
         (".gitignore", template!("_gitignore")),
+        (
+            ".vscode/settings.json",
+            template!("extension/.vscode/settings.json"),
+        ),
         ("README.md", template!("README.md")),
         ("package.json", template!("extension/_package.json")),
         ("tsconfig.json", template!("extension/tsconfig.json")),
@@ -501,6 +505,33 @@ mod tests {
         assert_eq!(project_type(&project).unwrap(), ProjectKind::Extension);
         assert!(!project.join("vera.json").exists());
         assert!(project.join("shared/protocol.ts").is_file());
+        // The editor embeds the same templates as the npm scaffolder. Check every
+        // extension resource so a new file cannot silently be omitted here.
+        let templates =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../create-vera-app/template/extension");
+        let mut directories = vec![templates.clone()];
+        while let Some(directory) = directories.pop() {
+            for entry in fs::read_dir(directory).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                if entry.file_type().unwrap().is_dir() {
+                    directories.push(path);
+                    continue;
+                }
+                let relative = path.strip_prefix(&templates).unwrap();
+                let output = if relative == Path::new("_package.json") {
+                    project.join("package.json")
+                } else {
+                    project.join(relative)
+                };
+                assert_eq!(
+                    fs::read(&output).unwrap(),
+                    fs::read(&path).unwrap(),
+                    "template mismatch: {}",
+                    relative.display()
+                );
+            }
+        }
         let package: serde_json::Value =
             serde_json::from_slice(&fs::read(project.join("package.json")).unwrap()).unwrap();
         assert_eq!(package["scripts"]["build"], "ra2-mission-project .");
@@ -508,10 +539,10 @@ mod tests {
         for directory in [project.clone(), project.join("rules"), project.join("ui")] {
             assert!(!directory.join("vera-mission.json").exists());
         }
-        assert_eq!(package["devDependencies"]["assemblyscript"], "0.28.20");
+        assert_eq!(package["devDependencies"]["assemblyscript"], "^0.28.20");
         assert_eq!(
             package["devDependencies"]["@ra2-map-editor/mission-wasm-build"],
-            "0.1.3"
+            "^0.1.4"
         );
         for kind in [ModuleKind::Rules, ModuleKind::Ui] {
             let path = project.join(kind.as_str());

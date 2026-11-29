@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -42,10 +42,10 @@ test('npm pack publishes only our mission facade and depends on the published up
   const { source, installed, packed } = packFacade(t);
   const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
   assert.equal(manifest.name, '@ra2-map-editor/mission-sdk');
-  assert.equal(manifest.version, '0.1.3');
+  assert.equal(manifest.version, '0.1.4');
   assert.notEqual(manifest.private, true);
-  assert.equal(manifest.dependencies['@vera20k/sdk'], '0.1.0');
-  assert.equal(manifest.dependencies.assemblyscript, '0.28.20');
+  assert.equal(manifest.dependencies['@vera20k/sdk'], '^0.1.0');
+  assert.equal(manifest.dependencies.assemblyscript, '^0.28.20');
   assert.equal(manifest.bin, undefined, 'the upstream package owns the compiler CLI');
   for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
     for (const version of Object.values(manifest[field] ?? {})) {
@@ -57,7 +57,7 @@ test('npm pack publishes only our mission facade and depends on the published up
   assert.ok(files.every(path => !/(?:^|\/)(?:node_modules|vendor|bin|template|engine)(?:\/|$)/.test(path)));
   assert.ok(files.includes('client.ts'), 'publish the thin client facade entry');
   assert.match(readFileSync(join(installed, 'client.ts'), 'utf8'), /export \* from "@vera20k\/sdk\/client"/);
-  for (const path of ['package.json', 'index.ts', 'assembly/mission.ts', 'tsconfig.base.json', 'README.md', 'LICENSE']) {
+  for (const path of ['package.json', 'index.ts', 'assembly/mission.ts', 'assemblyscript.d.ts', 'tsconfig.base.json', 'README.md', 'LICENSE']) {
     assert.ok(files.includes(path), `tarball is missing ${path}`);
     assert.deepEqual(readFileSync(join(installed, path)), readFileSync(join(source, path)), `packed file differs from package source: ${path}`);
   }
@@ -81,11 +81,24 @@ test('the facade tarball type-checks against the actual upstream SDK without a c
   const upstream = dirname(require.resolve('@vera20k/sdk/package.json'));
   const upstreamManifest = JSON.parse(readFileSync(join(upstream, 'package.json'), 'utf8'));
   assert.equal(upstreamManifest.name, '@vera20k/sdk');
-  assert.equal(upstreamManifest.version, '0.1.0');
   linkDirectory(upstream, join(project, 'node_modules/@vera20k/sdk'));
   const compiler = dirname(require.resolve('assemblyscript/package.json'));
   linkDirectory(compiler, join(project, 'node_modules/assemblyscript'));
-  cpSync(join(installed, 'tsconfig.base.json'), join(project, 'tsconfig.json'));
+  // Inherit rather than copy: SDK-relative declaration paths must stay relative
+  // to the installed package, just as in a create-vera-app project.
+  writeFileSync(join(project, 'tsconfig.json'), JSON.stringify({
+    extends: '@ra2-map-editor/mission-sdk/tsconfig.base.json',
+    include: ['src/**/*.ts'],
+  }));
+  writeFileSync(join(project, 'src/editor-types.ts'), `
+export function editorTypes(value: i32): string {
+  const text = value.toString(16);
+  text.startsWith('a', 1);
+  text.endsWith('b', 2);
+  text.includes('c', 3);
+  return text + String.MAX_LENGTH.toString() + Number.MAX_VALUE.toString();
+}
+`);
   const typescript = dirname(require.resolve('typescript/package.json', { paths: [facadeSource] }));
   const options = { cwd: project, stdio: 'pipe', env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '' } };
   execFileSync(process.execPath, [join(upstream, 'bin/vera20k.js'), 'generate', project], options);

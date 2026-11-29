@@ -7,7 +7,7 @@ VERA20k AssemblyScript 扩展构建工具，提供 `ra2-mission-project` 命令�
 使用 Node.js 22.15 或更新版本。在扩展项目中安装：
 
 ```sh
-npm install --save-dev @ra2-map-editor/mission-wasm-build@0.1.3 assemblyscript@0.28.20
+npm install --save-dev "@ra2-map-editor/mission-wasm-build@^0.1.4" "assemblyscript@^0.28.20"
 ```
 
 ## 构建

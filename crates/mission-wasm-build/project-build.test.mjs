@@ -57,6 +57,19 @@ function builderCopy(directory) {
   return join(builder, 'project-build.mjs');
 }
 
+function compilerCopy(directory, version) {
+  const installed = join(directory, 'node_modules/assemblyscript');
+  assert.equal(dirname(dirname(installed)), directory);
+  rmSync(installed, { recursive: true, force: true });
+  mkdirSync(installed);
+  const manifest = JSON.parse(readFileSync(join(compiler, 'package.json'), 'utf8'));
+  manifest.version = version;
+  writeFileSync(join(installed, 'package.json'), JSON.stringify(manifest));
+  for (const entry of ['dist', 'lib', 'std', 'util', 'bin']) {
+    if (existsSync(join(compiler, entry))) linkDirectory(join(compiler, entry), join(installed, entry));
+  }
+}
+
 function build(builder, project, output, extra = [], env = process.env) {
   return execFileSync(process.execPath, [builder, project, output, ...extra], { stdio: 'pipe', env: { ...env, NODE_PATH: '' } });
 }
@@ -109,6 +122,71 @@ const invalidPackages = [
     name: `invalid vera kind ${JSON.stringify(vera)}`, contents: JSON.stringify({ vera }), message: /vera.kind must be "extension"/,
   })),
 ];
+
+// These fixtures change only package metadata. They verify range selection,
+// not compatibility with untested future SDK or compiler implementations.
+for (const requirement of ['^0.1.1', '0.1.1']) {
+  test(`accepts compatible SDK and compiler patches with facade engine requirement ${requirement}`, t => {
+    const directory = scratch(t);
+    const builder = builderCopy(directory);
+    const project = makeProject(directory);
+    const { engine, facade } = installSdks(project);
+    for (const [root, version] of [[engine, '0.1.1'], [facade, '0.1.5']]) {
+      const path = join(root, 'package.json');
+      const manifest = JSON.parse(readFileSync(path, 'utf8'));
+      manifest.version = version;
+      if (root === facade) manifest.dependencies[enginePackage] = requirement;
+      writeFileSync(path, JSON.stringify(manifest));
+    }
+    compilerCopy(directory, '0.28.21');
+    const output = join(directory, 'rules.wasm');
+    build(builder, project, output);
+    assertWasm(output);
+  });
+}
+
+for (const [name, version] of [
+  [enginePackage, '0.2.0'], [enginePackage, '0.1.1-rc.1'],
+  [facadePackage, '0.1.2'], [facadePackage, '0.2.0'],
+]) {
+  test(`rejects ${name}@${version} outside its declared caret range`, t => {
+    const directory = scratch(t);
+    const builder = builderCopy(directory);
+    const project = makeProject(directory);
+    installSdks(project);
+    const path = join(project, 'node_modules', name, 'package.json');
+    const manifest = JSON.parse(readFileSync(path, 'utf8'));
+    manifest.version = version;
+    writeFileSync(path, JSON.stringify(manifest));
+    const output = join(directory, 'rules.wasm');
+    assert.throws(() => build(builder, project, output), error => {
+      assert.ok(String(error.stderr).includes(`${name}@${version}`));
+      return true;
+    });
+    assert.equal(existsSync(output), false);
+  });
+}
+
+test('validates the selected engine against the facade dependency range too', t => {
+  const directory = scratch(t);
+  const builder = builderCopy(directory);
+  const project = makeProject(directory);
+  const { engine, facade } = installSdks(project);
+  const enginePath = join(engine, 'package.json');
+  const engineManifest = JSON.parse(readFileSync(enginePath, 'utf8'));
+  engineManifest.version = '0.1.0';
+  writeFileSync(enginePath, JSON.stringify(engineManifest));
+  const path = join(facade, 'package.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  manifest.dependencies[enginePackage] = '^0.1.1';
+  writeFileSync(path, JSON.stringify(manifest));
+  const output = join(directory, 'rules.wasm');
+  assert.throws(() => build(builder, project, output), error => {
+    assert.match(String(error.stderr), /requires @vera20k\/sdk@\^0\.1\.1, found 0\.1\.0/);
+    return true;
+  });
+  assert.equal(existsSync(output), false);
+});
 
 for (const location of ['project', 'parent of rules', 'parent of ui']) {
   test(`rejects invalid package.json at ${location} instead of falling back to a single module`, async t => {
@@ -198,11 +276,18 @@ test('npm tarballs scaffold, type-check and build a joint extension and its inde
   const builder = pack(root);
   const scaffolder = pack(join(repository, 'crates/create-vera-app'));
   assert.ok(scaffolder.files.some(file => file.path === 'cli.mjs'));
+  assert.ok(scaffolder.files.some(file => file.path === 'template/extension/.vscode/settings.json'),
+    'published scaffolder must include the editor compiler selection');
   const unpacked = join(directory, 'scaffolder');
   mkdirSync(unpacked);
   execFileSync('tar', ['-xf', scaffolder.tarball, '-C', unpacked], { stdio: 'pipe' });
   execFileSync(process.execPath, [join(unpacked, 'package/cli.mjs'), project, '--packages-dir', directory], { stdio: 'pipe' });
   assert.deepEqual(JSON.parse(readFileSync(join(project, 'package.json'), 'utf8')).vera, { kind: 'extension' });
+  const editor = JSON.parse(readFileSync(join(project, '.vscode/settings.json'), 'utf8'));
+  assert.equal(editor['js/ts.experimental.useTsgo'], false);
+  assert.equal(editor['typescript.experimental.useTsgo'], false);
+  assert.equal(editor['js/ts.tsdk.path'], 'node_modules/typescript/lib');
+  assert.equal(editor['typescript.tsdk'], editor['js/ts.tsdk.path']);
   const config = JSON.parse(readFileSync(join(project, 'tsconfig.json'), 'utf8'));
   assert.equal(config.compilerOptions?.paths?.[enginePackage], undefined, 'the canonical engine alias must not point back to the facade');
   assert.ok(facade.files.some(file => file.path === 'assembly/mission.ts'));
@@ -214,7 +299,7 @@ test('npm tarballs scaffold, type-check and build a joint extension and its inde
     assert.ok(!relative(project, manifestPath).startsWith('..'), `${name} must resolve inside the independent project`);
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     assert.equal(manifest.name, name);
-    assert.equal(manifest.version, name === enginePackage ? '0.1.0' : '0.1.3');
+    assert.equal(manifest.version, name === enginePackage ? '0.1.0' : '0.1.4');
   }
   npm(['run', 'check'], project);
   for (const extra of [['--', '--debug'], []]) {
@@ -394,26 +479,17 @@ test('private staging dereferences linked engine directories without changing th
   paths.forEach((path, index) => assert.deepEqual(readFileSync(path), before[index], 'a linked source must remain immutable'));
 });
 
-test('rejects an unpinned compiler before compiling or replacing an existing output', t => {
+test('rejects a compiler below its supported range before compiling or replacing an existing output', t => {
   const directory = scratch(t);
   const builder = builderCopy(directory);
   const project = makeProject(directory);
   installSdks(project);
-  const installed = join(directory, 'node_modules/assemblyscript');
-  assert.equal(dirname(dirname(installed)), directory);
-  rmSync(installed, { recursive: true, force: true });
-  mkdirSync(installed);
-  const manifest = JSON.parse(readFileSync(join(compiler, 'package.json'), 'utf8'));
-  manifest.version = '0.28.19';
-  writeFileSync(join(installed, 'package.json'), JSON.stringify(manifest));
-  for (const entry of ['dist', 'lib', 'std', 'util', 'bin']) {
-    if (existsSync(join(compiler, entry))) linkDirectory(join(compiler, entry), join(installed, entry));
-  }
+  compilerCopy(directory, '0.28.19');
   const output = join(directory, 'rules.wasm');
   const before = Buffer.from('previous validated artifact');
   writeFileSync(output, before);
   assert.throws(() => build(builder, project, output), error => {
-    assert.match(String(error.stderr), /assemblyscript@0\.28\.20.*assemblyscript@0\.28\.19/);
+    assert.match(String(error.stderr), /assemblyscript@\^0\.28\.20.*assemblyscript@0\.28\.19/);
     return true;
   });
   assert.deepEqual(readFileSync(output), before);
@@ -781,7 +857,7 @@ function makeExtension(directory, name = 'extension') {
   mkdirSync(join(project, 'shared'), { recursive: true });
   writeFileSync(join(project, 'package.json'), JSON.stringify({
     name: 'joint-extension', private: true, type: 'module', vera: { kind: 'extension' },
-    dependencies: { [facadePackage]: '0.1.3', [enginePackage]: '0.1.0' },
+    dependencies: { [facadePackage]: '0.1.4', [enginePackage]: '0.1.0' },
   }));
   writeFileSync(join(project, 'tsconfig.json'), JSON.stringify({
     extends: '@vera20k/sdk/tsconfig.base.json',

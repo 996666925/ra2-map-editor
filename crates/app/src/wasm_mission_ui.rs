@@ -589,6 +589,7 @@ mod tests {
         let project = parent.path().join("Test Mission");
         assert!(project.join("rules/src/main.ts").is_file());
         assert!(project.join("ui/src/main.ts").is_file());
+        assert!(project.join(".vscode/settings.json").is_file());
         assert_eq!(
             mission_project::project_type(&project).unwrap(),
             ProjectKind::Extension
@@ -597,7 +598,7 @@ mod tests {
             serde_json::from_slice(&std::fs::read(project.join("package.json")).unwrap()).unwrap();
         assert_eq!(
             package["dependencies"]["@ra2-map-editor/mission-sdk"],
-            "0.1.3"
+            "^0.1.4"
         );
         assert_eq!(package["vera"], serde_json::json!({"kind": "extension"}));
         assert!(!project.join("vera-mission.json").exists());

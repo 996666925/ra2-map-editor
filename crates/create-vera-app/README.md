@@ -7,7 +7,7 @@ VERA20k AssemblyScript 扩展项目脚手架。
 使用 Node.js 22.15 或更新版本：
 
 ```sh
-npm create vera-app@0.1.3 -- my-extension
+npm create vera-app@0.1.4 -- my-extension
 cd my-extension
 npm install
 npm run check
@@ -22,6 +22,7 @@ npm run build
 my-extension/
   package.json
   tsconfig.json
+  .vscode/settings.json
   rules/
     vera.json
     src/main.ts
@@ -66,13 +67,13 @@ create-vera-app <directory> [--packages-dir <directory>]
 测试本地版本时，将以下安装包放到 `./packages/`：
 
 ```text
-create-vera-app-0.1.3.tgz
-ra2-map-editor-mission-sdk-0.1.3.tgz
-ra2-map-editor-mission-wasm-build-0.1.3.tgz
+create-vera-app-0.1.4.tgz
+ra2-map-editor-mission-sdk-0.1.4.tgz
+ra2-map-editor-mission-wasm-build-0.1.4.tgz
 ```
 
 ```sh
-npm exec --package ./packages/create-vera-app-0.1.3.tgz -- create-vera-app my-extension --packages-dir ./packages
+npm exec --package ./packages/create-vera-app-0.1.4.tgz -- create-vera-app my-extension --packages-dir ./packages
 cd my-extension
 npm install
 npm run check

@@ -5,7 +5,7 @@ VERA20k AssemblyScript 扩展开发 SDK，提供游戏逻辑、客户端界面�
 ## 安装
 
 ```sh
-npm install @ra2-map-editor/mission-sdk@0.1.3
+npm install "@ra2-map-editor/mission-sdk@^0.1.4"
 ```
 
 本版本基于 `@vera20k/sdk@0.1.0`，使用 AssemblyScript `0.28.20`。
