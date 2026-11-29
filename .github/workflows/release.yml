@@ -83,13 +83,61 @@ jobs:
           RA2_MAP_EDITOR_GITHUB_REPOSITORY: ${{ github.repository }}
         run: just release "$RA2_RELEASE_LABEL" "$RA2_RELEASE_TARGET"
 
+      - name: Create macOS disk image
+        if: runner.os == 'macOS'
+        id: macos-dmg
+        env:
+          RA2_RELEASE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          stem="ra2-map-editor-${RA2_RELEASE_PLATFORM}"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            stem="ra2-map-editor-dev-${RA2_RELEASE_PLATFORM}"
+          fi
+
+          version=$(cargo metadata --offline --locked --no-deps --format-version 1 \
+            | jq -er '.packages[] | select(.name == "ra2-map-editor") | .version')
+          staging=$(mktemp -d "$RUNNER_TEMP/ra2-map-editor-dmg.XXXXXX")
+          app="$staging/RA2 Map Editor.app"
+          mkdir -p "$app/Contents/MacOS"
+          install -m 755 "dist/$stem" "$app/Contents/MacOS/ra2-map-editor"
+          cat > "$app/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleIdentifier</key>
+            <string>io.github.996666925.ra2-map-editor</string>
+            <key>CFBundleName</key>
+            <string>RA2 Map Editor</string>
+            <key>CFBundleExecutable</key>
+            <string>ra2-map-editor</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>$version</string>
+            <key>CFBundleVersion</key>
+            <string>$version</string>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+
+          ln -s /Applications "$staging/Applications"
+          cp README.md "$staging/README.md"
+          image="dist/$stem.dmg"
+          hdiutil create -volname "RA2 Map Editor" -srcfolder "$staging" -fs HFS+ -format UDZO "$image"
+          hdiutil verify "$image"
+          echo "path=$image" >> "$GITHUB_OUTPUT"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}
           path: |
-            dist/ra2-map-editor-*
-            dist/manifest.json
+            ${{ steps.macos-dmg.outputs.path || 'dist/ra2-map-editor-*' }}
+            ${{ runner.os == 'Windows' && github.ref_type == 'tag' && 'dist/manifest.json' || '' }}
           if-no-files-found: error
 
   release:
@@ -125,6 +173,7 @@ jobs:
             dist/*/ra2-map-editor-*
             ${{ github.ref_type == 'tag' && 'dist/*/manifest.json' || '' }}
           body: |
-            - 各平台 ZIP 仅包含便携编辑器和 README，不内置 Node.js 或任务工具链。
+            - macOS 提供 Apple Silicon（aarch64）和 Intel（x86_64）版 DMG。打开 DMG，将 RA2 Map Editor 拖到「应用程序」，再从「应用程序」启动。
+            - Windows 和 Linux 的 ZIP 仅包含便携编辑器和 README。安装包均不内置 Node.js 或任务工具链。
             - 编译任务项目需要系统 Node.js 和项目本地构建依赖。
             - 首次启动时在窗口中选择游戏资源目录。
