@@ -839,6 +839,7 @@ fn fixture() -> VisualScene {
         rgba: vec![50, 100, 150, 255, 60, 120, 180, 255],
         original: Vec::new(),
         framework: vec![220, 180, 200, 255, 200, 160, 180, 255],
+        unlit: Vec::new(),
         depth: vec![200, 200],
         blend: 0,
     }));
@@ -847,6 +848,7 @@ fn fixture() -> VisualScene {
         rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
         original: vec![0, 0, 255, 255, 0, 0, 255, 255],
         framework: Vec::new(),
+        unlit: Vec::new(),
         depth: vec![201, 199],
         blend: 0,
     }));
@@ -921,6 +923,7 @@ fn magnified_framework_strokes_keep_their_coverage_across_fractional_pan_and_zoo
         rgba: rgba.clone(),
         original: Vec::new(),
         framework: rgba,
+        unlit: Vec::new(),
         depth: vec![200; 64],
         blend: 0,
     }));
@@ -1078,4 +1081,37 @@ fn owner_color_resolves_house_override_country_and_neutral() {
         Some(0)
     );
     assert_eq!(resolve_house_color(&ini, &rules, &schemes, "Neutral"), None);
+}
+
+#[test]
+fn unlit_picture_mask_pixels_bypass_cell_lighting_in_cpu_previews() {
+    let mut scene = VisualScene::default();
+    scene.surfaces.push(std::sync::Arc::new(Surface {
+        size: [2, 1],
+        rgba: vec![200, 100, 50, 255, 200, 100, 50, 255],
+        original: Vec::new(),
+        framework: Vec::new(),
+        unlit: vec![0, 1],
+        depth: vec![200, 200],
+        blend: 0,
+    }));
+    scene.draws.push(Draw {
+        surface: 0,
+        position: [0., 0.],
+        base: 0,
+        tint: [0.5, 0.25, 0.1],
+        layer: 2,
+        writes: false,
+        owner: None,
+    });
+    scene.index();
+    let pixels = scene
+        .raster(
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2., 1.)),
+            [2, 1],
+            ViewOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(&pixels[0..4], &[100, 25, 5, 255]);
+    assert_eq!(&pixels[4..8], &[200, 100, 50, 255]);
 }

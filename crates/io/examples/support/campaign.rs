@@ -214,8 +214,7 @@ fn load_stage_with_options(
         install.theater.extension,
         vera20k_core::rules::terrain_asset_catalog::TerrainAssetLoadPhase::Fresh,
     );
-    let shp_ids = vera20k_core::rules::effect_asset_catalog::resolved_overlay_shp_ids(
-        &overlay_registry,
+    let shp_ids = rules.resolved_overlay_shp_ids(
         &install.manager,
         install.theater.extension,
         &map.header.theater,

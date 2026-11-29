@@ -227,6 +227,36 @@ fn arbitrary_archives_keep_first_winners_without_replacing_stock_archives() {
 }
 
 #[test]
+fn configured_encrypted_mix_is_loaded_through_the_editor_resource_view() {
+    let f = game();
+    let encrypted = f.0.join("encrypted-custom.mix");
+    let mut archive = vec![0, 0, 2, 0];
+    let mut key_block = [0; 80];
+    key_block[0] = 2;
+    key_block[40] = 1;
+    archive.extend_from_slice(&key_block);
+    archive.extend_from_slice(&[
+        0x21, 0x20, 0xf1, 0x93, 0x17, 0x54, 0x51, 0xba, 0x43, 0x5f, 0xd8, 0x94, 0xf8, 0xc5, 0x33,
+        0xbc, 0xbe, 0x16, 0x3b, 0x8b, 0x09, 0x96, 0x1f, 0x21,
+    ]);
+    archive.extend_from_slice(b"ok");
+    fs::write(&encrypted, archive).unwrap();
+
+    let resources = MapResources {
+        archives: vec![ResourcePath::map(&encrypted)],
+        ..Default::default()
+    };
+    let view = ResourceView::open(&f.0, Some(&resources), &|| false).unwrap();
+    let manager = view.manager().unwrap();
+    let (source, archive) = manager
+        .archive_with_source("expandmd99.mix")
+        .expect("configured encrypted MIX is mounted");
+
+    assert!(source.ends_with("expandmd99.mix"));
+    assert_eq!(archive.get_by_id(42), Some(b"ok".as_slice()));
+}
+
+#[test]
 fn map_resource_refresh_reuses_verified_game_revision_and_reloads_new_sources() {
     let f = game();
     let first = dir(&f.0, "first-sources");
@@ -296,6 +326,30 @@ fn a_single_flat_resource_directory_is_mounted_directly_but_unknown_files_fall_b
 }
 
 #[test]
+fn picture_model_and_opus_files_are_mounted_from_a_resource_directory() {
+    let f = game();
+    let extra = dir(&f.0, "new-art");
+    let files = [
+        ("unit.webp", b"webp bytes".as_slice()),
+        ("unit.png", b"png bytes".as_slice()),
+        ("unit.glb", b"glb bytes".as_slice()),
+        ("custom.opus", b"opus bytes".as_slice()),
+    ];
+    for (name, bytes) in files {
+        fs::write(extra.join(name), bytes).unwrap();
+    }
+    let config = MapResources {
+        directories: vec![ResourcePath::map(&extra)],
+        ..Default::default()
+    };
+    let view = ResourceView::open(&f.0, Some(&config), &|| false).unwrap();
+    let manager = view.manager().unwrap();
+    for (name, bytes) in files {
+        assert_eq!(manager.get_ref(name), Some(bytes));
+    }
+}
+
+#[test]
 fn map_resource_refresh_detects_base_game_changes_without_forgetting_the_cache() {
     let game = game();
     let initial = crate::assets::Install::open_with_resources(&game.0, None, &|| false).unwrap();
@@ -310,7 +364,7 @@ fn map_resource_refresh_detects_base_game_changes_without_forgetting_the_cache()
 }
 
 #[test]
-fn ini_replace_roots_and_auto_ares_survives_staging() {
+fn ini_roots_and_auto_ares_survive_art_merge_staging() {
     let f = game();
     let extra = dir(&f.0, "extra");
     let lines = |items: &[&str]| {
@@ -336,13 +390,14 @@ fn ini_replace_roots_and_auto_ares_survives_staging() {
         ..Default::default()
     };
     config.ini.insert("art".into(), "custom.ini".into());
+    config.incremental_ini.insert("art".into());
     let view = ResourceView::open(&f.0, Some(&config), &|| false).unwrap();
     assert_eq!(view.ares, AresSetting::On);
     let manager = view.manager().unwrap();
     assert!(manager.ships_ares());
     let art = crate::assets::read_ini(&manager, manager.ini_roots().art()).unwrap();
     assert_eq!(art.section_or_empty("CUSTOM").read_int("Height", 0), 7);
-    assert_eq!(art.section_or_empty("BASE").read_int("Height", 0), 0);
+    assert_eq!(art.section_or_empty("BASE").read_int("Height", 0), 3);
     config.ares = AresMode::Off;
     assert!(
         !ResourceView::open(&f.0, Some(&config), &|| false)
@@ -386,13 +441,59 @@ fn imported_config_preserves_order_and_anchors_relative_paths_to_its_own_file() 
 }
 
 #[test]
-fn real_art_entry_keeps_include_of_original_root_and_survives_runtime_staging() {
+fn incremental_art_entry_merges_over_original_without_ares_and_survives_staging() {
     let f = game();
-    let extra = dir(&f.0, "includes");
+    let extra = dir(&f.0, "art-patches");
+    let original = b"[BASE]\nHeight=3\n[OVERRIDE]\nHeight=4\n";
+    let patch = b"[CUSTOM]\nHeight=7\n[OVERRIDE]\nHeight=9\n[#include]\n0=artmd.ini\n";
+    fs::write(f.0.join("artmd.ini"), original).unwrap();
+    fs::write(extra.join("custom.ini"), patch).unwrap();
+    fs::write(extra.join("artmd.ini"), patch).unwrap();
+
+    for selected in ["custom.ini", "artmd.ini"] {
+        let mut config = MapResources {
+            directories: vec![ResourcePath::map(&extra)],
+            ares: AresMode::Off,
+            ..Default::default()
+        };
+        config.ini.insert("art".into(), selected.into());
+        config.incremental_ini.insert("art".into());
+        let view = ResourceView::open(&f.0, Some(&config), &|| false).unwrap();
+        let manager = view.manager().unwrap();
+        assert_eq!(manager.ini_roots().art(), "artmd.ini");
+        assert_eq!(
+            view.ini_config().art.as_deref(),
+            Some("artmd.ini"),
+            "the editor loads the composed alias instead of relying on Ares includes"
+        );
+
+        let art = crate::assets::read_art_ini(&manager).unwrap();
+        assert_eq!(art.section_or_empty("BASE").read_int("Height", 0), 3);
+        assert_eq!(art.section_or_empty("CUSTOM").read_int("Height", 0), 7);
+        assert_eq!(art.section_or_empty("OVERRIDE").read_int("Height", 0), 9);
+        assert!(art.section("#include").is_none());
+        assert_eq!(fs::read(extra.join(selected)).unwrap(), patch);
+
+        let staged = view.materialize("TEMPERATE", &|| false).unwrap();
+        let staged_art = fs::read(staged.join("artmd.ini")).unwrap();
+        let staged_art = vera20k_core::rules::ini_parser::IniFile::from_bytes(&staged_art).unwrap();
+        assert_eq!(staged_art.section_or_empty("BASE").read_int("Height", 0), 3);
+        assert_eq!(
+            staged_art.section_or_empty("CUSTOM").read_int("Height", 0),
+            7
+        );
+        assert_eq!(fs::read(extra.join(selected)).unwrap(), patch);
+    }
+}
+
+#[test]
+fn incremental_art_patch_does_not_follow_ares_include_when_ares_is_enabled() {
+    let f = game();
+    let extra = dir(&f.0, "art-patch");
     fs::write(f.0.join("artmd.ini"), b"[BASE]\nHeight=3\n").unwrap();
     fs::write(
-        extra.join("custom.ini"),
-        b"[CUSTOM]\nHeight=7\n[#include]\n0=artmd.ini\n",
+        extra.join("patch.ini"),
+        b"[CUSTOM]\nHeight=7\n[#include]\n0=missing.ini\n",
     )
     .unwrap();
     let mut config = MapResources {
@@ -400,30 +501,112 @@ fn real_art_entry_keeps_include_of_original_root_and_survives_runtime_staging() 
         ares: AresMode::On,
         ..Default::default()
     };
-    config.ini.insert("art".into(), "custom.ini".into());
-    let view = ResourceView::open(&f.0, Some(&config), &|| false).unwrap();
-    let manager = view.manager().unwrap();
-    assert_eq!(manager.ini_roots().art(), "custom.ini");
-    let art = crate::assets::read_ini(&manager, manager.ini_roots().art()).unwrap();
+    config.ini.insert("art".into(), "patch.ini".into());
+    config.incremental_ini.insert("art".into());
+
+    let manager = ResourceView::open(&f.0, Some(&config), &|| false)
+        .unwrap()
+        .manager()
+        .unwrap();
+    assert!(manager.ships_ares());
+    let art = crate::assets::read_art_ini(&manager).unwrap();
     assert_eq!(art.section_or_empty("BASE").read_int("Height", 0), 3);
     assert_eq!(art.section_or_empty("CUSTOM").read_int("Height", 0), 7);
-    assert_eq!(
-        crate::assets::read_ini(&manager, "artmd.ini")
-            .unwrap()
-            .section_or_empty("BASE")
-            .read_int("Height", 0),
-        3
-    );
+    assert!(art.section("#include").is_none());
+}
+
+#[test]
+fn incremental_ini_switch_is_applied_per_entry_without_ares() {
+    let f = game();
+    let extra = dir(&f.0, "ini-patches");
+    let roots = INI_ENTRIES;
+    for (index, (_, stock)) in roots.iter().enumerate() {
+        fs::write(f.0.join(stock), format!("[BASE{index}]\nValue={index}\n")).unwrap();
+    }
+    for (key, _) in roots {
+        fs::write(
+            extra.join(format!("{key}-patch.ini")),
+            format!("[CUSTOM_{key}]\nValue=9\n[#include]\n0=missing.ini\n"),
+        )
+        .unwrap();
+    }
+    let mut config = MapResources {
+        directories: vec![ResourcePath::map(&extra)],
+        ares: AresMode::Off,
+        ..Default::default()
+    };
+    for (key, _) in roots {
+        config
+            .ini
+            .insert(key.to_string(), format!("{key}-patch.ini"));
+        if *key != "art" {
+            config.incremental_ini.insert(key.to_string());
+        }
+    }
+    let view = ResourceView::open(&f.0, Some(&config), &|| false).unwrap();
+    let manager = view.manager().unwrap();
+    assert_eq!(manager.ini_roots().rules(), "rulesmd.ini");
+    assert_eq!(manager.ini_roots().art(), "art-patch.ini");
+    assert_eq!(manager.ini_roots().ai(), "aimd.ini");
+    assert_eq!(manager.ini_roots().sound(), "soundmd.ini");
+    assert_eq!(manager.ini_roots().eva(), "evamd.ini");
+    assert_eq!(manager.ini_roots().theme(), "thememd.ini");
     let staged = view.materialize("TEMPERATE", &|| false).unwrap();
+    for (index, (key, stock)) in roots.iter().enumerate() {
+        let output = match *key {
+            "art" => "art-patch.ini".to_owned(),
+            _ => THEATERS
+                .iter()
+                .find(|(_, theater_key, _)| key.eq_ignore_ascii_case(theater_key))
+                .map_or_else(
+                    || stock.to_string(),
+                    |(_, _, control)| format!("{control}editorres.ini"),
+                ),
+        };
+        let ini = vera20k_core::rules::ini_parser::IniFile::from_bytes(
+            &fs::read(staged.join(output)).unwrap(),
+        )
+        .unwrap();
+        if *key == "art" {
+            assert!(ini.section(&format!("BASE{index}")).is_none());
+        } else {
+            assert_eq!(
+                ini.section_or_empty(&format!("BASE{index}"))
+                    .read_int("Value", -1),
+                index as i32,
+                "preserve original {key} values"
+            );
+        }
+        assert_eq!(
+            ini.section_or_empty(&format!("CUSTOM_{key}"))
+                .read_int("Value", -1),
+            9,
+            "apply only selected {key} patch"
+        );
+        if *key != "art" {
+            assert!(ini.section("#include").is_none());
+        }
+    }
     assert_eq!(
-        fs::read(staged.join("custom.ini")).unwrap(),
-        fs::read(extra.join("custom.ini")).unwrap()
+        fs::read(extra.join("rules-patch.ini")).unwrap(),
+        b"[CUSTOM_rules]\nValue=9\n[#include]\n0=missing.ini\n"
     );
-    assert!(
-        !staged.join("artmd.ini").exists(),
-        "the game installation stays outside the overlay"
+
+    config.incremental_ini.remove("rules");
+    let replacement = ResourceView::open(&f.0, Some(&config), &|| false).unwrap();
+    assert_ne!(view.revision, replacement.revision);
+    assert_ne!(
+        staged,
+        replacement.materialize("TEMPERATE", &|| false).unwrap()
     );
-    assert_eq!(view.ini_config().art.as_deref(), Some("custom.ini"));
+    let manager = replacement.manager().unwrap();
+    assert_eq!(manager.ini_roots().rules(), "rules-patch.ini");
+    let rules = crate::assets::read_ini(&manager, manager.ini_roots().rules()).unwrap();
+    assert!(rules.section("BASE0").is_none());
+    assert_eq!(
+        rules.section_or_empty("CUSTOM_rules").read_int("Value", 0),
+        9
+    );
 }
 
 #[test]

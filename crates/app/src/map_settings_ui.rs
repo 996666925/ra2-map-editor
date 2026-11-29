@@ -11,6 +11,19 @@ use ra2_map_document::{
 };
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+#[path = "map_ui_layout/workspace_tests.rs"]
+mod layout_workspace_tests;
+
+#[derive(Clone, Copy)]
+enum LayoutCommand {
+    Save(bool),
+    Playtest,
+    Undo,
+    Redo,
+    Leave,
+}
+
 #[derive(Default)]
 pub(crate) struct MapSettingsUi {
     pub open: bool,
@@ -26,6 +39,14 @@ pub(crate) struct MapSettingsUi {
     original_crates: Option<ra2_map_document::crate_settings::Draft>,
     info: Option<ra2_map_document::map_information::Draft>,
     original_info: Option<ra2_map_document::map_information::Draft>,
+    ui_layout: Option<crate::map_ui_layout::Draft>,
+    original_ui_layout: Option<crate::map_ui_layout::Draft>,
+    layout_command: Option<LayoutCommand>,
+    layout_confirm_leave: bool,
+    layout_edit_focus: Option<egui::Id>,
+    layout_geometry_active: bool,
+    layout_art_import: Option<crate::map_ui_layout::art_import::Pending>,
+    layout_art_resources: Option<std::path::PathBuf>,
     production: Restrictions,
     original_production: Restrictions,
     name: Option<String>,
@@ -70,12 +91,17 @@ impl MapSettingsUi {
             || self.light != self.original_light
             || self.crates != self.original_crates
             || self.info != self.original_info
+            || self.ui_layout != self.original_ui_layout
             || self.production != self.original_production
             || self.name != self.original_name
             || self.author != self.original_author
             || self.players != self.original_players
     }
     pub fn allow_leave(&mut self) -> bool {
+        if self.layout_art_import.is_some() {
+            self.message = tr!("正在导入图片…").into();
+            return false;
+        }
         if self.dirty() {
             self.open = true;
             self.message = tr!("请完成地图设置中的修改，或关闭窗口放弃未生效的修改。").into();
@@ -96,6 +122,12 @@ impl MapSettingsUi {
         self.original_crates = self.crates.clone();
         self.info = Some(ra2_map_document::map_information::Draft::read(doc));
         self.original_info = self.info.clone();
+        self.ui_layout = Some(crate::map_ui_layout::Draft::read(doc));
+        self.original_ui_layout = self.ui_layout.clone();
+        self.layout_command = None;
+        self.layout_confirm_leave = false;
+        self.layout_edit_focus = None;
+        self.layout_geometry_active = false;
         self.production = production_settings::read(doc);
         self.original_production = self.production.clone();
         self.name = Some(doc.ini_text("Basic", "Name"));
@@ -137,6 +169,12 @@ impl MapSettingsUi {
         scene: &MapScene,
         force: bool,
     ) {
+        if self.layout_workspace_active() {
+            if force && self.layout_art_import.is_none() {
+                self.sync_ui_layout(editor, scene);
+            }
+            return;
+        }
         if self.light_editing
             && self.tab == 1
             && self.light != self.original_light
@@ -295,7 +333,9 @@ impl MapSettingsUi {
         scene: &MapScene,
         scene_pending: bool,
     ) {
-        if !self.open {
+        // Map-owned UI is edited in the main workspace, not in this settings
+        // dialog. `show_layout_workspace` is rendered by the central panel.
+        if !self.open || self.tab == 7 {
             return;
         }
         let Some(doc) = editor.doc.as_ref() else {
@@ -659,6 +699,449 @@ impl MapSettingsUi {
         }
     }
 
+    pub(crate) fn layout_workspace_active(&self) -> bool {
+        self.open && self.tab == 7
+    }
+
+    pub(crate) fn enter_layout_workspace(&mut self, doc: &MapDocument) {
+        if !self.open || self.tab != 7 || self.ui_layout.is_none() {
+            self.load(doc);
+        }
+        self.open = true;
+        self.tab = 7;
+        self.message.clear();
+    }
+
+    pub(crate) fn leave_layout_workspace(&mut self) {
+        self.ui_layout = self.original_ui_layout.clone();
+        self.layout_command = None;
+        self.layout_confirm_leave = false;
+        self.layout_edit_focus = None;
+        self.layout_geometry_active = false;
+        self.open = false;
+        self.message.clear();
+    }
+
+    pub(crate) fn show_layout_components(&mut self, ui: &mut egui::Ui) {
+        if !self.layout_workspace_active() {
+            return;
+        }
+        if self
+            .ui_layout
+            .as_mut()
+            .is_some_and(|draft| crate::map_ui_layout::show_components(ui, draft))
+        {
+            self.message.clear();
+        }
+    }
+
+    pub(crate) fn show_layout_properties(
+        &mut self,
+        ui: &mut egui::Ui,
+        resources: Option<&ra2_map_assets::mission_resources::MissionResources>,
+    ) {
+        if !self.layout_workspace_active() {
+            return;
+        }
+        if self
+            .ui_layout
+            .as_mut()
+            .is_some_and(|draft| crate::map_ui_layout::show_properties(ui, draft, resources))
+        {
+            if self.layout_edit_focus.is_none() && ui.ctx().text_edit_focused() {
+                self.layout_edit_focus = ui.ctx().memory(|memory| memory.focused());
+            }
+            self.message.clear();
+        }
+    }
+
+    /// Workspace-wide actions are drawn before the side panels, so the artboard
+    /// retains its space and the controls never compete with inspector widths.
+    pub(crate) fn show_layout_toolbar(&mut self, ui: &mut egui::Ui, editor: &Editor) {
+        if !self.layout_workspace_active() {
+            return;
+        }
+        let Some(doc) = editor.doc.as_ref() else {
+            return;
+        };
+        if self.identity.is_none_or(|(id, _)| id != doc.id)
+            || (self.identity != Some((doc.id, doc.state_id)) && !self.dirty())
+        {
+            self.load(doc);
+        }
+        crate::map_ui_layout::art_import::publish(
+            ui.ctx(),
+            doc.id,
+            editor.target.as_deref(),
+            self.layout_art_import.is_some(),
+        );
+        crate::map_ui_layout::begin_session(ui.ctx(), doc.id);
+        crate::map_ui_layout::reconcile_selection(ui.ctx(), self.ui_layout.as_ref().unwrap());
+        let import_busy = self.layout_art_import.is_some();
+        if import_busy {
+            ui.disable();
+        }
+        let dirty = self.ui_layout != self.original_ui_layout;
+        let error = self
+            .ui_layout
+            .as_ref()
+            .and_then(|draft| draft.validate().err())
+            .map(|error| format!("{error:#}"));
+        let mut command = None;
+        ui.horizontal(|ui| {
+            if ui.button(tr!("返回地图")).clicked() {
+                command = Some(LayoutCommand::Leave);
+            }
+            ui.separator();
+            ui.label(egui::RichText::new(tr!("地图界面编辑")).size(15.).strong());
+            let (status, color) = if error.is_some() {
+                (tr!("检查属性"), egui::Color32::from_rgb(235, 145, 113))
+            } else if dirty {
+                (tr!("编辑中"), crate::ui_theme::ACCENT)
+            } else if doc.dirty() {
+                (tr!("未保存"), crate::ui_theme::ACCENT)
+            } else {
+                (tr!("已保存"), crate::ui_theme::MUTED)
+            };
+            let status = ui.label(egui::RichText::new(status).size(11.).color(color));
+            if let Some(error) = error.as_ref() {
+                status.on_hover_text(error);
+            } else if !self.message.is_empty() {
+                status.on_hover_text(&self.message);
+            }
+            crate::ui_theme::right_to_left(ui, |ui| {
+                if ui
+                    .add_enabled_ui(error.is_none() && !editor.stroking, |ui| {
+                        crate::ui_theme::button(
+                            ui,
+                            crate::ui_theme::Icon::Play,
+                            tr!("试玩"),
+                            76.,
+                            false,
+                        )
+                    })
+                    .inner
+                    .on_hover_text(tr!("试玩配置…"))
+                    .clicked()
+                {
+                    command = Some(LayoutCommand::Playtest);
+                }
+                if ui
+                    .add_enabled_ui(error.is_none() && !editor.stroking, |ui| {
+                        crate::ui_theme::button(ui, crate::ui_theme::Icon::Save, "", 32., false)
+                    })
+                    .inner
+                    .accessible_name(tr!("保存地图"))
+                    .on_hover_text(tr!("保存地图 · Ctrl+S"))
+                    .clicked()
+                {
+                    command = Some(LayoutCommand::Save(false));
+                }
+                if ui
+                    .add_enabled_ui(!dirty && doc.redo_name().is_some(), |ui| {
+                        crate::ui_theme::button(ui, crate::ui_theme::Icon::Redo, "", 32., false)
+                    })
+                    .inner
+                    .accessible_name(tr!("重做"))
+                    .on_hover_text(tr!("重做 · Ctrl+Y"))
+                    .clicked()
+                {
+                    command = Some(LayoutCommand::Redo);
+                }
+                if ui
+                    .add_enabled_ui(dirty || doc.undo_name().is_some(), |ui| {
+                        crate::ui_theme::button(ui, crate::ui_theme::Icon::Undo, "", 32., false)
+                    })
+                    .inner
+                    .accessible_name(tr!("撤销"))
+                    .on_hover_text(tr!("撤销 · Ctrl+Z"))
+                    .clicked()
+                {
+                    command = Some(LayoutCommand::Undo);
+                }
+            });
+        });
+        // Detailed validation belongs in the property inspector. Keep the
+        // workspace toolbar single-line, including while a draft is invalid.
+        if command.is_none() && !import_busy && !self.layout_confirm_leave {
+            if let Some(as_new) = crate::form_edit::take_save_shortcut(ui.ctx()) {
+                command = Some(LayoutCommand::Save(as_new));
+            }
+        }
+        if let Some(command) = command {
+            // Inspector inputs still need this frame's final Text/IME events.
+            self.layout_command = Some(command);
+        }
+    }
+
+    /// The canvas and inspector mutate one draft; commands run after those edits
+    /// have published, preserving one history transaction for each user action.
+    /// Returns whether the shared playtest setup should open for the current map.
+    pub(crate) fn show_layout_workspace(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        editor: &mut Editor,
+        scene: &MapScene,
+    ) -> bool {
+        if !self.layout_workspace_active() {
+            return false;
+        }
+        let Some(doc) = editor.doc.as_ref() else {
+            return false;
+        };
+        if self.identity.is_none_or(|(id, _)| id != doc.id)
+            || (self.identity != Some((doc.id, doc.state_id)) && !self.dirty())
+        {
+            self.load(doc);
+        }
+        self.poll_layout_art_import(ctx, editor, scene);
+        let import_busy = self.layout_art_import.is_some();
+        let keyboard = !import_busy
+            && !ctx.text_edit_focused()
+            && !ctx.input(|input| input.pointer.any_down())
+            && !self.layout_confirm_leave
+            && !crate::form_edit::popup_open(ctx);
+        if keyboard && !crate::map_ui_layout::modal_open(ctx) && self.layout_command.is_none() {
+            // consume_key permits extra Shift, so match the specific shortcut first.
+            if ctx.input_mut(|input| {
+                input.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::Z,
+                ) || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)
+            }) {
+                self.layout_command = Some(LayoutCommand::Redo);
+            } else if ctx
+                .input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z))
+            {
+                self.layout_command = Some(LayoutCommand::Undo);
+            } else if ctx
+                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                self.layout_command = Some(LayoutCommand::Leave);
+            }
+        }
+        // Complete a field before the canvas begins another gesture. Do not
+        // flush a geometry release here: its final pointer delta paints below.
+        let field_finished = self.layout_edit_focus.is_some_and(|focused| {
+            ctx.memory(|memory| memory.focused()) != Some(focused)
+                || ctx.read_response(focused).is_some_and(|response| {
+                    ctx.input(|input| {
+                        input.pointer.any_pressed()
+                            && input
+                                .pointer
+                                .interact_pos()
+                                .is_some_and(|pos| !response.rect.contains(pos))
+                    })
+                })
+        });
+        if field_finished
+            && !import_busy
+            && self.layout_command.is_none()
+            && !self.layout_geometry_active
+            && !crate::form_edit::popup_open(ctx)
+        {
+            if let Some(focused) = self.layout_edit_focus {
+                ctx.memory_mut(|memory| memory.surrender_focus(focused));
+            }
+            self.sync_ui_layout(editor, scene);
+            self.layout_edit_focus = None;
+        }
+        let gesture_active = crate::map_ui_layout::show_preview(
+            ui,
+            self.ui_layout.as_mut().unwrap(),
+            Some(&scene.mission_resources),
+        );
+        self.layout_geometry_active = gesture_active;
+        let mut playtest = false;
+        // A file chooser may enqueue an import after the toolbar was drawn.
+        // Do not execute a queued Save As/leave/undo against that in-flight job.
+        let command = self.layout_command.take().filter(|_| !import_busy);
+        if let Some(command) = command {
+            if let Some(focused) = ctx.memory(|memory| memory.focused()) {
+                ctx.memory_mut(|memory| memory.surrender_focus(focused));
+            }
+            match command {
+                LayoutCommand::Save(as_new) => {
+                    if self.sync_ui_layout(editor, scene) {
+                        editor.save_requested = Some(as_new);
+                    }
+                }
+                LayoutCommand::Playtest => {
+                    playtest = self.sync_ui_layout(editor, scene);
+                }
+                LayoutCommand::Redo => {
+                    // A new edit invalidates redo. Never commit a draft merely
+                    // to attempt a redo whose stack that commit would erase.
+                    if self.ui_layout == self.original_ui_layout {
+                        let previous = self.ui_layout.clone().unwrap();
+                        editor.history(true, scene);
+                        self.load(editor.doc.as_ref().unwrap());
+                        crate::map_ui_layout::restore_selection(
+                            ctx,
+                            &previous,
+                            self.ui_layout.as_ref().unwrap(),
+                        );
+                    }
+                }
+                LayoutCommand::Undo => {
+                    if self.sync_ui_layout(editor, scene) {
+                        let previous = self.ui_layout.clone().unwrap();
+                        editor.history(false, scene);
+                        self.load(editor.doc.as_ref().unwrap());
+                        crate::map_ui_layout::restore_selection(
+                            ctx,
+                            &previous,
+                            self.ui_layout.as_ref().unwrap(),
+                        );
+                    } else {
+                        // Invalid, unfinished input has not reached map history.
+                        self.ui_layout = self.original_ui_layout.clone();
+                        self.message.clear();
+                    }
+                }
+                LayoutCommand::Leave => {
+                    if self.sync_ui_layout(editor, scene) {
+                        self.leave_layout_workspace();
+                    } else {
+                        self.layout_confirm_leave = true;
+                    }
+                }
+            }
+            ctx.request_repaint();
+        } else if !import_busy
+            && !self.layout_confirm_leave
+            && !gesture_active
+            && !ctx.input(|input| input.pointer.any_down())
+            && !ctx.text_edit_focused()
+            && !crate::form_edit::popup_open(ctx)
+        {
+            self.sync_ui_layout(editor, scene);
+        }
+        if self.layout_confirm_leave {
+            let mut discard = false;
+            let mut cancel = false;
+            crate::ui_theme::modal(ctx, "map-interface-confirm-leave", |ui| {
+                ui.set_width(350.0_f32.min(ctx.content_rect().width() - 60.));
+                ui.heading(tr!("属性尚未填写完整"));
+                ui.add_space(6.);
+                ui.label(&self.message);
+                ui.add_space(12.);
+                ui.horizontal(|ui| {
+                    discard = ui.button(tr!("放弃未完成的输入")).clicked();
+                    cancel = ui.button(tr!("继续编辑")).clicked();
+                });
+            });
+            cancel |=
+                ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            if discard {
+                self.leave_layout_workspace();
+            } else if cancel {
+                self.layout_confirm_leave = false;
+            }
+        }
+        crate::map_ui_layout::art_import::feedback(ctx, import_busy);
+        playtest
+    }
+
+    pub(crate) fn take_layout_art_resources(&mut self) -> Option<std::path::PathBuf> {
+        self.layout_art_resources.take()
+    }
+
+    fn poll_layout_art_import(
+        &mut self,
+        ctx: &egui::Context,
+        editor: &mut Editor,
+        scene: &MapScene,
+    ) {
+        use crate::map_ui_layout::art_import;
+        if let Some(request) = art_import::take_request(ctx) {
+            if self.layout_art_import.is_none()
+                && editor
+                    .doc
+                    .as_ref()
+                    .is_some_and(|doc| doc.id == request.document)
+                && editor.target.as_ref() == Some(&request.map)
+            {
+                let reserved = scene
+                    .mission_resources
+                    .choices
+                    .get("UiArt")
+                    .into_iter()
+                    .flatten()
+                    .map(|(name, _)| name.clone())
+                    .collect();
+                match art_import::Pending::start(request, reserved, ctx.clone()) {
+                    Ok(job) => self.layout_art_import = Some(job),
+                    Err(error) => art_import::error(ctx, format!("{error:#}")),
+                }
+            }
+        }
+        let Some(result) = self.layout_art_import.as_ref().and_then(|job| job.poll()) else {
+            return;
+        };
+        let job = self.layout_art_import.take().unwrap();
+        // A worker finishing after a document switch or Save As must never
+        // replace an unrelated component's Art or its resource identity.
+        if !editor
+            .doc
+            .as_ref()
+            .is_some_and(|doc| doc.id == job.request.document)
+            || editor.target.as_ref() != Some(&job.request.map)
+        {
+            return;
+        }
+        match result {
+            Ok(image) => {
+                self.layout_art_resources = Some(image.folder);
+                if art_import::apply(self.ui_layout.as_mut().unwrap(), &job.request, &image.name) {
+                    self.sync_ui_layout(editor, scene);
+                }
+                let message = if image.partial_alpha {
+                    tr!("已导入 {name}（半透明已转为二值透明）", name = image.name)
+                } else {
+                    tr!("已导入 {name}", name = image.name)
+                };
+                editor.status = message.clone();
+                self.message = message;
+            }
+            Err(error) => art_import::error(ctx, format!("{error:#}")),
+        }
+    }
+
+    /// Publish one completed edit to the same history as all other map edits.
+    /// Pointer gestures and focused fields stay in the live draft until done.
+    fn sync_ui_layout(&mut self, editor: &mut Editor, scene: &MapScene) -> bool {
+        if self.ui_layout == self.original_ui_layout {
+            return true;
+        }
+        let Some(doc) = editor.doc.as_mut() else {
+            return false;
+        };
+        if self.identity != Some((doc.id, doc.state_id)) {
+            self.message = tr!("文档已变化，请关闭地图设置后重新编辑").into();
+            return false;
+        }
+        match self
+            .ui_layout
+            .as_ref()
+            .unwrap()
+            .apply(self.original_ui_layout.as_ref().unwrap(), doc)
+        {
+            Ok(()) => {
+                editor.commit(scene, "地图界面布局");
+                // Re-read source names after renames; the next edit must address
+                // the section that now exists, not its pre-rename name.
+                self.load(editor.doc.as_ref().unwrap());
+                true
+            }
+            Err(error) => {
+                self.message = format!("{error:#}");
+                false
+            }
+        }
+    }
+
     fn apply_production(&mut self, editor: &mut Editor, scene: &MapScene) {
         let doc = editor.doc.as_mut().unwrap();
         if self.identity != Some((doc.id, doc.state_id)) {
@@ -969,6 +1452,155 @@ mod tests {
                 "room settings tab {tab} expanded the settings window: {window:?}"
             );
         }
+        drop(harness);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn map_interface_is_edited_in_the_main_workspace_not_the_settings_window() {
+        use egui_kittest::kittest::Queryable as _;
+        let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+        let (mut editor, _, root) = crate::editing::tests::editor();
+        let scene = crate::editing::tests::terrain_scene();
+        editor.attach(&scene);
+        let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+        let form = MapSettingsUi {
+            open: true,
+            tab: 7,
+            ..Default::default()
+        };
+        let mut harness = egui_kittest::Harness::<(MapSettingsUi, Editor)>::builder()
+            .with_context_setup(|ctx| {
+                crate::ui_theme::install(ctx);
+                ctx.add_font_provider(std::sync::Arc::new(
+                    egui_system_font_provider::SystemFontProvider::new(),
+                ));
+            })
+            .with_accessibility_check(false)
+            .with_size([1200., 850.])
+            .build_ui_state(
+                |ui, (form, editor)| {
+                    let ctx = ui.ctx().clone();
+                    form.show_layout_toolbar(ui, editor);
+                    ui.columns(3, |columns| {
+                        form.show_layout_components(&mut columns[0]);
+                        form.show_layout_properties(&mut columns[2], Some(&scene.mission_resources));
+                        form.show_layout_workspace(&mut columns[1], &ctx, editor, &scene);
+                    });
+                },
+                (form, editor),
+            );
+        harness.run();
+        for label in ["地图界面编辑", "组件层级", "添加组件", "画布尺寸"] {
+            assert!(harness.query_by_label(label).is_some(), "missing {label}");
+        }
+        assert!(harness.query_by_label("应用更改").is_none());
+        assert!(harness.query_by_label("应用修改").is_none());
+        assert!(
+            harness
+                .ctx
+                .memory(|memory| memory.area_rect(egui::Id::unique("map-properties")))
+                .is_none()
+        );
+        assert_eq!(
+            harness
+                .state()
+                .1
+                .doc
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
+        harness.get_by_label("添加组件").click();
+        harness.run();
+        harness.get_by_label("文本").click();
+        harness.run();
+        assert!(!harness.state().0.dirty());
+        assert_eq!(
+            harness
+                .state()
+                .1
+                .doc
+                .as_ref()
+                .unwrap()
+                .ini_text("VeraUI", "Parts"),
+            "Part1"
+        );
+        harness.get_by_label("撤销").click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .0
+                .ui_layout
+                .as_ref()
+                .unwrap()
+                .parts
+                .is_empty()
+        );
+        assert_eq!(
+            harness
+                .state()
+                .1
+                .doc
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
+        harness.get_by_label("重做").click();
+        harness.run();
+        assert_eq!(harness.state().0.ui_layout.as_ref().unwrap().parts.len(), 1);
+        harness.get_by_label("选择组件 Part1").click();
+        harness.run();
+        harness.get_by_label("复制组件").click();
+        harness.run();
+        assert_eq!(harness.state().0.ui_layout.as_ref().unwrap().parts.len(), 2);
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        harness.run();
+        assert_eq!(harness.state().0.ui_layout.as_ref().unwrap().parts.len(), 1);
+        harness.get_by_label("右下锚点").click();
+        harness.run();
+        assert_eq!(
+            harness
+                .state()
+                .1
+                .doc
+                .as_ref()
+                .unwrap()
+                .ini_text("VeraUI.Part1", "Hold"),
+            "BottomRight"
+        );
+        harness.get_by_label("组件屏幕居中").click();
+        harness.run();
+        assert_eq!(
+            harness
+                .state()
+                .1
+                .doc
+                .as_ref()
+                .unwrap()
+                .ini_text("VeraUI.Part1", "Hold"),
+            "Middle"
+        );
+        harness.get_by_label("返回地图").click();
+        harness.run();
+        assert!(!harness.state().0.layout_workspace_active());
+        assert_eq!(
+            harness
+                .state()
+                .1
+                .doc
+                .as_ref()
+                .unwrap()
+                .ini_text("VeraUI.Part1", "Hold"),
+            "Middle"
+        );
         drop(harness);
         std::fs::remove_dir_all(root).unwrap();
     }

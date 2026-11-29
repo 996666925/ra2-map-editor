@@ -338,7 +338,7 @@ pub fn load_scene_bytes_controlled(
     let _dialect = vera20k_core::rules::ares_switch::read_ares_way(install.manager.ships_ares());
     let (source, map) =
         SourceMap::parse_with_ares(name.into(), origin, bytes, install.manager.ships_ares())?;
-    let mut diagnostics = vec![Diagnostic { code:"EDITOR_PREVIEW", message:"静态编辑预览：SHP/VXL 与地形共享像素深度，支持 House 换色、基础地图光照和建筑阴影；尚未覆盖损伤动画、局部光源、全部桥梁及对象阴影。地形工具支持局部 LAT、连续坡面、标准陆地悬崖、高台改形、坡道及高低桥梁联动；自动道路布线、水岸与水悬崖生成尚未实现。".into(),cell:None }];
+    let mut diagnostics = vec![Diagnostic { code:"EDITOR_PREVIEW", message:"静态编辑预览：SHP/VXL、Picture/WebP、Model 与地形共享像素深度，支持 House 换色、基础地图光照和建筑阴影；尚未覆盖模型/损伤动画、局部光源、全部桥梁及对象阴影。地形工具支持局部 LAT、连续坡面、标准陆地悬崖、高台改形、坡道及高低桥梁联动；自动道路布线、水岸与水悬崖生成尚未实现。".into(),cell:None }];
     let playfield = PlayfieldBounds::from_map_header(&map.header);
     if let Err(error) = install.activate_scenario_theater(&map) {
         diagnostics.push(Diagnostic {

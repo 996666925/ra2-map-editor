@@ -16,6 +16,7 @@ pub(super) struct Workbench {
     resource_map: String,
     resource_map_loaded: String,
     resource_config: ra2_map_assets::map_resources::MapResources,
+    resource_config_saved: ra2_map_assets::map_resources::MapResources,
     resource_error: String,
     pub(super) playtest: bool,
     pub(super) mission: crate::mission_ui::MissionUi,
@@ -167,6 +168,7 @@ impl MapView {
         self.workbench.resource_map = self.name.clone();
         self.workbench.resource_map_loaded.clear();
         self.workbench.resource_config = Default::default();
+        self.workbench.resource_config_saved = Default::default();
         self.workbench.resource_error.clear();
         self.workbench.settings = true;
     }
@@ -456,6 +458,9 @@ impl MapView {
         );
     }
     pub fn quick_tools(&mut self, ui: &mut egui::Ui) {
+        if self.layout_workspace_active() {
+            return;
+        }
         ui.add_enabled_ui(!self.editing_blocked(), |ui| self.editor.quick_tools(ui));
     }
     pub fn toolbox(&mut self, ui: &mut egui::Ui) {
@@ -475,6 +480,60 @@ impl MapView {
                 self.editor.terrain_mode.name(),
             ))
             .show(ui, |ui| self.editor.toolbox(ui, self.scene.as_ref()));
+    }
+    pub(crate) fn layout_workspace_active(&self) -> bool {
+        self.workbench.map_settings.layout_workspace_active()
+    }
+    pub(crate) fn layout_toolbar(&mut self, ui: &mut egui::Ui) {
+        self.workbench
+            .map_settings
+            .show_layout_toolbar(ui, &self.editor);
+    }
+    pub(crate) fn layout_workspace(&mut self, ui: &mut egui::Ui) {
+        let Some(scene) = self.scene.as_ref() else {
+            return;
+        };
+        let ctx = ui.ctx().clone();
+        if self
+            .workbench
+            .map_settings
+            .show_layout_workspace(ui, &ctx, &mut self.editor, scene)
+        {
+            self.workbench.playtest = true;
+        }
+        if let Some(folder) = self.workbench.map_settings.take_layout_art_resources() {
+            // Preserve unsaved resource-setting edits while reflecting the new
+            // map-local folder that the import worker already saved to disk.
+            if self
+                .editor
+                .target
+                .as_ref()
+                .is_some_and(|map| std::path::Path::new(&self.workbench.resource_map_loaded) == map)
+            {
+                for config in [
+                    &mut self.workbench.resource_config,
+                    &mut self.workbench.resource_config_saved,
+                ] {
+                    ra2_map_io::ui_image_import::attach_folder(config, &folder);
+                }
+            }
+            self.loader.invalidate_map_resources();
+            self.map_resources_refresh = true;
+            self.editor.structural_refresh = true;
+            self.editor.refresh = true;
+        }
+    }
+
+    pub(crate) fn layout_components(&mut self, ui: &mut egui::Ui) {
+        self.workbench.map_settings.show_layout_components(ui);
+    }
+    pub(crate) fn layout_properties(&mut self, ui: &mut egui::Ui) {
+        self.workbench.map_settings.show_layout_properties(
+            ui,
+            self.scene
+                .as_ref()
+                .map(|scene| scene.mission_resources.as_ref()),
+        );
     }
     pub fn inspector(&mut self, ui: &mut egui::Ui) {
         if self.workbench.management.open {
@@ -865,6 +924,7 @@ impl MapView {
         if workbench.resource_map_loaded != name {
             workbench.resource_map_loaded = name.clone();
             workbench.resource_config = Default::default();
+            workbench.resource_config_saved = Default::default();
             workbench.resource_error.clear();
             if local_map {
                 match MapResources::read(map) {
@@ -872,34 +932,50 @@ impl MapView {
                     Ok(None) => {}
                     Err(error) => workbench.resource_error = format!("{error:#}"),
                 }
+                workbench.resource_config_saved = workbench.resource_config.clone();
             }
         }
+        theme::section(ui, tr!("地图附加素材"), "");
         if local_map {
-            theme::section(ui, tr!("地图附加素材"), "");
-            if ui.button(tr!("保存资源配置并刷新")).clicked() {
-                let result = if workbench.resource_config.is_empty() {
-                    MapResources::remove(map)
-                } else {
-                    workbench.resource_config.for_map(map).and_then(|config| {
-                        config.paths(std::path::Path::new(directory.trim()))?;
-                        config.write(map)
-                    })
-                };
-                match result {
-                    Ok(()) => {
-                        workbench.resource_error.clear();
-                        self.status = tr!("已保存地图素材路径。").into();
-                        refresh = map == std::path::Path::new(&self.name);
-                    }
-                    Err(error) => workbench.resource_error = format!("{error:#}"),
-                }
-            }
-            if let Err(error) = crate::resource_settings::show(ui, &mut workbench.resource_config) {
+            if let Err(error) = crate::resource_settings::show(
+                ui,
+                &mut workbench.resource_config,
+                &mut workbench.resource_error,
+            ) {
                 workbench.resource_error = format!("{error:#}");
             }
+            ui.horizontal_wrapped(|ui| {
+                let dirty = workbench.resource_config != workbench.resource_config_saved;
+                if ui.button(tr!("保存资源配置并刷新")).clicked() {
+                    let result = if workbench.resource_config.is_empty() {
+                        MapResources::remove(map)
+                    } else {
+                        workbench.resource_config.for_map(map).and_then(|config| {
+                            config.paths(std::path::Path::new(directory.trim()))?;
+                            config.write(map)
+                        })
+                    };
+                    match result {
+                        Ok(()) => {
+                            workbench.resource_error.clear();
+                            workbench.resource_config_saved = workbench.resource_config.clone();
+                            self.status = tr!("已保存地图素材路径。").into();
+                            refresh = map == std::path::Path::new(&self.name);
+                        }
+                        Err(error) => workbench.resource_error = format!("{error:#}"),
+                    }
+                }
+                if dirty {
+                    ui.strong(tr!("有未保存的素材修改"));
+                }
+            });
             if !workbench.resource_error.is_empty() {
                 ui.label(&workbench.resource_error);
             }
+        } else {
+            ui.small(tr!(
+                "附加素材配置保存在地图旁边的 .assets.json 文件中。请先选择本地地图文件，再添加和保存素材。"
+            ));
         }
         if refresh {
             let directory = PathBuf::from(directory.trim());

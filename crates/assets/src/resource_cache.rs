@@ -25,7 +25,7 @@ pub(super) fn materialize(
     ensure!(!cancelled(), "resource load cancelled");
     let cache = cache_directory(view);
     if fs::create_dir_all(&cache).is_err() {
-        let fallback = std::env::temp_dir().join("ra2-map-editor-resource-views-v6");
+        let fallback = std::env::temp_dir().join("ra2-map-editor-resource-views-v8");
         fs::create_dir_all(&fallback)?;
         return materialize_in(view, theater, cancelled, fallback);
     }
@@ -39,7 +39,7 @@ fn materialize_in(
     cache: PathBuf,
 ) -> Result<PathBuf> {
     let identity = format!(
-        "editor-view-v6:{}:{:?}:{:?}:{:?}:{theater}",
+        "editor-view-v8:{}:{:?}:{:?}:{:?}:{theater}",
         view.revision.id(),
         view.directory,
         view.paths,
@@ -130,14 +130,14 @@ fn cache_directory(view: &ResourceView) -> PathBuf {
     for source in sources {
         let mut parent = source.parent();
         while let Some(path) = parent {
-            let candidate = path.join(".ra2-map-editor-resource-views-v6");
+            let candidate = path.join(".ra2-map-editor-resource-views-v8");
             if excluded.iter().all(|root| !candidate.starts_with(root)) {
                 return candidate;
             }
             parent = path.parent();
         }
     }
-    std::env::temp_dir().join("ra2-map-editor-resource-views-v6")
+    std::env::temp_dir().join("ra2-map-editor-resource-views-v8")
 }
 fn manifest(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<Entry>> {
     let mut files = BTreeMap::new();

@@ -16,3 +16,5 @@ pub mod test_support;
 pub mod mission_resources;
 
 pub mod profile;
+
+pub mod ui_art;

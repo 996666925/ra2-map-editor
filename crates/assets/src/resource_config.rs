@@ -110,6 +110,14 @@ impl MapResources {
                 <= 128,
             "资源来源最多 128 个"
         );
+        for key in &self.incremental_ini {
+            ensure!(
+                INI_ENTRIES
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(key)),
+                "未知增量 INI 入口：{key}"
+            );
+        }
         let mut names = std::collections::HashSet::new();
         for (key, value) in &self.ini {
             ensure!(

@@ -1,7 +1,7 @@
 //! Read-only authoring choices resolved from the active retail installation.
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 use vera20k_core::{
-    assets::{asset_manager::AssetManager, csf_file::CsfFile},
+    assets::{asset_manager::AssetManager, csf_file::CsfFile, picture_file::PictureFrames},
     map::theater::{TheaterData, TileKey},
     rules::ini_parser::IniFile,
 };
@@ -32,6 +32,22 @@ pub struct TerrainPalette {
     pub bridge_rim: Option<vera20k_core::map::bridge_rim_tiles::HighBridgeRimTiles>,
     pub raw_ids: std::collections::HashMap<i32, u16>,
     pub wood_bridge_rims: std::collections::HashMap<u16, WoodBridgeRim>,
+}
+
+#[derive(Clone)]
+pub struct TilePicture {
+    pub frames: Vec<Vec<u8>>,
+    pub size: [u32; 2],
+    pub scale: u32,
+}
+
+fn tile_picture_pixels(picture: &TilePicture, frame: usize, size: [u32; 2]) -> Option<Vec<u8>> {
+    vera20k_core::assets::picture_file::shrunk_region(
+        picture.frames.get(frame)?,
+        picture.size,
+        picture.scale,
+        size,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -278,6 +294,7 @@ impl Catalog {
         let wood_bridge_bounds = theater
             .wood_bridge_set
             .and_then(|set| theater.lookup.bounds().get(usize::from(set)));
+        let mut picture_cache = std::collections::HashMap::new();
         for (&tile_id, &raw) in &self.raw_tiles {
             let ice_water = theater.ice_sets.is_some_and(|sets| {
                 sets.iter().any(|&base| {
@@ -312,6 +329,49 @@ impl Catalog {
                 let native = framework
                     .as_ref()
                     .and_then(|source| source.template(theater, tile_id, &tmp));
+                let picture =
+                    theater
+                        .lookup
+                        .picture_filename(tile_id, variant)
+                        .and_then(|file| {
+                            if !picture_cache.contains_key(&file) {
+                                let decoded = vera20k_core::assets::picture_file::find_picture(
+                                    &file,
+                                    |name| manager.get_ref(name),
+                                )
+                                .and_then(|(found_name, bytes)| {
+                                    let frames = PictureFrames::decode(bytes).ok()?;
+                                    let max = tmp.tiles.iter().flatten().fold(
+                                        [1u32, 1u32],
+                                        |max, tile| {
+                                            [
+                                                max[0].max(tile.pixel_width),
+                                                max[1].max(tile.pixel_height),
+                                            ]
+                                        },
+                                    );
+                                    let scale = frames.width / max[0];
+                                    (scale > 0
+                                        && scale <= 8
+                                        && [frames.width, frames.height]
+                                            == [max[0] * scale, max[1] * scale]
+                                        && frames.frames.len() == tmp.tiles.len())
+                                    .then_some((
+                                        found_name.into_owned(),
+                                        TilePicture {
+                                            frames: frames.frames,
+                                            size: [frames.width, frames.height],
+                                            scale,
+                                        },
+                                    ))
+                                });
+                                if let Some((found_name, image)) = decoded {
+                                    picture_cache.insert(file.clone(), image.clone());
+                                    picture_cache.insert(found_name, image);
+                                }
+                            }
+                            picture_cache.get(&file).cloned()
+                        });
                 if native.is_some() {
                     palette.framework_native.insert(tile_id);
                 }
@@ -346,7 +406,14 @@ impl Catalog {
                 );
                 for (index, tile) in tmp.tiles.iter().enumerate().take(256) {
                     let Some(tile) = tile else { continue };
-                    let Ok(rgba) = tmp.tile_to_rgba(index, &theater.iso_palette) else {
+                    let picture_pixels = picture.as_ref().and_then(|picture| {
+                        let tile = tmp.tiles.get(index)?.as_ref()?;
+                        tile_picture_pixels(picture, index, [tile.pixel_width, tile.pixel_height])
+                    });
+                    let Ok(rgba) = picture_pixels
+                        .map(Ok)
+                        .unwrap_or_else(|| tmp.tile_to_rgba(index, &theater.iso_palette))
+                    else {
                         continue;
                     };
                     let key = TileKey {
@@ -436,7 +503,7 @@ impl Catalog {
         let rules = crate::assets::read_ini(manager, manager.ini_roots().rules())
             .ok()
             .unwrap_or_else(IniFile::empty);
-        let mut art = crate::assets::read_ini(manager, manager.ini_roots().art())
+        let mut art = crate::assets::read_art_ini(manager)
             .ok()
             .unwrap_or_else(IniFile::empty);
         if let Some(extra_art) = extra_art {

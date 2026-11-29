@@ -144,7 +144,17 @@ pub(crate) fn load(
                 .alternate_theater_shp(section, id)
                 .map_or(image_id.as_str(), |appearance| &appearance.image);
             let art = catalog.art.get(metadata_image);
-            let mut facings = if preview.voxel {
+            let picture = crate::sprites::picture_declaration(catalog, section, id);
+            let model = preview
+                .voxel
+                .then(|| catalog.art.resolve_declared_model(id, &image_id))
+                .flatten();
+            let mut facings = if model.is_some() {
+                match model_frames(install, catalog, id, &image_id) {
+                    Ok(frames) => frames,
+                    Err(_) => continue,
+                }
+            } else if preview.voxel {
                 match voxel_frames(
                     install,
                     &image_id,
@@ -161,6 +171,83 @@ pub(crate) fn load(
                 ) {
                     Ok(frames) => frames,
                     Err(_) => continue,
+                }
+            } else if picture.is_some() {
+                if section == "Structures" {
+                    {
+                        let Some(image) = &preview.image else {
+                            // A mod may declare Picture= for a state whose file is
+                            // intentionally absent. Do not let one incomplete external
+                            // art entry panic the whole resource worker.
+                            continue;
+                        };
+                        vec![image.clone()]
+                    }
+                } else if let Some(base) = &preview.image {
+                    let native_frames = (section == "Units")
+                        .then(|| {
+                            catalog
+                                .shp_vehicle_body_frames
+                                .get(&id.to_ascii_uppercase())
+                        })
+                        .flatten();
+                    let facing_count = if native_frames.is_some() { 256 } else { 32 };
+                    let frame_numbers = (0..facing_count).map(|step| {
+                        let facing = (step * (256 / facing_count)) as u8;
+                        if section == "Infantry" {
+                            catalog
+                                .infantry_frame(id, facing)
+                                .unwrap_or(base.info.index)
+                        } else if let Some(frames) = native_frames {
+                            frames[step].map_or(base.info.index, usize::from)
+                        } else if matches!(section.as_str(), "Units" | "Aircraft") {
+                            art.map_or(base.info.index, |a| {
+                                let stand = a
+                                    .standing_frames
+                                    .unwrap_or(u16::from(a.firing_frames.unwrap_or(0) > 0));
+                                let walk = a.walk_frames.unwrap_or(12);
+                                let slot = if a.shp_facings == 8 {
+                                    (((u16::from(facing) + 16) / 32 + 1) & 7) as usize
+                                } else {
+                                    0
+                                };
+                                if stand > 0 {
+                                    usize::from(walk) * usize::from(a.shp_facings)
+                                        + slot * usize::from(stand)
+                                } else {
+                                    slot * usize::from(walk)
+                                }
+                            })
+                        } else {
+                            base.info.index
+                        }
+                    });
+                    let frame_numbers: Vec<_> = frame_numbers.collect();
+                    let picture = frame_numbers
+                        .iter()
+                        .any(|&frame| frame != base.info.index)
+                        .then(|| {
+                            crate::sprites::PictureDecoder::read(install, catalog, section, id).ok()
+                        })
+                        .flatten();
+                    let mut frames = HashMap::from([(base.info.index, base.clone())]);
+                    frame_numbers
+                        .into_iter()
+                        .map(|frame| {
+                            frames
+                                .entry(frame)
+                                .or_insert_with(|| {
+                                    picture
+                                        .as_ref()
+                                        .and_then(|picture| picture.frame(frame).ok())
+                                        .map(Arc::new)
+                                        .unwrap_or_else(|| base.clone())
+                                })
+                                .clone()
+                        })
+                        .collect()
+                } else {
+                    continue;
                 }
             } else if section == "Structures"
                 && let Some(base) = &preview.image
@@ -301,12 +388,29 @@ pub(crate) fn load(
                         {
                             // Attached building art uses the parent's palette; ANIM.PAL
                             // produces wrong colours for power plants, radars and flags.
-                            if let Ok(mut decoded) = decode_shp_frame(
-                                install,
-                                &image.info.name,
-                                &palette,
-                                image.info.index,
-                            ) {
+                            let decoded = if crate::sprites::picture_declaration(
+                                catalog,
+                                "Animations",
+                                &anim.anim_type,
+                            )
+                            .is_some()
+                            {
+                                crate::sprites::decode_picture_frame(
+                                    install,
+                                    catalog,
+                                    "Animations",
+                                    &anim.anim_type,
+                                    image.info.index,
+                                )
+                            } else {
+                                decode_shp_frame(
+                                    install,
+                                    &image.info.name,
+                                    &palette,
+                                    image.info.index,
+                                )
+                            };
+                            if let Ok(mut decoded) = decoded {
                                 let offsets = catalog.art.draw_offsets(&anim.anim_type);
                                 // AnimClass shadows are explicitly opted in by Shadow=yes;
                                 // Flat animations return before the shadow draw. Unlike the
@@ -337,29 +441,32 @@ pub(crate) fn load(
                 if facings.is_empty() {
                     continue;
                 }
-                if let Some(guns) = building_rules.as_ref().and_then(|rules| {
-                    building_gun_frames(install, catalog, rules, id, &image_id)
-                        .map(|guns| {
-                            voxel_turret = Some(VoxelTurretSprite {
-                                body: facings[0].clone(),
-                                facings: guns.facings.clone(),
-                                z_adjust: rules.object(id).unwrap().turret_anim_z_adjust,
-                                parts: guns.parts,
-                            });
-                            guns.facings
-                        })
-                        .or_else(|| {
-                            shp_turret = building_shp_turret(
-                                install,
-                                catalog,
-                                rules,
-                                id,
-                                &palette,
-                                facings[0].clone(),
-                            );
-                            shp_turret.as_ref().map(|turret| turret.facings.clone())
-                        })
-                }) {
+                if picture.is_none()
+                    && model.is_none()
+                    && let Some(guns) = building_rules.as_ref().and_then(|rules| {
+                        building_gun_frames(install, catalog, rules, id, &image_id)
+                            .map(|guns| {
+                                voxel_turret = Some(VoxelTurretSprite {
+                                    body: facings[0].clone(),
+                                    facings: guns.facings.clone(),
+                                    z_adjust: rules.object(id).unwrap().turret_anim_z_adjust,
+                                    parts: guns.parts,
+                                });
+                                guns.facings
+                            })
+                            .or_else(|| {
+                                shp_turret = building_shp_turret(
+                                    install,
+                                    catalog,
+                                    rules,
+                                    id,
+                                    &palette,
+                                    facings[0].clone(),
+                                );
+                                shp_turret.as_ref().map(|turret| turret.facings.clone())
+                            })
+                    })
+                {
                     let body = facings[0].clone();
                     let offset = if shp_turret.is_some() {
                         art.map_or([0, 0], |art| [-art.x_draw_offset, -art.y_draw_offset])
@@ -844,6 +951,428 @@ fn object_palette(
         } else {
             install.theater.unit_palette.clone()
         }
+    })
+}
+
+/// Render a declared glTF body into the same small static image contract used
+/// by VXL previews.  The game renders model art on the GPU, but the editor's
+/// worker has no match renderer; this deliberately uses the engine's model
+/// coordinate convention (glTF +Z forward, +Y up, +X left), its model-size
+/// conversion and the battlefield's orthographic voxel camera.  It is a
+/// real triangle/depth/texture pass, not an API-only "model supported"
+/// marker, and is sufficient for placement, picking and map screenshots.
+pub(crate) fn model_frames(
+    install: &Install,
+    catalog: &Catalog,
+    id: &str,
+    image: &str,
+) -> Result<Vec<Arc<DecodedImage>>> {
+    let (_, declaration) = catalog
+        .art
+        .resolve_declared_model(id, image)
+        .with_context(|| format!("[{id}] 没有可用的 Model= 声明"))?;
+    let source = install
+        .manager
+        .resolve_ref(&declaration.file)
+        .with_context(|| format!("找不到模型 {}", declaration.file))?;
+    let model = vera20k_core::assets::model_file::Model::from_glb(source.bytes)
+        .with_context(|| format!("解析模型 {} 失败", declaration.file))?;
+    let mask_name = declaration
+        .file
+        .rsplit_once('.')
+        .map_or(declaration.file.as_str(), |(stem, _)| stem);
+    let mask_name = format!("{mask_name}.mask.png");
+    let mask = vera20k_core::assets::picture_file::find_picture(&mask_name, |name| {
+        install.manager.get_ref(name)
+    })
+    .map(|(name, bytes)| {
+        vera20k_core::assets::picture_file::PictureFrames::decode(bytes)
+            .with_context(|| format!("解析模型遮罩 {name} 失败"))
+    })
+    .transpose()?;
+    let body = model
+        .part(vera20k_core::assets::model_file::ModelPart::Body)
+        .with_context(|| format!("模型 {} 缺少 body 节点", declaration.file))?;
+    let length = model
+        .body_bounds()
+        .map(|bounds| bounds.max[2] - bounds.min[2])
+        .unwrap_or(0.0);
+    ensure!(
+        length > 0.0,
+        "模型 {} 的 body 没有有效长度",
+        declaration.file
+    );
+    let units = f64::from_bits(vera20k_core::util::lepton::MODEL_UNITS_PER_LEPTON_BITS) as f32;
+    let scale = declaration.size as f32 * units / length;
+    let nodes = model_body_nodes(&model, body);
+    ensure!(
+        !nodes.is_empty(),
+        "模型 {} 的 body 没有网格",
+        declaration.file
+    );
+    (0..32)
+        .map(|step| {
+            render_model_frame(
+                &model,
+                &nodes,
+                scale,
+                step,
+                &source,
+                &declaration.file,
+                mask.as_ref(),
+            )
+            .map(Arc::new)
+        })
+        .collect()
+}
+
+fn model_body_nodes(model: &vera20k_core::assets::model_file::Model, body: usize) -> Vec<usize> {
+    fn walk(
+        model: &vera20k_core::assets::model_file::Model,
+        node: usize,
+        root: bool,
+        out: &mut Vec<usize>,
+    ) {
+        let Some(current) = model.nodes.get(node) else {
+            return;
+        };
+        if !root
+            && current
+                .name
+                .as_deref()
+                .and_then(vera20k_core::assets::model_file::ModelPart::from_name)
+                .is_some()
+        {
+            return;
+        }
+        out.push(node);
+        for &child in &current.children {
+            walk(model, child, false, out);
+        }
+    }
+    let mut nodes = Vec::new();
+    walk(model, body, true, &mut nodes);
+    nodes
+}
+
+#[derive(Clone, Copy)]
+struct ModelVertex {
+    screen: [f32; 2],
+    depth: f32,
+    uv: [f32; 2],
+    color: [f32; 4],
+}
+
+#[derive(Clone, Copy)]
+struct ModelTriangle {
+    vertices: [ModelVertex; 3],
+    material: Option<usize>,
+}
+
+fn render_model_frame(
+    model: &vera20k_core::assets::model_file::Model,
+    nodes: &[usize],
+    scale: f32,
+    step: usize,
+    source: &vera20k_core::assets::asset_manager::AssetResolutionRef<'_>,
+    name: &str,
+    mask: Option<&vera20k_core::assets::picture_file::PictureFrames>,
+) -> Result<DecodedImage> {
+    let angle = step as f32 * std::f32::consts::TAU / 32.0;
+    let (sin, cos) = angle.sin_cos();
+    let mut triangles = Vec::new();
+    for &node_index in nodes {
+        let Some(node) = model.nodes.get(node_index) else {
+            continue;
+        };
+        let Some(mesh_index) = node.mesh else {
+            continue;
+        };
+        let Some(mesh) = model.meshes.get(mesh_index) else {
+            continue;
+        };
+        let matrix = model.world_matrix_at(node_index, None);
+        for primitive in &mesh.primitives {
+            for indices in primitive.indices.chunks_exact(3) {
+                let mut vertices = [ModelVertex {
+                    screen: [0.; 2],
+                    depth: 0.,
+                    uv: [0.; 2],
+                    color: [1.; 4],
+                }; 3];
+                for (corner, &index) in indices.iter().enumerate() {
+                    let index = usize::try_from(index).unwrap_or(usize::MAX);
+                    let Some(position) = primitive.positions.get(index).copied() else {
+                        vertices = [ModelVertex {
+                            screen: [f32::NAN; 2],
+                            depth: f32::NAN,
+                            uv: [0.; 2],
+                            color: [1.; 4],
+                        }; 3];
+                        break;
+                    };
+                    let world =
+                        vera20k_core::assets::model_file::transform_point(&matrix, position);
+                    vertices[corner] = project_model_vertex(
+                        world,
+                        scale,
+                        sin,
+                        cos,
+                        primitive
+                            .uvs
+                            .as_ref()
+                            .and_then(|uvs| uvs.get(index))
+                            .copied()
+                            .unwrap_or([0.; 2]),
+                        primitive
+                            .colors
+                            .as_ref()
+                            .and_then(|colors| colors.get(index))
+                            .copied()
+                            .unwrap_or([1.; 4]),
+                    );
+                }
+                if vertices.iter().all(|vertex| vertex.screen[0].is_finite()) {
+                    triangles.push(ModelTriangle {
+                        vertices,
+                        material: primitive.material,
+                    });
+                }
+            }
+        }
+    }
+    ensure!(!triangles.is_empty(), "模型 {} 没有可绘制三角形", name);
+    let min_x = triangles
+        .iter()
+        .flat_map(|triangle| triangle.vertices.map(|vertex| vertex.screen[0]))
+        .fold(f32::INFINITY, f32::min)
+        .floor();
+    let min_y = triangles
+        .iter()
+        .flat_map(|triangle| triangle.vertices.map(|vertex| vertex.screen[1]))
+        .fold(f32::INFINITY, f32::min)
+        .floor();
+    let max_x = triangles
+        .iter()
+        .flat_map(|triangle| triangle.vertices.map(|vertex| vertex.screen[0]))
+        .fold(f32::NEG_INFINITY, f32::max)
+        .ceil();
+    let max_y = triangles
+        .iter()
+        .flat_map(|triangle| triangle.vertices.map(|vertex| vertex.screen[1]))
+        .fold(f32::NEG_INFINITY, f32::max)
+        .ceil();
+    let width = (max_x - min_x).max(1.0) as u32;
+    let height = (max_y - min_y).max(1.0) as u32;
+    ensure!(
+        width <= 4096 && height <= 4096,
+        "模型 {} 预览尺寸过大",
+        name
+    );
+    let mut rgba = vec![0; (width * height * 4) as usize];
+    let mut indices = vec![0; (width * height) as usize];
+    let mut depth = vec![f32::NEG_INFINITY; (width * height) as usize];
+    for triangle in triangles {
+        let [a, b, c] = triangle.vertices;
+        let area = cross2(
+            [b.screen[0] - a.screen[0], b.screen[1] - a.screen[1]],
+            [c.screen[0] - a.screen[0], c.screen[1] - a.screen[1]],
+        );
+        if area.abs() < f32::EPSILON {
+            continue;
+        }
+        let left = a.screen[0]
+            .min(b.screen[0])
+            .min(c.screen[0])
+            .floor()
+            .max(min_x) as i32;
+        let right = a.screen[0]
+            .max(b.screen[0])
+            .max(c.screen[0])
+            .ceil()
+            .min(max_x) as i32;
+        let top = a.screen[1]
+            .min(b.screen[1])
+            .min(c.screen[1])
+            .floor()
+            .max(min_y) as i32;
+        let bottom = a.screen[1]
+            .max(b.screen[1])
+            .max(c.screen[1])
+            .ceil()
+            .min(max_y) as i32;
+        for y in top..bottom {
+            for x in left..right {
+                let point = [x as f32 + 0.5, y as f32 + 0.5];
+                let w0 = cross2(
+                    [b.screen[0] - point[0], b.screen[1] - point[1]],
+                    [c.screen[0] - point[0], c.screen[1] - point[1]],
+                ) / area;
+                let w1 = cross2(
+                    [c.screen[0] - point[0], c.screen[1] - point[1]],
+                    [a.screen[0] - point[0], a.screen[1] - point[1]],
+                ) / area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                    continue;
+                }
+                let local_x = (x as f32 - min_x) as u32;
+                let local_y = (y as f32 - min_y) as u32;
+                let pixel = (local_y * width + local_x) as usize;
+                let z = a.depth * w0 + b.depth * w1 + c.depth * w2;
+                if z <= depth[pixel] {
+                    continue;
+                }
+                let uv = combine3(a.uv, b.uv, c.uv, [w0, w1, w2]);
+                let vertex_color = combine4(a.color, b.color, c.color, [w0, w1, w2]);
+                let color = model_pixel(model, triangle.material, uv, vertex_color);
+                if color[3] <= 0.01 {
+                    continue;
+                }
+                depth[pixel] = z;
+                indices[pixel] = model_mask_index(mask, uv, color);
+                let at = pixel * 4;
+                rgba[at..at + 4].copy_from_slice(&[
+                    (color[0].clamp(0., 1.) * 255.).round() as u8,
+                    (color[1].clamp(0., 1.) * 255.).round() as u8,
+                    (color[2].clamp(0., 1.) * 255.).round() as u8,
+                    (color[3].clamp(0., 1.) * 255.).round() as u8,
+                ]);
+            }
+        }
+    }
+    Ok(DecodedImage {
+        indices,
+        info: AssetInfo {
+            name: name.into(),
+            source: source.source_archive.into(),
+            palette: "model".into(),
+            palette_source: String::new(),
+            index: step,
+            count: 32,
+            offset: [min_x as i32, min_y as i32],
+            width,
+            height,
+        },
+        rgba,
+    })
+}
+
+fn model_mask_index(
+    mask: Option<&vera20k_core::assets::picture_file::PictureFrames>,
+    uv: [f32; 2],
+    color: [f32; 4],
+) -> u8 {
+    let Some(mask) = mask else {
+        return 1;
+    };
+    let Some(frame) = mask.frames.first() else {
+        return 1;
+    };
+    let x = (uv[0].clamp(0., 1.) * mask.width.saturating_sub(1) as f32).round() as usize;
+    let y = ((1. - uv[1].clamp(0., 1.)) * mask.height.saturating_sub(1) as f32).round() as usize;
+    let at = (y * mask.width as usize + x) * 4;
+    let Some(pixel) = frame.get(at..at + 4) else {
+        return 1;
+    };
+    if pixel[0] >= 128 {
+        let brightness = (color[0].max(color[1]).max(color[2]).clamp(0., 1.) * 255.).round() as u8;
+        16 + ((255 - brightness) / 17).min(15)
+    } else if pixel[1] >= 128 {
+        240
+    } else {
+        1
+    }
+}
+
+fn project_model_vertex(
+    point: [f32; 3],
+    scale: f32,
+    sin: f32,
+    cos: f32,
+    uv: [f32; 2],
+    color: [f32; 4],
+) -> ModelVertex {
+    let mut voxel = [point[2] * scale, point[0] * scale, point[1] * scale];
+    let x = voxel[0] * cos - voxel[1] * sin;
+    let y = voxel[0] * sin + voxel[1] * cos;
+    voxel[0] = x;
+    voxel[1] = y;
+    // Same battlefield projection used by the voxel renderer. These are the
+    // retail camera matrix bits from vxl_raster::voxel_camera_view.
+    let screen = [
+        f32::from_bits(0x3f354bfb) * voxel[0] + f32::from_bits(0x3f34bdcf) * voxel[1],
+        f32::from_bits(0xbeb4d24b) * voxel[0]
+            + f32::from_bits(0x3eb56087) * voxel[1]
+            + f32::from_bits(0x3f5dab76) * voxel[2],
+    ];
+    let depth = f32::from_bits(0x3f1c80e9) * voxel[0]
+        + f32::from_bits(0xbf1cfc05) * voxel[1]
+        + f32::from_bits(0x3f000e82) * voxel[2];
+    ModelVertex {
+        screen,
+        depth,
+        uv,
+        color,
+    }
+}
+
+fn model_pixel(
+    model: &vera20k_core::assets::model_file::Model,
+    material_index: Option<usize>,
+    uv: [f32; 2],
+    vertex_color: [f32; 4],
+) -> [f32; 4] {
+    let Some(material) = material_index.and_then(|index| model.materials.get(index)) else {
+        return vertex_color;
+    };
+    let mut color = material.base_color_factor;
+    if let Some(texture) = material
+        .base_color_texture
+        .and_then(|texture| model.images.get(texture.image))
+    {
+        let x = (uv[0].clamp(0., 1.) * texture.width.saturating_sub(1) as f32).round() as usize;
+        let y =
+            ((1. - uv[1].clamp(0., 1.)) * texture.height.saturating_sub(1) as f32).round() as usize;
+        let at = (y * texture.width as usize + x) * 4;
+        if let Some(pixel) = texture.rgba.get(at..at + 4) {
+            for channel in 0..4 {
+                color[channel] *= f32::from(pixel[channel]) / 255.;
+            }
+        }
+    }
+    for channel in 0..4 {
+        color[channel] *= vertex_color[channel];
+    }
+    let light = 0.78
+        + (material.emissive_factor[0] + material.emissive_factor[1] + material.emissive_factor[2])
+            .min(1.)
+            * 0.22;
+    color[0] *= light;
+    color[1] *= light;
+    color[2] *= light;
+    if material.alpha_mode == vera20k_core::assets::model_file::AlphaMode::Mask
+        && color[3] < material.alpha_cutoff
+    {
+        color[3] = 0.;
+    }
+    color
+}
+
+fn cross2(a: [f32; 2], b: [f32; 2]) -> f32 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+fn combine3(a: [f32; 2], b: [f32; 2], c: [f32; 2], weights: [f32; 3]) -> [f32; 2] {
+    [
+        a[0] * weights[0] + b[0] * weights[1] + c[0] * weights[2],
+        a[1] * weights[0] + b[1] * weights[1] + c[1] * weights[2],
+    ]
+}
+
+fn combine4(a: [f32; 4], b: [f32; 4], c: [f32; 4], weights: [f32; 3]) -> [f32; 4] {
+    std::array::from_fn(|channel| {
+        a[channel] * weights[0] + b[channel] * weights[1] + c[channel] * weights[2]
     })
 }
 

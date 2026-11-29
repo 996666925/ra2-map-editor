@@ -15,6 +15,17 @@ pub struct RawIni {
     pub lines: Vec<Line>,
     pub newline: Vec<u8>,
 }
+
+/// Codec used by a native RA2 packed-data reader. The editor keeps this
+/// reader here rather than relying on the engine's map materializer so that
+/// truncated/extended packed sections follow the same stop points while the
+/// original bytes remain available for lossless export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackedCodec {
+    Lzo,
+    Lcw,
+}
+
 fn trim(bytes: &[u8]) -> &[u8] {
     bytes.trim_ascii()
 }
@@ -91,6 +102,126 @@ impl RawIni {
         };
         base64_decode(&data.read_packed_text()).map_err(anyhow::Error::msg)
     }
+
+    /// Visit native framed blocks from one packed section.
+    ///
+    /// The original readers consume four base64-pipe bytes for each frame
+    /// header, stop on a short header/payload, and let the caller stop after
+    /// its semantic sentinel. LCW's reader reserves an 8192-byte final block
+    /// even when only a smaller part of the map remains; the visitor receives
+    /// only the bytes within `max_output`.
+    pub fn visit_packed_blocks<F>(
+        &self,
+        section: &str,
+        max_output: usize,
+        codec: PackedCodec,
+        mut visit: F,
+    ) -> Result<()>
+    where
+        F: FnMut(&[u8]) -> Result<bool>,
+    {
+        let encoded = self.packed_pipe_bytes(section);
+        let mut cursor = 0;
+        let mut total = 0usize;
+        while cursor + 4 <= encoded.len() {
+            let input_len = usize::from(u16::from_le_bytes([encoded[cursor], encoded[cursor + 1]]));
+            let output_len = usize::from(u16::from_le_bytes([
+                encoded[cursor + 2],
+                encoded[cursor + 3],
+            ]));
+            cursor += 4;
+            if input_len == 0 && output_len == 0 {
+                if codec == PackedCodec::Lzo {
+                    break;
+                }
+                continue;
+            }
+            let Some(end) = cursor.checked_add(input_len) else {
+                break;
+            };
+            if end > encoded.len() {
+                break;
+            }
+            let remaining = max_output.saturating_sub(total);
+            let capacity = match codec {
+                PackedCodec::Lzo => remaining,
+                PackedCodec::Lcw => remaining.max(8192),
+            };
+            ensure!(
+                output_len <= capacity,
+                "packed {} 输出超过编辑器上限",
+                section
+            );
+            let mut decoded = vec![0; output_len];
+            let written = match codec {
+                PackedCodec::Lzo => {
+                    vera20k_core::util::lzo::lzo1x_decompress(&encoded[cursor..end], &mut decoded)
+                        .map_err(anyhow::Error::msg)?
+                }
+                PackedCodec::Lcw => {
+                    vera20k_core::util::lcw::lcw_decompress(&encoded[cursor..end], &mut decoded)
+                        .map_err(anyhow::Error::msg)?
+                }
+            };
+            cursor = end;
+            let keep = written.min(remaining);
+            decoded.truncate(keep);
+            total += keep;
+            if !visit(&decoded)? || total >= max_output {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Decode a packed section with the native stop/short-read behavior.
+    pub fn packed_native(
+        &self,
+        section: &str,
+        max_output: usize,
+        codec: PackedCodec,
+    ) -> Result<Vec<u8>> {
+        let mut output = Vec::new();
+        self.visit_packed_blocks(section, max_output, codec, |block| {
+            output.extend_from_slice(block);
+            Ok(true)
+        })?;
+        Ok(output)
+    }
+
+    fn packed_pipe_bytes(&self, section: &str) -> Vec<u8> {
+        let source: Vec<u8> = self
+            .entries(section)
+            .flat_map(|(line, _)| self.value(line).iter().copied())
+            .collect();
+        let mut decoded = Vec::with_capacity(source.len() * 3 / 4 + 3);
+        for group in source.chunks(4) {
+            if group.is_empty() {
+                continue;
+            }
+            let mut bits = 0u32;
+            let mut count = 0usize;
+            for &byte in group {
+                if byte == b'=' {
+                    break;
+                }
+                let Some(value) = packed_sextet(byte) else {
+                    continue;
+                };
+                bits |= u32::from(value) << (18 - 6 * count);
+                count += 1;
+            }
+            decoded.push((bits >> 16) as u8);
+            if count >= 3 {
+                decoded.push((bits >> 8) as u8);
+            }
+            if count == 4 {
+                decoded.push(bits as u8);
+            }
+        }
+        decoded
+    }
+
     /// Physical line replacements never touch duplicate neighbours. Section
     /// Pack readers concatenate every key's value, including nonnumeric keys.
     /// Replace all payload entries while retaining comments and other sections.
@@ -164,6 +295,17 @@ impl RawIni {
         out
     }
 }
+fn packed_sextet(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
 fn ensure_newline(out: &mut Vec<u8>, newline: &[u8]) {
     if !out.is_empty() && !out.ends_with(b"\n") {
         out.extend_from_slice(newline);

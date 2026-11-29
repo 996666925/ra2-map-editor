@@ -1,6 +1,6 @@
 //! Authoring state and sparse, reversible transactions. No simulation state is serialized.
 use crate::mission::schema::MAX_WAYPOINT_INDEX;
-use crate::raw_ini::{RawIni, lcw_encode, pack_lines};
+use crate::raw_ini::{PackedCodec, RawIni, lcw_encode, pack_lines};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,7 +12,7 @@ use std::{
 };
 use vera20k_core::{
     map::map_file::{MapFile, MapHeader},
-    util::{lcw, lzo},
+    util::lzo,
 };
 
 pub type Cell = [u16; 2];
@@ -210,7 +210,26 @@ impl Baseline {
         );
         let grid = map.header.cell_grid();
         let side = usize::from(grid.side());
-        let terrain = lzo::decompress_chunks(&raw.packed("IsoMapPack5")?, side * side * 11 + 4)?;
+        let mut terrain = Vec::new();
+        let mut scan_cursor = 0;
+        raw.visit_packed_blocks(
+            "IsoMapPack5",
+            side * side * 11 + 4,
+            PackedCodec::Lzo,
+            |block| {
+                terrain.extend_from_slice(block);
+                while scan_cursor + 4 <= terrain.len() {
+                    if terrain[scan_cursor..scan_cursor + 4] == [0; 4] {
+                        return Ok(false);
+                    }
+                    if terrain.len() - scan_cursor < 11 {
+                        break;
+                    }
+                    scan_cursor += 11;
+                }
+                Ok(true)
+            },
+        )?;
         let mut offsets = BTreeMap::new();
         let mut end = 0;
         while end + 4 <= terrain.len() {
@@ -230,14 +249,7 @@ impl Baseline {
             end == terrain.len() || end + 4 <= terrain.len(),
             "Pack5 尾部截断"
         );
-        let decode = |name| -> Result<Vec<u8>> {
-            let packed = raw.packed(name)?;
-            if packed.is_empty() {
-                Ok(vec![])
-            } else {
-                Ok(lcw::decompress_chunks(&packed, side * side)?)
-            }
-        };
+        let decode = |name| raw.packed_native(name, side * side, PackedCodec::Lcw);
         let overlay = decode("OverlayPack").context("OverlayPack 不可编辑")?;
         let frames = decode("OverlayDataPack").context("OverlayDataPack 不可编辑")?;
         let mut records = BTreeMap::new();

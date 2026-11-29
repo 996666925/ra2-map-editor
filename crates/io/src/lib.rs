@@ -10,4 +10,5 @@ pub mod mission_project;
 pub mod playtest;
 pub mod provenance;
 pub mod publication;
+pub mod ui_image_import;
 pub mod wasm_mission;

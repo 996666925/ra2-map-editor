@@ -691,6 +691,15 @@ impl SessionResources {
             payload,
             options,
         )?;
+        if let Some(mod_root) = self.selected_mod_root()? {
+            let mod_name = "MapResources";
+            let target = folder.join("settings/Mods").join(mod_name);
+            stage_playtest_mod(&mod_root, &target)?;
+            let config = folder.join("config.toml");
+            let text = fs::read_to_string(&config)?;
+            let text = vera20k_core::util::config::set_paths_key(&text, "mod", mod_name);
+            fs::write(config, text)?;
+        }
         let settings = folder.join("settings/VERA.INI");
         let mut text = fs::read_to_string(&settings)?;
         use std::fmt::Write as _;
@@ -716,6 +725,7 @@ impl SessionResources {
             ("ai", ini.ai),
             ("sound", ini.sound),
             ("eva", ini.eva),
+            ("theme", ini.theme),
             ("theater_suffix", ini.theater_suffix),
         ] {
             if let Some(value) = value {
@@ -729,6 +739,72 @@ impl SessionResources {
             map,
         })
     }
+
+    /// A selected VERA mod directory needs to be activated as a mod in the
+    /// isolated playtest profile, not just flattened into its asset root.
+    /// This keeps native mod archives and manifest defaults available too.
+    fn selected_mod_root(&self) -> Result<Option<PathBuf>> {
+        let Some(resources) = &self.map else {
+            return Ok(None);
+        };
+        let paths = resources.paths(&self.directory)?;
+        let mut candidates = Vec::new();
+        for root in paths.high.iter().chain(&paths.extra) {
+            if has_mod_manifest(root)? && !candidates.contains(root) {
+                candidates.push(root.clone());
+            }
+        }
+        ensure!(
+            candidates.len() <= 1,
+            "地图附加素材中有多个 mod.ini，试玩时无法确定要启用哪个 Mod"
+        );
+        Ok(candidates.pop())
+    }
+}
+
+fn has_mod_manifest(root: &Path) -> Result<bool> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case("mod.ini")
+            && entry.metadata()?.is_file()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Stage the Mod manifest and its root-level archives in the isolated profile.
+/// Loose INIs and art have already been merged into the playtest asset root;
+/// MIX archives are read-only and may safely use the shared archive staging.
+fn stage_playtest_mod(source: &Path, target: &Path) -> Result<()> {
+    fs::create_dir_all(target)?;
+    let mut entries = fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let from = entry.path();
+        if !entry.metadata()?.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let is_manifest = name.to_string_lossy().eq_ignore_ascii_case("mod.ini");
+        let is_archive = from
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("mix"));
+        if !is_manifest && !is_archive {
+            continue;
+        }
+        let to = target.join(name);
+        if is_archive {
+            ra2_map_assets::resource_view::stage_file(&from, &to)?;
+        } else {
+            fs::copy(&from, &to).with_context(|| format!("暂存 Mod 清单：{}", from.display()))?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn prepare_playtest_files(

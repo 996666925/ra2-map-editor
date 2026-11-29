@@ -9,18 +9,63 @@ use std::{
 
 pub use crate::resource_config::{AresMode, INI_ENTRIES, PathBase, ResolvedPaths, ResourcePath};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct MapResources {
     pub directories: Vec<ResourcePath>,
     pub archives: Vec<ResourcePath>,
     pub high_priority: Vec<ResourcePath>,
     pub low_priority: Vec<ResourcePath>,
     pub ini: std::collections::BTreeMap<String, String>,
+    /// Per-root opt-in for merging over the corresponding game INI.
+    pub incremental_ini: std::collections::BTreeSet<String>,
     pub ares: AresMode,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct MapResourcesData {
+    directories: Vec<ResourcePath>,
+    archives: Vec<ResourcePath>,
+    high_priority: Vec<ResourcePath>,
+    low_priority: Vec<ResourcePath>,
+    ini: std::collections::BTreeMap<String, String>,
+    incremental_ini: Option<std::collections::BTreeSet<String>>,
+    ares: AresMode,
+}
+
+impl<'de> Deserialize<'de> for MapResources {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let data = MapResourcesData::deserialize(deserializer)?;
+        let incremental_ini = data.incremental_ini.unwrap_or_else(|| {
+            data.ini
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case("art"))
+                .then(|| "art".to_owned())
+                .into_iter()
+                .collect()
+        });
+        Ok(Self {
+            directories: data.directories,
+            archives: data.archives,
+            high_priority: data.high_priority,
+            low_priority: data.low_priority,
+            ini: data.ini,
+            incremental_ini,
+            ares: data.ares,
+        })
+    }
+}
+
 impl MapResources {
+    pub fn is_incremental_ini(&self, key: &str) -> bool {
+        self.incremental_ini
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(key))
+    }
+
     pub fn for_map(&self, map: &Path) -> Result<Self> {
         self.clone().resolved(map)
     }
@@ -97,6 +142,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_art_ini_configuration_keeps_incremental_behavior() {
+        let legacy: MapResources =
+            serde_json::from_str(r#"{"ini":{"art":"custom-art.ini"}}"#).unwrap();
+        assert!(legacy.is_incremental_ini("ART"));
+
+        let explicit_full_file: MapResources =
+            serde_json::from_str(r#"{"ini":{"art":"custom-art.ini"},"incremental_ini":[]}"#)
+                .unwrap();
+        assert!(!explicit_full_file.is_incremental_ini("art"));
+    }
+
+    #[test]
     fn relative_assets_are_scoped_to_the_selected_map() {
         let fixture = crate::test_support::Fixture::new();
         let map = fixture.0.join("mission.yrm");
@@ -108,6 +165,7 @@ mod tests {
         let mut config = MapResources {
             directories: vec![ResourcePath::map(assets.canonicalize().unwrap())],
             ini: [("art".into(), "extra.ini".into())].into(),
+            incremental_ini: ["art".into()].into(),
             ..Default::default()
         };
         config.write(&map).unwrap();
@@ -118,6 +176,7 @@ mod tests {
         assert_eq!(MapResources::read(&other).unwrap(), None);
 
         config.ini.clear();
+        config.incremental_ini.clear();
         config.write(&map).unwrap();
         assert_eq!(MapResources::read(&map).unwrap(), Some(config));
         MapResources::remove(&map).unwrap();

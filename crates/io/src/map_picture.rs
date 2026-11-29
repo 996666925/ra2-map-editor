@@ -49,7 +49,9 @@ pub(crate) fn export_with_resources(
             .arg("--max-size")
             .arg("4096x4096")
             .current_dir(&folder)
-            .env("RA2_DIR", game_dir.directory)
+            .env("RA2_DIR", &game_dir.directory);
+        enable_hd_art_capture(&mut command, &game_dir.directory);
+        command
             .stdin(Stdio::null())
             .stdout(fs::File::create(folder.join("stdout.log"))?)
             .stderr(fs::File::create(folder.join("stderr.log"))?);
@@ -98,4 +100,47 @@ pub(crate) fn export_with_resources(
         let _ = fs::remove_dir_all(&folder);
     }
     result
+}
+
+/// The engine's map-picture capture has no mouse-wheel input. When the staged
+/// game resources contain a VERA HD art pack, explicitly enable the same 200%
+/// HD presentation used by the live battlefield. Explicit process overrides
+/// remain authoritative for reproducible captures.
+fn enable_hd_art_capture(command: &mut Command, game_dir: &Path) {
+    if std::env::var_os("VERA20K_HD_ART_PACK").is_none()
+        && let Some(pack) = hd_art_pack(game_dir)
+    {
+        command.env("VERA20K_HD_ART_PACK", pack);
+        if std::env::var_os("VERA20K_HD_ART").is_none() {
+            command.env("VERA20K_HD_ART", "1");
+        }
+        if std::env::var_os("VERA20K_HD_CAPTURE_ZOOM").is_none() {
+            command.env("VERA20K_HD_CAPTURE_ZOOM", "200");
+        }
+    }
+}
+
+fn hd_art_pack(game_dir: &Path) -> Option<std::path::PathBuf> {
+    let pack = game_dir.join("hd_art/pack");
+    let reference = fs::metadata(pack.join("reference.pal")).ok()?;
+    (reference.len() >= 768).then_some(pack)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_only_valid_hd_art_pack_roots_in_the_prepared_game_directory() {
+        let game = tempfile::tempdir().unwrap();
+        assert!(hd_art_pack(game.path()).is_none());
+
+        let pack = game.path().join("hd_art/pack");
+        fs::create_dir_all(&pack).unwrap();
+        fs::write(pack.join("reference.pal"), [0; 767]).unwrap();
+        assert!(hd_art_pack(game.path()).is_none());
+
+        fs::write(pack.join("reference.pal"), [0; 768]).unwrap();
+        assert_eq!(hd_art_pack(game.path()), Some(pack));
+    }
 }

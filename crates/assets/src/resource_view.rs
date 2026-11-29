@@ -1,7 +1,7 @@
 //! Editor resource search policy using the unmodified engine API.
 //! Each theater gets its own validated view; original INI names remain readable.
 use crate::{
-    map_resources::{AresMode, MapResources, ResolvedPaths},
+    map_resources::{AresMode, INI_ENTRIES, MapResources, ResolvedPaths},
     profile::Revision,
 };
 use anyhow::{Context, Result, ensure};
@@ -160,8 +160,9 @@ impl ResourceView {
         if self.paths.high.len() + self.paths.extra.len() != 1
             || !self.paths.low.is_empty()
             || !self.paths.mixes.is_empty()
-            || self.config.ini.keys().any(|key| {
-                key.eq_ignore_ascii_case("theme")
+            || self.config.ini.iter().any(|(key, _)| {
+                self.config.is_incremental_ini(key)
+                    || key.eq_ignore_ascii_case("theme")
                     || THEATERS
                         .iter()
                         .any(|(_, theater_key, _)| key.eq_ignore_ascii_case(theater_key))
@@ -232,10 +233,14 @@ impl ResourceView {
         }
         Ok(Some(root.clone()))
     }
-    /// Use the engine's existing root-file policy, not a copy renamed over artmd.ini.
+    /// Incremental roots point at generated standard-name files; replacement
+    /// roots keep the selected source name. Source INIs are never modified.
     pub fn ini_config(&self) -> IniRootConfig {
         let mut ini = IniRootConfig::default();
         let chosen = |key: &str, default: &str| {
+            if self.config.is_incremental_ini(key) {
+                return default.to_owned();
+            }
             self.config
                 .ini
                 .iter()
@@ -252,13 +257,19 @@ impl ResourceView {
             ini.art = Some(chosen("art", "artmd.ini"));
             ini.ai = Some(chosen("ai", "aimd.ini"));
         }
-        for (key, target) in [("sound", &mut ini.sound), ("eva", &mut ini.eva)] {
-            *target = self
+        for (key, default, target) in [
+            ("sound", "soundmd.ini", &mut ini.sound),
+            ("eva", "evamd.ini", &mut ini.eva),
+            ("theme", "thememd.ini", &mut ini.theme),
+        ] {
+            if self
                 .config
                 .ini
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(key))
-                .map(|(_, v)| v.clone());
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(key))
+            {
+                *target = Some(chosen(key, default));
+            }
         }
         if self
             .config
@@ -405,8 +416,9 @@ impl ResourceView {
                 cancelled,
             )?;
         }
-        let needs_ini_products = self.config.ini.keys().any(|key| {
-            key.eq_ignore_ascii_case("theme")
+        let needs_ini_products = self.config.ini.iter().any(|(key, _)| {
+            self.config.is_incremental_ini(key)
+                || key.eq_ignore_ascii_case("theme")
                 || THEATERS
                     .iter()
                     .any(|(_, theater_key, _)| key.eq_ignore_ascii_case(theater_key))
@@ -440,9 +452,43 @@ impl ResourceView {
             let _ = vera20k_core::map::theater::load_theater(&mut refreshed, theater);
             manager = Some(refreshed);
         }
-        // Read every product before writing any aliases, and expand includes using
-        // the actual source name. Base rules/art/AI files stay independently addressable.
+        // Compose every opted-in root over the corresponding retail INI. Parse
+        // patch files raw so Ares includes are neither required nor followed.
         let mut products = Vec::new();
+        let has_incremental = self
+            .config
+            .ini
+            .iter()
+            .any(|(key, _)| self.config.is_incremental_ini(key));
+        let base_manager = has_incremental
+            .then(|| native_manager(&self.directory, None, self.ares))
+            .transpose()?;
+        for (key, source) in &self.config.ini {
+            if !self.config.is_incremental_ini(key)
+                || THEATERS
+                    .iter()
+                    .any(|(_, theater_key, _)| key.eq_ignore_ascii_case(theater_key))
+            {
+                continue;
+            }
+            let default = INI_ENTRIES
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                .map(|(_, default)| *default)
+                .context("未知增量 INI 入口")?;
+            let mut merged = crate::assets::read_ini(
+                base_manager
+                    .as_ref()
+                    .context("增量 INI 缺少基础资源管理器")?,
+                default,
+            )?;
+            crate::assets::merge_ini_patch(
+                &mut merged,
+                manager.as_ref().context("增量 INI 需要资源管理器")?,
+                source,
+            )?;
+            products.push((default.to_owned(), encode_ini(&merged)));
+        }
         for (key, source) in &self.config.ini {
             ensure!(
                 manager
@@ -463,24 +509,23 @@ impl ResourceView {
                 let default = format!("{control}md.ini");
                 let source = selected.map_or(default.as_str(), |(_, name)| name.as_str());
                 if selected.is_some() || manager.get_ref(source).is_some() {
-                    let ini = crate::assets::read_ini(manager, source)?;
+                    let ini = if selected.is_some() && self.config.is_incremental_ini(key) {
+                        let mut merged = crate::assets::read_ini(
+                            base_manager
+                                .as_ref()
+                                .context("增量 INI 缺少基础资源管理器")?,
+                            &default,
+                        )?;
+                        crate::assets::merge_ini_patch(&mut merged, manager, source)?;
+                        merged
+                    } else {
+                        crate::assets::read_ini(manager, source)?
+                    };
                     products.push((format!("{control}editorres.ini"), encode_ini(&ini)));
                 } else if name.eq_ignore_ascii_case(theater) {
                     anyhow::bail!("缺少当前环境 INI：{source}");
                 }
             }
-        }
-        if let Some((_, source)) = self
-            .config
-            .ini
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("theme"))
-        {
-            let manager = manager.as_ref().context("音乐 INI 需要游戏资源管理器")?;
-            products.push((
-                "thememd.ini".into(),
-                encode_ini(&crate::assets::read_ini(manager, source)?),
-            ));
         }
         for (target, bytes) in products {
             fs::write(root.join(target), bytes)?;
@@ -552,6 +597,13 @@ pub fn resource_file(path: &Path) -> bool {
         "mix"
             | "ini"
             | "pal"
+            // VERA picture/model art is loose-file content rather than a
+            // legacy indexed asset. Keep it in staged map resource views so
+            // Picture=, WebP twin lookup and Model= can resolve it from a
+            // mod directory just like SHP/VXL files.
+            | "png"
+            | "webp"
+            | "glb"
             | "shp"
             | "tmp"
             | "tem"
@@ -575,6 +627,8 @@ pub fn resource_file(path: &Path) -> bool {
             | "pkt"
             | "wma"
             | "ogg"
+            // VERA small art packs can ship Opus music as ordinary loose files.
+            | "opus"
             | "txt"
     )
 }

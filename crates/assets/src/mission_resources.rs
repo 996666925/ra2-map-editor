@@ -9,12 +9,16 @@ use vera20k_core::{
 };
 #[derive(Default)]
 pub struct MissionResources {
+    pub ui_art: crate::ui_art::UiArtPreviews,
     pub choices: BTreeMap<String, Vec<(String, String)>>,
     pub errors: Vec<String>,
 }
 pub(crate) fn load(manager: &AssetManager) -> MissionResources {
     let mut out = MissionResources::default();
-    if let Ok(art) = crate::assets::read_ini(manager, manager.ini_roots().art()) {
+    let art = crate::ui_art::choices(manager);
+    out.ui_art = crate::ui_art::UiArtPreviews::load(manager, &art);
+    out.choices.insert("UiArt".into(), art);
+    if let Ok(art) = crate::assets::read_art_ini(manager) {
         out.choices.insert(
             "Movie".into(),
             movie_names(&art)
@@ -184,6 +188,7 @@ pub fn rules_process_owner(
     let sounds = SoundRegistry::from_ini(&audio(manager.ini_roots().sound())?);
     let eva = EvaRegistry::from_ini(&audio(manager.ini_roots().eva())?);
     let mut sources = RetailRulesSources::select(manager)?;
+    sources.artmd.ini = crate::assets::read_art_ini(manager).map_err(|error| error.to_string())?;
     if let Some(extra_art) = extra_art {
         sources
             .artmd

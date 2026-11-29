@@ -3,7 +3,7 @@ use crate::{
     document::{Cell, MapDocument},
     mission::{self, Kind},
     new_map::{MAX_MAP_SPAN, NewMapOptions},
-    raw_ini::{RawIni, lcw_encode, pack_lines},
+    raw_ini::{PackedCodec, RawIni, lcw_encode, pack_lines},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -14,7 +14,7 @@ use vera20k_core::{
         map_file,
         playfield::{PlayfieldBounds, size_diamond_contains},
     },
-    util::{lcw, lzo},
+    util::lzo,
 };
 
 /// Rename the displayed map title within the caller's ordinary edit transaction.
@@ -302,8 +302,26 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
                 );
             }
         }
-        let terrain =
-            lzo::decompress_chunks(&raw.packed("IsoMapPack5")?, old_side * old_side * 11 + 4)?;
+        let mut terrain = Vec::new();
+        let mut scan_cursor = 0;
+        raw.visit_packed_blocks(
+            "IsoMapPack5",
+            old_side * old_side * 11 + 4,
+            PackedCodec::Lzo,
+            |block| {
+                terrain.extend_from_slice(block);
+                while scan_cursor + 4 <= terrain.len() {
+                    if terrain[scan_cursor..scan_cursor + 4] == [0; 4] {
+                        return Ok(false);
+                    }
+                    if terrain.len() - scan_cursor < 11 {
+                        break;
+                    }
+                    scan_cursor += 11;
+                }
+                Ok(true)
+            },
+        )?;
         let mut values = BTreeMap::new();
         let mut cursor = 0;
         while cursor + 4 <= terrain.len() {
@@ -357,12 +375,7 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
             pack_lines(&lzo::compress_chunks(&encoded, 8192), &raw.newline),
         );
         let decode = |section: &str, default: u8| -> Result<Vec<u8>> {
-            let data = raw.packed(section)?;
-            let mut bytes = if data.is_empty() {
-                vec![]
-            } else {
-                lcw::decompress_chunks(&data, old_side * old_side)?
-            };
+            let mut bytes = raw.packed_native(section, old_side * old_side, PackedCodec::Lcw)?;
             bytes.resize(old_side * old_side, default);
             Ok(bytes)
         };

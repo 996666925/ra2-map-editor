@@ -103,6 +103,32 @@ fn startup_archives_and_ini_dialect_follow_the_editor_build() {
 }
 
 #[test]
+fn terrain_brush_palette_uses_theater_picture_file_name_art() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.0.join("temperatmd.ini"),
+        b"[General]\nClearTile=0\n[TileSet0000]\nSetName=Clear\nFileName=clear\nTilesInSet=1\nPictureFileName=hd\n",
+    )
+    .unwrap();
+    let rgba = vec![17, 34, 51, 255].repeat(4 * 2);
+    std::fs::write(
+        fixture.0.join("hd01.png"),
+        vera20k_core::assets::picture_file::encode_frames(4, 2, &[rgba]).unwrap(),
+    )
+    .unwrap();
+
+    let install = fixture.install();
+    let catalog = Catalog::load(&install.manager, &install.theater);
+    let palette = catalog.terrain_palette(&install.manager, &install.theater);
+    let image = &palette.images[&vera20k_core::map::theater::TileKey {
+        tile_id: 0,
+        sub_tile: 0,
+        variant: 0,
+    }];
+    assert_eq!(&image.rgba[..4], &[17, 34, 51, 255]);
+}
+
+#[test]
 fn shp_vehicle_turret_ring_uses_the_engine_start_and_each_authored_heading() {
     for has_turret in [false, true] {
         let fixture = Fixture::with_shp_turret();

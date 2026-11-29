@@ -173,6 +173,174 @@ fn playtest_without_mission_resources_keeps_the_original_asset_directory() {
 }
 
 #[test]
+fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
+    use ra2_map_assets::map_resources::{MapResources, ResourcePath};
+
+    let game = ra2_map_assets::test_support::Fixture::new();
+    for archive in [
+        "ra2md.mix",
+        "ra2.mix",
+        "cachemd.mix",
+        "cache.mix",
+        "localmd.mix",
+        "local.mix",
+        "conqmd.mix",
+        "conquer.mix",
+        "cameomd.mix",
+        "cameo.mix",
+    ] {
+        fs::write(game.0.join(archive), [0u8; 10]).unwrap();
+    }
+    let root = root();
+    let source = root.join("mission.yrm");
+    let bytes = ra2_map_document::new_map::NewMapOptions {
+        width: 40,
+        height: 25,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    fs::write(&source, &bytes).unwrap();
+
+    let mod_root = root.join("RedOpenSource");
+    fs::create_dir(&mod_root).unwrap();
+    fs::write(
+        mod_root.join("mod.ini"),
+        b"[Mod]\nName=RedOpenSource\nVersion=1\n[Files]\nRules=modrules.ini\nArt=modart.ini\nAI=modai.ini\n",
+    )
+    .unwrap();
+    fs::write(mod_root.join("probe.webp"), b"mod picture").unwrap();
+    fs::write(
+        mod_root.join("modrules.ini"),
+        b"[General]\nCrateMinimum=7\n",
+    )
+    .unwrap();
+    fs::write(mod_root.join("modart.ini"), b"[VehicleTypes]\n").unwrap();
+    fs::write(mod_root.join("modai.ini"), b"[AITriggerTypes]\n").unwrap();
+    fs::write(
+        mod_root.join("expandmd97.mix"),
+        vera20k_core::assets::asset_manager::test_support::make_new_format_mix_bytes(
+            "mod-probe.bin",
+            b"from selected mod archive",
+        ),
+    )
+    .unwrap();
+    let resources = MapResources {
+        directories: vec![ResourcePath::map(&mod_root)],
+        ..Default::default()
+    };
+    resources.write(&source).unwrap();
+
+    let session = SessionResources::read(&game.0, Some(&source), None).unwrap();
+    let folder = root.join("session");
+    fs::create_dir(&folder).unwrap();
+    let prepared = session
+        .prepare(&bytes, &folder, &crate::playtest::PlayOptions::default())
+        .unwrap();
+    let config =
+        vera20k_core::util::config::GameConfig::load_from(&folder, &folder.join("vera20k.exe"))
+            .unwrap();
+
+    assert_eq!(config.paths.ra2_dir, prepared.directory);
+    assert_eq!(config.paths.mod_name(), Some("MapResources"));
+    let staged_mod = config.paths.mods_dir().join("MapResources");
+    assert_eq!(
+        fs::read(staged_mod.join("mod.ini")).unwrap(),
+        fs::read(mod_root.join("mod.ini")).unwrap()
+    );
+    assert_eq!(
+        fs::read(staged_mod.join("expandmd97.mix")).unwrap(),
+        fs::read(mod_root.join("expandmd97.mix")).unwrap()
+    );
+    assert!(!staged_mod.join("probe.webp").exists());
+    // The ordinary resource-view merge keeps loose mod files in the session's
+    // asset root, while the selected Mod contributes its manifest and archives.
+    assert_eq!(
+        fs::read(prepared.directory.join("probe.webp")).unwrap(),
+        b"mod picture"
+    );
+
+    let selected = vera20k_core::util::mod_package::ModFolder::loose(staged_mod.clone());
+    let definition = vera20k_core::util::mod_definition::ModDefinition::read(&staged_mod).unwrap();
+    let mod_resources =
+        vera20k_core::assets::asset_manager::mod_resources(&selected, &definition, &config.ini)
+            .unwrap();
+    let manager = vera20k_core::assets::asset_manager::AssetManager::with_mod_and_ares(
+        &config.paths.ra2_dir,
+        Some(&selected),
+        vera20k_core::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+        prepared.ares,
+        &mod_resources.archives,
+    )
+    .unwrap()
+    .with_resource_config(&mod_resources)
+    .unwrap();
+    assert_eq!(manager.ini_roots().rules(), "modrules.ini");
+    let rules = vera20k_core::rules::ini_parser::IniFile::from_bytes(
+        manager.get_ref(manager.ini_roots().rules()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        rules
+            .section_or_empty("General")
+            .read_int("CrateMinimum", 0),
+        7
+    );
+    assert_eq!(
+        manager.get_ref("mod-probe.bin"),
+        Some(&b"from selected mod archive"[..])
+    );
+
+    drop(session);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn playtest_keeps_plain_resource_directories_out_of_the_mod_profile() {
+    use ra2_map_assets::map_resources::{MapResources, ResourcePath};
+
+    let game = ra2_map_assets::test_support::Fixture::new();
+    let root = root();
+    let source = root.join("plain-resources.yrm");
+    let bytes = ra2_map_document::new_map::NewMapOptions {
+        width: 40,
+        height: 25,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    fs::write(&source, &bytes).unwrap();
+    let assets = root.join("plain-assets");
+    fs::create_dir(&assets).unwrap();
+    fs::write(assets.join("probe.webp"), b"loose map asset").unwrap();
+    MapResources {
+        directories: vec![ResourcePath::map(&assets)],
+        ..Default::default()
+    }
+    .write(&source)
+    .unwrap();
+
+    let session = SessionResources::read(&game.0, Some(&source), None).unwrap();
+    let folder = root.join("plain-session");
+    fs::create_dir(&folder).unwrap();
+    let prepared = session
+        .prepare(&bytes, &folder, &crate::playtest::PlayOptions::default())
+        .unwrap();
+    let config =
+        vera20k_core::util::config::GameConfig::load_from(&folder, &folder.join("vera20k.exe"))
+            .unwrap();
+    assert_eq!(config.paths.mod_name(), None);
+    assert_eq!(
+        fs::read(prepared.directory.join("probe.webp")).unwrap(),
+        b"loose map asset"
+    );
+    assert!(!config.paths.mods_dir().join("MapResources").exists());
+
+    drop(session);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn playtest_window_options_are_written_to_the_isolated_vera_profile() {
     let root = root();
     let settings = root.join("settings");
@@ -668,11 +836,13 @@ fn session_config_uses_selected_ini_roots_and_keeps_original_art_available() {
     let extra = root.join("extra");
     fs::create_dir(&extra).unwrap();
     fs::write(extra.join("custom.ini"), b"[CUSTOM]\nHeight=7\n").unwrap();
+    fs::write(extra.join("custom-theme.ini"), b"[Themes]\n0=CUSTOM_THEME\n").unwrap();
     let source = root.join("mission.map");
     MapResources {
         directories: vec![ResourcePath::map(&extra)],
         ini: [
             ("art".into(), "custom.ini".into()),
+            ("theme".into(), "custom-theme.ini".into()),
             ("temperate".into(), "temperatmd.ini".into()),
         ]
         .into(),
@@ -693,6 +863,7 @@ fn session_config_uses_selected_ini_roots_and_keeps_original_art_available() {
         vera20k_core::util::config::GameConfig::load_from(&session, &session.join("vera20k.exe"))
             .unwrap();
     assert_eq!(loaded.ini.art.as_deref(), Some("custom.ini"));
+    assert_eq!(loaded.ini.theme.as_deref(), Some("custom-theme.ini"));
     assert_eq!(loaded.ini.theater_suffix.as_deref(), Some("editorres"));
     let roots = loaded.ini.resolve(|_| true).unwrap();
     let manager = vera20k_core::assets::asset_manager::AssetManager::with_mod_and_ares(
@@ -705,6 +876,8 @@ fn session_config_uses_selected_ini_roots_and_keeps_original_art_available() {
     .unwrap()
     .with_selected_ini_roots(roots);
     let art = ra2_map_assets::assets::read_ini(&manager, manager.ini_roots().art()).unwrap();
+    let theme = ra2_map_assets::assets::read_ini(&manager, manager.ini_roots().theme()).unwrap();
+    assert_eq!(theme.section_or_empty("Themes").read_string("0", "", 128), "CUSTOM_THEME");
     assert_eq!(
         ra2_map_assets::assets::read_ini(&manager, "artmd.ini")
             .unwrap()

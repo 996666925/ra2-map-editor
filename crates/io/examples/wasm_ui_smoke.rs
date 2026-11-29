@@ -110,6 +110,7 @@ impl ClientHost for ProbeHost {
         fn send_message(_data: &[u8]) -> Result<Status, Invalid>;
         fn storage_read(_key: &str) -> Result<(Option<Vec<u8>>, Status), Invalid>;
         fn storage_write(_key: &str, _data: &[u8]) -> Result<Status, Invalid>;
+        fn status_template(_text: &str) -> Result<Status, Invalid>;
     }
 }
 

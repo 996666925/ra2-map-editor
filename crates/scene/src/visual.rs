@@ -83,6 +83,8 @@ pub struct Surface {
     pub original: Vec<u8>,
     /// Alternate terrain material with the same alpha and depth admission.
     pub framework: Vec<u8>,
+    /// Per-pixel light bypass for Picture= mask green pixels.
+    pub unlit: Vec<u8>,
     pub depth: Vec<u16>,
     /// Native packed RGB565 selector; zero keeps ordinary RGBA drawing.
     pub blend: u8,
@@ -259,6 +261,7 @@ impl VisualScene {
                             rgba: image.rgba.clone(),
                             original: Vec::new(),
                             framework,
+                            unlit: Vec::new(),
                             depth: image.depth.iter().map(|&n| 32768 + u16::from(n)).collect(),
                             blend: 0,
                         }));
@@ -827,6 +830,11 @@ impl VisualScene {
                 rgba,
                 original: image.rgba.clone(),
                 framework: Vec::new(),
+                unlit: image
+                    .indices
+                    .iter()
+                    .map(|&index| u8::from(index == 240))
+                    .collect(),
                 depth,
                 blend: if let DepthStyle::Animation { blend, .. } = style {
                     blend
@@ -952,6 +960,7 @@ impl VisualScene {
                         framework: palette
                             .framework_rgba(key, value.level)
                             .map_or_else(Vec::new, |rgba| rgba.into_owned()),
+                        unlit: Vec::new(),
                         depth: depth.iter().map(|&z| 32768 + u16::from(z)).collect(),
                         blend: 0,
                     }));
@@ -1137,10 +1146,11 @@ impl VisualScene {
                     } else {
                         nearest
                     };
+                    let unlit = s.unlit.get(src).is_some_and(|&mask| mask != 0);
                     blend_surface(
                         &mut pixels[dst * 4..dst * 4 + 4],
                         color,
-                        if options.lighting && !(options.framework && d.layer == 0) {
+                        if options.lighting && !(options.framework && d.layer == 0) && !unlit {
                             d.tint
                         } else {
                             [1.; 3]

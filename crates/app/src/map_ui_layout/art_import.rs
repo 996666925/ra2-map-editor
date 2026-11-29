@@ -1,0 +1,227 @@
+//! PNG import request boundary. The picker never edits files or the active draft.
+use super::*;
+use ra2_map_io::ui_image_import::ImportedImage;
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc,
+};
+
+const TARGET: &str = "map-interface-image-import-target";
+const REQUEST: &str = "map-interface-image-import-request";
+const ERROR: &str = "map-interface-image-import-error";
+
+#[derive(Clone)]
+struct Target {
+    document: u64,
+    map: Option<PathBuf>,
+    busy: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct Request {
+    pub document: u64,
+    pub map: PathBuf,
+    component: String,
+    previous_art: Option<String>,
+    source: PathBuf,
+}
+
+pub(crate) fn publish(ctx: &egui::Context, document: u64, map: Option<&Path>, busy: bool) {
+    let map = map.filter(|path| path.is_file()).map(Path::to_owned);
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            egui::Id::unique(TARGET),
+            Target {
+                document,
+                map,
+                busy,
+            },
+        )
+    });
+}
+
+pub(crate) fn queue(ctx: &egui::Context, part: &Part, source: PathBuf) -> bool {
+    let target = ctx.data(|data| data.get_temp::<Target>(egui::Id::unique(TARGET)));
+    let Some(Target {
+        document,
+        map: Some(map),
+        busy: false,
+    }) = target
+    else {
+        return false;
+    };
+    let request = Request {
+        document,
+        map,
+        source,
+        component: part.source_name.as_deref().unwrap_or(&part.name).to_owned(),
+        previous_art: field(part, "Art").map(str::to_owned),
+    };
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(REQUEST), request));
+    ctx.request_repaint();
+    true
+}
+
+pub(super) fn button(ui: &mut egui::Ui, part: &Part) -> bool {
+    let enabled = ui
+        .ctx()
+        .data(|data| data.get_temp::<Target>(egui::Id::unique(TARGET)))
+        .is_some_and(|target| target.map.is_some() && !target.busy);
+    let clicked = ui
+        .add_enabled(
+            enabled,
+            egui::Button::new(tr!("导入 PNG…")).min_size(egui::vec2(104., 32.)),
+        )
+        .on_disabled_hover_text(tr!("请先保存地图，再导入图片"))
+        .on_hover_text(tr!(
+            "自动转换为 PCX；透明度低于 50% 转为透明，其余为不透明。"
+        ))
+        .clicked();
+    clicked
+        && rfd::FileDialog::new()
+            .add_filter("PNG", &["png"])
+            .pick_file()
+            .is_some_and(|source| queue(ui.ctx(), part, source))
+}
+
+pub(crate) fn take_request(ctx: &egui::Context) -> Option<Request> {
+    ctx.data_mut(|data| {
+        let id = egui::Id::unique(REQUEST);
+        let request = data.get_temp::<Request>(id);
+        data.remove::<Request>(id);
+        request
+    })
+}
+
+pub(crate) struct Pending {
+    pub request: Request,
+    receiver: mpsc::Receiver<anyhow::Result<ImportedImage>>,
+}
+impl Pending {
+    #[cfg(test)]
+    pub(crate) fn waiting(
+        request: Request,
+        receiver: mpsc::Receiver<anyhow::Result<ImportedImage>>,
+    ) -> Self {
+        Self { request, receiver }
+    }
+
+    pub fn start(
+        request: Request,
+        reserved: Vec<String>,
+        ctx: egui::Context,
+    ) -> anyhow::Result<Self> {
+        let (tx, receiver) = mpsc::channel();
+        let job = request.clone();
+        std::thread::Builder::new()
+            .name("ui-image-import".into())
+            .spawn(move || {
+                let result =
+                    ra2_map_io::ui_image_import::import_png(&job.source, &job.map, &reserved);
+                let _ = tx.send(result);
+                ctx.request_repaint();
+            })?;
+        Ok(Self { request, receiver })
+    }
+    pub fn poll(&self) -> Option<anyhow::Result<ImportedImage>> {
+        match self.receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Some(Err(anyhow::anyhow!("图片导入线程已退出")))
+            }
+        }
+    }
+}
+
+pub(crate) fn apply(draft: &mut Draft, request: &Request, name: &str) -> bool {
+    let Some(part) = draft.parts.iter_mut().find(|part| {
+        part.source_name
+            .as_deref()
+            .unwrap_or(&part.name)
+            .eq_ignore_ascii_case(&request.component)
+    }) else {
+        return false;
+    };
+    if !matches!(
+        field(part, "Type")
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "image" | "button"
+    ) || field(part, "Art").map(str::to_owned) != request.previous_art
+    {
+        return false;
+    }
+    *field_mut_or_insert(part, "Art", "") = name.into();
+    true
+}
+
+pub(crate) fn error(ctx: &egui::Context, message: String) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(ERROR), message));
+}
+
+pub(crate) fn feedback(ctx: &egui::Context, busy: bool) {
+    if busy {
+        egui::Modal::new(egui::Id::unique("map-interface-image-import-progress")).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(tr!("正在导入图片…"));
+            });
+        });
+    } else if let Some(message) = ctx.data(|data| data.get_temp::<String>(egui::Id::unique(ERROR)))
+    {
+        let modal = egui::Modal::new(egui::Id::unique("map-interface-image-import-error-dialog"))
+            .show(ctx, |ui| {
+                ui.set_max_width(420.);
+                ui.strong(tr!("导入图片失败"));
+                ui.add(egui::Label::new(message).wrap());
+                ui.button(tr!("关闭")).clicked()
+            });
+        if modal.inner || modal.should_close() {
+            ctx.data_mut(|data| data.remove::<String>(egui::Id::unique(ERROR)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn request_requires_a_saved_map_and_does_not_overwrite_later_component_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let map = dir.path().join("test.yrm");
+        std::fs::write(&map, b"map").unwrap();
+        let ctx = egui::Context::default();
+        let mut draft = Draft {
+            source_sections: Vec::new(),
+            roots: vec!["Image".into()],
+            parts: vec![Part {
+                name: "Image".into(),
+                source_name: Some("Image".into()),
+                fields: vec![
+                    ("Type".into(), "Image".into()),
+                    ("Art".into(), "old.pcx".into()),
+                ],
+                ..Default::default()
+            }],
+        };
+        publish(&ctx, 1, None, false);
+        assert!(!queue(&ctx, &draft.parts[0], "source.png".into()));
+        publish(&ctx, 1, Some(&map), true);
+        assert!(!queue(&ctx, &draft.parts[0], "source.png".into()));
+        publish(&ctx, 1, Some(&map), false);
+        assert!(queue(&ctx, &draft.parts[0], "source.png".into()));
+        let request = take_request(&ctx).unwrap();
+        assert!(take_request(&ctx).is_none());
+        assert_eq!(request.document, 1);
+        *field_mut_or_insert(&mut draft.parts[0], "Art", "") = "new.pcx".into();
+        assert!(!apply(&mut draft, &request, "converted.pcx"));
+        assert_eq!(field(&draft.parts[0], "Art"), Some("new.pcx"));
+        *field_mut_or_insert(&mut draft.parts[0], "Art", "") = "old.pcx".into();
+        assert!(apply(&mut draft, &request, "converted.pcx"));
+        assert_eq!(field(&draft.parts[0], "Art"), Some("converted.pcx"));
+        draft.parts.clear();
+        assert!(!apply(&mut draft, &request, "converted.pcx"));
+    }
+}

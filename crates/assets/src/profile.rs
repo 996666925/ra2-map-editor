@@ -280,10 +280,15 @@ impl Revision {
         let paths = resources.paths(directory)?;
         if paths.needs_view()
             || !resources.ini.is_empty()
+            || !resources.incremental_ini.is_empty()
             || resources.ares != crate::map_resources::AresMode::Auto
         {
             let mut manifest = format!("resources-v1:{}:", revision.resources).into_bytes();
-            manifest.extend(serde_json::to_vec(&(&resources.ini, resources.ares))?);
+            manifest.extend(serde_json::to_vec(&(
+                &resources.ini,
+                &resources.incremental_ini,
+                resources.ares,
+            ))?);
             for (role, path) in paths.directories() {
                 let extra = Self::scan_controlled(path, cancelled)?;
                 manifest.extend_from_slice(format!("{role}:{};", extra.resources).as_bytes());

@@ -308,3 +308,78 @@ fn cut_replaces_old_cliff_pixels_and_cancel_restores_them() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires a GPU adapter; uses synthetic assets only"]
+fn unlit_mask_gpu_matches_cpu_for_boolean_and_full_byte_masks() {
+    let (device, queue) = gpu_device();
+    let fixture = ra2_map_assets::test_support::Fixture::new();
+    let mut install = fixture.install();
+    let mut scene = ra2_map_scene::map::load_scene_bytes(
+        &mut install,
+        "unlit.map",
+        "test".into(),
+        ra2_map_document::new_map::NewMapOptions {
+            width: 40,
+            height: 40,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+        std::time::Instant::now(),
+    )
+    .unwrap();
+    let visual = Arc::make_mut(&mut scene.visual);
+    for surface in &mut visual.surfaces {
+        let surface = Arc::make_mut(surface);
+        for pixel in surface.rgba.chunks_exact_mut(4) {
+            pixel[..3].copy_from_slice(&[200, 100, 50]);
+        }
+        surface.unlit = (0..surface.depth.len())
+            .map(|i| [0, 1, 255][i % 3])
+            .collect();
+    }
+    for draw in &mut visual.draws {
+        draw.tint = [0.5, 0.25, 0.1];
+    }
+    let first = &visual.draws[0];
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(first.position[0], first.position[1]),
+        egui::vec2(4., 2.),
+    );
+    let gpu = TerrainGpu::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &scene,
+        &mut None,
+    )
+    .unwrap();
+    let size = [96, 32];
+    let target = gpu.target(&device, size);
+    for lighting in [true, false] {
+        let options = ViewOptions {
+            lighting,
+            ..Default::default()
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        gpu.world
+            .render(&mut encoder, &queue, &target, rect, options);
+        queue.submit([encoder.finish()]);
+        let actual = target.read_region(&device, &queue, [0, 0], size).unwrap();
+        let expected = scene.visual.raster(rect, size, options).unwrap();
+        assert!(
+            expected
+                .chunks_exact(4)
+                .any(|pixel| pixel == [200, 100, 50, 255]),
+            "fixture must draw unlit pixels"
+        );
+        assert!(
+            actual
+                .iter()
+                .zip(&expected)
+                .all(|(a, b)| a.abs_diff(*b) <= 1),
+            "GPU and CPU must agree for unlit masks when lighting={lighting}"
+        );
+    }
+}

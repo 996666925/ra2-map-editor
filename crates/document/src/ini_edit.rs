@@ -45,6 +45,27 @@ pub fn validate_target(section: &str, key: &str) -> Result<()> {
     Ok(())
 }
 impl MapDocument {
+    /// Exact section spellings, including empty source sections and pending additions.
+    /// Callers that use case-insensitive schemas can resolve names without rewriting
+    /// unrelated INI sections or cloning a complete map snapshot.
+    pub fn ini_section_names(&self) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        let mut names = Vec::new();
+        for name in self.base.raw.lines.iter().map(|line| &line.section).chain(
+            self.changes
+                .iter()
+                .filter_map(|(target, value)| match target {
+                    Target::IniNew(section, _) if value.is_some() => Some(section),
+                    _ => None,
+                }),
+        ) {
+            if !name.is_empty() && seen.insert(name.clone()) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
     /// Physical order and duplicate identities survive; pending additions follow.
     pub fn ini_entries(&self, section: &str) -> Vec<(Target, String, Vec<u8>)> {
         let mut entries = self.physical_ini_entries(section);

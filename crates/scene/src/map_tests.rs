@@ -375,17 +375,19 @@ fn exact_source_export_preserves_unknown_fields_encoding_and_pack_tail() {
     std::fs::remove_file(path).unwrap();
 }
 #[test]
-fn bad_pack_and_oversized_dimensions_are_rejected() {
+fn native_packed_reader_accepts_skipped_characters_and_rejects_oversized_dimensions() {
     let text = String::from_utf8_lossy(&source_bytes()).into_owned();
-    assert!(
-        SourceMap::parse(
-            "bad".into(),
-            "fixture".into(),
-            text.replace("DwALABwCAAIAAAAAAAACBxEAAA==", "bad!")
-                .into_bytes()
-        )
-        .is_err()
-    );
+    // VERA's native packed-data reader skips non-alphabet characters. The
+    // editor now uses the same bounded reader and preserves the original bytes
+    // until an actual map edit requires rebuilding a packed section.
+    let bytes = text
+        .replace("DwALABwCAAIAAAAAAAACBxEAAA==", "bad!")
+        .into_bytes();
+    let (source, _) = SourceMap::parse("bad".into(), "fixture".into(), bytes.clone())
+        .expect("native map reader accepts skipped packed-data characters");
+    assert!(source.edit_base.is_ok());
+    assert_eq!(source.bytes(), bytes);
+
     // The updated core admits 512x512 headers using its extended cell grid.
     assert!(
         SourceMap::parse(

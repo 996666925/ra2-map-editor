@@ -551,6 +551,7 @@ impl eframe::App for EditorApp {
                     });
                 });
             });
+        let layout_workspace = self.show_map && self.map.layout_workspace_active();
         if self.show_map {
             egui::Panel::top("document-actions")
                 .frame(
@@ -560,16 +561,22 @@ impl eframe::App for EditorApp {
                         .stroke(egui::Stroke::new(1., theme::BORDER)),
                 )
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| self.map.toolbar(ui, &self.directory_text));
+                    if layout_workspace {
+                        self.map.layout_toolbar(ui);
+                    } else {
+                        ui.horizontal(|ui| self.map.toolbar(ui, &self.directory_text));
+                    }
                 });
-            egui::Panel::top("quick-tools")
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::PANEL)
-                        .inner_margin(egui::Margin::symmetric(12, 5))
-                        .stroke(egui::Stroke::new(1., theme::BORDER)),
-                )
-                .show(ui, |ui| self.map.quick_tools(ui));
+            if !layout_workspace {
+                egui::Panel::top("quick-tools")
+                    .frame(
+                        egui::Frame::new()
+                            .fill(theme::PANEL)
+                            .inner_margin(egui::Margin::symmetric(12, 5))
+                            .stroke(egui::Stroke::new(1., theme::BORDER)),
+                    )
+                    .show(ui, |ui| self.map.quick_tools(ui));
+            }
             egui::Panel::bottom("workbench-status")
                 .frame(
                     egui::Frame::new()
@@ -577,24 +584,46 @@ impl eframe::App for EditorApp {
                         .inner_margin(egui::Margin::symmetric(12, 5)),
                 )
                 .show(ui, |ui| self.map.status_bar(ui));
-            egui::Panel::left("tool-library")
-                .default_size(280.)
-                .min_size(248.)
-                .max_size(420.)
-                .resizable(true)
-                .frame(theme::panel_frame())
-                .show(ui, |ui| self.map.toolbox(ui));
-            egui::Panel::right("property-inspector")
-                .default_size(248.)
-                .min_size(218.)
-                .max_size(360.)
-                .resizable(true)
-                .frame(theme::panel_frame())
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("inspector-scroll")
-                        .show(ui, |ui| self.map.inspector(ui));
-                });
+            if layout_workspace {
+                egui::Panel::left("map-interface-components")
+                    .default_size(260.)
+                    .min_size(210.)
+                    .max_size(320.)
+                    .resizable(true)
+                    .frame(theme::panel_frame())
+                    .show(ui, |ui| self.map.layout_components(ui));
+                egui::Panel::right("map-interface-properties")
+                    .default_size(300.)
+                    .min_size(220.)
+                    .max_size(350.)
+                    .resizable(true)
+                    .frame(theme::panel_frame())
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("map-interface-properties-scroll")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.map.layout_properties(ui));
+                    });
+            } else {
+                egui::Panel::left("tool-library")
+                    .default_size(280.)
+                    .min_size(248.)
+                    .max_size(420.)
+                    .resizable(true)
+                    .frame(theme::panel_frame())
+                    .show(ui, |ui| self.map.toolbox(ui));
+                egui::Panel::right("property-inspector")
+                    .default_size(248.)
+                    .min_size(218.)
+                    .max_size(360.)
+                    .resizable(true)
+                    .frame(theme::panel_frame())
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("inspector-scroll")
+                            .show(ui, |ui| self.map.inspector(ui));
+                    });
+            }
         } else {
             egui::Panel::left("resources")
                 .default_size(270.)
@@ -613,7 +642,11 @@ impl eframe::App for EditorApp {
             )
             .show(ui, |ui| {
                 if self.show_map {
-                    self.map.canvas(ui, &self.gpu);
+                    if layout_workspace {
+                        self.map.layout_workspace(ui);
+                    } else {
+                        self.map.canvas(ui, &self.gpu);
+                    }
                     return;
                 }
                 if let Some(loaded) = &self.loaded {

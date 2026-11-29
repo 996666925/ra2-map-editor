@@ -126,6 +126,7 @@ struct Page {
     color: wgpu::Texture,
     original: wgpu::Texture,
     framework: wgpu::Texture,
+    unlit: wgpu::Texture,
     depth: wgpu::Texture,
 }
 pub(crate) struct WorldGpu {
@@ -232,6 +233,7 @@ impl WorldGpu {
             let mut rgba = vec![0; (width * height * 4) as usize];
             let mut original = rgba.clone();
             let mut framework = rgba.clone();
+            let mut unlit = vec![0; (width * height) as usize];
             let mut depth = vec![0u16; (width * height) as usize];
             for (s, &(page, pos)) in scene.surfaces.iter().zip(&placements) {
                 if page != p {
@@ -255,6 +257,16 @@ impl WorldGpu {
                     };
                     framework[dst * 4..(dst + w) * 4]
                         .copy_from_slice(&schematic[src * 4..(src + w) * 4]);
+                    if !s.unlit.is_empty() {
+                        // Surface masks are boolean bytes; R8Unorm samples
+                        // 1 as 1/255, not 1.0. Normalize nonzero flags here.
+                        for (out, &flag) in unlit[dst..dst + w]
+                            .iter_mut()
+                            .zip(&s.unlit[src..src + w])
+                        {
+                            *out = if flag == 0 { 0 } else { 255 };
+                        }
+                    }
                     depth[dst..dst + w].copy_from_slice(&s.depth[src..src + w]);
                 }
             }
@@ -289,6 +301,7 @@ impl WorldGpu {
                 color: texture(wgpu::TextureFormat::Rgba8Unorm, &rgba, 4),
                 original: texture(wgpu::TextureFormat::Rgba8Unorm, &original, 4),
                 framework: texture(wgpu::TextureFormat::Rgba8Unorm, &framework, 4),
+                unlit: texture(wgpu::TextureFormat::R8Unorm, &unlit, 1),
                 depth: texture(
                     wgpu::TextureFormat::R16Uint,
                     bytemuck::cast_slice(&depth),
@@ -564,6 +577,12 @@ impl WorldGpu {
                             binding: 7,
                             resource: wgpu::BindingResource::TextureView(
                                 &destination.create_view(&Default::default()),
+                            ),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 8,
+                            resource: wgpu::BindingResource::TextureView(
+                                &p.unlit.create_view(&Default::default()),
                             ),
                         },
                     ],
@@ -846,6 +865,7 @@ pub(crate) fn pipelines(device: &wgpu::Device) -> std::sync::Arc<[wgpu::RenderPi
             tex(3, wgpu::TextureSampleType::Uint),
             tex(6, wgpu::TextureSampleType::Float { filterable: false }),
             tex(7, wgpu::TextureSampleType::Float { filterable: false }),
+            tex(8, wgpu::TextureSampleType::Float { filterable: false }),
             buffer(
                 4,
                 wgpu::BufferBindingType::Storage { read_only: true },

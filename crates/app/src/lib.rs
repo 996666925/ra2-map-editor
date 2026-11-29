@@ -20,6 +20,7 @@ mod map_boundary;
 mod map_information_ui;
 mod map_loader;
 mod map_settings_ui;
+mod map_ui_layout;
 mod map_view;
 mod mission_overlay;
 mod mission_ui;

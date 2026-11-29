@@ -589,6 +589,114 @@ impl MapView {
         let mut flat = self.editor.flat_view;
         let mut framework = self.editor.framework;
         let mut start_management = false;
+        let mut start_layout_editor = false;
+        egui::Frame::new()
+            .fill(theme::BACKGROUND)
+            .inner_margin(egui::Margin::symmetric(12, 7))
+            .show(ui, |ui| {
+                let toolbar_width = ui.available_width();
+                egui::ScrollArea::horizontal()
+                    .id_salt("map-canvas-header-scroll")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.set_width(toolbar_width);
+                        ui.horizontal(|ui| {
+                            if self.workbench.management.open {
+                                self.workbench.management.toolbar(ui);
+                            } else {
+                                start_management = ui
+                                    .add_enabled(
+                                        editing && !self.loading && !self.editor.stroking,
+                                        egui::Button::new(tr!("多地图模式")),
+                                    )
+                                    .clicked();
+                                if ui.available_width() > 600. {
+                                    theme::badge(ui, &scene.source.header.theater, theme::BLUE);
+                                }
+                                ui.add_enabled_ui(editing && !self.editor.stroking, |ui| {
+                                    if ui
+                                        .toggle_value(&mut framework, tr!("框架"))
+                                        .on_hover_text(tr!("Ctrl+F：框架模式，简化悬崖与坡道外观；开启时关闭 2D 地形。"))
+                                        .changed()
+                                        && framework
+                                    {
+                                        flat = false;
+                                    }
+                                    if ui
+                                        .toggle_value(&mut flat, tr!("2D 地形"))
+                                        .on_hover_text(tr!("F2：铺平地形以对齐悬崖；开启时关闭框架。对象与区域工具使用立体视图。"))
+                                        .changed()
+                                        && flat
+                                    {
+                                        framework = false;
+                                    }
+                                    start_layout_editor = ui
+                                        .add_enabled(
+                                            !self.loading,
+                                            egui::Button::new(tr!("地图界面")),
+                                        )
+                                        .on_hover_text(tr!("编辑本地图的游戏界面组件"))
+                                        .clicked();
+                                });
+                            }
+                            if ui.available_width() > 240. {
+                                ui.add_sized(
+                                    [ui.available_width() - 195., 20.],
+                                    egui::Label::new(
+                                        egui::RichText::new(if scene.source.title.is_empty() {
+                                            tr!("地图视图")
+                                        } else {
+                                            &scene.source.title
+                                        })
+                                        .size(12.)
+                                        .strong(),
+                                    )
+                                    .truncate(),
+                                );
+                            }
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(ui.available_width().max(160.), ui.spacing().interact_size.y),
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button(tr!("适应地图")).clicked() {
+                                        self.fit = true;
+                                    }
+                                    if ui.button("1:1").clicked() {
+                                        self.zoom = 1. / ui.ctx().pixels_per_point();
+                                        self.fit = false;
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{:.0}%",
+                                            self.zoom * ui.ctx().pixels_per_point() * 100.
+                                        ))
+                                        .monospace()
+                                        .size(11.)
+                                        .color(theme::MUTED),
+                                    );
+                                    if self.loading && !self.workbench.management.open {
+                                        ui.spinner().on_hover_text(self.stage);
+                                        if ui.available_width() > 180. {
+                                            ui.label(self.stage);
+                                        }
+                                    }
+                                },
+                            );
+                        });
+                    });
+            });
+        if start_management
+            && let Some(doc) = &self.editor.doc
+            && let Err(error) = self.workbench.management.prepare(doc, self.name.clone())
+        {
+            self.status = format!("{error:#}");
+        }
+        if start_layout_editor
+            && self.editor.check_property_draft()
+            && let Some(doc) = self.editor.doc.as_ref()
+        {
+            self.workbench.map_settings.enter_layout_workspace(doc);
+        }
         if scene.images.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.label(tr!(
@@ -596,72 +704,6 @@ impl MapView {
                 ));
             });
             return;
-        }
-        egui::Frame::new()
-            .fill(theme::BACKGROUND)
-            .inner_margin(egui::Margin::symmetric(12, 7))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if self.workbench.management.open {
-                        self.workbench.management.toolbar(ui);
-                    } else {
-                    start_management = ui.add_enabled(editing && !self.loading && !self.editor.stroking, egui::Button::new(tr!("多地图模式"))).clicked();
-                    if ui.available_width() > 600. { theme::badge(ui, &scene.source.header.theater, theme::BLUE); }
-                    ui.add_enabled_ui(editing && !self.editor.stroking, |ui| {
-                        if ui.toggle_value(&mut framework, tr!("框架"))
-                            .on_hover_text(tr!("Ctrl+F：框架模式，简化悬崖与坡道外观；开启时关闭 2D 地形。"))
-                            .changed() && framework { flat = false; }
-                        if ui.toggle_value(&mut flat, tr!("2D 地形"))
-                            .on_hover_text(tr!("F2：铺平地形以对齐悬崖；开启时关闭框架。对象与区域工具使用立体视图。"))
-                            .changed() && flat { framework = false; }
-                    });
-                    }
-                    if ui.available_width() > 240. {
-                        ui.add_sized(
-                            [ui.available_width() - 195., 20.],
-                            egui::Label::new(
-                                egui::RichText::new(if scene.source.title.is_empty() {
-                                    tr!("地图视图")
-                                } else {
-                                    &scene.source.title
-                                })
-                                .size(12.)
-                                .strong(),
-                            )
-                            .truncate(),
-                        );
-                    }
-                    crate::ui_theme::right_to_left(ui, |ui| {
-                        if ui.button(tr!("适应地图")).clicked() {
-                            self.fit = true;
-                        }
-                        if ui.button("1:1").clicked() {
-                            self.zoom = 1. / ui.ctx().pixels_per_point();
-                            self.fit = false;
-                        }
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{:.0}%",
-                                self.zoom * ui.ctx().pixels_per_point() * 100.
-                            ))
-                            .monospace()
-                            .size(11.)
-                            .color(theme::MUTED),
-                        );
-                        if self.loading && !self.workbench.management.open {
-                            ui.spinner().on_hover_text(self.stage);
-                            if ui.available_width() > 180. {
-                                ui.label(self.stage);
-                            }
-                        }
-                    });
-                });
-            });
-        if start_management
-            && let Some(doc) = &self.editor.doc
-            && let Err(error) = self.workbench.management.prepare(doc, self.name.clone())
-        {
-            self.status = format!("{error:#}");
         }
         if self.workbench.management.presenting_layers() {
             flat = false;

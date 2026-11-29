@@ -45,6 +45,37 @@ pub fn read_ini(
     }
 }
 
+/// Read the selected ART root. Opted-in patches have already been composed
+/// by the editor's resource view, like every other INI family.
+pub fn read_art_ini(manager: &AssetManager) -> Result<vera20k_core::rules::ini_parser::IniFile> {
+    read_ini(manager, manager.ini_roots().art())
+}
+
+/// Apply the selected patch without following its Ares include directives.
+/// Composition must also work when Ares is off, and an include of the standard
+/// name may point back to the patch itself in the overlaid resource manager.
+pub(crate) fn merge_ini_patch(
+    base: &mut vera20k_core::rules::ini_parser::IniFile,
+    manager: &AssetManager,
+    source: &str,
+) -> Result<()> {
+    use vera20k_core::rules::ini_parser::IniFile;
+    let _dialect = vera20k_core::rules::ares_switch::read_ares_way(manager.ships_ares());
+    let bytes = manager
+        .get_ref(source)
+        .with_context(|| format!("缺少 {source}"))?;
+    let patch = IniFile::from_bytes(bytes)?;
+    let patch = IniFile::from_sections(
+        patch
+            .section_names()
+            .into_iter()
+            .filter(|name| !name.eq_ignore_ascii_case("#include"))
+            .filter_map(|name| patch.section(name).cloned()),
+    );
+    base.merge(&patch);
+    Ok(())
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AssetSelection {

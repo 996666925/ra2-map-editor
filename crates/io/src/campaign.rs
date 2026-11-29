@@ -41,6 +41,69 @@ pub struct Report {
     pub warnings: Vec<String>,
     pub files: Vec<String>,
 }
+
+/// VERA lets an Ogg Opus file override either a sound sample or a WAV music
+/// track. Keep the override first so the audit reports the same source the
+/// engine will play, while retaining the legacy loose-file and audio-bag
+/// fallbacks.
+fn audio_candidates(file: &str, audio_bag_sample: bool) -> Vec<String> {
+    let mut candidates = vec![vera20k_core::assets::opus_file::override_name(file)];
+    if audio_bag_sample {
+        candidates.extend([
+            file.to_owned(),
+            format!("{file}.wav"),
+            format!("{file}.aud"),
+        ]);
+    } else {
+        candidates.push(file.to_owned());
+    }
+    candidates.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+    candidates
+}
+
+#[cfg(test)]
+fn first_audio_file(
+    file: &str,
+    audio_bag_sample: bool,
+    mut exists: impl FnMut(&str) -> bool,
+) -> Option<String> {
+    audio_candidates(file, audio_bag_sample)
+        .into_iter()
+        .find(|candidate| exists(candidate))
+}
+
+fn valid_audio_dependency(file: &str, bytes: &[u8]) -> bool {
+    if file.to_ascii_lowercase().ends_with(".wav") {
+        vera20k_core::assets::wav_file::WavFile::parse(bytes).is_some()
+    } else if file.to_ascii_lowercase().ends_with(".opus") {
+        vera20k_core::assets::opus_file::duration_seconds(bytes).is_some()
+    } else {
+        true
+    }
+}
+
+fn first_valid_audio_file(
+    file: &str,
+    audio_bag_sample: bool,
+    mut valid: impl FnMut(&str) -> bool,
+) -> Option<String> {
+    audio_candidates(file, audio_bag_sample)
+        .into_iter()
+        .find(|candidate| valid(candidate))
+}
+
+fn audio_dependency_resolved(
+    audio_bag_sample: bool,
+    has_audio_index: bool,
+    has_loose_file: bool,
+    indexed: bool,
+) -> bool {
+    if audio_bag_sample && has_audio_index {
+        indexed
+    } else {
+        has_loose_file || indexed
+    }
+}
 pub fn read_project(path: &Path) -> Result<Project> {
     ensure!(fs::metadata(path)?.len() < 4 * 1024 * 1024, "项目文件过大");
     let project: Project = serde_json::from_slice(&fs::read(path)?)?;
@@ -382,19 +445,22 @@ pub fn audit_resources(
     };
     let table = CsfFile::load_active(install.manager.ships_ares(), lookup)?.0;
     let sounds = SoundRegistry::from_ini(&IniFile::from_bytes(
-        lookup("soundmd.ini").unwrap_or_default(),
+        lookup(install.manager.ini_roots().sound()).unwrap_or_default(),
     )?);
     let eva = EvaRegistry::from_ini(&IniFile::from_bytes(
-        lookup("evamd.ini").unwrap_or_default(),
+        lookup(install.manager.ini_roots().eva()).unwrap_or_default(),
     )?);
     let mut themes = vera20k_core::rules::theme_ini::catalog_from_ini(&IniFile::from_bytes(
-        lookup("thememd.ini").unwrap_or_default(),
+        lookup(install.manager.ini_roots().theme()).unwrap_or_default(),
     )?);
     for entry in vera20k_core::rules::theme_ini::catalog_from_ini(&IniFile::from_bytes(
         lookup("theme.ini").unwrap_or_default(),
     )?) {
         if entry.normal
-            && lookup(&format!("{}.wav", entry.sound)).is_some()
+            && first_valid_audio_file(&format!("{}.wav", entry.sound), false, |file| {
+                lookup(file).is_some_and(|bytes| valid_audio_dependency(file, bytes))
+            })
+            .is_some()
             && !themes
                 .iter()
                 .any(|t| t.key.eq_ignore_ascii_case(&entry.key))
@@ -402,7 +468,8 @@ pub fn audit_resources(
             themes.push(entry);
         }
     }
-    let art = IniFile::from_bytes(lookup("artmd.ini").context("缺少 artmd.ini")?)?;
+    let art =
+        IniFile::from_bytes(lookup(install.manager.ini_roots().art()).context("缺少 artmd.ini")?)?;
     let movies: Vec<_> = art
         .section("Movies")
         .map(|s| s.raw_entries().map(|(_, v)| v.to_string()).collect())
@@ -605,7 +672,7 @@ pub fn audit_resources(
                                 entry
                                     .sounds
                                     .iter()
-                                    .all(|s| a.find_sample_index(s).is_some())
+                                    .all(|sample| a.find_sample_index(sample).is_some())
                             })
                     })
                 }
@@ -651,19 +718,17 @@ pub fn audit_resources(
                 },
             );
             for (file, bag) in files {
-                let candidates = if bag {
-                    vec![file.clone(), format!("{file}.wav"), format!("{file}.aud")]
+                let path = if bag || kind == "Theme" {
+                    first_valid_audio_file(&file, bag, |candidate| {
+                        lookup(candidate)
+                            .is_some_and(|bytes| valid_audio_dependency(candidate, bytes))
+                    })
                 } else {
-                    vec![file.clone()]
+                    lookup(&file).is_some().then(|| file.clone())
                 };
-                let path = candidates.iter().find(|s| lookup(s).is_some());
-                let valid = path.is_none_or(|s| {
-                    !s.to_ascii_lowercase().ends_with(".wav")
-                        || vera20k_core::assets::wav_file::WavFile::parse(lookup(s).unwrap())
-                            .is_some()
-                });
                 let indexed = bag && audio.as_ref().is_some_and(|a| a.get(&file).is_some());
                 let source = path
+                    .as_deref()
                     .map(|s| {
                         if payload.contains_key(&s.to_ascii_lowercase()) {
                             format!("package:{s}")
@@ -688,8 +753,8 @@ pub fn audit_resources(
                 dep(
                     &m.file,
                     "File",
-                    path.map_or(file.as_str(), |s| s.as_str()),
-                    valid && (path.is_some() || indexed),
+                    path.as_deref().map_or(file.as_str(), |s| s),
+                    audio_dependency_resolved(bag, audio.is_some(), path.is_some(), indexed),
                     source,
                 );
             }
