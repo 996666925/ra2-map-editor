@@ -293,5 +293,4 @@ impl Editor {
 }
 
 #[cfg(test)]
-#[path = "interaction_tests.rs"]
 mod tests;

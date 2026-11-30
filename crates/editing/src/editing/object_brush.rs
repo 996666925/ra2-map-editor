@@ -281,5 +281,4 @@ impl Editor {
 }
 
 #[cfg(test)]
-#[path = "object_brush_tests.rs"]
 mod tests;

@@ -35,8 +35,7 @@ pub enum Tool {
     Tunnel,
 }
 #[cfg(test)]
-#[path = "editing_tests.rs"]
-pub(crate) mod tests;
+mod tests;
 impl Tool {
     pub fn name(self) -> &'static str {
         match self {
@@ -89,9 +88,7 @@ struct BrushSegment {
     cells: BTreeSet<Cell>,
     feedback: BTreeSet<Cell>,
 }
-#[path = "interaction.rs"]
 pub mod interaction;
-#[path = "playtest_ui.rs"]
 mod playtest_ui;
 pub use playtest_ui::SPEEDS;
 
@@ -1898,35 +1895,19 @@ impl Editor {
         hit
     }
 }
-#[path = "cliff_edit.rs"]
 mod cliff_edit;
-#[path = "editing_ui.rs"]
 mod editing_ui;
-#[path = "fill_edit.rs"]
 mod fill_edit;
-#[path = "flatten_edit.rs"]
 mod flatten_edit;
-#[path = "height_edit.rs"]
 mod height_edit;
-#[path = "object_brush.rs"]
 mod object_brush;
-#[path = "terrain_ui.rs"]
 mod terrain_ui;
-#[path = "tool_palette.rs"]
 mod tool_palette;
 
-#[path = "region_edit.rs"]
 mod region_edit;
 
-#[path = "object_edit.rs"]
 mod object_edit;
 
-#[path = "object_markers.rs"]
 mod object_markers;
 
-#[path = "tunnel_edit.rs"]
 mod tunnel_edit;
-
-#[cfg(test)]
-#[path = "object_move_tests.rs"]
-mod object_move_tests;

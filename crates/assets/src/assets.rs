@@ -545,5 +545,4 @@ impl AssetLoader {
 }
 
 #[cfg(test)]
-#[path = "assets_tests.rs"]
-pub(crate) mod tests;
+mod tests;

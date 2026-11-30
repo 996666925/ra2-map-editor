@@ -986,8 +986,6 @@ impl Editor {
     }
 }
 
-#[path = "region_smoke.rs"]
 mod smoke;
 #[cfg(test)]
-#[path = "region_edit_tests.rs"]
 mod tests;

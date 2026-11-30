@@ -363,5 +363,4 @@ impl Workspace {
 }
 
 #[cfg(test)]
-#[path = "stitch_tests.rs"]
 mod tests;

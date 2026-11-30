@@ -1812,5 +1812,4 @@ impl Editor {
     }
 }
 #[cfg(test)]
-#[path = "cliff_edit_tests.rs"]
 mod tests;

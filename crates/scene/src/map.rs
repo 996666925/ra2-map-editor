@@ -703,5 +703,4 @@ impl MapScene {
 }
 
 #[cfg(test)]
-#[path = "map_tests.rs"]
 mod tests;

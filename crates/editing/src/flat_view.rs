@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn flat_picking_matches_diamond_interiors_at_every_height_zoom_and_pan() {
-        let mut scene = crate::editing::tests::terrain_scene();
+        let mut scene = crate::test_support::terrain_scene();
         let rect = Rect::from_min_size(egui::pos2(271., 93.), egui::vec2(800., 600.));
         for level in [0, 4, 28, 127] {
             for c in &mut scene.cells {

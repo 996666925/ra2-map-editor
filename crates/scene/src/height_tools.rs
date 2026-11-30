@@ -415,5 +415,4 @@ pub fn fill(doc: &MapDocument, scene: &MapScene, seed: Cell, target: u8) -> Resu
 }
 
 #[cfg(test)]
-#[path = "height_tools_tests.rs"]
 mod tests;

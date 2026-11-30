@@ -873,3 +873,6 @@ fn collect_session_assets(
     files.extend(collected);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

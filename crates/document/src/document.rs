@@ -1246,3 +1246,6 @@ pub fn cell_line(a: Cell, b: Cell) -> Vec<Cell> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

@@ -101,5 +101,4 @@ pub fn update_records(
 }
 
 #[cfg(test)]
-#[path = "work_tests.rs"]
 mod tests;

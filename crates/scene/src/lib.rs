@@ -19,9 +19,9 @@ pub mod terrain_tools;
 
 pub mod visual;
 
-#[cfg(test)]
-mod joining_tests;
 mod mission_catalog;
 mod scene_changes;
+#[cfg(test)]
+mod tests;
 
 pub mod work;

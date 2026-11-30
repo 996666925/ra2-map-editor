@@ -1263,5 +1263,4 @@ pub fn resolve_house_color(
 }
 
 #[cfg(test)]
-#[path = "visual_tests.rs"]
 mod tests;

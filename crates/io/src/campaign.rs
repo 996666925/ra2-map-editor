@@ -21,7 +21,6 @@ use vera20k_core::{
     },
 };
 #[cfg(test)]
-#[path = "campaign_tests.rs"]
 mod tests;
 
 #[derive(Clone, Debug, Serialize)]

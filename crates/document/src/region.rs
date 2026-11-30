@@ -411,5 +411,4 @@ fn replace_cell_tags(doc: &mut MapDocument, cells: &[RegionCell]) -> Result<()> 
 }
 
 #[cfg(test)]
-#[path = "region_tests.rs"]
 mod tests;

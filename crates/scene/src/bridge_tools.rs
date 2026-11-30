@@ -1017,5 +1017,4 @@ pub fn plan(
 }
 
 #[cfg(test)]
-#[path = "bridge_tools_tests.rs"]
 mod tests;

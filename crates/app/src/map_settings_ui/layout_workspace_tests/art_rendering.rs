@@ -1,0 +1,190 @@
+use super::*;
+
+#[test]
+fn canvas_loads_real_art_and_keeps_intrinsic_sizes_flow_and_anchors_consistent() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let fixture = ui_art_fixture();
+    // Larger than the browser thumbnail: layout must use the original size.
+    let rgb = [55u8, 130, 205].repeat(320 * 128);
+    let pcx = vera20k_core::assets::pcx_file::encode_direct_rgb(320, 128, &rgb).unwrap();
+    std::fs::write(fixture.0.join("large_logo.pcx"), pcx).unwrap();
+    let install = fixture.install();
+    let mut harness = workspace(false);
+    {
+        let state = harness.state_mut();
+        let doc = state.editor.doc.as_mut().unwrap();
+        let sections: &[(&str, &[(&str, &str)])] = &[
+            ("VeraUI", &[("Parts", "Logo,Go,Metrics")]),
+            (
+                "VeraUI.Logo",
+                &[
+                    ("Type", "Image"),
+                    ("Art", "LARGE_LOGO.PCX"),
+                    ("X", "80"),
+                    ("Y", "64"),
+                ],
+            ),
+            (
+                "VeraUI.Go",
+                &[
+                    ("Type", "Button"),
+                    ("Art", "command_button.shp"),
+                    ("Label", "部署"),
+                    ("X", "440"),
+                    ("Y", "64"),
+                ],
+            ),
+            (
+                "VeraUI.Metrics",
+                &[
+                    ("Type", "Row"),
+                    ("Parts", "Badge,Start"),
+                    ("Gap", "12"),
+                    ("X", "80"),
+                    ("Y", "240"),
+                ],
+            ),
+            (
+                "VeraUI.Badge",
+                &[("Type", "Image"), ("Art", "faction_blue.pcx")],
+            ),
+            (
+                "VeraUI.Start",
+                &[
+                    ("Type", "Button"),
+                    ("Art", "command_button.shp"),
+                    ("Label", "出发"),
+                ],
+            ),
+        ];
+        for (section, fields) in sections {
+            for (key, value) in *fields {
+                doc.set_ini(section, key, Some(value.as_bytes().to_vec()))
+                    .unwrap();
+            }
+        }
+        let bytes = doc.snapshot().bytes().unwrap();
+        let map = ra2_map_io::editor_io::validate(&bytes).unwrap();
+        let base = ra2_map_document::document::Baseline::parse(bytes.into(), &map).unwrap();
+        state.editor.doc = Some(MapDocument::new(base));
+        state.form = MapSettingsUi::default();
+        state
+            .form
+            .enter_layout_workspace(state.editor.doc.as_ref().unwrap());
+        state.scene.mission_resources = install.mission_resources();
+    }
+    let before = bytes(&harness);
+    // Do not open the picker or explicitly request any thumbnails: the canvas
+    // must initiate decoding itself and redraw when the worker finishes.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        harness.run();
+        let scale = harness
+            .ctx
+            .data(|data| data.get_temp::<f32>(egui::Id::unique("map-interface-canvas-scale")))
+            .unwrap();
+        let rect = response_rect(
+            &harness,
+            egui::Id::unique(("map-interface-preview-part", 0usize)),
+        );
+        let button = response_rect(
+            &harness,
+            egui::Id::unique(("map-interface-preview-part", 1usize)),
+        );
+        let badge = response_rect(
+            &harness,
+            egui::Id::unique(("map-interface-preview-part", 3usize)),
+        );
+        if (rect.width() / scale - 320.).abs() < 0.1
+            && (button.width() / scale - 96.).abs() < 0.1
+            && (badge.width() / scale - 144.).abs() < 0.1
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "canvas never resolved art sizes"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let scale = harness
+        .ctx
+        .data(|data| data.get_temp::<f32>(egui::Id::unique("map-interface-canvas-scale")))
+        .unwrap();
+    let rect_for = |h: &WorkspaceHarness, index: usize| {
+        response_rect(h, egui::Id::unique(("map-interface-preview-part", index)))
+    };
+    for (index, size) in [
+        (0, [320., 128.]),
+        (1, [96., 40.]),
+        (2, [252., 96.]),
+        (3, [144., 96.]),
+        (4, [96., 40.]),
+    ] {
+        let rect = rect_for(&harness, index);
+        assert!(
+            (rect.size() / scale - egui::Vec2::from(size)).length() < 0.1,
+            "index {index}: {rect:?}"
+        );
+        if index != 2 {
+            assert!(
+                harness
+                    .output()
+                    .shapes
+                    .iter()
+                    .any(|shape| matches!(&shape.shape,
+                        egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default()
+                            && (mesh.calc_bounds().min - rect.min).length() < 0.1
+                            && (mesh.calc_bounds().size() - rect.size()).length() < 0.1
+                    )),
+                "canvas image mesh missing for {index}"
+            );
+        }
+    }
+    assert!(
+        (rect_for(&harness, 4).left() - rect_for(&harness, 3).right() - 12. * scale).abs() < 0.1
+    );
+    assert_eq!(
+        bytes(&harness),
+        before,
+        "decoding must not write dimensions or history"
+    );
+    assert_eq!(doc(&harness).undo_name(), None);
+    #[cfg(feature = "ui-test-video")]
+    {
+        let output =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/map-interface-editor");
+        std::fs::create_dir_all(&output).unwrap();
+        harness
+            .render()
+            .unwrap()
+            .save(output.join("canvas-loaded-art.png"))
+            .unwrap();
+    }
+    select(&mut harness, "Logo");
+    let original = rect_for(&harness, 0);
+    harness.get_by_label("右下锚点").click();
+    harness.run();
+    assert!((rect_for(&harness, 0).min - original.min).length() <= scale);
+    assert_eq!(rect_for(&harness, 0).size(), original.size());
+    assert!(doc(&harness).ini_text("VeraUI.Logo", "Width").is_empty());
+    assert!(doc(&harness).ini_text("VeraUI.Logo", "Height").is_empty());
+    toolbar(&mut harness, "撤销");
+    assert_eq!(bytes(&harness), before);
+    toolbar(&mut harness, "重做");
+    assert!((rect_for(&harness, 0).min - original.min).length() <= scale);
+    harness.get_by_label("预览").click();
+    harness.run();
+    assert!(
+        harness
+            .output()
+            .shapes
+            .iter()
+            .any(|shape| matches!(&shape.shape,
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default()
+                    && (mesh.calc_bounds().min - original.min).length() < 0.1
+            )),
+        "images must remain visible without edit adornments"
+    );
+    finish(harness);
+}

@@ -891,9 +891,7 @@ pub fn seed(doc: &mut MapDocument) -> Result<String> {
 }
 
 #[cfg(test)]
-#[path = "mission_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "mission_authoring_tests.rs"]
 mod authoring_tests;

@@ -891,5 +891,4 @@ pub fn encode_ini(ini: &vera20k_core::rules::ini_parser::IniFile) -> Vec<u8> {
     vera20k_core::util::native_string::narrow_widened(&text)
 }
 #[cfg(test)]
-#[path = "resource_view_tests.rs"]
 mod tests;

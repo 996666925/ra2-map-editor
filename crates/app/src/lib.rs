@@ -26,4 +26,4 @@ mod room_options_ui;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
-mod viewport_perf;
+mod tests;

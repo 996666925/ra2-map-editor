@@ -30,6 +30,32 @@
 
 `editing` 中的记录、覆盖物和标记缓存对外只读，应用通过请求和确认方法管理保存与场景刷新，避免直接改写内部缓存。工具回归测试随控制器迁移；工作台、地图设置和任务流程的集成测试保留在 `app`。合成场景与编辑器夹具通过 `editing` 的 `test-support` feature 共享，不依赖另一个 crate 的私有测试模块。布局的源 section 索引与原始字节仍封装在 `ui` 内部。
 
+## 测试组织
+
+单元测试跟随被测模块存放，使用 Rust 默认的模块查找规则。例如 `scene/src/height_tools.rs` 通过 `#[cfg(test)] mod tests;` 加载 `scene/src/height_tools/tests.rs`。跨多个场景服务的回归位于 `scene/src/tests/`，应用整体性能审计位于 `app/src/tests/`。不为本项目测试添加 `#[path]`，也不将需要私有状态的单元测试强行改成 crate 外部的集成测试。
+
+较短、独立的测试可以保留在生产文件末尾。测试较多或涉及多个行为时，使用 `tests/mod.rs` 注册按行为划分的子模块；共享导入和套件内的 harness 可以留在入口文件中。新增用例应放入对应行为文件，避免继续堆积到综合测试文件。主要入口如下：
+
+| 路径 | 覆盖范围 |
+| --- | --- |
+| `app/src/map_view/layout_tests/` | 画布模式、地形手势、面板布局与工作台操作 |
+| `app/src/map_settings_ui/layout_workspace_tests/` | 界面层级、画布、素材选择、图片导入与保存 |
+| `editing/src/editing/tests/` | 编辑事务、画刷、资源库、预览与保存恢复 |
+| `editing/src/editing/cliff_edit/tests/` | 悬崖、道路、坡道、桥梁与修复手势 |
+| `scene/src/tests/joining/` | 道路、岸线、水面与沿岸悬崖的组合回归 |
+
+表中路径均相对于 `crates/`。共用夹具放在相应的 `test_support` 模块中，禁止从其他用例的 `tests` 模块借用。跨 crate 的编辑器、文档和资源夹具通过已有的 `test-support` feature 提供；应用的 CPU `MapView` 夹具由 `app::test_support` 统一提供，其实现位于 `map_view/test_support.rs`，以保留生产字段的私有性。
+
+筛选测试时优先使用行为模块或稳定的用例名称。例如：
+
+```powershell
+just test-package ra2-map-editing --lib editing::cliff_edit::tests::polylines
+just test-package ra2-map-app --lib map_settings_ui::layout_workspace_tests::saving
+just test-package ra2-map-scene --lib tests::joining::roads
+```
+
+普通测试只使用合成资源。需要 GPU、真实游戏资源、外部工具或性能测量的测试保留明确的 `#[ignore = "原因"]`，按本文对应章节手动运行。整理目录时保留测试名称、断言、feature 条件和忽略标记；同步检查相对资源路径，以及通过 `--exact` 启动子测试的调用。
+
 ## 测试与静态检查
 
 ```powershell

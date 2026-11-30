@@ -194,5 +194,4 @@ pub fn plan(
 }
 
 #[cfg(test)]
-#[path = "fill_tools_tests.rs"]
 mod tests;

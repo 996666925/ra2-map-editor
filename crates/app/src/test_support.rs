@@ -42,3 +42,5 @@ pub fn run_ui(
     output.textures_delta.clear();
     output
 }
+
+pub(crate) use crate::map_view::test_support::view as map_view;

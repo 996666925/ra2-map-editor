@@ -9,11 +9,9 @@ use ra2_map_document::document::{Cell, MapDocument, TerrainValue, cell_line};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 
-#[path = "cliff_cut.rs"]
 mod cut;
 pub use cut::{CliffCut, CutSide};
 
-#[path = "cliff_repair.rs"]
 mod repair;
 pub use repair::plan as repair;
 
@@ -1242,9 +1240,7 @@ pub(super) fn straight_geometry(
     })
 }
 
-#[path = "ramp_join.rs"]
 mod ramp_join;
 
 #[cfg(test)]
-#[path = "cliff_authoring_tests.rs"]
 mod tests;

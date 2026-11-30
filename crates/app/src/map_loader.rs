@@ -304,5 +304,4 @@ impl MapLoader {
 }
 
 #[cfg(test)]
-#[path = "map_loader_tests.rs"]
 mod tests;

@@ -331,5 +331,4 @@ pub fn import_structures(doc: &mut MapDocument, house: &str) -> Result<usize> {
 }
 
 #[cfg(test)]
-#[path = "base_nodes_tests.rs"]
 mod tests;

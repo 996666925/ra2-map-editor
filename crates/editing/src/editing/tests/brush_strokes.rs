@@ -1,0 +1,416 @@
+use super::*;
+
+#[test]
+fn ini_commits_and_history_keep_spatial_caches_until_the_scene_changes() {
+    let (mut editor, ctx, root) = editor();
+    let scene = terrain_scene();
+    editor.attach(&scene);
+    let revision = editor.visual_revision;
+    editor
+        .doc
+        .as_mut()
+        .unwrap()
+        .set_ini("Events", "TRIGGER", Some(b"1,13,0,2".to_vec()))
+        .unwrap();
+    editor.commit(&scene, "event");
+    assert!(editor.refresh);
+    assert_eq!(editor.visual_revision, revision);
+    editor.refresh = false;
+    editor.history(false, &scene);
+    assert!(editor.refresh);
+    assert_eq!(editor.visual_revision, revision);
+    assert!(
+        editor
+            .doc
+            .as_ref()
+            .unwrap()
+            .ini_value("Events", "TRIGGER")
+            .is_none()
+    );
+    editor.history(true, &scene);
+    assert_eq!(editor.visual_revision, revision);
+    assert_eq!(
+        editor.doc.as_ref().unwrap().ini_text("Events", "TRIGGER"),
+        "1,13,0,2"
+    );
+    editor
+        .doc
+        .as_mut()
+        .unwrap()
+        .add_record("Units", [20, 20], "Neutral", "HTNK")
+        .unwrap();
+    editor.commit(&scene, "unit");
+    assert!(editor.visual_revision > revision);
+    let revision = editor.visual_revision;
+    editor.history(false, &scene);
+    assert!(editor.visual_revision > revision);
+    drop(editor);
+    drop(ctx);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn alt_line_retracts_the_previous_diagonal_segment_and_freezes_no_lat_on_press() {
+    let (mut e, _, root) = editor();
+    let mut scene = terrain_scene();
+    scene.brushes[0].raw = 1;
+    e.attach(&scene);
+    e.activate_terrain_mode(TerrainMode::Subtile);
+    e.auto_lat = true;
+    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    e.brush_modifiers(egui::Modifiers {
+        alt: true,
+        ctrl: true,
+        shift: true,
+        ..Default::default()
+    });
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    assert!(!e.stroke.unwrap().lat);
+    e.cancel_active(&scene);
+    e.auto_lat = false;
+    e.brush_modifiers(egui::Modifiers::ALT);
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    e.pointer(&scene, Some([25, 23]), false, true, false, None);
+    e.pointer(&scene, Some([22, 25]), false, false, true, None);
+    let expected: BTreeSet<_> = cell_line([20, 20], [22, 25]).into_iter().collect();
+    assert_eq!(e.feedback, expected);
+    for at in cell_line([20, 20], [25, 23]) {
+        if !expected.contains(&at) {
+            assert_eq!(e.doc.as_ref().unwrap().terrain(at).unwrap().tile, 0);
+        }
+    }
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn shift_locks_terrain_brushes_to_one_axis_including_preview_release_and_history() {
+    for mode in [
+        TerrainMode::Subtile,
+        TerrainMode::Template,
+        TerrainMode::Raise,
+    ] {
+        let (mut e, ctx, root) = editor();
+        let mut scene = terrain_scene();
+        // Give the synthetic brush a distinct saved tile value.
+        scene.brushes[0].raw = 1;
+        e.attach(&scene);
+        e.tool = Tool::Terrain;
+        e.terrain_mode = mode;
+        e.template_level = Some(2);
+        e.smooth_heights = false;
+        e.auto_lat = false;
+        let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+        e.brush_modifiers(egui::Modifiers::SHIFT);
+        e.pointer(&scene, Some([20, 20]), true, true, false, None);
+        e.pointer(&scene, Some([24, 21]), false, true, false, None);
+        assert_eq!(e.feedback, (20..=24).map(|x| [x, 20]).collect());
+
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.));
+        let camera = crate::camera::MapCamera {
+            center: scene.bounds.center(),
+            zoom: 1.,
+        };
+        let draw = |e: &mut Editor, at| {
+            crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+                e.terrain_preview(ui.painter(), &scene, rect, &camera, Some(at));
+            })
+            .shapes
+        };
+        assert_eq!(
+            draw(&mut e, [21, 27]),
+            draw(&mut e, [21, 20]),
+            "the preview must follow the locked axis even when the cursor crosses the other axis"
+        );
+        e.pointer(&scene, Some([21, 27]), false, true, false, None);
+        assert_eq!(e.feedback, BTreeSet::from([[20, 20], [21, 20]]));
+        assert_eq!(e.doc.as_ref().unwrap().terrain([24, 20]).unwrap().tile, 0);
+        e.pointer(&scene, Some([18, 27]), false, true, false, None);
+        assert_eq!(e.feedback, (18..=20).map(|x| [x, 20]).collect());
+        e.pointer(&scene, Some([20, 27]), false, true, false, None);
+        assert_eq!(e.feedback, BTreeSet::from([[20, 20]]));
+        e.pointer(&scene, Some([26, 25]), false, true, false, None);
+        // Shrink again in the release frame: commit only the final line.
+        e.pointer(&scene, Some([23, 25]), false, false, true, None);
+        assert!(!e.stroking);
+        assert_eq!(e.feedback, (20..=23).map(|x| [x, 20]).collect());
+        let doc = e.doc.as_ref().unwrap();
+        for x in 20..=23 {
+            let value = doc.terrain([x, 20]).unwrap();
+            if mode == TerrainMode::Raise {
+                assert_eq!(value.level, 1);
+            } else {
+                assert_eq!(value.tile, 1);
+            }
+        }
+        assert_eq!(doc.terrain([24, 21]).unwrap().level, 0);
+        assert_eq!(doc.terrain([24, 21]).unwrap().tile, 0);
+        assert_eq!(doc.terrain([24, 20]).unwrap().level, 0);
+        assert_eq!(doc.terrain([24, 20]).unwrap().tile, 0);
+        let after = doc.snapshot().bytes().unwrap();
+        assert_ne!(after, before);
+        e.history(false, &scene);
+        assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+        e.history(true, &scene);
+        assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+        drop(e);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn shift_can_toggle_during_a_brush_stroke_and_reentry_starts_a_new_constraint() {
+    let (mut e, _, root) = editor();
+    let mut scene = terrain_scene();
+    Arc::make_mut(&mut scene.catalog).ore = Some(102);
+    e.attach(&scene);
+    e.tool = Tool::Ore;
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    e.pointer(&scene, Some([21, 21]), false, true, false, None);
+    e.brush_modifiers(egui::Modifiers::SHIFT);
+    e.pointer(&scene, Some([22, 24]), false, true, false, None);
+    assert!(e.feedback.contains(&[21, 24]));
+    assert!(!e.feedback.contains(&[22, 24]));
+    e.brush_modifiers(egui::Modifiers::NONE);
+    e.pointer(&scene, Some([23, 24]), false, true, false, None);
+    assert!(e.feedback.contains(&[23, 24]));
+    e.brush_modifiers(egui::Modifiers::SHIFT);
+    e.pointer(&scene, Some([26, 25]), false, true, false, None);
+    assert!(e.feedback.contains(&[26, 24]));
+    assert!(!e.feedback.contains(&[26, 25]));
+    e.pointer(&scene, Some([24, 26]), false, true, false, None);
+    assert!(e.feedback.contains(&[21, 21]));
+    assert!(e.feedback.contains(&[21, 24]));
+    assert!(e.feedback.contains(&[24, 24]));
+    assert!(!e.feedback.contains(&[26, 24]));
+    assert_eq!(e.doc.as_ref().unwrap().overlay([26, 24]).0, 255);
+    assert!(!e.overlays.contains_key(&[26, 24]));
+    let painted = e.feedback.clone();
+    e.pointer(&scene, None, false, true, false, None);
+    e.pointer(&scene, Some([28, 20]), false, true, false, None);
+    e.pointer(&scene, Some([29, 23]), false, false, true, None);
+    assert_eq!(
+        e.feedback,
+        painted
+            .into_iter()
+            .chain((20..=23).map(|y| [28, y]))
+            .collect()
+    );
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().overlay([28, 23]).0, 255);
+    // A new stroke with Shift still held must choose its own origin and axis.
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    e.pointer(&scene, Some([24, 21]), false, false, true, None);
+    assert_eq!(e.feedback, (20..=24).map(|x| [x, 20]).collect());
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn shift_erase_retraction_restores_original_overlays_under_a_wide_brush() {
+    let (mut e, _, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    for x in 19..=26 {
+        for y in 19..=20 {
+            e.doc
+                .as_mut()
+                .unwrap()
+                .set(Target::Overlay([x, y]), Some(Value::Overlay(102, 7)))
+                .unwrap();
+        }
+    }
+    e.commit(&scene, "original resources");
+    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    e.tool = Tool::Erase;
+    e.erase_brush_size = 2;
+    e.brush_modifiers(egui::Modifiers::SHIFT);
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    e.pointer(&scene, Some([26, 21]), false, true, false, None);
+    assert!(!e.overlays.contains_key(&[26, 20]));
+    e.pointer(&scene, Some([22, 21]), false, false, true, None);
+    for x in 19..=26 {
+        for y in 19..=20 {
+            let expected = if x <= 22 { (255, 0) } else { (102, 7) };
+            assert_eq!(e.doc.as_ref().unwrap().overlay([x, y]), expected);
+            assert_eq!(e.overlays.contains_key(&[x, y]), x > 22);
+        }
+    }
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn custom_height_modes_freeze_on_press_and_undo_as_one_stroke() {
+    let (mut e, _, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    e.activate_terrain_mode(TerrainMode::Raise);
+    e.smooth_heights = false;
+    e.auto_lat = false;
+    e.height_step = 4;
+    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    e.height_step = 1;
+    e.height_absolute = true;
+    e.height_target = 9;
+    e.pointer(&scene, Some([21, 20]), false, true, false, None);
+    e.pointer(&scene, Some([20, 20]), false, false, true, None);
+    for at in [[20, 20], [21, 20]] {
+        assert_eq!(e.doc.as_ref().unwrap().terrain(at).unwrap().level, 4);
+    }
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    e.history(true, &scene);
+    e.height_target = 7;
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    e.height_target = 12;
+    e.pointer(&scene, None, false, false, true, None);
+    assert_eq!(e.doc.as_ref().unwrap().terrain([20, 20]).unwrap().level, 7);
+    assert_eq!(e.doc.as_ref().unwrap().terrain([21, 20]).unwrap().level, 4);
+    e.activate_terrain_mode(TerrainMode::Lower);
+    e.height_target = 5;
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    e.pointer(&scene, None, false, false, true, None);
+    assert_eq!(e.doc.as_ref().unwrap().terrain([20, 20]).unwrap().level, 5);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn height_drag_deduplicates_revisited_cells_samples_release_and_undoes_once() {
+    let (mut editor, _, root) = editor();
+    let scene = terrain_scene();
+    editor.attach(&scene);
+    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    editor.tool = Tool::Terrain;
+    editor.terrain_mode = TerrainMode::Raise;
+    editor.smooth_heights = false;
+    editor.auto_lat = false;
+    editor.pointer(&scene, Some([20, 20]), true, true, false, None);
+    editor.pointer(&scene, Some([21, 20]), false, true, false, None);
+    editor.pointer(&scene, Some([20, 20]), false, true, false, None);
+    assert_eq!(
+        editor
+            .doc
+            .as_ref()
+            .unwrap()
+            .terrain([20, 20])
+            .unwrap()
+            .level,
+        0,
+        "height stroke is previewed until release"
+    );
+    // A sidebar may change the current tool in the release frame.
+    editor.tool = Tool::Erase;
+    editor.pointer(&scene, Some([22, 20]), false, false, true, None);
+    let doc = editor.doc.as_ref().unwrap();
+    for x in 20..=22 {
+        assert_eq!(doc.terrain([x, 20]).unwrap().level, 1);
+    }
+    let after = doc.snapshot().bytes().unwrap();
+    editor.history(false, &scene);
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    editor.history(true, &scene);
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        after
+    );
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn invalid_fill_cancels_the_stroke_and_keeps_document_and_history_unchanged() {
+    let (mut editor, _, root) = editor();
+    let mut scene = terrain_scene();
+    let b = &scene.brushes[0];
+    Arc::get_mut(&mut scene.palette)
+        .unwrap()
+        .templates
+        .get_mut(&(b.key.tile_id, b.key.variant))
+        .unwrap()
+        .width = 2;
+    editor.attach(&scene);
+    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    editor.tool = Tool::Terrain;
+    editor.terrain_mode = TerrainMode::Fill;
+    editor.pointer(&scene, Some([20, 20]), true, false, true, None);
+    assert!(!editor.stroking);
+    assert!(editor.status.contains("1×1"));
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    assert!(editor.doc.as_ref().unwrap().undo_name().is_none());
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn template_height_is_frozen_on_press_and_invalid_preview_does_not_write() {
+    let (mut editor, ctx, root) = editor();
+    let scene = terrain_scene();
+    editor.attach(&scene);
+    editor.tool = Tool::Terrain;
+    editor.terrain_mode = TerrainMode::Template;
+    editor.auto_lat = false;
+    editor.template_level = Some(3);
+    editor.pointer(&scene, Some([20, 20]), true, true, false, None);
+    editor.template_level = Some(8);
+    editor.pointer(&scene, Some([21, 20]), false, false, true, None);
+    assert_eq!(
+        editor
+            .doc
+            .as_ref()
+            .unwrap()
+            .terrain([20, 20])
+            .unwrap()
+            .level,
+        3
+    );
+    assert_eq!(
+        editor
+            .doc
+            .as_ref()
+            .unwrap()
+            .terrain([21, 20])
+            .unwrap()
+            .level,
+        3
+    );
+    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    editor.template_level = Some(128);
+    let _ = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+        let rect = ui.max_rect();
+        editor.terrain_preview(
+            ui.painter(),
+            &scene,
+            rect,
+            &crate::camera::MapCamera {
+                center: scene.bounds.center(),
+                zoom: 1.,
+            },
+            Some([20, 20]),
+        );
+    });
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    editor.pointer(&scene, Some([22, 20]), true, false, true, None);
+    assert!(editor.status.starts_with("本笔未修改"));
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}

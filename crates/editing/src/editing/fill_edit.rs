@@ -506,5 +506,4 @@ impl Editor {
 }
 
 #[cfg(test)]
-#[path = "fill_edit_tests.rs"]
 mod tests;

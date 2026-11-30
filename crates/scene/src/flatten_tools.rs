@@ -655,5 +655,4 @@ pub fn plan_with_options(
 }
 
 #[cfg(test)]
-#[path = "flatten_tools_tests.rs"]
 mod tests;

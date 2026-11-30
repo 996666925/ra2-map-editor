@@ -738,9 +738,7 @@ mod tests {
 mod world_checks;
 
 #[cfg(test)]
-#[path = "framework_tests.rs"]
 mod framework_tests;
 
 #[cfg(test)]
-#[path = "shp_turret_tests.rs"]
 mod shp_turret_tests;

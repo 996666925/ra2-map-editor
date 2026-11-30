@@ -767,5 +767,4 @@ pub fn bounds(doc: &MapDocument) -> PlayfieldBounds {
 }
 
 #[cfg(test)]
-#[path = "map_settings_tests.rs"]
 mod tests;

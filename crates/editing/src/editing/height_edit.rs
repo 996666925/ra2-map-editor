@@ -446,5 +446,4 @@ impl Editor {
 }
 
 #[cfg(test)]
-#[path = "height_edit_tests.rs"]
 mod tests;

@@ -363,5 +363,4 @@ impl Editor {
 }
 
 #[cfg(test)]
-#[path = "flatten_edit_tests.rs"]
 mod tests;

@@ -908,5 +908,4 @@ pub fn connect_walls(
 }
 
 #[cfg(test)]
-#[path = "terrain_tools_tests.rs"]
 mod tests;

@@ -184,5 +184,4 @@ impl Occupancy {
 }
 
 #[cfg(test)]
-#[path = "placement_tests.rs"]
 mod tests;

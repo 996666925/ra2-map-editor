@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 
 pub const GLOBAL_COUNT: usize = 50;
 #[cfg(test)]
-#[path = "campaign_tests.rs"]
 mod campaign_tests;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

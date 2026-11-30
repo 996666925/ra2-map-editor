@@ -905,5 +905,4 @@ fn validate_impl(
 }
 
 #[cfg(test)]
-#[path = "cliff_tools_tests.rs"]
 mod tests;

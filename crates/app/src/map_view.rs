@@ -12,19 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 #[cfg(test)]
-#[path = "layout_tests.rs"]
 mod layout_tests;
-#[path = "map_management.rs"]
 mod map_management;
-#[path = "p2_smoke.rs"]
 mod p2_smoke;
-#[path = "p3_smoke.rs"]
 mod p3_smoke;
-#[path = "random_map_ui.rs"]
 mod random_map_ui;
-#[path = "ui_smoke.rs"]
 mod ui_smoke;
-#[path = "workbench.rs"]
 mod workbench;
 
 pub struct MapView {
@@ -1554,3 +1547,6 @@ impl MapView {
         serde_json::json!({"generation":self.generation,"timings":self.timings,"ui_logic_ticks_while_loading":self.loading_ticks,"ui_frames_while_loading":self.loading_ui_frames,"max_ui_tick_gap_ms":self.max_loading_gap_ms,"max_ui_poll_ms":self.max_poll_ms})
     }
 }
+
+#[cfg(test)]
+pub(crate) mod test_support;
