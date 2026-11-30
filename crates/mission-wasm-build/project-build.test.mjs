@@ -261,7 +261,7 @@ test('npm tarballs scaffold, type-check and build a joint extension and its inde
   const npmCli = process.env.npm_execpath || join(dirname(require.resolve('npm/package.json', { paths: [dirname(process.execPath)] })), 'bin/npm-cli.js');
   const project = join(directory, 'project');
   function npm(args, cwd = directory) {
-    return execFileSync(process.execPath, [npmCli, ...args], {
+    return execFileSync(process.execPath, [npmCli, '--cache', join(directory, 'npm-cache'), ...args], {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -275,6 +275,12 @@ test('npm tarballs scaffold, type-check and build a joint extension and its inde
   const facade = pack(facadeSource);
   const builder = pack(root);
   const scaffolder = pack(join(repository, 'crates/create-vera-app'));
+  // npm ci can install from the lockfile without caching registry metadata.
+  // Repack the installed dependencies so the independent project is fully offline.
+  const lockfile = JSON.parse(readFileSync(join(repository, 'package-lock.json'), 'utf8'));
+  const thirdParty = Object.entries(lockfile.packages)
+    .filter(([path, entry]) => path.startsWith('node_modules/') && entry.integrity)
+    .map(([path]) => pack(join(repository, path)).tarball);
   assert.ok(scaffolder.files.some(file => file.path === 'cli.mjs'));
   assert.ok(scaffolder.files.some(file => file.path === 'template/extension/.vscode/settings.json'),
     'published scaffolder must include the editor compiler selection');
@@ -292,7 +298,10 @@ test('npm tarballs scaffold, type-check and build a joint extension and its inde
   assert.equal(config.compilerOptions?.paths?.[enginePackage], undefined, 'the canonical engine alias must not point back to the facade');
   assert.ok(facade.files.some(file => file.path === 'assembly/mission.ts'));
   assert.ok(builder.files.some(file => file.path === 'project-build.mjs'));
-  npm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false', facade.tarball, builder.tarball], project);
+  npm([
+    'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false',
+    facade.tarball, builder.tarball, ...thirdParty,
+  ], project);
   const projectRequire = createRequire(join(project, 'package.json'));
   for (const name of [enginePackage, facadePackage, '@ra2-map-editor/mission-wasm-build']) {
     const manifestPath = projectRequire.resolve(`${name}/package.json`);
