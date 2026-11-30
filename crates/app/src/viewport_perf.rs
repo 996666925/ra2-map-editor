@@ -32,12 +32,11 @@ fn real_map_ui_profile() {
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
     let mut overlay = MissionOverlay::default();
     let dense = editor
-        .marker_cache
-        .markers
+        .marker_geometry()
         .iter()
         .find(|m| {
             m.image_rect.is_some()
-                && editor.records.get(&m.id).is_some_and(|record| {
+                && editor.records().get(&m.id).is_some_and(|record| {
                     matches!(record.section.as_str(), "Units" | "Infantry" | "Aircraft")
                 })
         })
@@ -115,7 +114,7 @@ fn real_map_ui_profile() {
         });
         navigator_frames.push(serde_json::json!({"ms":started.elapsed().as_secs_f64()*1000.,"generation_ms":generation_ms,"shapes":result.shapes.len()}));
     }
-    let report = serde_json::json!({"map":map,"records":editor.records.len(),"draws":scene.visual.draws.len(),"views":reports,"navigator":navigator_frames});
+    let report = serde_json::json!({"map":map,"records":editor.records().len(),"draws":scene.visual.draws.len(),"views":reports,"navigator":navigator_frames});
     std::fs::write(output, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     println!("{report}");
 }

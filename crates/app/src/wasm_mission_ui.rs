@@ -620,8 +620,8 @@ mod tests {
     #[test]
     fn completed_build_keeps_its_original_map_target() {
         let _language = crate::i18n::enter(crate::i18n::Language::English);
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let original_id = editor.doc.as_ref().unwrap().id;
         let (send, receive) = mpsc::channel();
@@ -664,8 +664,8 @@ mod tests {
     }
 
     fn check_completed_build(kind: ModuleKind, other: ModuleKind) {
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let module = b"\0asm\x01\0\0\0";
         wasm_mission::apply_kind(other, editor.doc.as_mut().unwrap(), Some(module)).unwrap();
@@ -725,8 +725,8 @@ mod tests {
     #[test]
     fn wasm_panel_lists_both_modules_and_removes_only_the_selected_one() {
         let _language = crate::i18n::enter(crate::i18n::Language::English);
-        let (mut editor, _, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, _, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let module = b"\0asm\x01\0\0\0";
         for kind in [ModuleKind::Rules, ModuleKind::Ui] {
@@ -777,8 +777,8 @@ mod tests {
     #[test]
     fn pending_extension_writes_cannot_replace_each_other() {
         let _language = crate::i18n::enter(crate::i18n::Language::English);
-        let (mut editor, _, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, _, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         wasm_mission::apply(editor.doc.as_mut().unwrap(), Some(b"\0asm\x01\0\0\0")).unwrap();
         let (_build_send, build_receive) = mpsc::channel();
@@ -947,7 +947,7 @@ mod tests {
             assert!(editor.object_properties_dirty());
             assert_eq!(editor.status, error);
             assert_eq!(state.message, error);
-            assert!(!editor.structural_refresh);
+            assert!(!editor.structural_refresh_pending());
             assert_eq!(
                 editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
                 before
@@ -961,8 +961,8 @@ mod tests {
     fn prepared_import_and_reimport_wait_for_invalid_property_drafts() {
         for kind in [ModuleKind::Rules, ModuleKind::Ui] {
             for reload in [false, true] {
-                let (mut editor, ctx, root) = crate::editing::tests::editor();
-                let scene = crate::editing::tests::terrain_scene();
+                let (mut editor, ctx, root) = crate::test_support::editor();
+                let scene = crate::test_support::terrain_scene();
                 editor.attach(&scene);
                 let id = select_unit_for_property_draft(&mut editor, &scene);
                 let module = b"\0asm\x01\0\0\0";
@@ -1009,8 +1009,8 @@ mod tests {
 
     #[test]
     fn completed_build_waits_for_invalid_property_draft_then_embeds_after_cancel() {
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let id = select_unit_for_property_draft(&mut editor, &scene);
         let module = b"\0asm\x01\0\0\0";
@@ -1058,8 +1058,8 @@ mod tests {
 
     #[test]
     fn deferred_extension_rejects_a_committed_property_correction_and_reports_it() {
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let id = select_unit_for_property_draft(&mut editor, &scene);
         let path = root.join("rules.wasm");
@@ -1090,8 +1090,8 @@ mod tests {
         state.poll(&mut editor, Some(&scene));
         assert!(state.worker.is_none());
         assert_eq!(editor.selected, Some(id));
-        assert_eq!(editor.records[&id].fields()[6], "Hunt");
-        assert!(!editor.structural_refresh);
+        assert_eq!(editor.records()[&id].fields()[6], "Hunt");
+        assert!(!editor.structural_refresh_pending());
         assert!(!state.message.is_empty());
         assert_eq!(editor.status, state.message);
         assert_eq!(
@@ -1107,8 +1107,8 @@ mod tests {
     #[test]
     fn combined_build_is_embedded_as_one_undoable_transaction_or_not_at_all() {
         for valid_ui in [true, false] {
-            let (mut editor, ctx, root) = crate::editing::tests::editor();
-            let scene = crate::editing::tests::terrain_scene();
+            let (mut editor, ctx, root) = crate::test_support::editor();
+            let scene = crate::test_support::terrain_scene();
             editor.attach(&scene);
             let doc = editor.doc.as_mut().unwrap();
             doc.set_ini("Basic", "Name", Some(b"Keep edits".to_vec()))

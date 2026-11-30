@@ -54,7 +54,7 @@ impl Workbench {
         scene: &MapScene,
         editor: &crate::editing::Editor,
     ) -> Result<()> {
-        if self.overview_revision == Some(editor.visual_revision) {
+        if self.overview_revision == Some(editor.visual_revision()) {
             return Ok(());
         }
         let snapshot = editor.doc.as_ref().map(|doc| doc.snapshot());
@@ -69,7 +69,7 @@ impl Workbench {
             self.overview =
                 Some(ctx.load_texture("map-navigator", radar.image, egui::TextureOptions::NEAREST));
         }
-        self.overview_revision = Some(editor.visual_revision);
+        self.overview_revision = Some(editor.visual_revision());
         self.overview_snapshot = snapshot;
         Ok(())
     }
@@ -115,11 +115,11 @@ impl MapView {
     /// Run after all widgets so this frame's last text or number update is
     /// included in the snapshot. Dialogs with independent files keep ownership.
     pub(crate) fn finish_save(&mut self, ctx: &egui::Context) {
-        let requested = self.editor.save_requested.take();
+        let requested = self.editor.take_save_request();
         if self.workbench.management.open
             || self.pending.is_some()
             || self.loading
-            || self.editor.structural_refresh
+            || self.editor.structural_refresh_pending()
             || self.workbench.new_map
             || self.workbench.random_map
             || self.workbench.settings
@@ -159,7 +159,7 @@ impl MapView {
             || self.workbench.wasm_mission.open
             || self.workbench.mission.campaign.open
             || self.workbench.map_settings.open
-            || self.editor.structural_refresh
+            || self.editor.structural_refresh_pending()
     }
     pub(super) fn overview_texture_id(&self) -> Option<egui::TextureId> {
         self.workbench.overview.as_ref().map(|texture| texture.id())
@@ -234,7 +234,7 @@ impl MapView {
                 )
                 .clicked()
             {
-                self.editor.save_requested = Some(true);
+                self.editor.request_save(true);
                 ui.close();
             }
             if ui
@@ -519,7 +519,7 @@ impl MapView {
             }
             self.loader.invalidate_map_resources();
             self.map_resources_refresh = true;
-            self.editor.structural_refresh = true;
+            self.editor.require_structural_refresh();
             self.editor.refresh = true;
         }
     }
@@ -543,7 +543,7 @@ impl MapView {
             ));
             return;
         }
-        if self.workbench.map_settings.open || self.editor.structural_refresh {
+        if self.workbench.map_settings.open || self.editor.structural_refresh_pending() {
             ui.disable();
         }
         self.overview(ui);
@@ -1328,7 +1328,7 @@ mod tests {
             Instant::now(),
         )
         .unwrap();
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
+        let (mut editor, ctx, root) = crate::test_support::editor();
         editor.attach(&scene);
         let mut workbench = Workbench::default();
         workbench.update_overview(&ctx, &scene, &editor).unwrap();
@@ -1441,7 +1441,7 @@ mod tests {
 
     #[test]
     fn navigator_rebuilds_for_terrain_records_unknown_edits_and_document_replacement() {
-        let scene = crate::editing::tests::terrain_scene();
+        let scene = crate::test_support::terrain_scene();
         let base = scene.source.edit_base.as_ref().unwrap();
         let mut doc = crate::document::MapDocument::new(base.clone());
         let before = doc.snapshot();
@@ -1469,7 +1469,7 @@ mod tests {
         let output = PathBuf::from(std::env::var_os("RA2_MAP_UI_PROFILE_OUTPUT").unwrap());
         let mut install = crate::assets::Install::open(&directory).unwrap();
         let scene = ra2_map_scene::map::load_scene(&mut install, &map).unwrap();
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
+        let (mut editor, ctx, root) = crate::test_support::editor();
         editor.attach(&scene);
         let doc = editor.doc.as_mut().unwrap();
         let (first, second) = scene

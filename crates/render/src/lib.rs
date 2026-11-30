@@ -1,5 +1,6 @@
 //! Shared-device terrain/asset rendering and viewport camera math.
-pub mod camera;
+// Keep the established rendering API while sharing GPU-independent camera math.
+pub use ra2_map_scene::camera;
 pub mod gpu;
 pub mod terrain_gpu;
 

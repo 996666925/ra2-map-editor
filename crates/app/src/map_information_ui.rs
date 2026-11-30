@@ -499,7 +499,7 @@ mod tests {
 
     #[test]
     fn mode_and_speed_pickers_preserve_custom_modes_and_store_engine_values() {
-        let mut scene = crate::editing::tests::terrain_scene();
+        let mut scene = crate::test_support::terrain_scene();
         let mut resources = ra2_map_assets::mission_resources::MissionResources::default();
         resources.choices.insert(
             "GameMode".into(),
@@ -547,10 +547,10 @@ mod tests {
 
     #[test]
     fn map_information_boolean_controls_preserve_defaults_until_selected() {
-        let (editor, _, root) = crate::editing::tests::editor();
+        let (editor, _, root) = crate::test_support::editor();
         let draft = Draft::read(editor.doc.as_ref().unwrap());
         let original = draft.clone();
-        let scene = crate::editing::tests::terrain_scene();
+        let scene = crate::test_support::terrain_scene();
         let doc = editor.doc.as_ref().unwrap();
         let mut name = doc.ini_text("Basic", "Name");
         let mut author = doc.ini_text("Basic", "Author");

@@ -504,7 +504,9 @@ fn unchanged_mode_exits_in_one_poll_without_composition_reload_or_document_edits
             assert_eq!(m.composition_jobs, jobs);
             assert_eq!(m.published_shift, [0, 0]);
             assert_eq!(view.generation, generation, "must reuse the existing scene");
-            assert!(!view.loading && !view.editor.refresh && !view.editor.structural_refresh);
+            assert!(
+                !view.loading && !view.editor.refresh && !view.editor.structural_refresh_pending()
+            );
             assert_eq!(view.center, camera);
             let doc = view.editor.doc.as_ref().unwrap();
             assert_eq!(
@@ -1003,7 +1005,7 @@ fn main_canvas_gpu_preview_uses_full_terrain_and_objects_during_map_drag() {
         assert!(!view.workbench.management.open);
         assert!(view.workbench.management.presenting_layers());
         assert!(view.workbench.management.preserve_view);
-        assert!(view.editor.structural_refresh);
+        assert!(view.editor.structural_refresh_pending());
         assert!(view.loading);
         assert_eq!(view.center, camera);
     }
@@ -1011,7 +1013,7 @@ fn main_canvas_gpu_preview_uses_full_terrain_and_objects_during_map_drag() {
     drop(held_sender);
     settle(&mut view, &ctx, Some(&state));
     assert!(!view.workbench.management.presenting_layers());
-    assert!(!view.editor.structural_refresh);
+    assert!(!view.editor.structural_refresh_pending());
     assert_eq!(view.workbench.management.published_shift, [0, 0]);
     assert_eq!(view.center, camera);
     drop(view);

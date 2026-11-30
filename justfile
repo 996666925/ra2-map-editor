@@ -23,6 +23,8 @@ fmt *args:
         --package ra2-map-render \
         --package ra2-map-io \
         --package ra2-map-app \
+        --package ra2-map-editing \
+        --package ra2-map-ui \
         --package ra2-map-voxel \
         --package ra2-map-release {{args}}
 

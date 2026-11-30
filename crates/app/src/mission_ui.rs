@@ -1183,8 +1183,8 @@ mod tests {
 
     #[test]
     fn saving_a_focused_task_field_commits_once_and_preserves_text_focus() {
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut form = MissionUi {
             open: true,
@@ -1222,8 +1222,8 @@ mod tests {
     }
     #[test]
     fn new_empty_fields_survive_until_filled_without_committing_empty_values() {
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut form = MissionUi {
             open: true,
@@ -1255,8 +1255,8 @@ mod tests {
 
     #[test]
     fn completed_task_fields_apply_automatically_and_stale_edits_never_overwrite_history() {
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut form = MissionUi {
             open: true,

@@ -12,7 +12,7 @@ use ra2_map_document::{
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
-#[path = "map_ui_layout/workspace_tests.rs"]
+#[path = "layout_workspace_tests.rs"]
 mod layout_workspace_tests;
 
 #[derive(Clone, Copy)]
@@ -964,7 +964,7 @@ impl MapSettingsUi {
             match command {
                 LayoutCommand::Save(as_new) => {
                     if self.sync_ui_layout(editor, scene) {
-                        editor.save_requested = Some(as_new);
+                        editor.request_save(as_new);
                     }
                 }
                 LayoutCommand::Playtest => {
@@ -1417,8 +1417,8 @@ mod tests {
 
     #[test]
     fn room_option_tabs_do_not_expand_map_settings_window() {
-        let (mut editor, _, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, _, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let form = MapSettingsUi {
             open: true,
@@ -1460,8 +1460,8 @@ mod tests {
     fn map_interface_is_edited_in_the_main_workspace_not_the_settings_window() {
         use egui_kittest::kittest::Queryable as _;
         let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
-        let (mut editor, _, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, _, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
         let form = MapSettingsUi {
@@ -1612,8 +1612,8 @@ mod tests {
     fn production_settings_apply_and_undo_through_map_settings() {
         use egui_kittest::kittest::Queryable as _;
         let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
-        let (mut editor, _, root) = crate::editing::tests::editor();
-        let mut scene = crate::editing::tests::terrain_scene();
+        let (mut editor, _, root) = crate::test_support::editor();
+        let mut scene = crate::test_support::terrain_scene();
         std::sync::Arc::make_mut(&mut scene.catalog).production_inventory =
             Some(std::sync::Arc::new(
                 [
@@ -1732,8 +1732,8 @@ mod tests {
     fn movement_hint_fits_beside_offset_inputs() {
         use crate::i18n::{Language, enter, text};
         use egui_kittest::kittest::Queryable as _;
-        let (mut editor, _, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, _, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         for language in [Language::Chinese, Language::English] {
             let _language = enter(language);
@@ -1784,8 +1784,8 @@ mod tests {
     #[test]
     fn map_size_applies_in_one_click_and_reports_blocked_migrations() {
         use egui_kittest::kittest::Queryable as _;
-        let (mut editor, _, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, _, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let original_bytes = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
         let form = MapSettingsUi {
@@ -1934,8 +1934,8 @@ mod tests {
     #[test]
     fn map_information_mode_input_applies_on_enter_through_the_form() {
         use egui_kittest::kittest::Queryable as _;
-        let (mut editor, _, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, _, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let form = MapSettingsUi {
             open: true,
@@ -1999,8 +1999,8 @@ mod tests {
 
     #[test]
     fn map_information_save_is_atomic_and_reloads_normalized_values_after_history() {
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut form = MapSettingsUi {
             open: true,
@@ -2074,8 +2074,8 @@ mod tests {
     #[test]
     fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
         use egui_kittest::kittest::Queryable as _;
-        let (mut editor, _, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, _, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
         let form = MapSettingsUi {
@@ -2231,8 +2231,8 @@ mod tests {
     #[test]
     fn map_name_input_commits_on_enter_and_save_and_discards_invalid_input_on_close() {
         use egui_kittest::kittest::Queryable as _;
-        let (mut editor, _, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, _, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
         let form = MapSettingsUi {
@@ -2354,8 +2354,8 @@ mod tests {
 
     #[test]
     fn crate_settings_finish_for_save_and_protect_invalid_or_stale_drafts() {
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut form = MapSettingsUi {
             open: true,
@@ -2449,8 +2449,8 @@ mod tests {
     #[test]
     fn crate_panel_typing_close_reset_and_undo_use_real_widgets() {
         use egui_kittest::kittest::Queryable as _;
-        let (mut editor, _ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, _ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let form = MapSettingsUi {
             open: true,
@@ -2585,8 +2585,8 @@ mod tests {
 
     #[test]
     fn save_finishes_focused_lighting_but_preserves_invalid_input_and_resize_plans() {
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut form = MapSettingsUi {
             open: true,
@@ -2652,8 +2652,8 @@ mod tests {
 
     #[test]
     fn completed_lighting_is_undoable_and_invalid_or_stale_input_cannot_write() {
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut form = MapSettingsUi {
             open: true,
@@ -2731,8 +2731,8 @@ mod tests {
 
     #[test]
     fn lighting_preview_and_pending_resize_do_not_auto_write() {
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut form = MapSettingsUi::default();
         form.smoke_preview(editor.doc.as_ref().unwrap(), Profile::Ion);

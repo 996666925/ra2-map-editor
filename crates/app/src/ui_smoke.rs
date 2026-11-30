@@ -174,7 +174,7 @@ impl MapView {
                     Panel::Object => {
                         let id = self
                             .editor
-                            .records
+                            .records()
                             .iter()
                             .find(|(_, r)| r.section == "Structures")
                             .map(|(&id, _)| id);
@@ -184,7 +184,7 @@ impl MapView {
                         if matches!(tool, Tool::Move | Tool::Clone) {
                             let id = self
                                 .editor
-                                .records
+                                .records()
                                 .iter()
                                 .find(|(_, r)| r.section == "Structures")
                                 .map(|(&id, _)| id);

@@ -12,17 +12,23 @@
 | `crates/document/` | 地图文档、序列化、事务与历史 |
 | `crates/assets/` | 游戏资源读取与图像准备 |
 | `crates/voxel/` | GPU / CPU 体素与静态深度适配 |
-| `crates/scene/` | 地图场景、编辑算法、拾取与图片合成 |
+| `crates/scene/` | 地图场景、相机坐标换算、编辑算法、拾取与图片合成 |
 | `crates/render/` | GPU 渲染、图集与视口 |
 | `crates/io/` | 保存、恢复、导出、发布与试玩 |
 | `vendor/vera20k/sdk/typescript/` | 引擎内置 TypeScript/AssemblyScript SDK 源码 |
 | `crates/mission-wasm-build/` | 项目内 AssemblyScript 构建器，调用引擎 TSSDK |
 | `crates/create-vera-app/` | AssemblyScript 任务项目模板 |
-| `crates/app/` | 工作台界面与编辑协调 |
+| `crates/ui/` | 共享本地化、主题、表单与补全控件、地图界面布局编辑和预览 |
+| `crates/editing/` | 地图编辑控制器、地形和对象工具、手势、选择与编辑事务协调 |
+| `crates/app/` | 窗口生命周期、工作台、资源刷新与地图和任务面板的应用流程 |
 | `docs/` | 使用、命令行与开发文档 |
 | `examples/` | 资源配置、发布预设和任务脚本示例 |
 | `tools/` | 翻译检查与兼容验证工具 |
 | `vendor/vera20k/` | 固定版本的引擎子模块 |
+
+`app` 负责窗口、工作台、后台资源刷新与地图和任务面板的流程协调。地图编辑控制器位于 `ra2-map-editing`，统一处理工具选择、地形和对象手势、文档事务与历史提交；它通过 `ra2-map-ui` 使用共享表单控件、主题和本地化。`ui` 和 `editing` 都不依赖 `app`；相机坐标换算由 `scene` 共享，编辑工具不直接依赖 `render` 的 GPU 实现，原有 `ra2_map_render::camera` 路径继续导出同一类型。地图界面布局草稿与预览由 `ui` 提供，保存、历史、导航和试玩仍通过应用流程协调。
+
+`editing` 中的记录、覆盖物和标记缓存对外只读，应用通过请求和确认方法管理保存与场景刷新，避免直接改写内部缓存。工具回归测试随控制器迁移；工作台、地图设置和任务流程的集成测试保留在 `app`。合成场景与编辑器夹具通过 `editing` 的 `test-support` feature 共享，不依赖另一个 crate 的私有测试模块。布局的源 section 索引与原始字节仍封装在 `ui` 内部。
 
 ## 测试与静态检查
 
@@ -56,7 +62,7 @@ python tools/check_i18n.py
 
 体素适配层通过 `#[path]` 直接编译部分引擎源码，这些模块不受 Clippy 的 `--no-deps` 排除。它们在模块入口沿用上游源码的 lint 边界，由引擎工作区负责检查；编辑器自身的适配代码仍接受上述严格检查。排查本地通过而 CI 失败的问题时，可先执行 `cargo clean -p ra2-map-voxel`，再运行全目标 Clippy，避免已有构建缓存掩盖这些模块的诊断。
 
-界面本地化、消息编写和新增语言的步骤见 [语言资源说明](../crates/app/locales/README.md)。语言切换、持久化、翻译占位符与中英文布局测试包含在应用测试中。
+界面本地化、消息编写和新增语言的步骤见 [语言资源说明](../crates/ui/locales/README.md)。语言切换、持久化与翻译占位符测试位于 `ra2-map-ui`，完整工作台的中英文布局回归位于 `ra2-map-app`。翻译检查递归扫描 `app`、`editing` 和 `ui` 的源文件。
 
 ## 对象编号分配性能
 
@@ -76,7 +82,7 @@ cargo run --locked -p ra2-map-document --example record_allocation_audit
 cargo run --locked -p ra2-map-scene --example authoring_audit -- 'D:/Games/YR' target/cliff-polyline-audit ALL --polyline-only
 ```
 
-检查六种环境，包含八方向开放崖壁、左右高侧、多段转角，以及顺逆时针与左右高侧的全部闭合组合；不支持悬崖的环境须拒绝生成。折点包含直角和斜向尖角，两类均覆盖四种旋转与两种高侧，逐一对照闭合轮廓的原生转角模板，并检查转角图像的不透明像素不会渲染成背景空洞，输出 `-detail.png` 局部图。右侧逆时针、左侧顺时针须生成坑，其余组合生成高台，外侧地面保持不变。保存 `.map`、CPU 静态预览和 `report.json`，验证保存重开、引擎地形重载及整笔撤销重做。开放折线逐格核对：只放置完整标准悬崖模板，未写入坡道或额外地面，模板以外的地形在引擎重载后保持不变。闭合轮廓另做像素覆盖检查，核对内部没有新增背景空洞。此检查不包含游戏内单位通行验证。交互回归通过 `cargo test --locked -p ra2-map-app -p ra2-map-scene --lib polyline` 运行，另覆盖低于 4 层挖坑须先抬高地面、外侧与基准不符时拒绝生成，以及 127 层外侧生成 123 层坑底的边界。
+检查六种环境，包含八方向开放崖壁、左右高侧、多段转角，以及顺逆时针与左右高侧的全部闭合组合；不支持悬崖的环境须拒绝生成。折点包含直角和斜向尖角，两类均覆盖四种旋转与两种高侧，逐一对照闭合轮廓的原生转角模板，并检查转角图像的不透明像素不会渲染成背景空洞，输出 `-detail.png` 局部图。右侧逆时针、左侧顺时针须生成坑，其余组合生成高台，外侧地面保持不变。保存 `.map`、CPU 静态预览和 `report.json`，验证保存重开、引擎地形重载及整笔撤销重做。开放折线逐格核对：只放置完整标准悬崖模板，未写入坡道或额外地面，模板以外的地形在引擎重载后保持不变。闭合轮廓另做像素覆盖检查，核对内部没有新增背景空洞。此检查不包含游戏内单位通行验证。交互回归通过 `cargo test --locked -p ra2-map-app -p ra2-map-editing -p ra2-map-scene --lib polyline` 运行，另覆盖低于 4 层挖坑须先抬高地面、外侧与基准不符时拒绝生成，以及 127 层外侧生成 123 层坑底的边界。
 
 ## 编辑后的场景刷新
 
@@ -110,7 +116,7 @@ cargo test --locked --workspace --lib synthetic_candidate_and_occupancy_profile 
 
 ```powershell
 $env:KITTEST_RECORD = '1'
-cargo test --locked -p ra2-map-app --features ui-test-video completion::tests -- --test-threads=1
+cargo test --locked -p ra2-map-ui --features ui-test-video completion::tests -- --test-threads=1
 Remove-Item Env:KITTEST_RECORD
 ```
 

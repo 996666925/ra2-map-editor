@@ -7,7 +7,8 @@ import string
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCALES = ROOT / "crates/app/locales"
+LOCALES = ROOT / "crates/ui/locales"
+SOURCE_ROOTS = tuple(ROOT / "crates" / name / "src" for name in ("app", "editing", "ui"))
 
 
 def unique_object(pairs):
@@ -34,7 +35,7 @@ def main():
     # JSON decoding also handles the escapes used by these source messages.
     tokens = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|(?<!\w)(?:\w+::)*tr!\(\s*("(?:\\.|[^"\\])*")')
     sources = set()
-    for path in (ROOT / "crates/app/src").glob("*.rs"):
+    for path in sorted(path for directory in SOURCE_ROOTS for path in directory.rglob("*.rs")):
         source = re.split(r"#\[cfg\(test\)\]\s*mod tests\s*\{", path.read_text(encoding="utf-8"))[0]
         for match in tokens.finditer(source):
             if match[1]:

@@ -1,6 +1,6 @@
 //! Exercise the production forms without a native window or game installation.
 use super::*;
-use crate::{editing::tests::terrain_scene, ui_theme as theme};
+use crate::{test_support::terrain_scene, ui_theme as theme};
 use egui_kittest::kittest::Queryable as _;
 
 fn setup(ctx: &egui::Context) {
@@ -11,7 +11,7 @@ fn setup(ctx: &egui::Context) {
 }
 
 pub(super) fn view() -> (MapView, PathBuf) {
-    let (editor, ctx, root) = crate::editing::tests::editor();
+    let (editor, ctx, root) = crate::test_support::editor();
     let view = MapView {
         workbench: Default::default(),
         p2: Default::default(),
@@ -483,7 +483,7 @@ fn waypoint_canvas_click_move_cancel_history_and_reopen_preserve_identity() {
     view.editor.commit(&scene, "fixture waypoint and route");
     let id = view
         .editor
-        .records
+        .records()
         .iter()
         .find(|(_, r)| r.section == "Waypoints" && r.key == "42")
         .map(|(&id, _)| id)
@@ -505,8 +505,7 @@ fn waypoint_canvas_click_move_cancel_history_and_reopen_preserve_identity() {
     };
     let marker = view
         .editor
-        .marker_cache
-        .markers
+        .marker_geometry()
         .iter()
         .find(|m| m.id == id)
         .unwrap();
@@ -616,8 +615,8 @@ fn waypoint_canvas_click_move_cancel_history_and_reopen_preserve_identity() {
     );
     assert_eq!(view.editor.tool, Tool::Select);
     assert_eq!(view.editor.selected, Some(id));
-    assert_eq!(view.editor.records[&id].cell(), Some(destination));
-    assert_eq!(view.editor.records[&id].key, "42");
+    assert_eq!(view.editor.records()[&id].cell(), Some(destination));
+    assert_eq!(view.editor.records()[&id].key, "42");
     assert_eq!(view.editor.waypoint, 7);
     let after = view
         .editor
@@ -2918,7 +2917,7 @@ fn language_settings_switch_both_ways_without_changing_map_or_draft() {
 
 #[test]
 fn map_settings_tabs_stay_inside_the_viewport_without_document_writes() {
-    let (mut editor, _ctx, root) = crate::editing::tests::editor();
+    let (mut editor, _ctx, root) = crate::test_support::editor();
     let scene = terrain_scene();
     editor.attach(&scene);
     let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
@@ -3517,7 +3516,7 @@ fn map_interface_png_import_requests_the_shared_resource_refresh() {
     view.workbench.map_settings.enter_layout_workspace(doc);
     view.editor.target = Some(map.clone());
     view.editor.refresh = false;
-    view.editor.structural_refresh = false;
+    view.editor.finish_structural_refresh();
     view.scene = Some(scene);
     let source = root.join("logo.png");
     image::save_buffer_with_format(
@@ -3558,7 +3557,7 @@ fn map_interface_png_import_requests_the_shared_resource_refresh() {
     }
     harness.run();
     let view = harness.state_mut();
-    assert!(view.editor.refresh && view.editor.structural_refresh);
+    assert!(view.editor.refresh && view.editor.structural_refresh_pending());
     assert!(
         view.workbench
             .map_settings

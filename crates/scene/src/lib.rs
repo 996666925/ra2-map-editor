@@ -1,5 +1,6 @@
 //! CPU scene projection built from documents and decoded game assets.
 pub mod bridge_tools;
+pub mod camera;
 pub mod cliff_authoring;
 pub mod cliff_tools;
 mod cliff_variants;

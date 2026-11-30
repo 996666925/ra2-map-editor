@@ -1,4 +1,5 @@
 use eframe::egui;
+pub use ra2_map_editing::test_support::{editor, terrain_scene};
 
 /// Empty startup archives plus loose synthetic images exercise Install::open.
 pub fn map_loader_fixture() -> ra2_map_assets::test_support::Fixture {

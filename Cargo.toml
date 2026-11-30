@@ -2,7 +2,7 @@
 resolver = "3"
 # The root package is an implicit member. Listing "." explicitly makes Cargo
 # treat every nested path as an explicit member and defeats vendor exclusion.
-members = ["crates/document", "crates/assets", "crates/scene", "crates/render", "crates/io", "crates/app", "crates/voxel", "crates/release"]
+members = ["crates/document", "crates/assets", "crates/scene", "crates/render", "crates/io", "crates/app", "crates/editing", "crates/ui", "crates/voxel", "crates/release"]
 default-members = ["."]
 exclude = ["vendor/vera20k"]
 
@@ -19,6 +19,8 @@ ra2-map-scene = { path = "crates/scene" }
 ra2-map-render = { path = "crates/render" }
 ra2-map-io = { path = "crates/io" }
 ra2-map-app = { path = "crates/app" }
+ra2-map-editing = { path = "crates/editing" }
+ra2-map-ui = { path = "crates/ui" }
 ra2-map-voxel = { path = "crates/voxel" }
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }

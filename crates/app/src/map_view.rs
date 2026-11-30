@@ -173,7 +173,7 @@ impl MapView {
         }
         self.directory = directory.clone();
         self.editor.directory = directory;
-        self.editor.structural_refresh = true;
+        self.editor.require_structural_refresh();
         self.editor.refresh = true;
         self.status = tr!("正在刷新资源；地图修改与历史保留。").into();
     }
@@ -485,7 +485,7 @@ impl MapView {
                         }
                     }
                     self.editor.sync_ice_tool(&scene);
-                    self.editor.structural_refresh = false;
+                    self.editor.finish_structural_refresh();
                     self.workbench.management.preserve_view = false;
                     self.workbench.management.published_shift = [0, 0];
                     self.workbench
@@ -774,7 +774,7 @@ impl MapView {
                     let at = self
                         .editor
                         .selected
-                        .and_then(|id| self.editor.records.get(&id))
+                        .and_then(|id| self.editor.records().get(&id))
                         .and_then(|r| r.cell());
                     let cell = at
                         .and_then(|at| scene.cells.iter().find(|c| [c.rx, c.ry] == at))

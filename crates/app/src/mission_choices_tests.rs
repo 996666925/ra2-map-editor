@@ -4,7 +4,7 @@ use ra2_map_document::test_support::document;
 #[test]
 fn candidate_cache_tracks_pending_history_rollback_and_different_documents() {
     let mut doc = document();
-    let scene = crate::editing::tests::terrain_scene();
+    let scene = crate::test_support::terrain_scene();
     let ctx = egui::Context::default();
     let scripts =
         |doc: &MapDocument| get(&ctx, ParameterKind::Reference(Kind::Script), doc, &scene);
@@ -64,7 +64,7 @@ fn candidate_cache_tracks_pending_history_rollback_and_different_documents() {
 #[test]
 fn waypoint_candidates_and_validation_follow_pending_additions_and_deletions() {
     let mut doc = document();
-    let scene = crate::editing::tests::terrain_scene();
+    let scene = crate::test_support::terrain_scene();
     let ctx = egui::Context::default();
     let choices =
         |letters, doc: &MapDocument| get(&ctx, ParameterKind::Waypoint { letters }, doc, &scene);
@@ -99,7 +99,7 @@ fn candidate_cache_tracks_language_catalog_and_fixed_definitions() {
     let mut doc = document();
     doc.set_ini("ScriptTypes", "0", Some(b"SCRIPT".to_vec()))
         .unwrap();
-    let mut scene = crate::editing::tests::terrain_scene();
+    let mut scene = crate::test_support::terrain_scene();
     Arc::make_mut(&mut scene.catalog)
         .object_types
         .insert("Units".into(), vec!["HTNK".into()]);
@@ -186,7 +186,7 @@ fn synthetic_candidate_and_occupancy_profile() {
     use std::{collections::BTreeSet, hint::black_box, time::Instant};
     let mut reports = Vec::new();
     for count in [1000, 3000] {
-        let mut scene = crate::editing::tests::terrain_scene();
+        let mut scene = crate::test_support::terrain_scene();
         Arc::make_mut(&mut scene.catalog).object_types.insert(
             "Units".into(),
             (0..count).map(|index| format!("TYPE{index}")).collect(),

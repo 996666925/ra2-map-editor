@@ -499,8 +499,8 @@ mod tests {
     #[test]
     fn failed_or_stale_imports_preserve_the_last_successful_binding() {
         use super::super::WasmMissionUi;
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut state = WasmMissionUi::default();
         let missing = root.join("missing.wasm");
@@ -571,8 +571,8 @@ mod tests {
     #[test]
     fn confirmed_bytes_are_used_even_if_the_file_changes_again_and_imports_are_serialized() {
         use super::super::{ModuleUpdate, WasmMissionUi};
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut state = WasmMissionUi::default();
         let path = bind(
@@ -614,8 +614,8 @@ mod tests {
     #[test]
     fn failed_reimport_remains_pending_and_switching_maps_cannot_apply_it() {
         use super::super::{ModuleUpdate, WasmMissionUi};
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut state = WasmMissionUi::default();
         let path = bind(
@@ -677,8 +677,8 @@ mod tests {
     fn completed_build_waits_for_an_existing_import_and_watches_its_own_output() {
         use super::super::WasmMissionUi;
         use ra2_map_io::mission_project::BuiltModule;
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut state = WasmMissionUi::default();
         let rules = root.join("rules.wasm");
@@ -728,8 +728,8 @@ mod tests {
         use super::super::WasmMissionUi;
         use egui_kittest::kittest::Queryable as _;
         let _language = crate::i18n::enter(crate::i18n::Language::English);
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         wasm_mission::apply_kind(other, editor.doc.as_mut().unwrap(), Some(&module(b'z'))).unwrap();
         let mut initial = WasmMissionUi::default();
@@ -804,8 +804,8 @@ mod tests {
     fn combined_build_binds_both_outputs_and_one_undo_stops_both_watches() {
         use super::super::WasmMissionUi;
         use ra2_map_io::mission_project::BuiltModule;
-        let (mut editor, ctx, root) = crate::editing::tests::editor();
-        let scene = crate::editing::tests::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
         let mut modules = Vec::new();
         for kind in [ModuleKind::Rules, ModuleKind::Ui] {
