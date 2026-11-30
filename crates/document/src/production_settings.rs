@@ -337,21 +337,27 @@ mod tests {
             native_processing::{RulesLayerKind, RulesLayerStack},
         },
         sim::{
-            house_state::HouseState,
-            production::{CanBuild, can_build},
-            scenario_session::ScenarioGameMode,
-            world::Simulation,
+            house_state::HouseState, production::build_options_for_types,
+            scenario_session::ScenarioGameMode, world::Simulation,
         },
     };
 
-    const STOCK: &str = "[AircraftTypes]\n0=PLANE\n[InfantryTypes]\n0=FLIER\n1=SPY\n2=HEIST\n\
-        [VehicleTypes]\n0=SHIP\n1=TANK\n[BuildingTypes]\n0=GUN\n1=LAB\n2=SILO\n\
+    const STOCK: &str = "[Clear]\nBuildable=yes\n[AircraftTypes]\n0=PLANE\n[InfantryTypes]\n0=FLIER\n1=SPY\n2=HEIST\n\
+        [VehicleTypes]\n0=SHIP\n1=TANK\n[BuildingTypes]\n0=GUN\n1=LAB\n2=SILO\n3=TESTAIR\n4=TESTBARRACKS\n5=TESTNAVAL\n6=TESTWAR\n\
         [SuperWeaponTypes]\n0=WEAPON\n[AI]\nBuildTech=LAB\n\
         [WEAPON]\nType=IronCurtain\nDisableableFromShell=yes\n\
-        [PLANE]\nTechLevel=2\nAirportBound=yes\n[FLIER]\nTechLevel=2\nJumpJet=yes\n\
-        [SHIP]\nTechLevel=3\nNaval=yes\n[TANK]\nTechLevel=1\n[GUN]\nTechLevel=2\nBuildCat=Combat\n\
-        [SILO]\nTechLevel=2\nSuperWeapon=WEAPON\n[LAB]\nTechLevel=2\nSuperWeapon=WEAPON\n\
-        [SPY]\nTechLevel=2\nAgent=yes\n[HEIST]\nTechLevel=2\nRequiresStolenAlliedTech=yes\n";
+        [PLANE]\nTechLevel=2\nAirportBound=yes\nOwner=Americans\nDock=TESTAIR\n\
+        [MAPPLANE]\nOwner=Americans\nDock=TESTAIR\n\
+        [FLIER]\nTechLevel=2\nJumpJet=yes\nOwner=Americans\n\
+        [SHIP]\nTechLevel=3\nNaval=yes\nOwner=Americans\n[TANK]\nTechLevel=1\nOwner=Americans\n\
+        [GUN]\nTechLevel=2\nBuildCat=Combat\n[SILO]\nTechLevel=2\nSuperWeapon=WEAPON\n\
+        [LAB]\nTechLevel=2\nSuperWeapon=WEAPON\n[SPY]\nTechLevel=2\nAgent=yes\n\
+        [HEIST]\nTechLevel=2\nRequiresStolenAlliedTech=yes\n\
+        [Countries]\n0=Americans\n[Americans]\nSide=GDI\n\
+        [TESTAIR]\nFactory=AircraftType\nHelipad=yes\nNumberOfDocks=4\nOwner=Americans\nStrength=1000\n\
+        [TESTBARRACKS]\nFactory=InfantryType\nOwner=Americans\nStrength=1000\n\
+        [TESTNAVAL]\nFactory=UnitType\nNaval=yes\nOwner=Americans\nStrength=1000\n\
+        [TESTWAR]\nFactory=UnitType\nOwner=Americans\nStrength=1000\n";
 
     fn process(bytes: &[u8], ares: bool) -> RuleSet {
         let mut stack = RulesLayerStack::new(IniFile::from_str(STOCK)).with_ares_mix(ares);
@@ -369,6 +375,14 @@ mod tests {
             .unwrap();
         doc.set_ini("MAPPLANE", "TechLevel", Some(b"4".to_vec()))
             .unwrap();
+        for (key, value) in [
+            ("Owner", "Americans"),
+            ("Dock", "TESTAIR"),
+            ("AirportBound", "yes"),
+        ] {
+            doc.set_ini("MAPPLANE", key, Some(value.as_bytes().to_vec()))
+                .unwrap();
+        }
         doc.set_ini("SHIP", "BuildLimit", Some(b"3".to_vec()))
             .unwrap();
         doc.commit("map rules");
@@ -403,30 +417,52 @@ mod tests {
             let mut sim = Simulation::with_seed(1);
             sim.install_session_mode(ScenarioGameMode::Skirmish);
             sim.intern_rule_type_ids(&rules);
+            sim.resolve_type_handles(&rules);
+            let country = sim.intern("Americans");
             let owner = sim.intern("EditorTest");
-            sim.register_house(HouseState::new(owner, 0, None, false, 0, 10));
-            for skip_tech in [false, true] {
-                for id in ["PLANE", "MAPPLANE", "FLIER", "SHIP"] {
+            sim.register_house(HouseState::new(owner, 0, Some(country), true, 0, 10));
+            vera20k_core::sim::arena_fixture::flat_ground(&mut sim, &rules);
+            for (index, factory) in ["TESTAIR", "TESTBARRACKS", "TESTNAVAL", "TESTWAR"]
+                .iter()
+                .enumerate()
+            {
+                assert!(
+                    sim.spawn_object(*factory, owner, 8 + index as u16 * 4, 12, 0, &rules)
+                        .is_some(),
+                    "spawn {factory}"
+                );
+            }
+            let types = ["PLANE", "MAPPLANE", "FLIER", "SHIP", "TANK"].map(|id| sim.intern(id));
+            // Query the public sidebar owner. Baseline admission proves a missing
+            // factory cannot masquerade as an effective production restriction.
+            let original_rules = process(&before, ares);
+            for option in build_options_for_types(&sim, &original_rules, "EditorTest", types) {
+                assert!(option.enabled, "baseline {:?}, Ares={ares}", option);
+            }
+            let options = build_options_for_types(&sim, &rules, "EditorTest", types);
+            assert_eq!(options.len(), types.len());
+            for (id, type_id) in ["PLANE", "MAPPLANE", "FLIER", "SHIP", "TANK"]
+                .into_iter()
+                .zip(types)
+            {
+                let option = options
+                    .iter()
+                    .find(|option| option.type_id == type_id)
+                    .unwrap();
+                assert_eq!(
+                    option.enabled,
+                    id == "TANK",
+                    "{id}, Ares={ares}: {:?}",
+                    option.reason
+                );
+                if id != "TANK" {
                     let object = rules.object(id).unwrap();
                     assert_eq!((object.tech_level, object.build_limit), (-1, 0), "{id}");
-                    assert_eq!(
-                        can_build(&sim, &rules, owner, object, skip_tech, true),
-                        CanBuild::No,
-                        "{id}, Ares={ares}, skip_tech={skip_tech}"
-                    );
-                }
-                if skip_tech || !ares {
-                    assert_eq!(
-                        can_build(
-                            &sim,
-                            &rules,
-                            owner,
-                            rules.object("TANK").unwrap(),
-                            skip_tech,
-                            true
-                        ),
-                        CanBuild::Yes
-                    );
+                    // Stock AirportBound CheckBuildLimit checks dock capacity;
+                    // Ares also checks the authored BuildLimit.
+                    if !object.airport_bound || ares {
+                        assert!(option.at_build_limit, "{id}, Ares={ares}");
+                    }
                 }
             }
         }

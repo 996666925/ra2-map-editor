@@ -68,6 +68,7 @@ pub const INI_ENTRIES: &[(&str, &str)] = &[
     ("sound", "soundmd.ini"),
     ("eva", "evamd.ini"),
     ("theme", "thememd.ini"),
+    ("modes", "MPModesMD.ini"),
     ("temperate", "temperatmd.ini"),
     ("snow", "snowmd.ini"),
     ("urban", "urbanmd.ini"),

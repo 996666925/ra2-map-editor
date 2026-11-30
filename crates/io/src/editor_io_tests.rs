@@ -841,12 +841,18 @@ fn session_config_uses_selected_ini_roots_and_keeps_original_art_available() {
         b"[Themes]\n0=CUSTOM_THEME\n",
     )
     .unwrap();
+    fs::write(
+        extra.join("custom-modes.ini"),
+        b"[Battle]\n1=GUI:Custom,STT:Custom,custom-mode.ini,custom-filter,true\n",
+    )
+    .unwrap();
     let source = root.join("mission.map");
     MapResources {
         directories: vec![ResourcePath::map(&extra)],
         ini: [
             ("art".into(), "custom.ini".into()),
             ("theme".into(), "custom-theme.ini".into()),
+            ("modes".into(), "custom-modes.ini".into()),
             ("temperate".into(), "temperatmd.ini".into()),
         ]
         .into(),
@@ -868,6 +874,7 @@ fn session_config_uses_selected_ini_roots_and_keeps_original_art_available() {
             .unwrap();
     assert_eq!(loaded.ini.art.as_deref(), Some("custom.ini"));
     assert_eq!(loaded.ini.theme.as_deref(), Some("custom-theme.ini"));
+    assert_eq!(loaded.ini.modes.as_deref(), Some("custom-modes.ini"));
     assert_eq!(loaded.ini.theater_suffix.as_deref(), Some("editorres"));
     let roots = loaded.ini.resolve(|_| true).unwrap();
     let manager = vera20k_core::assets::asset_manager::AssetManager::with_mod_and_ares(
@@ -879,6 +886,9 @@ fn session_config_uses_selected_ini_roots_and_keeps_original_art_available() {
     )
     .unwrap()
     .with_selected_ini_roots(roots);
+    let modes = vera20k_core::skirmish_modes::skirmish_modes_from_assets(&manager).unwrap();
+    assert_eq!(modes.len(), 1);
+    assert_eq!(modes[0].map_filter, "custom-filter");
     let art = ra2_map_assets::assets::read_ini(&manager, manager.ini_roots().art()).unwrap();
     let theme = ra2_map_assets::assets::read_ini(&manager, manager.ini_roots().theme()).unwrap();
     assert_eq!(

@@ -726,6 +726,7 @@ impl SessionResources {
             ("sound", ini.sound),
             ("eva", ini.eva),
             ("theme", ini.theme),
+            ("modes", ini.modes),
             ("theater_suffix", ini.theater_suffix),
         ] {
             if let Some(value) = value {

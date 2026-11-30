@@ -14,3 +14,6 @@ serde.workspace = true
 serde_json.workspace = true
 flate2 = "1"
 vera20k-core.workspace = true
+
+[dev-dependencies]
+vera20k-core = { workspace = true, features = ["test-support"] }

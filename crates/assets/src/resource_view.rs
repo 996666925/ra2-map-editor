@@ -261,6 +261,7 @@ impl ResourceView {
             ("sound", "soundmd.ini", &mut ini.sound),
             ("eva", "evamd.ini", &mut ini.eva),
             ("theme", "thememd.ini", &mut ini.theme),
+            ("modes", "MPModesMD.ini", &mut ini.modes),
         ] {
             if self
                 .config

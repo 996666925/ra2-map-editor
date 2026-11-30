@@ -840,3 +840,55 @@ fn resource_refresh_detects_same_size_loose_ini_edits_with_same_stamp() {
         Some(b"[General]\nBuildSpeed=.8\n".as_slice())
     );
 }
+
+#[test]
+fn custom_modes_replace_or_extend_the_editor_game_mode_choices() {
+    let fixture = game();
+    let stock = b"[Battle]\n1=GUI:Stock,STT:Stock,stock.ini,stock-filter,true\n2=GUI:Retained,STT:Retained,retained.ini,retained-filter,true\n";
+    fs::write(fixture.0.join("MPModesMD.ini"), stock).unwrap();
+    let extra = dir(&fixture.0, "custom-modes");
+    let patch = b"[Battle]\n1=GUI:Custom,STT:Custom,custom.ini,custom-filter,true\n3=GUI:New,STT:New,new.ini,new-filter,true\n";
+    fs::write(extra.join("modes.ini"), patch).unwrap();
+    for ares in [AresMode::Off, AresMode::On] {
+        for incremental in [false, true] {
+            let config = MapResources {
+                directories: vec![ResourcePath::map(&extra)],
+                ini: [("MODES".into(), "modes.ini".into())].into(),
+                incremental_ini: if incremental {
+                    ["MoDeS".into()].into()
+                } else {
+                    Default::default()
+                },
+                ares,
+                ..Default::default()
+            };
+            let view = ResourceView::open(&fixture.0, Some(&config), &|| false).unwrap();
+            let manager = view.manager().unwrap();
+            assert_eq!(
+                manager.ini_roots().modes(),
+                if incremental {
+                    "MPModesMD.ini"
+                } else {
+                    "modes.ini"
+                }
+            );
+            assert_eq!(manager.ini_roots().rules(), "rulesmd.ini");
+            let resources = crate::mission_resources::load(&manager);
+            let filters: Vec<_> = resources.choices["GameMode"]
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect();
+            let expected = if incremental {
+                vec!["custom-filter", "new-filter", "retained-filter"]
+            } else {
+                vec!["custom-filter", "new-filter"]
+            };
+            assert_eq!(
+                filters, expected,
+                "incremental={incremental}, Ares={ares:?}"
+            );
+        }
+    }
+    assert_eq!(fs::read(fixture.0.join("MPModesMD.ini")).unwrap(), stock);
+    assert_eq!(fs::read(extra.join("modes.ini")).unwrap(), patch);
+}

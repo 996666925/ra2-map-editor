@@ -4,10 +4,13 @@
 The editor pins the engine through its Git tree entry, rather than a moving branch.
 Use `git submodule status` for the revision selected by your editor checkout.
 
-The current integration targets VERA20k 0.4.3 development at
-`43edd04f10638ae921b45bc0249a1ae67b985c53` (updated 2026-11-27). The engine
+The current integration targets VERA20k 0.4.4 development at
+`9aa9a50f55b921063ca7a3fb1f2b68e8689565f8` (updated 2026-11-30). The engine
 submodule includes the TypeScript/AssemblyScript TSSDK at `sdk/typescript`; editor
 mission projects build against that SDK rather than a separately maintained API.
+Map resource settings can also select a custom game-mode INI. Replacement and
+incremental merging feed the map's game-mode choices, and isolated playtest/HD
+preview sessions receive the same selected root.
 The editor accepts waypoint IDs 0 through 18277 and encodes alphabetic mission
 references from A through ZZZ. Waypoints above 701 require VERA20k's extended
 waypoint support.

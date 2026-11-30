@@ -261,6 +261,7 @@ fn entry_label(key: &str) -> &'static str {
         "sound" => tr!("音效 INI"),
         "eva" => tr!("语音 INI"),
         "theme" => tr!("音乐 INI"),
+        "modes" => tr!("游戏模式 INI"),
         "temperate" => tr!("温带 INI"),
         "snow" => tr!("雪地 INI"),
         "urban" => tr!("城市 INI"),
