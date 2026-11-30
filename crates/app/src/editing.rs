@@ -114,6 +114,7 @@ pub struct Editor {
     pub tool: Tool,
     pub brush: usize,
     pub radius: u16,
+    erase_brush_size: u16,
     region: region_edit::RegionEdit,
     tunnel_edit: tunnel_edit::TunnelEdit,
     plateau: cliff_edit::PlateauEdit,
@@ -199,6 +200,22 @@ pub struct Editor {
     property_error: String,
 }
 impl Editor {
+    fn brush_size(&self) -> u16 {
+        if self.tool == Tool::Erase {
+            self.erase_brush_size
+        } else {
+            self.radius
+        }
+    }
+
+    pub(crate) fn brush_size_mut(&mut self) -> &mut u16 {
+        if self.tool == Tool::Erase {
+            &mut self.erase_brush_size
+        } else {
+            &mut self.radius
+        }
+    }
+
     pub fn view_options(&self) -> ra2_map_scene::visual::ViewOptions {
         ra2_map_scene::visual::ViewOptions {
             overlays: self.layers[0],
@@ -228,6 +245,7 @@ impl Editor {
             tool: Tool::Select,
             brush: 0,
             radius: 1,
+            erase_brush_size: 5,
             region: Default::default(),
             tunnel_edit: Default::default(),
             plateau: Default::default(),
@@ -1078,7 +1096,7 @@ impl Editor {
                 {
                     1
                 } else {
-                    self.radius
+                    self.brush_size()
                 },
                 lat: self.auto_lat && !(self.brush_ctrl && self.brush_shift),
                 smooth: self.smooth_heights,
@@ -1271,7 +1289,23 @@ impl Editor {
                                             stroke.template_level,
                                         )
                                     }
-                                    Tool::Ore | Tool::Gems | Tool::Overlay | Tool::Erase => {
+                                    Tool::Erase => {
+                                        let mut changed = if let Some(plan) =
+                                            ra2_map_scene::bridge_tools::erase_head(
+                                                doc, scene, cell,
+                                            )? {
+                                            plan.apply(doc)?
+                                        } else {
+                                            Vec::new()
+                                        };
+                                        doc.set(
+                                            Target::Overlay(cell),
+                                            Some(Value::Overlay(255, 0)),
+                                        )?;
+                                        changed.push(cell);
+                                        Ok(changed)
+                                    }
+                                    Tool::Ore | Tool::Gems | Tool::Overlay => {
                                         let id = match stroke.tool {
                                             Tool::Ore => scene
                                                 .catalog
@@ -1281,7 +1315,6 @@ impl Editor {
                                                 .catalog
                                                 .gems
                                                 .context(tr!("当前规则没有注册宝石覆盖物"))?,
-                                            Tool::Erase => 255,
                                             _ => stroke.overlay,
                                         };
                                         doc.set(
@@ -1298,13 +1331,15 @@ impl Editor {
                             })();
                             match result {
                                 Ok(cells) => {
-                                    self.feedback.extend(cells);
-                                    if stroke.tool != Tool::Terrain {
-                                        let v = doc.overlay(cell);
-                                        if v.0 == 255 {
-                                            self.overlays.remove(&cell);
-                                        } else {
-                                            self.overlays.insert(cell, v);
+                                    for changed in cells {
+                                        self.feedback.insert(changed);
+                                        if stroke.tool != Tool::Terrain {
+                                            let v = doc.overlay(changed);
+                                            if v.0 == 255 {
+                                                self.overlays.remove(&changed);
+                                            } else {
+                                                self.overlays.insert(changed, v);
+                                            }
                                         }
                                     }
                                 }
@@ -1375,6 +1410,9 @@ impl Editor {
                         arg0 = name,
                         arg1 = self.feedback.len()
                     );
+                    if stroke.tool == Tool::Erase {
+                        self.feedback.clear();
+                    }
                 }
                 Err(e) => self.abort_stroke(scene, e),
             }
@@ -1425,6 +1463,10 @@ impl Editor {
         self.terrain_hover = at;
         if self.doc.is_some() && self.raise_lower_preview_active() {
             self.raise_lower_preview(painter, scene, rect, camera, at);
+            return;
+        }
+        if self.tool == Tool::Erase {
+            self.erase_preview(painter, scene, rect, camera, at);
             return;
         }
         if self.tool != Tool::Terrain {
@@ -1621,6 +1663,59 @@ impl Editor {
             }
         }
     }
+    fn erase_preview(
+        &self,
+        painter: &egui::Painter,
+        scene: &MapScene,
+        rect: egui::Rect,
+        camera: &crate::camera::MapCamera,
+        at: Option<Cell>,
+    ) {
+        let at = if self.stroking {
+            self.brush_direction.preview(at)
+        } else {
+            at
+        };
+        let (Some(at), Some(doc)) = (at, self.doc.as_ref()) else {
+            return;
+        };
+        let size = self
+            .stroke
+            .filter(|_| self.stroking)
+            .map_or(self.erase_brush_size, |stroke| stroke.radius);
+        let color = Color32::from_rgb(245, 150, 80);
+        let world = camera.world_rect(rect);
+        for dx in 0..size {
+            for dy in 0..size {
+                let Some(x) = at[0].checked_add_signed(dx as i16 - (size / 2) as i16) else {
+                    continue;
+                };
+                let Some(y) = at[1].checked_add_signed(dy as i16 - (size / 2) as i16) else {
+                    continue;
+                };
+                let cell = [x, y];
+                if !doc.contains_cell(cell) {
+                    continue;
+                }
+                let points = if self.flat_view {
+                    crate::flat_view::points(cell, rect, camera)
+                } else {
+                    let level = terrain_tools::value(doc, scene, cell).level;
+                    let (x, y) = vera20k_core::map::terrain::iso_to_screen(cell[0], cell[1], level);
+                    let center =
+                        rect.min + (egui::pos2(x + 30., y + 15.) - world.min) * camera.zoom;
+                    [[0., -15.], [30., 0.], [0., 15.], [-30., 0.]]
+                        .map(|[x, y]| center + egui::vec2(x, y) * camera.zoom)
+                };
+                painter.add(egui::Shape::convex_polygon(
+                    points.to_vec(),
+                    color.gamma_multiply(0.12),
+                    egui::Stroke::new(1., color),
+                ));
+            }
+        }
+    }
+
     pub fn markers(
         &mut self,
         painter: &egui::Painter,

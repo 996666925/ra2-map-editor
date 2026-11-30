@@ -423,6 +423,134 @@ fn bridge_head(scene: &MapScene, tile: u16) -> bool {
     }) && head_profile(scene, tile).is_some()
 }
 
+/// Erasing any subtile of a bridgehead removes its complete terrain template.
+/// Recover the bank from native head geometry, so saved maps work as well as
+/// bridges placed during the current editor session.
+pub fn erase_head(doc: &MapDocument, scene: &MapScene, at: Cell) -> Result<Option<PlateauPlan>> {
+    use ra2_map_document::document::{Target, Value};
+    let old = value(doc, scene, at);
+    let Some(id) = scene
+        .palette
+        .raw_ids
+        .get(&old.tile)
+        .copied()
+        .filter(|&id| bridge_head(scene, id))
+    else {
+        return Ok(None);
+    };
+    let (axis, edge, reverse) = head_profile(scene, id).context("桥头方向缺失")?;
+    let template = &scene.palette.templates[&(id, 0)];
+    let metadata = template
+        .cells
+        .get(usize::from(old.sub))
+        .and_then(|s| *s)
+        .context("桥头子块无效")?;
+    let base = old
+        .level
+        .checked_sub(metadata.height)
+        .context("桥头高度无效")?;
+    ensure!(
+        base <= crate::cliff_tools::MAX_CLIFF_BASE,
+        "桥头高度超出悬崖范围"
+    );
+    let origin = cell(
+        at,
+        -(i32::from(old.sub) % i32::from(template.width)),
+        -(i32::from(old.sub) / i32::from(template.width)),
+    )?;
+    // A saved head hides its former ground. Continue the immediately adjacent
+    // span-side water instead of leaving dry rectangles under coastal piers.
+    let water = template
+        .cells
+        .iter()
+        .enumerate()
+        .find_map(|(sub, metadata)| {
+            if !metadata.is_some_and(|s| s.height == 0) {
+                return None;
+            }
+            let mut p = cell(
+                origin,
+                sub as i32 % i32::from(template.width),
+                sub as i32 / i32::from(template.width),
+            )
+            .ok()?;
+            let depth = if axis == 0 {
+                template.width
+            } else {
+                template.height
+            };
+            p[axis] = if reverse {
+                origin[axis].checked_sub(1)?
+            } else {
+                origin[axis].checked_add(depth)?
+            };
+            if !doc.contains_cell(p) {
+                return None;
+            }
+            let v = value(doc, scene, p);
+            (v.level == base && crate::shore_tools::flat_water(scene, v)).then_some(v)
+        });
+    let mut scratch = doc.fork();
+    let mut result = PlateauPlan {
+        edits: BTreeMap::new(),
+        overlays: BTreeMap::new(),
+        cliffs: vec![],
+        interior: BTreeSet::new(),
+        base,
+    };
+    let mut selection = BTreeSet::new();
+    for (sub, metadata) in template.cells.iter().enumerate() {
+        let Some(metadata) = metadata else { continue };
+        let p = cell(
+            origin,
+            sub as i32 % i32::from(template.width),
+            sub as i32 / i32::from(template.width),
+        )?;
+        doc.check_cell(p)?;
+        let v = value(doc, scene, p);
+        ensure!(
+            v.tile == old.tile
+                && usize::from(v.sub) == sub
+                && v.level.checked_sub(metadata.height) == Some(base),
+            "桥头模板不完整，未擦除"
+        );
+        let relative = i32::from(p[axis]) - i32::from(origin[axis]);
+        // Both heads include a raised cliff lip at `edge`. Rebuild it as
+        // a cliff; treating it as plateau interior shifts the face outward.
+        let high = if reverse {
+            relative > edge
+        } else {
+            relative < edge
+        };
+        let replacement = if !high && let Some(water) = water {
+            TerrainValue {
+                tile: water.tile,
+                sub: water.sub,
+                level: base,
+                ..v
+            }
+        } else {
+            crate::cliff_authoring::clear(scene, v, base + if high { 4 } else { 0 })?
+        };
+        scratch.set(Target::Terrain(p), Some(Value::Terrain(replacement)))?;
+        result.edits.insert(p, replacement);
+        selection.insert(p);
+        let overlay = doc.overlay(p);
+        if scene.high_bridge_overlay_ids.contains(&overlay.0) {
+            scratch.set(Target::Overlay(p), Some(Value::Overlay(255, 0)))?;
+            result.overlays.insert(p, (255, 0));
+        }
+    }
+    let restored = crate::cliff_authoring::repair(&scratch, scene, &selection)?;
+    result.edits.extend(restored.edits);
+    result.cliffs.extend(restored.cliffs);
+    crate::coastal_cliffs::adapt(&scratch, scene, &mut result)?;
+    // Repair produces narrow geometry primitives. Use the same native long
+    // pieces and coordinate-stable visual styles as ordinary cliff authoring.
+    crate::cliff_variants::apply(&scratch, scene, &mut result);
+    Ok(Some(result))
+}
+
 fn saved_head_end(
     doc: &MapDocument,
     scene: &MapScene,

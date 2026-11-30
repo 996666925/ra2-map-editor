@@ -43,7 +43,9 @@ impl Tool {
             Self::Pick => tr!("单击吸取地形，随后回到地形画笔"),
             Self::Waypoint => tr!("单击设置当前航点；编号已存在时会移动该航点"),
             Self::Tunnel => tr!("点击或拖动依次绘制隧道路径；完成后在左侧保存"),
-            Self::Erase => tr!("拖动擦除覆盖物与资源；按住 Shift 锁定地图轴向，Ctrl+Z 撤销整笔"),
+            Self::Erase => {
+                tr!("拖动擦除覆盖物、资源与高桥桥头；按住 Shift 锁定地图轴向，Ctrl+Z 撤销整笔")
+            }
             Self::Terrain => {
                 tr!(
                     "选择地形模式后绘制；放置画笔 Shift 锁轴，连续坡面 Shift 陡坡；松开提交，Esc 取消"
@@ -207,12 +209,13 @@ impl Editor {
             && (self.terrain_mode == ra2_map_scene::terrain_tools::TerrainMode::Subtile
                 || self.terrain_mode.edits_height())
         {
+            let size = self.brush_size_mut();
             ctx.input_mut(|i| {
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::OpenBracket) {
-                    self.radius = self.radius.saturating_sub(1).max(1);
+                    *size = size.saturating_sub(1).max(1);
                 }
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::CloseBracket) {
-                    self.radius = (self.radius + 1).min(5);
+                    *size = (*size + 1).min(5);
                 }
             });
         }

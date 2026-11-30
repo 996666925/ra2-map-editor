@@ -39,7 +39,7 @@ fn materialize_in(
     cache: PathBuf,
 ) -> Result<PathBuf> {
     let identity = format!(
-        "editor-view-v8:{}:{:?}:{:?}:{:?}:{theater}",
+        "editor-view-v10-desert-bridge:{}:{:?}:{:?}:{:?}:{theater}",
         view.revision.id(),
         view.directory,
         view.paths,

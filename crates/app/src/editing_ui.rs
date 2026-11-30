@@ -559,7 +559,7 @@ impl Editor {
         {
             ui.add_space(4.);
             ui.label(RichText::new(tr!("笔刷大小")).color(theme::MUTED).size(11.));
-            ui.add(egui::Slider::new(&mut self.radius, 1..=5).text(tr!("格")));
+            ui.add(egui::Slider::new(self.brush_size_mut(), 1..=5).text(tr!("格")));
         }
         match self.tool {
             Tool::Terrain => {
@@ -752,7 +752,9 @@ impl Editor {
             }
             Tool::Erase => {
                 ui.checkbox(&mut self.auto_walls, tr!("自动重连剩余墙体"));
-                ui.small(tr!("拖动清除格子中的矿石或其他覆盖物。"));
+                ui.small(tr!(
+                    "拖动清除矿石、覆盖物及高桥桥头；桥头按完整模板擦除并补回悬崖。"
+                ));
             }
         }
     }

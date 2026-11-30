@@ -129,7 +129,14 @@ impl ResourceView {
         AssetManager,
         Option<vera20k_core::map::theater::TheaterData>,
     )> {
-        let root = match self.direct_mod_directory()? {
+        // Desert bridge bases are generated native resources, so they also
+        // need the materialized view when no map-specific sources are selected.
+        let direct = if theater.eq_ignore_ascii_case("DESERT") {
+            None
+        } else {
+            self.direct_mod_directory()?
+        };
+        let root = match direct {
             Some(root) => root,
             None => self.materialize(theater, &|| false)?,
         };
@@ -289,7 +296,10 @@ impl ResourceView {
                 .any(|(name, _, _)| name.eq_ignore_ascii_case(theater)),
             "未知地图环境：{theater}"
         );
-        if !self.paths.needs_view() && self.config.ini.is_empty() {
+        if !self.paths.needs_view()
+            && self.config.ini.is_empty()
+            && !theater.eq_ignore_ascii_case("DESERT")
+        {
             return Ok(self.directory.clone());
         }
         let root = cache::materialize(self, theater, cancelled)?;
@@ -530,6 +540,26 @@ impl ResourceView {
         }
         for (target, bytes) in products {
             fs::write(root.join(target), bytes)?;
+        }
+        if theater.eq_ignore_ascii_case("DESERT") {
+            // Resolve after map/Mod overrides and selected INIs. Only the known
+            // retail bytes are repaired; the installation itself stays read-only.
+            let roots = self
+                .ini_config()
+                .resolve(|_| true)
+                .map_err(anyhow::Error::msg)?;
+            let mut manager = native_manager(&self.directory, Some(root), self.ares)?
+                .with_selected_ini_roots(roots);
+            let _ = vera20k_core::map::theater::load_theater(&mut manager, theater);
+            for product in crate::desert_bridge::overrides(&manager)? {
+                let target = root.join(product.name);
+                // Loose TMP inputs can be hard-linked into the view. Unlink
+                // before publishing so even explicit retail copies stay intact.
+                if target.exists() {
+                    fs::remove_file(&target)?;
+                }
+                fs::write(target, product.bytes)?;
+            }
         }
         Ok(())
     }

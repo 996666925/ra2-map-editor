@@ -1,4 +1,5 @@
 //! Installed-asset regression audit: cliff, coastal and river bridges.
+//! Args: GAME_DIR OUTPUT_DIR [THEATER [RESOURCE_DIR]]
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::assets::Install;
 use ra2_map_document::{
@@ -71,7 +72,11 @@ fn verify(
     p.apply(doc)?;
     doc.commit(name);
     let bytes = doc.snapshot().bytes()?;
-    std::fs::write(out.join(format!("{name}.map")), &bytes)?;
+    let map_path = out.join(format!("{name}.map"));
+    std::fs::write(&map_path, &bytes)?;
+    if let Some(resources) = install.map_resources() {
+        resources.write(&map_path)?;
+    }
     let reloaded = load_scene_bytes(
         install,
         name,
@@ -154,6 +159,25 @@ fn verify(
 fn audit(install: &mut Install, theater: &str, out: &Path) -> Result<serde_json::Value> {
     std::fs::create_dir_all(out)?;
     install.activate_theater(theater)?;
+    let mut automatic_desert_bases = None;
+    if theater == "DESERT" && install.map_resources().is_none() {
+        // Exercise the ordinary editor entry point, without the extra art
+        // directory that formerly hid the missing integration.
+        use vera20k_core::assets::asset_manager::{AssetManager, MediaArchiveMode};
+        let mut original =
+            AssetManager::new(install.manager.ra2_dir(), MediaArchiveMode::STOCK_DIGITAL)?;
+        vera20k_core::map::theater::load_theater(&mut original, theater)
+            .context("missing native desert theater")?;
+        let expected = ra2_map_assets::desert_bridge::overrides(&original)?;
+        for product in &expected {
+            ensure!(
+                install.manager.get_ref(&product.name) == Some(product.bytes.as_slice()),
+                "ordinary desert load missed built-in bridge base: {}",
+                product.name
+            );
+        }
+        automatic_desert_bases = Some(expected.len());
+    }
     let scene = load_scene_bytes(
         install,
         "bridge.map",
@@ -284,6 +308,7 @@ fn audit(install: &mut Install, theater: &str, out: &Path) -> Result<serde_json:
             }
             for kind in [BridgeKind::HighConcrete, BridgeKind::HighWood] {
                 let before = doc.snapshot().bytes()?;
+                let bank = doc.fork();
                 let p = bridge_tools::plan(&doc, &scene, rotate([77, 67]), rotate([98, 67]), kind)?;
                 for (a, b) in [
                     ([98, 67], [77, 67]),
@@ -305,6 +330,71 @@ fn audit(install: &mut Install, theater: &str, out: &Path) -> Result<serde_json:
                     if wet { "water" } else { "ravine" }
                 );
                 cases.push(verify(install, &scene, &mut doc, &p, out, &name, true)?);
+                let mut erased = ra2_map_scene::cliff_tools::PlateauPlan {
+                    edits: BTreeMap::new(),
+                    overlays: BTreeMap::new(),
+                    cliffs: vec![],
+                    interior: Default::default(),
+                    base: p.base,
+                };
+                let mut scratch = doc.fork();
+                for &at in p.overlays.keys() {
+                    scratch.set(Target::Overlay(at), Some(Value::Overlay(255, 0)))?;
+                    erased.overlays.insert(at, (255, 0));
+                }
+                let heads: Vec<_> = p
+                    .cliffs
+                    .iter()
+                    .filter(|s| {
+                        [ids.cliffs.bridge_set, ids.cliffs.wood_bridge_set]
+                            .into_iter()
+                            .flatten()
+                            .any(|base| (base..base + 16).contains(&s.tile))
+                    })
+                    .collect();
+                ensure!(heads.len() == 2, "expected two bridgeheads");
+                for head in heads {
+                    let removal = bridge_tools::erase_head(&scratch, &scene, head.origin)?
+                        .context("bridgehead not recognized for erasure")?;
+                    ensure!(
+                        !removal.cliffs.is_empty(),
+                        "erased bridgehead left an open bank"
+                    );
+                    let styles: std::collections::BTreeSet<_> =
+                        removal.cliffs.iter().map(|s| s.tile).collect();
+                    ensure!(
+                        styles.len() >= 2,
+                        "erased bank repeats one narrow cliff style"
+                    );
+                    ensure!(
+                        removal.cliffs.iter().any(|s| {
+                            let t = &scene.palette.templates[&(s.tile, 0)];
+                            if axis == 0 { t.height > 1 } else { t.width > 1 }
+                        }),
+                        "erased bank did not pair narrow cliffs into long pieces"
+                    );
+                    for (&at, v) in &removal.edits {
+                        ensure!(
+                            v.level == value(&bank, &scene, at).level,
+                            "erasure moved the bank height boundary at {at:?}"
+                        );
+                    }
+                    removal.apply(&mut scratch)?;
+                    erased.edits.extend(removal.edits);
+                    erased.cliffs.extend(removal.cliffs);
+                    erased.overlays.extend(removal.overlays);
+                }
+                let erase_name = format!("{name}-erased");
+                cases.push(verify(
+                    install,
+                    &scene,
+                    &mut doc,
+                    &erased,
+                    out,
+                    &erase_name,
+                    true,
+                )?);
+                doc.undo();
                 doc.undo();
             }
         }
@@ -398,14 +488,27 @@ fn audit(install: &mut Install, theater: &str, out: &Path) -> Result<serde_json:
             }
         }
     }
-    Ok(serde_json::json!({"theater":theater,"cases":cases,"water_available":water.is_some()}))
+    Ok(
+        serde_json::json!({"theater":theater,"cases":cases,"water_available":water.is_some(), "automatic_desert_bridge_bases":automatic_desert_bases}),
+    )
 }
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let directory = PathBuf::from(args.next().context("game directory required")?);
     let out = PathBuf::from(args.next().unwrap_or_else(|| "target/bridge-audit".into()));
     let filter = args.next().map(|s| s.to_string_lossy().to_uppercase());
-    let mut install = Install::open(&directory)?;
+    let resources = args
+        .next()
+        .map(|p| -> Result<_> {
+            Ok(ra2_map_assets::map_resources::MapResources {
+                high_priority: vec![ra2_map_assets::map_resources::ResourcePath::map(
+                    std::fs::canonicalize(p)?,
+                )],
+                ..Default::default()
+            })
+        })
+        .transpose()?;
+    let mut install = Install::open_with_resources(&directory, resources, &|| false)?;
     let mut reports = Vec::new();
     for (theater, _) in THEATERS {
         if filter.as_ref().is_some_and(|f| f != theater) {

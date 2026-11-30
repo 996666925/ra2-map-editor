@@ -378,7 +378,7 @@ fn shift_erase_retraction_restores_original_overlays_under_a_wide_brush() {
     e.commit(&scene, "original resources");
     let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
     e.tool = Tool::Erase;
-    e.radius = 2;
+    e.erase_brush_size = 2;
     e.brush_modifiers(egui::Modifiers::SHIFT);
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, Some([26, 21]), false, true, false, None);
@@ -880,5 +880,107 @@ fn untouched_new_map_recovers_without_a_target_and_first_save_clears_dirty() {
     assert_eq!(editor.target, Some(path.clone()));
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn eraser_hover_previews_the_cells_erased_at_each_brush_size_and_view() {
+    let (mut e, ctx, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    e.activate_tool(Tool::Erase);
+    let center = [20, 20];
+    let doc = e.doc.as_mut().unwrap();
+    let mut raised = terrain_tools::value(doc, &scene, center);
+    raised.level = 4;
+    doc.set(Target::Terrain(center), Some(Value::Terrain(raised)))
+        .unwrap();
+    e.commit(&scene, "raised preview cell");
+    let color = Color32::from_rgb(245, 150, 80);
+    let rect = egui::Rect::from_min_size(egui::pos2(30., 50.), egui::vec2(900., 700.));
+    for flat in [false, true] {
+        e.flat_view = flat;
+        for size in [5, 3, 2] {
+            // Leave the first case at the default; later cases exercise resizing.
+            if !flat && size == 5 {
+                assert_eq!(e.erase_brush_size, 5);
+            }
+            e.erase_brush_size = size;
+            let camera = crate::camera::MapCamera {
+                center: scene.bounds.center(),
+                zoom: 0.75,
+            };
+            let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+            let output = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+                e.terrain_preview(ui.painter(), &scene, rect, &camera, Some(center));
+            });
+            let paths: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Path(path) if path.fill == color.gamma_multiply(0.12) => {
+                        Some(path)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                paths.len(),
+                usize::from(size * size),
+                "hover must show the whole brush"
+            );
+            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            e.pointer(&scene, Some(center), true, true, false, None);
+            assert_eq!(paths.len(), e.feedback.len());
+            for cell in &e.feedback {
+                let points = if flat {
+                    crate::flat_view::points(*cell, rect, &camera)
+                } else {
+                    let level = terrain_tools::value(e.doc.as_ref().unwrap(), &scene, *cell).level;
+                    let (x, y) = vera20k_core::map::terrain::iso_to_screen(cell[0], cell[1], level);
+                    let center = rect.min
+                        + (egui::pos2(x + 30., y + 15.) - camera.world_rect(rect).min)
+                            * camera.zoom;
+                    [[0., -15.], [30., 0.], [0., 15.], [-30., 0.]]
+                        .map(|[x, y]| center + egui::vec2(x, y) * camera.zoom)
+                };
+                assert!(
+                    paths.iter().any(|p| p.points == points),
+                    "no preview for erased cell {cell:?}"
+                );
+            }
+            let initial_feedback = e.feedback.clone();
+            let drag_to = [center[0] + 1, center[1]];
+            e.pointer(&scene, Some(drag_to), false, true, false, None);
+            assert!(e.feedback.len() > initial_feedback.len());
+            assert!(initial_feedback.is_subset(&e.feedback));
+            let feedback = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+                e.markers(ui.painter(), &scene, rect, &camera, None);
+            });
+            assert!(
+                feedback.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Path(path)
+                    if path.fill == Color32::from_rgba_unmultiplied(70, 220, 180, 55))
+                }),
+                "erasing must show the brushed cells while dragging"
+            );
+            e.pointer(&scene, Some(drag_to), false, false, true, None);
+            assert!(
+                e.feedback.is_empty(),
+                "release must clear the erased-cell feedback"
+            );
+            let released = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+                e.markers(ui.painter(), &scene, rect, &camera, None);
+            });
+            assert!(
+                released.shapes.iter().all(|shape| {
+                    !matches!(&shape.shape, egui::Shape::Path(path)
+                    if path.fill == Color32::from_rgba_unmultiplied(70, 220, 180, 55))
+                }),
+                "release must remove the green trail"
+            );
+        }
+    }
+    drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }

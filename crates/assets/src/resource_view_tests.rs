@@ -892,3 +892,40 @@ fn custom_modes_replace_or_extend_the_editor_game_mode_choices() {
     assert_eq!(fs::read(fixture.0.join("MPModesMD.ini")).unwrap(), stock);
     assert_eq!(fs::read(extra.join("modes.ini")).unwrap(), patch);
 }
+
+#[test]
+fn desert_uses_generated_resource_view_without_map_configuration_and_preserves_mod_art() {
+    let f = game();
+    for (from, to) in [
+        ("temperatmd.ini", "desertmd.ini"),
+        ("isotem.pal", "isodes.pal"),
+        ("unittem.pal", "unitdes.pal"),
+        ("clear01.tem", "clear01.des"),
+    ] {
+        fs::copy(f.0.join(from), f.0.join(to)).unwrap();
+    }
+    let view = ResourceView::open(&f.0, None, &|| false).unwrap();
+    assert_eq!(
+        view.materialize("TEMPERATE", &|| false).unwrap(),
+        f.0.canonicalize().unwrap()
+    );
+    let root = view.materialize("DESERT", &|| false).unwrap();
+    assert_ne!(
+        root,
+        f.0.canonicalize().unwrap(),
+        "plain maps need the built-in desert art view"
+    );
+    assert!(root.join(".complete").exists());
+    view.manager_for_theater("DESERT").unwrap();
+    let extra = dir(&f.0, "desert-mod");
+    let art = fs::read(f.0.join("clear01.des")).unwrap();
+    fs::write(extra.join("ovrps01.des"), &art).unwrap();
+    let resources = MapResources {
+        high_priority: vec![ResourcePath::map(&extra)],
+        ..Default::default()
+    };
+    let custom = ResourceView::open(&f.0, Some(&resources), &|| false).unwrap();
+    let manager = custom.manager_for_theater("DESERT").unwrap();
+    assert_eq!(manager.get_ref("ovrps01.des"), Some(art.as_slice()));
+    assert_eq!(fs::read(extra.join("ovrps01.des")).unwrap(), art);
+}

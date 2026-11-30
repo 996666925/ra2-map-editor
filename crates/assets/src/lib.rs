@@ -2,6 +2,7 @@
 pub mod assets;
 pub mod catalog;
 mod chinese;
+pub mod desert_bridge;
 pub mod framework;
 pub mod map_resources;
 pub mod map_sprites;

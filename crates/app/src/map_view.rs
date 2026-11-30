@@ -1126,7 +1126,8 @@ impl MapView {
             editor.terrain_preview(&painter, scene, rect, &camera, pointer_at);
         };
         // These guides need the press or drag sample from the current frame.
-        let preview_after_pointer = self.editor.rectangular_plateau_cut_selected()
+        let preview_after_pointer = self.editor.tool == crate::editing::Tool::Erase
+            || self.editor.rectangular_plateau_cut_selected()
             || self.editor.fill_brushing()
             || (self.editor.tool == crate::editing::Tool::Terrain
                 && matches!(
