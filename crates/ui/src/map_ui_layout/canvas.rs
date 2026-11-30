@@ -358,19 +358,8 @@ pub(super) fn show(
         }
         for root in roots {
             if let Some(index) = find_part_index(draft, &root) {
-                paint_part(
-                    ui,
-                    &painter,
-                    draft,
-                    index,
-                    None,
-                    screen,
-                    scale,
-                    &mut HashSet::new(),
-                    0,
-                    &mut draw_selected,
-                    &art,
-                );
+                PreviewRenderer::new(&painter, screen, scale, &art, &mut draw_selected)
+                    .paint_part(ui, draft, index, None, 0);
             }
         }
     });

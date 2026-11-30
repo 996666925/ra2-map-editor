@@ -223,24 +223,23 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
             );
             drop_zone(ui, draft, blank.rect, DropTarget::Root, &mut drop);
             // Keep a long tree reachable while carrying an item near its edges.
-            if egui::DragAndDrop::has_payload_of_type::<TreePayload>(ui.ctx()) {
-                if let Some(pos) = ui
+            if egui::DragAndDrop::has_payload_of_type::<TreePayload>(ui.ctx())
+                && let Some(pos) = ui
                     .ctx()
                     .pointer_hover_pos()
                     .filter(|pos| ui.clip_rect().contains(*pos))
-                {
-                    let clip = ui.clip_rect();
-                    let dy = if pos.y < clip.top() + 24.0 {
-                        -10.0
-                    } else if pos.y > clip.bottom() - 24.0 {
-                        10.0
-                    } else {
-                        0.0
-                    };
-                    if dy != 0.0 {
-                        ui.scroll_with_delta(egui::vec2(0.0, -dy));
-                        ui.ctx().request_repaint();
-                    }
+            {
+                let clip = ui.clip_rect();
+                let dy = if pos.y < clip.top() + 24.0 {
+                    -10.0
+                } else if pos.y > clip.bottom() - 24.0 {
+                    10.0
+                } else {
+                    0.0
+                };
+                if dy != 0.0 {
+                    ui.scroll_with_delta(egui::vec2(0.0, -dy));
+                    ui.ctx().request_repaint();
                 }
             }
         });
@@ -304,14 +303,14 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
             }
         }
     });
-    if action.is_none() && confirmed_delete.is_none() {
-        if let Some((source, target)) = drop {
-            if let Some(index) = apply_drop(draft, &source, target) {
-                selected = Some(index);
-                changed = true;
-                ui.ctx().request_repaint();
-            }
-        }
+    if action.is_none()
+        && confirmed_delete.is_none()
+        && let Some((source, target)) = drop
+        && let Some(index) = apply_drop(draft, &source, target)
+    {
+        selected = Some(index);
+        changed = true;
+        ui.ctx().request_repaint();
     }
 
     let in_panel = ui

@@ -252,7 +252,7 @@ mod tests {
         };
         config.write(&map).unwrap();
         let first = import_png(&source, &map, &[]).unwrap();
-        let again = import_png(&source, &map, &[first.name.clone()]).unwrap();
+        let again = import_png(&source, &map, std::slice::from_ref(&first.name)).unwrap();
         assert_eq!(first.name, again.name);
         assert!(first.name.is_ascii());
         assert_eq!(fs::read(&source).unwrap(), bytes);
@@ -286,7 +286,7 @@ mod tests {
 
         let other = root.path().join("other.yrm");
         fs::write(&other, b"map").unwrap();
-        let reserved = import_png(&source, &other, &[first.name.clone()]).unwrap();
+        let reserved = import_png(&source, &other, std::slice::from_ref(&first.name)).unwrap();
         assert_ne!(first.name, reserved.name);
         assert!(!reserved.folder.join(&first.name).exists());
     }

@@ -112,7 +112,7 @@ fn whole_missing_faces_and_corners_repair_without_changing_intact_templates() {
         erase(&mut doc, &scene, selected.iter().copied(), 4);
         let repaired = plan(&doc, &scene, &selected).unwrap();
         assert!(!repaired.edits.is_empty(), "missing stamp {s:?}");
-        for (&at, _) in &repaired.edits {
+        for &at in repaired.edits.keys() {
             assert!(
                 selected.contains(&at),
                 "repair changed healthy neighbor at {at:?}, stamp {s:?}"
@@ -655,10 +655,11 @@ fn manually_erased_open_corner_repairs_without_any_filled_high_ground() {
                     while let Some(at) = queue.pop_front() {
                         for dx in -1..=1 {
                             for dy in -1..=1 {
-                                if let Some(p) = offset(at, dx, dy) {
-                                    if cliff_cells.contains(&p) && reached.insert(p) {
-                                        queue.push_back(p);
-                                    }
+                                if let Some(p) = offset(at, dx, dy)
+                                    && cliff_cells.contains(&p)
+                                    && reached.insert(p)
+                                {
+                                    queue.push_back(p);
                                 }
                             }
                         }

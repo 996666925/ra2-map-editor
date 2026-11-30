@@ -662,114 +662,6 @@ fn tooltip(part: &Part, art: &PreviewArt) -> String {
     text
 }
 
-fn paint_leaf(
-    painter: &egui::Painter,
-    part: &Part,
-    rect: egui::Rect,
-    scale: f32,
-    hovered: bool,
-    pressed: bool,
-    editing: bool,
-    art: &PreviewArt,
-) {
-    let font = egui::FontId::monospace(10.0 * scale);
-    match kind(part).to_ascii_lowercase().as_str() {
-        "text" => {
-            painter.rect_filled(rect.expand(scale), 0.0, egui::Color32::BLACK);
-            painter.text(
-                rect.min,
-                egui::Align2::LEFT_TOP,
-                display_label(part),
-                font,
-                INK,
-            );
-        }
-        "button" => {
-            let picture = art.paint(painter, part, rect, scale);
-            if !picture {
-                let face = if pressed {
-                    INK
-                } else if hovered {
-                    egui::Color32::from_rgb(52, 49, 37)
-                } else {
-                    egui::Color32::BLACK
-                };
-                painter.rect_filled(rect, 0.0, face);
-                painter.rect_stroke(
-                    rect,
-                    0.0,
-                    egui::Stroke::new(scale, INK),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            painter.text(
-                rect.min + egui::vec2(5.0, 2.0) * scale,
-                egui::Align2::LEFT_TOP,
-                display_label(part),
-                font,
-                if pressed { egui::Color32::BLACK } else { INK },
-            );
-            if editing && !picture && field(part, "Art").is_some() {
-                painter.text(
-                    rect.right_top(),
-                    egui::Align2::RIGHT_TOP,
-                    "Art?",
-                    egui::FontId::monospace(8.0),
-                    GUIDE,
-                );
-            }
-        }
-        "bar" => {
-            // Static Bar starts empty; a module may later set Fill.
-            painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
-            painter.rect_stroke(
-                rect,
-                0.0,
-                egui::Stroke::new(scale, INK),
-                egui::StrokeKind::Inside,
-            );
-        }
-        "image" if art.paint(painter, part, rect, scale) => {}
-        "image" | "list" if editing => {
-            // Editor-only proxies: never use these dimensions in group flow.
-            let proxy = rect;
-            painter.rect_stroke(
-                proxy,
-                0.0,
-                egui::Stroke::new(1.0, GUIDE),
-                egui::StrokeKind::Inside,
-            );
-            let image = kind(part).eq_ignore_ascii_case("Image");
-            if image {
-                painter.line_segment(
-                    [proxy.left_top(), proxy.right_bottom()],
-                    egui::Stroke::new(1.0, GUIDE.gamma_multiply(0.5)),
-                );
-            }
-            painter
-                .with_clip_rect(painter.clip_rect().intersect(proxy))
-                .text(
-                    proxy.min + egui::vec2(3.0, 2.0),
-                    egui::Align2::LEFT_TOP,
-                    if image {
-                        match art.picture(part).map(|picture| &picture.preview) {
-                            Some(ArtPreview::Pending) => tr!("加载中…"),
-                            _ => tr!("图片 · 未加载"),
-                        }
-                    } else {
-                        tr!("列表 · 空")
-                    },
-                    egui::FontId::proportional(9.0),
-                    GUIDE,
-                );
-        }
-        _ => {}
-    }
-}
-
-/// Retained canvas entry point. `forced_rect` is the group's final child rect;
-/// it overrides the child's anchor/offsets, not its already-resolved own size.
-#[allow(clippy::too_many_arguments)]
 // A screen-space editor grip never contributes to the engine's group bounds.
 // Prefer the space above the group; at the artboard top it deliberately overlays
 // children instead, with its widget registered after theirs for hit priority.
@@ -788,114 +680,17 @@ fn group_grip_rect(bounds: egui::Rect, clip: egui::Rect, width: f32) -> egui::Re
     egui::Rect::from_min_size(min, size)
 }
 
-fn paint_group_grip(
-    ui: &mut egui::Ui,
-    painter: &egui::Painter,
-    draft: &mut Draft,
-    index: usize,
-    part: &Part,
-    bounds: egui::Rect,
-    rect: egui::Rect,
+/// Rendering inputs and selection shared by one root and its descendants.
+pub(super) struct PreviewRenderer<'a> {
+    painter: &'a egui::Painter,
     screen: egui::Rect,
     scale: f32,
-    interacting: bool,
-) {
-    let visible = screen
-        .intersect(ui.clip_rect())
-        .intersect(painter.clip_rect());
-    if !visible.is_positive() {
-        return;
-    }
-    let label: String = part.name.chars().take(24).collect();
-    let galley = painter.layout_no_wrap(label, egui::FontId::proportional(11.0), INK);
-    let grip_rect = group_grip_rect(bounds, visible, galley.size().x + 28.0);
-    let id = egui::Id::unique(("map-interface-preview-group-grip", index));
-    let response = ui.interact(
-        grip_rect,
-        id,
-        if interacting {
-            egui::Sense::click_and_drag()
-        } else {
-            egui::Sense::hover()
-        },
-    );
-    let start_id = id.with("origin");
-    if interacting && response.drag_started() {
-        set_gesture_active(ui.ctx(), true);
-        let start = Gesture::for_pointer(part, rect, screen, scale, &response);
-        ui.ctx().data_mut(|d| d.insert_temp(start_id, start));
-    }
-    if interacting
-        && (response.dragged() || response.drag_stopped())
-        && let Some(start) = ui.ctx().data(|d| d.get_temp::<Gesture>(start_id))
-        && let Some(delta) = start.pointer_delta(&response)
-    {
-        move_from_start(
-            &mut draft.parts[index],
-            &start,
-            delta / scale,
-            snap_step(ui.ctx()),
-        );
-    }
-    if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
-        set_gesture_active(ui.ctx(), false);
-        ui.ctx().data_mut(|d| d.remove::<Gesture>(start_id));
-    }
-    if interacting && (response.hovered() || response.dragged()) {
-        ui.ctx().set_cursor_icon(if response.dragged() {
-            egui::CursorIcon::Grabbing
-        } else {
-            egui::CursorIcon::Grab
-        });
-    }
-    let ink = painter.with_clip_rect(visible);
-    ink.rect_filled(grip_rect, 3.0, egui::Color32::from_rgb(25, 42, 63));
-    ink.rect_stroke(
-        grip_rect,
-        3.0,
-        egui::Stroke::new(1.0, BLUE),
-        egui::StrokeKind::Inside,
-    );
-    for row in 0..3 {
-        for column in 0..2 {
-            ink.circle_filled(
-                grip_rect.min + egui::vec2(6.0 + column as f32 * 4.0, 7.0 + row as f32 * 4.0),
-                1.0,
-                BLUE,
-            );
-        }
-    }
-    ink.with_clip_rect(grip_rect.shrink(2.0)).galley(
-        grip_rect.min + egui::vec2(18.0, (grip_rect.height() - galley.size().y) * 0.5),
-        galley,
-        INK,
-    );
-    response.on_hover_text(tr!("拖动容器"));
+    art: &'a PreviewArt,
+    selected: &'a mut Option<usize>,
+    stack: HashSet<String>,
 }
 
-pub(super) fn paint_part(
-    ui: &mut egui::Ui,
-    painter: &egui::Painter,
-    draft: &mut Draft,
-    index: usize,
-    forced_rect: Option<egui::Rect>,
-    screen: egui::Rect,
-    scale: f32,
-    stack: &mut HashSet<String>,
-    depth: usize,
-    selected: &mut Option<usize>,
-    art: &PreviewArt,
-) {
-    if !scale.is_finite() || scale <= 0.0 {
-        return;
-    }
-    let Some(part) = draft.parts.get(index).cloned() else {
-        return;
-    };
-    let identity = part.name.to_ascii_lowercase();
-    if depth > 8 || !stack.insert(identity.clone()) {
-        return;
-    }
+fn preview_interaction(ui: &egui::Ui) -> (bool, bool) {
     let preview_only = ui
         .ctx()
         .data(|d| d.get_temp::<bool>(egui::Id::unique(PREVIEW_ONLY_ID)))
@@ -903,227 +698,449 @@ pub(super) fn paint_part(
     let editing = ui.is_enabled() && !preview_only;
     let interacting =
         editing && !ui.input(|i| i.key_down(egui::Key::Space) || i.pointer.middle_down());
-    if !interacting || !ui.input(|i| i.pointer.primary_down()) {
-        set_gesture_active(ui.ctx(), false);
-    }
-    let root = forced_rect.is_none() && part.parent.is_none();
-    let size = art.size(draft, index, 0);
-    let rect = forced_rect.unwrap_or_else(|| root_rect(&part, size, screen, scale));
-    let clip = painter.with_clip_rect(painter.clip_rect().intersect(screen));
-    // Empty nodes need a usable editor hit target and separated handles, but
-    // that proxy must not affect runtime natural sizes or group flow. Keep a
-    // root proxy on the same screen anchor so right/bottom nodes stay pickable.
-    let proxy = (rect.width() <= 1.0 || rect.height() <= 1.0) && editing;
-    let hit = if proxy {
-        let proxy_size = rect.size().max(egui::vec2(32.0, 24.0));
-        if root {
-            root_rect(&part, proxy_size / scale, screen, scale)
-        } else {
-            egui::Rect::from_min_size(rect.min, proxy_size)
+    (editing, interacting)
+}
+
+impl<'a> PreviewRenderer<'a> {
+    pub(super) fn new(
+        painter: &'a egui::Painter,
+        screen: egui::Rect,
+        scale: f32,
+        art: &'a PreviewArt,
+        selected: &'a mut Option<usize>,
+    ) -> Self {
+        Self {
+            painter,
+            screen,
+            scale,
+            art,
+            selected,
+            stack: HashSet::new(),
         }
-    } else {
-        rect
-    };
-    let children = if is_group(&part) {
-        preview_group_children_with_art(draft, index, depth + 1, art).0
-    } else {
-        Vec::new()
-    };
-    let over_child = ui.input(|i| i.pointer.interact_pos()).is_some_and(|pos| {
-        children.iter().any(|(_, local)| {
-            let r = egui::Rect::from_min_size(
-                rect.min + local.min.to_vec2() * scale,
-                local.size() * scale,
-            );
-            r.contains(pos)
-        })
-    });
-    let drag_id = egui::Id::unique(("map-interface-preview-drag-start", index));
-    let dragging = ui.ctx().data(|d| d.get_temp::<Gesture>(drag_id)).is_some();
-    // A click-only child must not accidentally delegate dragging to its group.
-    // Continue an existing group drag if it subsequently crosses a child.
-    let sense = if interacting && root && (!over_child || dragging) {
-        egui::Sense::click_and_drag()
-    } else if interacting {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let response = ui.interact(
-        hit.intersect(screen).intersect(ui.clip_rect()),
-        egui::Id::unique(("map-interface-preview-part", index)),
-        sense,
-    );
-    if interacting && (response.clicked() || response.drag_started()) {
-        *selected = Some(index);
     }
-    if interacting && root && response.drag_started() {
-        set_gesture_active(ui.ctx(), true);
-        let start = Gesture::for_pointer(&part, rect, screen, scale, &response);
-        ui.ctx().data_mut(|d| d.insert_temp(drag_id, start));
+
+    fn paint_leaf(
+        &self,
+        painter: &egui::Painter,
+        part: &Part,
+        rect: egui::Rect,
+        hovered: bool,
+        pressed: bool,
+        editing: bool,
+    ) {
+        let scale = self.scale;
+        let art = self.art;
+        let font = egui::FontId::monospace(10.0 * scale);
+        match kind(part).to_ascii_lowercase().as_str() {
+            "text" => {
+                painter.rect_filled(rect.expand(scale), 0.0, egui::Color32::BLACK);
+                painter.text(
+                    rect.min,
+                    egui::Align2::LEFT_TOP,
+                    display_label(part),
+                    font,
+                    INK,
+                );
+            }
+            "button" => {
+                let picture = art.paint(painter, part, rect, scale);
+                if !picture {
+                    let face = if pressed {
+                        INK
+                    } else if hovered {
+                        egui::Color32::from_rgb(52, 49, 37)
+                    } else {
+                        egui::Color32::BLACK
+                    };
+                    painter.rect_filled(rect, 0.0, face);
+                    painter.rect_stroke(
+                        rect,
+                        0.0,
+                        egui::Stroke::new(scale, INK),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                painter.text(
+                    rect.min + egui::vec2(5.0, 2.0) * scale,
+                    egui::Align2::LEFT_TOP,
+                    display_label(part),
+                    font,
+                    if pressed { egui::Color32::BLACK } else { INK },
+                );
+                if editing && !picture && field(part, "Art").is_some() {
+                    painter.text(
+                        rect.right_top(),
+                        egui::Align2::RIGHT_TOP,
+                        "Art?",
+                        egui::FontId::monospace(8.0),
+                        GUIDE,
+                    );
+                }
+            }
+            "bar" => {
+                // Static Bar starts empty; a module may later set Fill.
+                painter.rect_filled(rect, 0.0, egui::Color32::BLACK);
+                painter.rect_stroke(
+                    rect,
+                    0.0,
+                    egui::Stroke::new(scale, INK),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            "image" if art.paint(painter, part, rect, scale) => {}
+            "image" | "list" if editing => {
+                // Editor-only proxies: never use these dimensions in group flow.
+                let proxy = rect;
+                painter.rect_stroke(
+                    proxy,
+                    0.0,
+                    egui::Stroke::new(1.0, GUIDE),
+                    egui::StrokeKind::Inside,
+                );
+                let image = kind(part).eq_ignore_ascii_case("Image");
+                if image {
+                    painter.line_segment(
+                        [proxy.left_top(), proxy.right_bottom()],
+                        egui::Stroke::new(1.0, GUIDE.gamma_multiply(0.5)),
+                    );
+                }
+                painter
+                    .with_clip_rect(painter.clip_rect().intersect(proxy))
+                    .text(
+                        proxy.min + egui::vec2(3.0, 2.0),
+                        egui::Align2::LEFT_TOP,
+                        if image {
+                            match art.picture(part).map(|picture| &picture.preview) {
+                                Some(ArtPreview::Pending) => tr!("加载中…"),
+                                _ => tr!("图片 · 未加载"),
+                            }
+                        } else {
+                            tr!("列表 · 空")
+                        },
+                        egui::FontId::proportional(9.0),
+                        GUIDE,
+                    );
+            }
+            _ => {}
+        }
     }
-    if interacting
-        && root
-        && (response.dragged() || response.drag_stopped())
-        && let Some(start) = ui.ctx().data(|d| d.get_temp::<Gesture>(drag_id))
-        && let Some(delta) = start.pointer_delta(&response)
-    {
-        move_from_start(
-            &mut draft.parts[index],
-            &start,
-            delta / scale,
-            snap_step(ui.ctx()),
+
+    fn paint_group_grip(
+        &self,
+        ui: &mut egui::Ui,
+        draft: &mut Draft,
+        index: usize,
+        part: &Part,
+        bounds: egui::Rect,
+        rect: egui::Rect,
+    ) {
+        let screen = self.screen;
+        let scale = self.scale;
+        let painter = self
+            .painter
+            .with_clip_rect(self.painter.clip_rect().intersect(screen));
+        let (_, interacting) = preview_interaction(ui);
+        let visible = screen
+            .intersect(ui.clip_rect())
+            .intersect(painter.clip_rect());
+        if !visible.is_positive() {
+            return;
+        }
+        let label: String = part.name.chars().take(24).collect();
+        let galley = painter.layout_no_wrap(label, egui::FontId::proportional(11.0), INK);
+        let grip_rect = group_grip_rect(bounds, visible, galley.size().x + 28.0);
+        let id = egui::Id::unique(("map-interface-preview-group-grip", index));
+        let response = ui.interact(
+            grip_rect,
+            id,
+            if interacting {
+                egui::Sense::click_and_drag()
+            } else {
+                egui::Sense::hover()
+            },
         );
-        *selected = Some(index);
-    }
-    if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
-        set_gesture_active(ui.ctx(), false);
-        ui.ctx().data_mut(|d| d.remove::<Gesture>(drag_id));
-    }
-    if editing {
-        response.clone().on_hover_text(tooltip(&part, art));
-        if root && interacting && (response.hovered() || response.dragged()) {
+        let start_id = id.with("origin");
+        if interacting && response.drag_started() {
+            set_gesture_active(ui.ctx(), true);
+            let start = Gesture::for_pointer(part, rect, screen, scale, &response);
+            ui.ctx().data_mut(|d| d.insert_temp(start_id, start));
+        }
+        if interacting
+            && (response.dragged() || response.drag_stopped())
+            && let Some(start) = ui.ctx().data(|d| d.get_temp::<Gesture>(start_id))
+            && let Some(delta) = start.pointer_delta(&response)
+        {
+            move_from_start(
+                &mut draft.parts[index],
+                &start,
+                delta / scale,
+                snap_step(ui.ctx()),
+            );
+        }
+        if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+            set_gesture_active(ui.ctx(), false);
+            ui.ctx().data_mut(|d| d.remove::<Gesture>(start_id));
+        }
+        if interacting && (response.hovered() || response.dragged()) {
             ui.ctx().set_cursor_icon(if response.dragged() {
                 egui::CursorIcon::Grabbing
             } else {
                 egui::CursorIcon::Grab
             });
         }
-    }
-    if is_group(&part) {
-        if editing {
-            // Container outlines are editor guides; the engine paints nothing.
-            clip.rect_stroke(
-                hit,
-                0.0,
-                egui::Stroke::new(1.0, GUIDE.gamma_multiply(0.6)),
-                egui::StrokeKind::Inside,
-            );
-        }
-        for (child, local) in children {
-            paint_part(
-                ui,
-                painter,
-                draft,
-                child,
-                Some(egui::Rect::from_min_size(
-                    rect.min + local.min.to_vec2() * scale,
-                    local.size() * scale,
-                )),
-                screen,
-                scale,
-                stack,
-                depth + 1,
-                selected,
-                art,
-            );
-        }
-    } else {
-        paint_leaf(
-            &clip,
-            &part,
-            if proxy && matches!(kind(&part).to_ascii_lowercase().as_str(), "image" | "list") {
-                hit
-            } else {
-                rect
-            },
-            scale,
-            response.hovered(),
-            response.is_pointer_button_down_on(),
-            editing,
-            art,
-        );
-    }
-    if editing && *selected == Some(index) {
-        if root && is_group(&part) {
-            // After child widgets for priority, before resize handles so those
-            // remain usable if a small group's grip overlaps its border.
-            paint_group_grip(
-                ui,
-                &clip,
-                draft,
-                index,
-                &part,
-                hit,
-                rect,
-                screen,
-                scale,
-                interacting,
-            );
-        }
-        let bounds = hit;
-        clip.rect_stroke(
-            bounds,
-            0.0,
-            egui::Stroke::new(2.0, BLUE),
+        let ink = painter.with_clip_rect(visible);
+        ink.rect_filled(grip_rect, 3.0, egui::Color32::from_rgb(25, 42, 63));
+        ink.rect_stroke(
+            grip_rect,
+            3.0,
+            egui::Stroke::new(1.0, BLUE),
             egui::StrokeKind::Inside,
         );
-        for (slot, edge) in HANDLES.into_iter().enumerate() {
-            // Flow owns child position. Its left/top handles cannot move its
-            // origin, so only right/bottom size handles are active.
-            let active = interacting && (root || (edge[0] >= 0 && edge[1] >= 0));
-            let center = handle_center(bounds, edge);
-            let handle_rect = egui::Rect::from_center_size(center, egui::vec2(9.0, 9.0));
-            let id = egui::Id::unique(("map-interface-preview-resize", index, slot));
-            let handle = ui.interact(
-                handle_rect.intersect(screen).intersect(ui.clip_rect()),
-                id,
-                if active {
-                    egui::Sense::drag()
-                } else {
-                    egui::Sense::hover()
-                },
-            );
-            let start_id = id.with("origin");
-            if active && handle.drag_started() {
-                set_gesture_active(ui.ctx(), true);
-                let start = Gesture::for_pointer(&part, bounds, screen, scale, &handle);
-                ui.ctx().data_mut(|d| d.insert_temp(start_id, start));
-            }
-            if active
-                && (handle.dragged() || handle.drag_stopped())
-                && let Some(start) = ui.ctx().data(|d| d.get_temp::<Gesture>(start_id))
-                && let Some(delta) = start.pointer_delta(&handle)
-            {
-                resize_from_start(
-                    &mut draft.parts[index],
-                    &start,
-                    edge,
-                    delta / scale,
-                    snap_step(ui.ctx()),
-                    root,
+        for row in 0..3 {
+            for column in 0..2 {
+                ink.circle_filled(
+                    grip_rect.min + egui::vec2(6.0 + column as f32 * 4.0, 7.0 + row as f32 * 4.0),
+                    1.0,
+                    BLUE,
                 );
             }
-            if handle.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
-                set_gesture_active(ui.ctx(), false);
-                ui.ctx().data_mut(|d| d.remove::<Gesture>(start_id));
+        }
+        ink.with_clip_rect(grip_rect.shrink(2.0)).galley(
+            grip_rect.min + egui::vec2(18.0, (grip_rect.height() - galley.size().y) * 0.5),
+            galley,
+            INK,
+        );
+        response.on_hover_text(tr!("拖动容器"));
+    }
+
+    /// Retained canvas entry point. `forced_rect` is the group's final child rect;
+    /// it overrides the child's anchor/offsets, not its already-resolved own size.
+    pub(super) fn paint_part(
+        &mut self,
+        ui: &mut egui::Ui,
+        draft: &mut Draft,
+        index: usize,
+        forced_rect: Option<egui::Rect>,
+        depth: usize,
+    ) {
+        let painter = self.painter;
+        let screen = self.screen;
+        let scale = self.scale;
+        let art = self.art;
+        if !scale.is_finite() || scale <= 0.0 {
+            return;
+        }
+        let Some(part) = draft.parts.get(index).cloned() else {
+            return;
+        };
+        let identity = part.name.to_ascii_lowercase();
+        if depth > 8 || !self.stack.insert(identity.clone()) {
+            return;
+        }
+        let (editing, interacting) = preview_interaction(ui);
+        if !interacting || !ui.input(|i| i.pointer.primary_down()) {
+            set_gesture_active(ui.ctx(), false);
+        }
+        let root = forced_rect.is_none() && part.parent.is_none();
+        let size = art.size(draft, index, 0);
+        let rect = forced_rect.unwrap_or_else(|| root_rect(&part, size, screen, scale));
+        let clip = painter.with_clip_rect(painter.clip_rect().intersect(screen));
+        // Empty nodes need a usable editor hit target and separated handles, but
+        // that proxy must not affect runtime natural sizes or group flow. Keep a
+        // root proxy on the same screen anchor so right/bottom nodes stay pickable.
+        let proxy = (rect.width() <= 1.0 || rect.height() <= 1.0) && editing;
+        let hit = if proxy {
+            let proxy_size = rect.size().max(egui::vec2(32.0, 24.0));
+            if root {
+                root_rect(&part, proxy_size / scale, screen, scale)
+            } else {
+                egui::Rect::from_min_size(rect.min, proxy_size)
             }
-            if active && (handle.hovered() || handle.dragged()) {
-                ui.ctx().set_cursor_icon(match edge {
-                    [0, _] => egui::CursorIcon::ResizeVertical,
-                    [_, 0] => egui::CursorIcon::ResizeHorizontal,
-                    [-1, -1] | [1, 1] => egui::CursorIcon::ResizeNwSe,
-                    _ => egui::CursorIcon::ResizeNeSw,
+        } else {
+            rect
+        };
+        let children = if is_group(&part) {
+            preview_group_children_with_art(draft, index, depth + 1, art).0
+        } else {
+            Vec::new()
+        };
+        let over_child = ui.input(|i| i.pointer.interact_pos()).is_some_and(|pos| {
+            children.iter().any(|(_, local)| {
+                let r = egui::Rect::from_min_size(
+                    rect.min + local.min.to_vec2() * scale,
+                    local.size() * scale,
+                );
+                r.contains(pos)
+            })
+        });
+        let drag_id = egui::Id::unique(("map-interface-preview-drag-start", index));
+        let dragging = ui.ctx().data(|d| d.get_temp::<Gesture>(drag_id)).is_some();
+        // A click-only child must not accidentally delegate dragging to its group.
+        // Continue an existing group drag if it subsequently crosses a child.
+        let sense = if interacting && root && (!over_child || dragging) {
+            egui::Sense::click_and_drag()
+        } else if interacting {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let response = ui.interact(
+            hit.intersect(screen).intersect(ui.clip_rect()),
+            egui::Id::unique(("map-interface-preview-part", index)),
+            sense,
+        );
+        if interacting && (response.clicked() || response.drag_started()) {
+            *self.selected = Some(index);
+        }
+        if interacting && root && response.drag_started() {
+            set_gesture_active(ui.ctx(), true);
+            let start = Gesture::for_pointer(&part, rect, screen, scale, &response);
+            ui.ctx().data_mut(|d| d.insert_temp(drag_id, start));
+        }
+        if interacting
+            && root
+            && (response.dragged() || response.drag_stopped())
+            && let Some(start) = ui.ctx().data(|d| d.get_temp::<Gesture>(drag_id))
+            && let Some(delta) = start.pointer_delta(&response)
+        {
+            move_from_start(
+                &mut draft.parts[index],
+                &start,
+                delta / scale,
+                snap_step(ui.ctx()),
+            );
+            *self.selected = Some(index);
+        }
+        if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+            set_gesture_active(ui.ctx(), false);
+            ui.ctx().data_mut(|d| d.remove::<Gesture>(drag_id));
+        }
+        if editing {
+            response.clone().on_hover_text(tooltip(&part, art));
+            if root && interacting && (response.hovered() || response.dragged()) {
+                ui.ctx().set_cursor_icon(if response.dragged() {
+                    egui::CursorIcon::Grabbing
+                } else {
+                    egui::CursorIcon::Grab
                 });
             }
-            let color = if active { BLUE } else { GUIDE };
-            clip.rect_filled(
-                handle_rect.shrink(1.0),
-                1.0,
-                egui::Color32::from_rgb(20, 29, 39),
+        }
+        if is_group(&part) {
+            if editing {
+                // Container outlines are editor guides; the engine paints nothing.
+                clip.rect_stroke(
+                    hit,
+                    0.0,
+                    egui::Stroke::new(1.0, GUIDE.gamma_multiply(0.6)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            for (child, local) in children {
+                self.paint_part(
+                    ui,
+                    draft,
+                    child,
+                    Some(egui::Rect::from_min_size(
+                        rect.min + local.min.to_vec2() * scale,
+                        local.size() * scale,
+                    )),
+                    depth + 1,
+                );
+            }
+        } else {
+            self.paint_leaf(
+                &clip,
+                &part,
+                if proxy && matches!(kind(&part).to_ascii_lowercase().as_str(), "image" | "list") {
+                    hit
+                } else {
+                    rect
+                },
+                response.hovered(),
+                response.is_pointer_button_down_on(),
+                editing,
             );
+        }
+        if editing && *self.selected == Some(index) {
+            if root && is_group(&part) {
+                // After child widgets for priority, before resize handles so those
+                // remain usable if a small group's grip overlaps its border.
+                self.paint_group_grip(ui, draft, index, &part, hit, rect);
+            }
+            let bounds = hit;
             clip.rect_stroke(
-                handle_rect.shrink(1.0),
-                1.0,
-                egui::Stroke::new(1.0, color),
+                bounds,
+                0.0,
+                egui::Stroke::new(2.0, BLUE),
                 egui::StrokeKind::Inside,
             );
-            if !root && !active {
-                handle.on_hover_text(tr!("流式布局管理位置；使用右侧或底部手柄调整尺寸"));
+            for (slot, edge) in HANDLES.into_iter().enumerate() {
+                // Flow owns child position. Its left/top handles cannot move its
+                // origin, so only right/bottom size handles are active.
+                let active = interacting && (root || (edge[0] >= 0 && edge[1] >= 0));
+                let center = handle_center(bounds, edge);
+                let handle_rect = egui::Rect::from_center_size(center, egui::vec2(9.0, 9.0));
+                let id = egui::Id::unique(("map-interface-preview-resize", index, slot));
+                let handle = ui.interact(
+                    handle_rect.intersect(screen).intersect(ui.clip_rect()),
+                    id,
+                    if active {
+                        egui::Sense::drag()
+                    } else {
+                        egui::Sense::hover()
+                    },
+                );
+                let start_id = id.with("origin");
+                if active && handle.drag_started() {
+                    set_gesture_active(ui.ctx(), true);
+                    let start = Gesture::for_pointer(&part, bounds, screen, scale, &handle);
+                    ui.ctx().data_mut(|d| d.insert_temp(start_id, start));
+                }
+                if active
+                    && (handle.dragged() || handle.drag_stopped())
+                    && let Some(start) = ui.ctx().data(|d| d.get_temp::<Gesture>(start_id))
+                    && let Some(delta) = start.pointer_delta(&handle)
+                {
+                    resize_from_start(
+                        &mut draft.parts[index],
+                        &start,
+                        edge,
+                        delta / scale,
+                        snap_step(ui.ctx()),
+                        root,
+                    );
+                }
+                if handle.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+                    set_gesture_active(ui.ctx(), false);
+                    ui.ctx().data_mut(|d| d.remove::<Gesture>(start_id));
+                }
+                if active && (handle.hovered() || handle.dragged()) {
+                    ui.ctx().set_cursor_icon(match edge {
+                        [0, _] => egui::CursorIcon::ResizeVertical,
+                        [_, 0] => egui::CursorIcon::ResizeHorizontal,
+                        [-1, -1] | [1, 1] => egui::CursorIcon::ResizeNwSe,
+                        _ => egui::CursorIcon::ResizeNeSw,
+                    });
+                }
+                let color = if active { BLUE } else { GUIDE };
+                clip.rect_filled(
+                    handle_rect.shrink(1.0),
+                    1.0,
+                    egui::Color32::from_rgb(20, 29, 39),
+                );
+                clip.rect_stroke(
+                    handle_rect.shrink(1.0),
+                    1.0,
+                    egui::Stroke::new(1.0, color),
+                    egui::StrokeKind::Inside,
+                );
+                if !root && !active {
+                    handle.on_hover_text(tr!("流式布局管理位置；使用右侧或底部手柄调整尺寸"));
+                }
             }
         }
+        self.stack.remove(&identity);
     }
-    stack.remove(&identity);
 }
 
 #[cfg(test)]

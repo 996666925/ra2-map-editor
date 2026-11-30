@@ -512,8 +512,8 @@ fn parent_picker(ui: &mut egui::Ui, draft: &Draft, index: usize) -> Option<Optio
         .show_ui(ui, |ui| {
             ui.selectable_value(&mut picked, None, tr!("界面（顶层）"));
             for (parent, part) in draft.parts.iter().enumerate() {
-                if can_move_to_parent(draft, index, Some(parent)) {
-                    if ui
+                if can_move_to_parent(draft, index, Some(parent))
+                    && ui
                         .add(
                             egui::Button::new(&part.name)
                                 .selected(picked == Some(parent))
@@ -525,10 +525,9 @@ fn parent_picker(ui: &mut egui::Ui, draft: &Draft, index: usize) -> Option<Optio
                             kind_label(field(part, "Type").unwrap_or(""))
                         ))
                         .clicked()
-                    {
-                        picked = Some(parent);
-                        ui.close();
-                    }
+                {
+                    picked = Some(parent);
+                    ui.close();
                 }
             }
         })

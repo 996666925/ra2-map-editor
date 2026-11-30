@@ -862,10 +862,12 @@ impl MapSettingsUi {
         });
         // Detailed validation belongs in the property inspector. Keep the
         // workspace toolbar single-line, including while a draft is invalid.
-        if command.is_none() && !import_busy && !self.layout_confirm_leave {
-            if let Some(as_new) = crate::form_edit::take_save_shortcut(ui.ctx()) {
-                command = Some(LayoutCommand::Save(as_new));
-            }
+        if command.is_none()
+            && !import_busy
+            && !self.layout_confirm_leave
+            && let Some(as_new) = crate::form_edit::take_save_shortcut(ui.ctx())
+        {
+            command = Some(LayoutCommand::Save(as_new));
         }
         if let Some(command) = command {
             // Inspector inputs still need this frame's final Text/IME events.
@@ -1054,26 +1056,25 @@ impl MapSettingsUi {
         scene: &MapScene,
     ) {
         use crate::map_ui_layout::art_import;
-        if let Some(request) = art_import::take_request(ctx) {
-            if self.layout_art_import.is_none()
-                && editor
-                    .doc
-                    .as_ref()
-                    .is_some_and(|doc| doc.id == request.document)
-                && editor.target.as_ref() == Some(&request.map)
-            {
-                let reserved = scene
-                    .mission_resources
-                    .choices
-                    .get("UiArt")
-                    .into_iter()
-                    .flatten()
-                    .map(|(name, _)| name.clone())
-                    .collect();
-                match art_import::Pending::start(request, reserved, ctx.clone()) {
-                    Ok(job) => self.layout_art_import = Some(job),
-                    Err(error) => art_import::error(ctx, format!("{error:#}")),
-                }
+        if let Some(request) = art_import::take_request(ctx)
+            && self.layout_art_import.is_none()
+            && editor
+                .doc
+                .as_ref()
+                .is_some_and(|doc| doc.id == request.document)
+            && editor.target.as_ref() == Some(&request.map)
+        {
+            let reserved = scene
+                .mission_resources
+                .choices
+                .get("UiArt")
+                .into_iter()
+                .flatten()
+                .map(|(name, _)| name.clone())
+                .collect();
+            match art_import::Pending::start(request, reserved, ctx.clone()) {
+                Ok(job) => self.layout_art_import = Some(job),
+                Err(error) => art_import::error(ctx, format!("{error:#}")),
             }
         }
         let Some(result) = self.layout_art_import.as_ref().and_then(|job| job.poll()) else {

@@ -26,10 +26,11 @@ fn render(
     let scene = load_scene_bytes(install, name, "erasure audit".into(), bytes, Instant::now())?;
     let mut bounds = egui::Rect::NOTHING;
     for c in &scene.cells {
-        if (region[0]..=region[1]).contains(&c.rx) && (region[2]..=region[3]).contains(&c.ry) {
-            if let Some(r) = scene.cell_rect(c) {
-                bounds = bounds.union(r);
-            }
+        if (region[0]..=region[1]).contains(&c.rx)
+            && (region[2]..=region[3]).contains(&c.ry)
+            && let Some(r) = scene.cell_rect(c)
+        {
+            bounds = bounds.union(r);
         }
     }
     bounds = bounds.expand(90.);

@@ -332,7 +332,7 @@ fn unlit_mask_gpu_matches_cpu_for_boolean_and_full_byte_masks() {
     let visual = Arc::make_mut(&mut scene.visual);
     for surface in &mut visual.surfaces {
         let surface = Arc::make_mut(surface);
-        for pixel in surface.rgba.chunks_exact_mut(4) {
+        for pixel in surface.rgba.as_chunks_mut::<4>().0 {
             pixel[..3].copy_from_slice(&[200, 100, 50]);
         }
         surface.unlit = (0..surface.depth.len())
@@ -369,9 +369,7 @@ fn unlit_mask_gpu_matches_cpu_for_boolean_and_full_byte_masks() {
         let actual = target.read_region(&device, &queue, [0, 0], size).unwrap();
         let expected = scene.visual.raster(rect, size, options).unwrap();
         assert!(
-            expected
-                .chunks_exact(4)
-                .any(|pixel| pixel == [200, 100, 50, 255]),
+            expected.as_chunks::<4>().0.contains(&[200, 100, 50, 255]),
             "fixture must draw unlit pixels"
         );
         assert!(

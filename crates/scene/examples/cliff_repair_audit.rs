@@ -36,10 +36,11 @@ fn render_region(
     )?;
     let mut bounds = egui::Rect::NOTHING;
     for c in &scene.cells {
-        if (cells[0]..=cells[1]).contains(&c.rx) && (cells[2]..=cells[3]).contains(&c.ry) {
-            if let Some(r) = scene.cell_rect(c) {
-                bounds = bounds.union(r);
-            }
+        if (cells[0]..=cells[1]).contains(&c.rx)
+            && (cells[2]..=cells[3]).contains(&c.ry)
+            && let Some(r) = scene.cell_rect(c)
+        {
+            bounds = bounds.union(r);
         }
     }
     bounds = bounds.expand(60.);

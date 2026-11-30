@@ -45,19 +45,8 @@ fn frame_scaled(
             let screen =
                 egui::Rect::from_min_size(egui::pos2(40.0, 40.0), egui::vec2(500.0, 400.0));
             let painter = ui.painter().clone();
-            paint_part(
-                ui,
-                &painter,
-                draft,
-                0,
-                None,
-                screen,
-                scale,
-                &mut HashSet::new(),
-                0,
-                selected,
-                &PreviewArt::default(),
-            );
+            PreviewRenderer::new(&painter, screen, scale, &PreviewArt::default(), selected)
+                .paint_part(ui, draft, 0, None, 0);
         });
     });
     let shape_count = output.shapes.len();

@@ -12,7 +12,7 @@ mod hierarchy;
 mod inspector;
 mod renderer;
 
-use renderer::{PreviewArt, paint_part};
+use renderer::{PreviewArt, PreviewRenderer};
 #[cfg(test)]
 use renderer::{preview_group_children, preview_size};
 
@@ -243,14 +243,14 @@ impl Draft {
                 "地图界面部件名重复：{}",
                 part.name
             );
-            if let Some(source) = &part.source_name {
-                if !source.eq_ignore_ascii_case(&part.name) {
-                    anyhow::ensure!(
-                        identities.insert(source.to_ascii_lowercase()),
-                        "部件新名称与原有引用冲突：{}",
-                        part.name
-                    );
-                }
+            if let Some(source) = &part.source_name
+                && !source.eq_ignore_ascii_case(&part.name)
+            {
+                anyhow::ensure!(
+                    identities.insert(source.to_ascii_lowercase()),
+                    "部件新名称与原有引用冲突：{}",
+                    part.name
+                );
             }
         }
         let mut roots_seen = HashSet::new();
@@ -520,9 +520,7 @@ impl Draft {
                     )?;
                 } else if field(part, "Type").is_some_and(|kind| {
                     kind.eq_ignore_ascii_case("Row") || kind.eq_ignore_ascii_case("Column")
-                }) {
-                    ini.set(doc, &section, "Parts", None)?;
-                } else if original.parts.iter().any(|old| {
+                }) || original.parts.iter().any(|old| {
                     old.source_name.as_deref().is_some_and(|source| {
                         source
                             .eq_ignore_ascii_case(part.source_name.as_deref().unwrap_or(&part.name))

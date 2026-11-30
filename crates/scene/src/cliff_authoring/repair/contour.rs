@@ -170,21 +170,20 @@ pub(super) fn repair(
         .collect();
     ranked.sort_unstable_by_key(|&(plane, count)| (std::cmp::Reverse(count), plane));
     let mut corner = None;
-    if let Some(&((nx, ny, c), _)) = ranked.first() {
-        if let Some(&((mx, my, d), _)) = ranked.iter().find(|&&((mx, my, _), _)| nx * my != ny * mx)
-        {
-            let side = |at: Cell, union: bool| {
-                let a = nx * i32::from(at[0]) + ny * i32::from(at[1]) > c;
-                let b = mx * i32::from(at[0]) + my * i32::from(at[1]) > d;
-                if union { a || b } else { a && b }
-            };
-            for union in [false, true] {
-                if rim_low.iter().all(|&at| !side(at, union))
-                    && rim_high.iter().all(|&at| side(at, union))
-                {
-                    corner = Some((nx, ny, c, mx, my, d, union));
-                    break;
-                }
+    if let Some(&((nx, ny, c), _)) = ranked.first()
+        && let Some(&((mx, my, d), _)) = ranked.iter().find(|&&((mx, my, _), _)| nx * my != ny * mx)
+    {
+        let side = |at: Cell, union: bool| {
+            let a = nx * i32::from(at[0]) + ny * i32::from(at[1]) > c;
+            let b = mx * i32::from(at[0]) + my * i32::from(at[1]) > d;
+            if union { a || b } else { a && b }
+        };
+        for union in [false, true] {
+            if rim_low.iter().all(|&at| !side(at, union))
+                && rim_high.iter().all(|&at| side(at, union))
+            {
+                corner = Some((nx, ny, c, mx, my, d, union));
+                break;
             }
         }
     }
@@ -214,10 +213,9 @@ pub(super) fn repair(
                 {
                     if let Some(p) =
                         offset(at, x, y).filter(|p| zone.contains(p) && !blocked.contains(p))
+                        && extended.insert(p)
                     {
-                        if extended.insert(p) {
-                            queue.push_back(p);
-                        }
+                        queue.push_back(p);
                     }
                 }
             }

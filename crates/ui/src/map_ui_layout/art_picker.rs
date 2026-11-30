@@ -322,8 +322,8 @@ pub(super) fn show(
                     ui.spacing_mut().item_spacing = egui::vec2(10., 10.);
                     for row in rows {
                         ui.horizontal(|ui| {
-                            for index in row * columns..((row + 1) * columns).min(matches.len()) {
-                                let (name, source) = matches[index];
+                            for &(name, source) in matches.iter().skip(row * columns).take(columns)
+                            {
                                 if ui
                                     .push_id(name, |ui| {
                                         tile(
