@@ -110,7 +110,7 @@ fn terrain_brush_palette_uses_theater_picture_file_name_art() {
         b"[General]\nClearTile=0\n[TileSet0000]\nSetName=Clear\nFileName=clear\nTilesInSet=1\nPictureFileName=hd\n",
     )
     .unwrap();
-    let rgba = vec![17, 34, 51, 255].repeat(4 * 2);
+    let rgba = [17, 34, 51, 255].repeat(4 * 2);
     std::fs::write(
         fixture.0.join("hd01.png"),
         vera20k_core::assets::picture_file::encode_frames(4, 2, &[rgba]).unwrap(),

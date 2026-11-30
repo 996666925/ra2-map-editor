@@ -130,15 +130,14 @@ impl UiArtPreviews {
                 *last = clock;
                 return preview.clone();
             }
-            if cache.entries.len() >= CACHE_SIZE {
-                if let Some(oldest) = cache
+            if cache.entries.len() >= CACHE_SIZE
+                && let Some(oldest) = cache
                     .entries
                     .iter()
                     .min_by_key(|(_, (last, _))| last)
                     .map(|(name, _)| name.clone())
-                {
-                    cache.entries.remove(&oldest);
-                }
+            {
+                cache.entries.remove(&oldest);
             }
             cache
                 .entries
@@ -232,7 +231,7 @@ fn decode(source: &Source) -> Option<PreviewImage> {
             return None;
         }
         let mut rgba = pcx.to_rgba(None);
-        for color in rgba.chunks_exact_mut(4) {
+        for color in rgba.as_chunks_mut::<4>().0 {
             if color[..3] == [255, 0, 255] {
                 color[3] = 0;
             }

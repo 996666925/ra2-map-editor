@@ -642,8 +642,8 @@ fn picture_mask_marks_house_ramp_steps_and_unlit_pixels_for_static_preview() {
         b"[PICT]\nPicture=unit.png\nPictureSize=3,1\n",
     )
     .unwrap();
-    let picture = vec![[255, 255, 255, 255], [20, 20, 20, 255], [80, 100, 120, 255]].concat();
-    let mask = vec![[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 0, 255]].concat();
+    let picture = [[255, 255, 255, 255], [20, 20, 20, 255], [80, 100, 120, 255]].concat();
+    let mask = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 0, 255]].concat();
     std::fs::write(
         fixture.0.join("unit.png"),
         vera20k_core::assets::picture_file::encode_frames(3, 1, &[picture]).unwrap(),
@@ -715,10 +715,7 @@ fn picture_art_replaces_overlay_frames_too() {
         b"[WALL]\nPicture=wall.png\nPictureSize=1,1\n",
     )
     .unwrap();
-    let frames = [
-        vec![255, 0, 0, 255].repeat(4),
-        vec![0, 0, 255, 255].repeat(4),
-    ];
+    let frames = [[255, 0, 0, 255].repeat(4), [0, 0, 255, 255].repeat(4)];
     std::fs::write(
         fixture.0.join("wall.png"),
         vera20k_core::assets::picture_file::encode_frames(2, 2, &frames).unwrap(),
@@ -1068,13 +1065,10 @@ fn picture_decoder_reuses_animated_pixels_and_mask_after_source_changes() {
     )
     .unwrap();
     let frames = [
-        vec![255, 255, 255, 255].repeat(4),
-        vec![80, 100, 120, 255].repeat(4),
+        [255, 255, 255, 255].repeat(4),
+        [80, 100, 120, 255].repeat(4),
     ];
-    let masks = [
-        vec![255, 0, 0, 255].repeat(4),
-        vec![0, 255, 0, 255].repeat(4),
-    ];
+    let masks = [[255, 0, 0, 255].repeat(4), [0, 255, 0, 255].repeat(4)];
     for (name, frames) in [("wall.png", &frames), ("wall.mask.png", &masks)] {
         std::fs::write(
             fixture.0.join(name),

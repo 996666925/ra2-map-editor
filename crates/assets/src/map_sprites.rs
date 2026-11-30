@@ -1093,7 +1093,7 @@ fn render_model_frame(
         };
         let matrix = model.world_matrix_at(node_index, None);
         for primitive in &mesh.primitives {
-            for indices in primitive.indices.chunks_exact(3) {
+            for indices in primitive.indices.as_chunks::<3>().0 {
                 let mut vertices = [ModelVertex {
                     screen: [0.; 2],
                     depth: 0.,
