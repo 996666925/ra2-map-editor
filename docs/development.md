@@ -21,21 +21,38 @@
 | `crates/app/` | 工作台界面与编辑协调 |
 | `docs/` | 使用、命令行与开发文档 |
 | `examples/` | 资源配置、发布预设和任务脚本示例 |
-| `tools/` | 格式化与兼容验证工具 |
+| `tools/` | 翻译检查与兼容验证工具 |
 | `vendor/vera20k/` | 固定版本的引擎子模块 |
 
 ## 测试与静态检查
 
 ```powershell
-cargo test --locked --workspace
+cargo test --locked --workspace -- --test-threads=1
 cargo clippy --locked --workspace --no-deps --all-targets -- -D warnings
-./tools/format_workspace.ps1 -Check
+just fmt-check
 python tools/check_i18n.py
 ```
 
+格式化统一通过仓库根目录的 `justfile` 执行，需要安装 `just`；其他开发命令也可通过该文件运行。运行 `just` 或 `just --list` 查看全部命令：
+
+| 命令 | 用途 |
+| --- | --- |
+| `just build` | 构建整个编辑器 workspace |
+| `just run` | 启动编辑器，可在后面追加启动参数 |
+| `just fmt` / `just fmt-check` | 格式化或检查编辑器代码，仅处理 workspace 中的包 |
+| `just clippy` | 对整个 workspace 的所有目标执行严格 Clippy 检查 |
+| `just clippy-package ra2-map-assets` | 仅检查指定 crate 的所有目标，包含测试 |
+| `just test` | 单线程运行 workspace 测试 |
+| `just test-package ra2-map-assets --lib` | 单线程运行指定 crate 的库测试，可追加测试名称筛选 |
+| `just check-i18n` | 检查翻译键与占位符 |
+| `just check` | 依次检查格式、翻译、Clippy，并运行 Rust 测试；任一步失败即停止 |
+| `just release` | 构建并打包编辑器 |
+
+`just check` 覆盖上述四项 Rust 与翻译检查。任务 SDK、AssemblyScript 工具和引擎 UI 生命周期的验证仍按 Checks 工作流中的独立步骤执行。
+
 推送分支或提交 PR 时，[Checks 工作流](../.github/workflows/checks.yml) 会在 Windows 上执行上述四项检查。CI 使用固定版本的 Rust 和引擎子模块，不需要游戏资源或 GPU；需要真实资源的忽略测试仍按下文手动执行。全目标 Clippy 包含审计示例，可检查引擎升级后的接口适配。
 
-格式化时去掉 `-Check`。使用该脚本可只处理编辑器 workspace，避免 `cargo fmt --all` 遍历本地引擎依赖。
+使用 `just fmt` 格式化代码，使用 `just fmt-check` 只检查格式。任务直接调用 `cargo fmt` 并显式选择编辑器 workspace 中的包，避免 `--all` 遍历本地引擎依赖。新增或移除 workspace 成员时，同步更新 `justfile` 中的包列表。
 
 体素适配层通过 `#[path]` 直接编译部分引擎源码，这些模块不受 Clippy 的 `--no-deps` 排除。它们在模块入口沿用上游源码的 lint 边界，由引擎工作区负责检查；编辑器自身的适配代码仍接受上述严格检查。排查本地通过而 CI 失败的问题时，可先执行 `cargo clean -p ra2-map-voxel`，再运行全目标 Clippy，避免已有构建缓存掩盖这些模块的诊断。
 

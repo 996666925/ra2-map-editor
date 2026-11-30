@@ -43,6 +43,9 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Install just
+        uses: extractions/setup-just@v3
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
@@ -50,7 +53,7 @@ jobs:
         run: cargo fetch --locked
 
       - name: Check formatting
-        run: ./tools/format_workspace.ps1 -Check
+        run: just fmt-check
 
       - name: Check translations
         run: python tools/check_i18n.py
