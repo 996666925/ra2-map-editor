@@ -391,9 +391,18 @@ impl MapView {
                 self.stage = progress.stage;
             }
         }
-        while !self.workbench.management.dragging()
-            && let Ok(message) = self.loader.results.try_recv()
-        {
+        while !self.workbench.management.dragging() {
+            let message = match self.loader.results.try_recv() {
+                Ok(message) => message,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if self.loading {
+                        self.loading = false;
+                        self.error = Some(tr!("地图加载线程意外结束，请重启编辑器后重试。").into());
+                    }
+                    break;
+                }
+            };
             if message.generation != self.generation {
                 continue;
             }

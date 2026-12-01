@@ -327,15 +327,19 @@ impl WasmMissionUi {
     }
 
     fn begin_build(&mut self, ctx: &egui::Context, path: PathBuf, embed_after_build: Option<u64>) {
-        let (send, receive) = mpsc::channel();
-        self.build_worker = Some(receive);
         self.embed_after_build = embed_after_build;
         self.project_message = tr!("正在构建…").to_owned();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = send.send(mission_project::build_modules(&path));
-            ctx.request_repaint();
-        });
+        self.build_worker = match ra2_map_ui::background::spawn(ctx, "mission-build", move || {
+            mission_project::build_modules(&path)
+        }) {
+            Ok(receiver) => Some(receiver),
+            Err(error) => {
+                self.embed_after_build = None;
+                self.project_message =
+                    tr!("无法启动后台任务：{error}", error = format!("{error:#}"));
+                None
+            }
+        };
     }
 
     fn poll_build(&mut self, ctx: &egui::Context, editor: &Editor, scene: Option<&MapScene>) {
@@ -423,43 +427,43 @@ impl WasmMissionUi {
         }
         let snapshot = doc.snapshot();
         let revision = doc.edit_revision();
-        let ctx = ctx.clone();
-        let (send, recv) = mpsc::channel();
-        self.worker = Some(recv);
         self.reimporting = updates
             .iter()
             .any(|(_, update)| matches!(update, ModuleUpdate::Reload(_)));
         self.reload_error.clear();
         self.message = tr!("正在更新扩展…").to_owned();
-        std::thread::spawn(move || {
-            let result = (|| {
-                let mut sources = Vec::new();
-                for (kind, update) in updates {
-                    let source = match update {
-                        ModuleUpdate::Import(path) => {
-                            let bytes: Arc<[u8]> = wasm_mission::read_module(&path)?.into();
-                            Some(Source { kind, path, bytes })
-                        }
-                        ModuleUpdate::Reload(source) => Some(source),
-                        ModuleUpdate::Remove => None,
-                    };
-                    sources.push((kind, source));
+        self.worker = match ra2_map_ui::background::spawn(ctx, "mission-update", move || {
+            let mut sources = Vec::new();
+            for (kind, update) in updates {
+                let source = match update {
+                    ModuleUpdate::Import(path) => {
+                        let bytes: Arc<[u8]> = wasm_mission::read_module(&path)?.into();
+                        Some(Source { kind, path, bytes })
+                    }
+                    ModuleUpdate::Reload(source) => Some(source),
+                    ModuleUpdate::Remove => None,
+                };
+                sources.push((kind, source));
+            }
+            let modules: Vec<_> = sources
+                .iter()
+                .map(|(kind, source)| (*kind, source.as_ref().map(|source| source.bytes.as_ref())))
+                .collect();
+            let replacement = wasm_mission::prepare_modules(snapshot, revision, &modules)?;
+            Ok(PreparedModule {
+                replacement,
+                sources,
+            })
+        }) {
+            Ok(receiver) => Some(receiver),
+            Err(error) => {
+                self.message = tr!("无法启动后台任务：{error}", error = format!("{error:#}"));
+                if std::mem::take(&mut self.reimporting) {
+                    self.reload_error.clone_from(&self.message);
                 }
-                let modules: Vec<_> = sources
-                    .iter()
-                    .map(|(kind, source)| {
-                        (*kind, source.as_ref().map(|source| source.bytes.as_ref()))
-                    })
-                    .collect();
-                let replacement = wasm_mission::prepare_modules(snapshot, revision, &modules)?;
-                Ok(PreparedModule {
-                    replacement,
-                    sources,
-                })
-            })();
-            let _ = send.send(result);
-            ctx.request_repaint();
-        });
+                None
+            }
+        };
     }
 
     fn poll(&mut self, editor: &mut Editor, scene: Option<&MapScene>) {

@@ -5,6 +5,7 @@
 //! The application owns document history, saving, navigation, and playtesting.
 //! It must not depend on `ra2-map-app`.
 
+pub mod background;
 pub mod completion;
 pub mod form_edit;
 pub mod i18n;

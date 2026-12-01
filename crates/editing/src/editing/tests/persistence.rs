@@ -126,3 +126,93 @@ fn untouched_new_map_recovers_without_a_target_and_first_save_clears_dirty() {
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn file_worker_disconnect_releases_busy_states_without_losing_unsaved_data() {
+    let (mut editor, ctx, root) = editor();
+    let target = root.join("original.map");
+    std::fs::write(&target, b"original bytes").unwrap();
+    let recovery = editor.recovery.clone().unwrap();
+    std::fs::write(&recovery, b"existing recovery").unwrap();
+    let doc = editor.doc.as_mut().unwrap();
+    doc.waypoint(1, [3, 2]).unwrap();
+    doc.commit("unsaved edit");
+    let before = doc.snapshot().bytes().unwrap();
+    let saved_state = doc.saved_state;
+    editor.target = Some(target.clone());
+    editor.saving = true;
+    editor.recovering = true;
+    editor.exporting = true;
+    editor.launching = true;
+    editor.last_edit = Instant::now() - Duration::from_secs(10);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    editor.io.results = receiver;
+    drop(sender);
+
+    editor.poll(&ctx);
+    assert!(editor.io.is_disconnected());
+    assert!(!editor.saving && !editor.recovering && !editor.exporting && !editor.launching);
+    assert!(!editor.saved);
+    assert!(!editor.status.is_empty());
+    assert!(editor.dirty());
+    assert_eq!(editor.doc.as_ref().unwrap().saved_state, saved_state);
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"original bytes");
+    assert_eq!(std::fs::read(&recovery).unwrap(), b"existing recovery");
+
+    // A later UI message must survive polling, with no new autosave submitted.
+    editor.status = "later message".into();
+    editor.poll(&ctx);
+    assert_eq!(editor.status, "later message");
+    assert!(!editor.recovering);
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn queued_save_success_is_applied_before_reporting_file_worker_disconnect() {
+    let (mut editor, ctx, root) = editor();
+    let doc = editor.doc.as_mut().unwrap();
+    doc.waypoint(1, [3, 2]).unwrap();
+    doc.commit("saved edit");
+    let state = doc.state_id;
+    let document = doc.id;
+    let stamp = Stamp::bytes(&doc.snapshot().bytes().unwrap());
+    doc.waypoint(2, [4, 2]).unwrap();
+    doc.commit("newer edit");
+    let before = doc.snapshot().bytes().unwrap();
+    editor.saving = true;
+    let target = root.join("saved.map");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    sender
+        .send(Done::Save {
+            document,
+            state,
+            path: target.clone(),
+            result: Ok(crate::editor_io::Saved {
+                stamp,
+                warning: None,
+            }),
+        })
+        .unwrap();
+    drop(sender);
+    editor.io.results = receiver;
+
+    editor.poll(&ctx);
+    assert!(editor.io.is_disconnected());
+    assert!(!editor.saving);
+    assert!(editor.saved);
+    assert_eq!(editor.target.as_ref(), Some(&target));
+    assert_eq!(editor.expected, Some(stamp));
+    assert_eq!(editor.doc.as_ref().unwrap().saved_state, Some(state));
+    assert!(editor.dirty());
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}

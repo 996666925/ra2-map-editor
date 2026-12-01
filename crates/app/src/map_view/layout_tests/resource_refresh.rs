@@ -88,3 +88,70 @@ fn mission_refresh_preserves_gpu_and_viewport_bindings_through_history() {
     drop(view);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn map_loader_disconnect_ends_loading_and_preserves_unsaved_document() {
+    let (mut view, root) = view();
+    let ctx = egui::Context::default();
+    let doc = view.editor.doc.as_mut().unwrap();
+    doc.waypoint(1, [3, 2]).unwrap();
+    doc.commit("unsaved edit");
+    let before = doc.snapshot().bytes().unwrap();
+    view.editor.queue_structural_refresh();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    view.loader.results = receiver;
+    drop(sender);
+    view.loading = true;
+
+    view.poll(&ctx);
+    assert!(!view.loading);
+    assert!(view.error.is_some());
+    assert!(view.editor.dirty());
+    assert!(view.editor.structural_refresh_pending());
+    assert!(view.editing_blocked());
+    assert_eq!(
+        view.editor
+            .doc
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
+    view.error = Some("later error".into());
+    view.poll(&ctx);
+    assert_eq!(view.error.as_deref(), Some("later error"));
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn stale_map_result_keeps_waiting_until_the_current_worker_disconnects() {
+    let (mut view, root) = view();
+    let ctx = egui::Context::default();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    view.loader.results = receiver;
+    view.generation = 2;
+    view.loading = true;
+    sender
+        .send(crate::map_loader::MapResult {
+            generation: 1,
+            result: Err(anyhow::anyhow!("obsolete result")),
+            gpu: None,
+            timings: Default::default(),
+            preview: None,
+            created: false,
+        })
+        .unwrap();
+
+    view.poll(&ctx);
+    assert!(view.loading);
+    assert!(view.error.is_none());
+    drop(sender);
+    view.poll(&ctx);
+    assert!(!view.loading);
+    assert!(view.error.is_some());
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap();
+}

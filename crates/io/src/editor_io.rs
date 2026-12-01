@@ -137,6 +137,7 @@ pub struct EditorIo {
     sender: mpsc::Sender<Job>,
     pub results: mpsc::Receiver<Done>,
     pub root: PathBuf,
+    disconnected: bool,
 }
 impl EditorIo {
     pub fn new(ctx: egui::Context, root: PathBuf) -> Result<Self> {
@@ -353,8 +354,29 @@ impl EditorIo {
             sender,
             results,
             root,
+            disconnected: false,
         })
     }
+
+    /// Drain completed operations before reporting a terminal worker failure once.
+    pub fn poll(&mut self) -> Result<Option<Done>> {
+        if self.disconnected {
+            return Ok(None);
+        }
+        match self.results.try_recv() {
+            Ok(done) => Ok(Some(done)),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(error @ mpsc::TryRecvError::Disconnected) => {
+                self.disconnected = true;
+                Err(error).context("后台文件线程已退出")
+            }
+        }
+    }
+
+    pub fn is_disconnected(&self) -> bool {
+        self.disconnected
+    }
+
     pub fn send(&self, job: Job) -> Result<()> {
         self.sender
             .send(job)

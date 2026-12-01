@@ -125,6 +125,7 @@ pub(super) struct MapManagement {
     layers: Vec<Arc<ResidentLayer>>,
     layer_targets: HashMap<usize, Arc<Target>>,
     layer_pending: bool,
+    layer_failed: bool,
     layer_keys: Vec<usize>,
     #[cfg(test)]
     composition_jobs: usize,
@@ -175,6 +176,12 @@ impl MapManagement {
             };
         }
         if !self.open {
+            if self.layer_failed {
+                // Re-entering the mode explicitly retries read-only layer loading.
+                self.layer_cache = None;
+                self.layer_keys.clear();
+                self.layer_failed = false;
+            }
             self.camera_shift -= translation(self.document_shift);
             self.published_shift = self.document_shift;
         }
@@ -386,56 +393,68 @@ impl MapManagement {
                     )
                 })
                 .collect();
-            let (tx, rx) = mpsc::channel();
-            self.worker = Some(rx);
-            let ctx = ctx.clone();
-            std::thread::spawn(move || {
-                let result = (|| -> Result<Prepared> {
-                    let composition = workspace.compose(&footprints)?;
-                    let shift = composition.shift;
-                    let replacement =
-                        PreparedReplacement::prepare(snapshot, edit_revision, composition.bytes)?;
-                    Ok(Prepared {
-                        revision,
-                        shift,
-                        replacement,
-                    })
-                })();
-                let _ = tx.send(result);
-                ctx.request_repaint();
-            });
+            self.worker = match ra2_map_ui::background::spawn(ctx, "map-composition", move || {
+                let composition = workspace.compose(&footprints)?;
+                let shift = composition.shift;
+                let replacement =
+                    PreparedReplacement::prepare(snapshot, edit_revision, composition.bytes)?;
+                Ok(Prepared {
+                    revision,
+                    shift,
+                    replacement,
+                })
+            }) {
+                Ok(receiver) => Some(receiver),
+                Err(error) => {
+                    self.apply_requested = false;
+                    self.message = tr!("无法启动后台任务：{error}", error = format!("{error:#}"));
+                    None
+                }
+            };
         }
     }
 
     pub(super) fn poll_layers(&mut self, ctx: &egui::Context, directory: &Path) -> Result<()> {
-        if !self.presenting_layers() && !self.layer_pending {
+        if self.layer_failed || (!self.presenting_layers() && !self.layer_pending) {
             return Ok(());
         }
         if self.layer_cache.is_none() {
-            self.layer_cache = Some(LayerCache::start(
-                ctx.clone(),
-                directory.into(),
-                self.gpu_state.clone(),
-            )?);
+            self.layer_cache = Some(
+                match LayerCache::start(ctx.clone(), directory.into(), self.gpu_state.clone()) {
+                    Ok(cache) => cache,
+                    Err(error) => {
+                        self.layer_pending = false;
+                        self.layer_failed = true;
+                        return Err(error)
+                            .context(tr!("地图图层线程不可用，请重新进入地图管理后重试。"));
+                    }
+                },
+            );
         }
         let cache = self.layer_cache.as_ref().unwrap();
         if self.layer_pending {
             match cache.results.try_recv() {
                 Ok(Ok(layers)) => {
-                    self.layers = layers;
+                    // Targets bind a layer's GPU buffers, so a restarted cache
+                    // must replace bindings even when its source is unchanged.
                     self.layer_targets.retain(|key, _| {
                         self.layers
                             .iter()
-                            .any(|layer| Arc::as_ptr(&layer.source) as usize == *key)
+                            .find(|layer| Arc::as_ptr(&layer.source) as usize == *key)
+                            .is_some_and(|old| layers.iter().any(|new| Arc::ptr_eq(old, new)))
                     });
+                    self.layers = layers;
                     self.layer_pending = false;
                 }
                 Ok(Err(error)) => {
                     self.layer_pending = false;
                     return Err(error);
                 }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    anyhow::bail!("地图图层加载线程已退出");
+                Err(error @ mpsc::TryRecvError::Disconnected) => {
+                    self.layer_pending = false;
+                    self.layer_failed = true;
+                    return Err(error)
+                        .context(tr!("地图图层线程不可用，请重新进入地图管理后重试。"));
                 }
                 Err(mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(16));
@@ -454,9 +473,10 @@ impl MapManagement {
             .map(|p| Arc::as_ptr(&p.clip) as usize)
             .collect();
         if !self.layer_pending && keys != self.layer_keys {
-            cache
-                .requests
-                .send(self.workspace.as_ref().unwrap().fork())?;
+            if let Err(error) = cache.requests.send(self.workspace.as_ref().unwrap().fork()) {
+                self.layer_failed = true;
+                return Err(error).context(tr!("地图图层线程不可用，请重新进入地图管理后重试。"));
+            }
             self.layer_keys = keys;
             self.layer_pending = true;
         }
@@ -470,6 +490,7 @@ impl MapManagement {
             self.layers.clear();
             self.layer_keys.clear();
             self.layer_pending = false;
+            self.layer_failed = false;
         }
     }
 

@@ -68,6 +68,7 @@ pub(super) struct SourceWatch {
     sources: Vec<WatchedSource>,
     worker: Option<mpsc::Receiver<Readings>>,
     next_scan: Option<Instant>,
+    worker_failed: bool,
 }
 
 impl SourceWatch {
@@ -143,9 +144,13 @@ impl SourceWatch {
             match worker.try_recv() {
                 Ok(readings) => {
                     self.worker = None;
+                    self.worker_failed = false;
                     self.observe(readings);
                 }
-                Err(mpsc::TryRecvError::Disconnected) => self.worker = None,
+                Err(error @ mpsc::TryRecvError::Disconnected) => {
+                    self.worker = None;
+                    self.worker_error(&error);
+                }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
@@ -155,16 +160,27 @@ impl SourceWatch {
         let now = Instant::now();
         if self.worker.is_none() && self.next_scan.is_none_or(|next| now >= next) {
             let probes = self.probes();
-            let (send, receive) = mpsc::channel();
-            self.worker = Some(receive);
             self.next_scan = Some(now + SCAN_INTERVAL);
-            let ctx = ctx.clone();
-            std::thread::spawn(move || {
-                let _ = send.send(read_sources(probes));
-                ctx.request_repaint();
-            });
+            self.worker =
+                match ra2_map_ui::background::spawn(ctx, "mission-source-watch", move || {
+                    read_sources(probes)
+                }) {
+                    Ok(receiver) => Some(receiver),
+                    Err(error) => {
+                        self.worker_error(&error);
+                        None
+                    }
+                };
         }
         ctx.request_repaint_after(SCAN_INTERVAL);
+    }
+
+    fn worker_error(&mut self, error: &impl std::fmt::Display) {
+        if !self.worker_failed {
+            log::warn!("Mission source watch failed: {error:#}");
+        }
+        // Retry on the scan interval, reporting only once until a scan succeeds.
+        self.worker_failed = true;
     }
 
     fn probes(&self) -> Vec<Probe> {

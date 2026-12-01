@@ -192,7 +192,18 @@ impl EditorApp {
     }
 
     fn poll_loader(&mut self) {
-        while let Ok(message) = self.loader.results.try_recv() {
+        loop {
+            let message = match self.loader.results.try_recv() {
+                Ok(message) => message,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if self.loading {
+                        self.loading = false;
+                        self.error = Some(tr!("资源加载线程意外结束，请重启编辑器后重试。").into());
+                    }
+                    break;
+                }
+            };
             if message.generation != self.generation {
                 continue;
             }

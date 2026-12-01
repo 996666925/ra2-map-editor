@@ -517,7 +517,22 @@ impl Editor {
         self.doc.as_ref().is_some_and(MapDocument::dirty)
     }
     pub fn poll(&mut self, ctx: &egui::Context) {
-        while let Ok(done) = self.io.results.try_recv() {
+        loop {
+            let done = match self.io.poll() {
+                Ok(Some(done)) => done,
+                Ok(None) => break,
+                Err(error) => {
+                    self.saving = false;
+                    self.recovering = false;
+                    self.exporting = false;
+                    self.launching = false;
+                    self.status = tr!(
+                        "后台文件任务意外结束；请检查目标文件并重启编辑器后重试：{error}",
+                        error = format!("{error:#}")
+                    );
+                    break;
+                }
+            };
             match done {
                 Done::Export { path, result } => {
                     self.exporting = false;
@@ -638,6 +653,7 @@ impl Editor {
             self.discard_recovery();
         }
         if self.dirty()
+            && !self.io.is_disconnected()
             && !self.stroking
             && !self.recovering
             && self.last_edit.elapsed() > Duration::from_secs(3)

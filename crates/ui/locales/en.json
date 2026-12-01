@@ -2602,5 +2602,10 @@
   "按住左键涂抹缺口或错接处，松开修复；Esc 或右键取消。支持缺失子块、断线、转角和手工斜向错接，未填高的悬崖线也能连接。": "Brush over a gap or misplaced join with the left mouse button, then release to repair; Esc or right-click cancels. Repairs missing subtiles, broken lines, corners, and manually misplaced diagonal joins, including outlines without raised ground.",
   "按完整模板修补；手工错接会沿原线走势调整相连地块，绿色预览可能超出画笔。遇到道路、坡道或对象占用时不提交。": "Repairs whole templates. Misplaced manual joins are rebuilt along the original line, so the green preview may extend beyond the brush. Roads, ramps and occupied cells block the edit.",
   "未找到可修补的连接，请将画笔覆盖缺口及两侧悬崖": "No repairable connection found. Brush over the gap and the cliffs on both sides.",
-  "游戏模式 INI": "Game modes INI"
+  "游戏模式 INI": "Game modes INI",
+  "后台文件任务意外结束；请检查目标文件并重启编辑器后重试：{error}": "The background file worker ended unexpectedly. Check the target files and restart the editor before retrying: {error}",
+  "资源加载线程意外结束，请重启编辑器后重试。": "The asset loader ended unexpectedly. Restart the editor before retrying.",
+  "地图加载线程意外结束，请重启编辑器后重试。": "The map loader ended unexpectedly. Restart the editor before retrying.",
+  "无法启动后台任务：{error}": "Cannot start the background task: {error}",
+  "地图图层线程不可用，请重新进入地图管理后重试。": "The map layer worker is unavailable. Re-enter map management to retry."
 }

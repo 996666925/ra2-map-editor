@@ -113,7 +113,7 @@ Windows 可执行文件位于 `target/release/ra2-map-editor.exe`。也可通过
 | 试玩参数、分辨率和多显示器 | [在 VERA20k 中试玩](docs/user-guide.md#在-vera20k-中试玩) |
 | 用 AssemblyScript 创建任务项目并查阅 API | [create-vera-app](crates/create-vera-app/README.md) · [引擎 TSSDK npm 包](crates/vera20k-sdk/README.md) |
 | 启动参数、Mod 配置和批量校验、导出、发布 | [命令行与批处理](docs/cli.md) |
-| 项目结构、测试、格式检查与真实资源验证 | [开发与验证](docs/development.md) |
+| 项目结构、测试组织、错误处理与验证 | [开发与验证](docs/development.md) · [错误处理规范](docs/development.md#错误处理) |
 | 初始化、恢复或升级引擎子模块 | [引擎依赖说明](vendor/README.md) |
 
 ## 当前范围

@@ -1170,15 +1170,17 @@ impl MapSettingsUi {
         scratch.id = doc.id;
         scratch.state_id = doc.state_id;
         let options = self.options.clone().unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.worker = Some(rx);
         self.blocked.clear();
         self.message = tr!("正在后台检查迁移…").into();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(map_settings::plan(&scratch, options, &footprints));
-            ctx.request_repaint();
-        });
+        self.worker = match ra2_map_ui::background::spawn(ctx, "map-settings", move || {
+            map_settings::plan(&scratch, options, &footprints)
+        }) {
+            Ok(receiver) => Some(receiver),
+            Err(error) => {
+                self.message = tr!("无法启动后台任务：{error}", error = format!("{error:#}"));
+                None
+            }
+        };
     }
 
     fn poll_apply(&mut self, ctx: &egui::Context, editor: &mut Editor, scene: &MapScene) {

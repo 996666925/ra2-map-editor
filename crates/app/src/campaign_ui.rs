@@ -72,14 +72,14 @@ impl CampaignUi {
         ctx: &egui::Context,
         task: impl FnOnce() -> anyhow::Result<Done> + Send + 'static,
     ) {
-        let (tx, rx) = mpsc::channel();
-        let ctx = ctx.clone();
-        self.worker = Some(rx);
         self.message = tr!("正在处理…").into();
-        std::thread::spawn(move || {
-            let _ = tx.send(task());
-            ctx.request_repaint();
-        });
+        self.worker = match ra2_map_ui::background::spawn(ctx, "campaign", task) {
+            Ok(receiver) => Some(receiver),
+            Err(error) => {
+                self.message = tr!("无法启动后台任务：{error}", error = format!("{error:#}"));
+                None
+            }
+        };
     }
     pub fn show(&mut self, ctx: &egui::Context, editor: &Editor, directory: &Path) {
         if let Some(rx) = &self.worker {
