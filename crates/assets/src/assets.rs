@@ -51,6 +51,72 @@ pub fn read_art_ini(manager: &AssetManager) -> Result<vera20k_core::rules::ini_p
     read_ini(manager, manager.ini_roots().art())
 }
 
+/// Match the game's ART binding before any catalog or scenario consumes it.
+/// The engine owns SHP/theater lookup and explicit Picture precedence.
+pub(crate) fn art_registry(
+    manager: &AssetManager,
+    art: &vera20k_core::rules::ini_parser::IniFile,
+    theater_ext: &str,
+    theater_name: &str,
+) -> vera20k_core::rules::art_data::ArtRegistry {
+    let mut registry = vera20k_core::rules::art_data::ArtRegistry::from_ini(art);
+    adopt_game_folder_pictures(manager, &mut registry, theater_ext, theater_name);
+    registry
+}
+
+/// Flattened playtest resources must keep a separate base when ART adopts
+/// game-folder pictures. Ask the same binding used by static previews.
+pub fn needs_game_folder_picture_fallback(manager: &AssetManager, theater: &str) -> bool {
+    let art =
+        read_art_ini(manager).unwrap_or_else(|_| vera20k_core::rules::ini_parser::IniFile::empty());
+    let mut registry = vera20k_core::rules::art_data::ArtRegistry::from_ini(&art);
+    adopt_game_folder_pictures(
+        manager,
+        &mut registry,
+        theater::theater_extension(theater).unwrap_or("tem"),
+        theater,
+    )
+}
+
+fn adopt_game_folder_pictures(
+    manager: &AssetManager,
+    registry: &mut vera20k_core::rules::art_data::ArtRegistry,
+    theater_ext: &str,
+    theater_name: &str,
+) -> bool {
+    use vera20k_core::rules::ini_parser::IniFile;
+    if !uses_game_folder_pictures(manager) {
+        return false;
+    }
+    let root = manager.ini_roots().art();
+    let mut names = vec![root];
+    if !root.eq_ignore_ascii_case("artmd.ini") {
+        names.push("artmd.ini");
+    }
+    let mut adopted = false;
+    for name in names {
+        // Same first-candidate selection and 64 MiB bound as game loading.
+        let Some((bytes, source)) = manager.base_asset_candidates(name, 64 << 20).next() else {
+            continue;
+        };
+        match IniFile::from_bytes(bytes) {
+            Ok(folder_art) => {
+                adopted |= !registry
+                    .adopt_game_folder_pictures(&folder_art, theater_ext, theater_name, |file| {
+                        manager.contains(file)
+                    })
+                    .is_empty();
+            }
+            Err(error) => log::warn!("Game folder {name} from {source} does not read ({error})"),
+        }
+    }
+    adopted
+}
+
+fn uses_game_folder_pictures(manager: &AssetManager) -> bool {
+    manager.mod_selected() || !manager.ini_roots().art().eq_ignore_ascii_case("artmd.ini")
+}
+
 /// Apply the selected patch without following its Ares include directives.
 /// Composition must also work when Ares is off, and an include of the standard
 /// name may point back to the patch itself in the overlaid resource manager.
@@ -445,6 +511,12 @@ impl Install {
 
 fn catalog_inputs_equal(old: &AssetManager, new: &AssetManager, theater_name: &str) -> bool {
     if old.ini_roots() != new.ini_roots() || old.ships_ares() != new.ships_ares() {
+        return false;
+    }
+    // Picture adoption also depends on the base ART and which SHPs/pictures
+    // exist in the selected sources. Equal overlaid INIs alone cannot prove
+    // that a catalog remains valid after switching a mod/resource directory.
+    if uses_game_folder_pictures(old) || uses_game_folder_pictures(new) {
         return false;
     }
     let names = [

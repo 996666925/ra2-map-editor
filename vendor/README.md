@@ -5,12 +5,19 @@ The editor pins the engine through its Git tree entry, rather than a moving bran
 Use `git submodule status` for the revision selected by your editor checkout.
 
 The current integration targets VERA20k 0.4.4 development at
-`9aa9a50f55b921063ca7a3fb1f2b68e8689565f8` (updated 2026-11-30). The engine
+`71f9766ccd3d6c810530d29c0b38de4579febc0a` (updated 2026-12-01). The engine
 submodule includes the TypeScript/AssemblyScript TSSDK at `sdk/typescript`; editor
 mission projects build against that SDK rather than a separately maintained API.
 Map resource settings can also select a custom game-mode INI. Replacement and
 incremental merging feed the map's game-mode choices, and isolated playtest/HD
 preview sessions receive the same selected root.
+Editor catalogs and scenario art also use the engine's game-folder picture fallback:
+when a mod's art declares no `Picture=` and its SHP is missing, the game folder's
+selected art root, then `artmd.ini`, can supply the picture. Existing SHPs and
+explicit pictures keep priority. Isolated playtest and HD preview sessions preserve
+the separate game and override roots when that fallback is needed. Mission projects
+still use the published upstream
+SDK; its current 0.1.0 package does not yet declare the RFC 0.3.0 additions.
 The editor accepts waypoint IDs 0 through 18277 and encodes alphabetic mission
 references from A through ZZZ. Waypoints above 701 require VERA20k's extended
 waypoint support.
@@ -102,7 +109,7 @@ cargo build --locked --workspace
 
 For a new checkout, use `git clone --recurse-submodules <editor-repository-url>`.
 The engine is an independent workspace, excluded from the editor workspace.
-Use `./tools/format_workspace.ps1` (`-Check` to check) for editor formatting.
+Use `just fmt` (`just fmt-check` to check) for editor formatting.
 `cargo fmt --all` also traverses local path dependencies and would format upstream sources.
 No sibling `../vera20k` checkout is required.
 
@@ -115,7 +122,7 @@ git -C vendor/vera20k fetch origin
 git -C vendor/vera20k checkout --detach <engine-commit>
 cargo test --locked --workspace
 cargo clippy --locked --workspace --no-deps --all-targets -- -D warnings
-./tools/format_workspace.ps1 -Check
+just fmt-check
 ```
 
 Run the map and SHP/VXL window smoke tests with local game assets as documented

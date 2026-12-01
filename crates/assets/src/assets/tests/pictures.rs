@@ -227,3 +227,165 @@ fn picture_decoder_reuses_animated_pixels_and_mask_after_source_changes() {
         assert_eq!((image.info.width, image.info.height), (1, 1));
     }
 }
+
+// Exercise the catalog and its static sprite path with distinct base/mod ART.
+fn picture_pack_install(base_art: &str, mod_art: &str) -> (Fixture, Fixture, Install) {
+    let game = Fixture::with_startup_archives();
+    let patch = Fixture::new();
+    std::fs::write(
+        game.0.join("rulesmd.ini"),
+        b"[InfantryTypes]\n0=PICT\n[PICT]\nStrength=100\nImage=PICT\n",
+    )
+    .unwrap();
+    std::fs::write(game.0.join("artmd.ini"), base_art).unwrap();
+    std::fs::write(patch.0.join("artmd.ini"), mod_art).unwrap();
+    for (name, color) in [
+        ("game.png", [255, 10, 20, 255]),
+        ("own.png", [10, 255, 20, 255]),
+    ] {
+        std::fs::write(
+            game.0.join(name),
+            vera20k_core::assets::picture_file::encode_frames(1, 1, &[color.to_vec()]).unwrap(),
+        )
+        .unwrap();
+    }
+    let mut install = game.install();
+    install.manager = vera20k_core::assets::asset_manager::AssetManager::with_mod(
+        &game.0,
+        Some(&patch.0),
+        vera20k_core::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+    )
+    .unwrap();
+    (game, patch, install)
+}
+
+#[test]
+fn game_folder_picture_fills_missing_mod_shp_in_catalog_and_scene_sprites() {
+    let (_game, _patch, install) = picture_pack_install(
+        "[PICT]\nPicture=game.png\nPictureSize=1,1\n",
+        "[PICT]\nImage=missing\n",
+    );
+    let catalog = crate::catalog::Catalog::load(&install.manager, &install.theater);
+    let sprites = crate::sprites::SpritePalette::load(&install, &catalog);
+    let image = sprites
+        .get("Infantry", "PICT")
+        .unwrap()
+        .image
+        .as_ref()
+        .expect("a missing mod SHP must use the game folder picture");
+    assert_eq!(image.info.name, "game.png");
+    assert_eq!(image.rgba, [255, 10, 20, 255]);
+    assert_eq!(catalog.art.picture_size("PICT"), Some([1, 1]));
+    assert!(
+        sprites.objects[&("Infantry".into(), "PICT".into())]
+            .facings
+            .len()
+            >= 32
+    );
+    assert!(
+        sprites.objects[&("Infantry".into(), "PICT".into())]
+            .facings
+            .iter()
+            .all(|frame| frame.rgba == image.rgba)
+    );
+}
+
+#[test]
+fn game_folder_picture_preserves_mod_shp_and_explicit_picture_overrides() {
+    let (_game, patch, mut install) = picture_pack_install(
+        "[PICT]\nPicture=game.png\nPictureSize=1,1\n",
+        "[PICT]\nImage=GI\n",
+    );
+    let catalog = crate::catalog::Catalog::load(&install.manager, &install.theater);
+    assert!(install.manager.contains("GI.shp"));
+    assert!(catalog.art.get("PICT").unwrap().picture.is_none());
+
+    std::fs::write(
+        patch.0.join("artmd.ini"),
+        "[PICT]\nPicture=own.png\nPictureSize=1,1\n",
+    )
+    .unwrap();
+    install.manager = vera20k_core::assets::asset_manager::AssetManager::with_mod(
+        &install.directory,
+        Some(&patch.0),
+        vera20k_core::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+    )
+    .unwrap();
+    let catalog = crate::catalog::Catalog::load(&install.manager, &install.theater);
+    let sprites = crate::sprites::SpritePalette::load(&install, &catalog);
+    let image = sprites
+        .get("Infantry", "PICT")
+        .unwrap()
+        .image
+        .as_ref()
+        .unwrap();
+    assert_eq!(image.info.name, "own.png");
+    assert_eq!(image.rgba, [10, 255, 20, 255]);
+}
+
+#[test]
+fn selected_art_root_picture_precedes_artmd_and_additional_art_keeps_priority() {
+    let (game, patch, mut install) = picture_pack_install(
+        "[PICT]\nPicture=game.png\nPictureSize=1,1\n",
+        "[PICT]\nImage=missing\n",
+    );
+    std::fs::write(
+        game.0.join("custom.ini"),
+        "[PICT]\nPicture=own.png\nPictureSize=1,1\n",
+    )
+    .unwrap();
+    std::fs::write(patch.0.join("custom.ini"), "[PICT]\nImage=missing\n").unwrap();
+    let roots = vera20k_core::util::ini_roots::IniRootConfig {
+        profile: vera20k_core::util::ini_roots::IniProfile::Custom,
+        rules: Some("rulesmd.ini".into()),
+        art: Some("custom.ini".into()),
+        ai: Some("aimd.ini".into()),
+        ..Default::default()
+    }
+    .resolve(|_| true)
+    .unwrap();
+    std::fs::write(
+        patch.0.join("extra.ini"),
+        "[PICT]\nPicture=game.png\nPictureSize=1,1\n",
+    )
+    .unwrap();
+    install.manager = vera20k_core::assets::asset_manager::AssetManager::with_mod(
+        &game.0,
+        Some(&patch.0),
+        vera20k_core::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+    )
+    .unwrap()
+    .with_selected_ini_roots(roots);
+    let catalog =
+        crate::catalog::Catalog::load_with_art(&install.manager, &install.theater, None).unwrap();
+    let sprites = crate::sprites::SpritePalette::load(&install, &catalog);
+    assert_eq!(
+        sprites
+            .get("Infantry", "PICT")
+            .unwrap()
+            .image
+            .as_ref()
+            .unwrap()
+            .info
+            .name,
+        "own.png"
+    );
+    let catalog = crate::catalog::Catalog::load_with_art(
+        &install.manager,
+        &install.theater,
+        Some("extra.ini"),
+    )
+    .unwrap();
+    let sprites = crate::sprites::SpritePalette::load(&install, &catalog);
+    assert_eq!(
+        sprites
+            .get("Infantry", "PICT")
+            .unwrap()
+            .image
+            .as_ref()
+            .unwrap()
+            .info
+            .name,
+        "game.png"
+    );
+}

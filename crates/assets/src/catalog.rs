@@ -509,18 +509,23 @@ impl Catalog {
         if let Some(extra_art) = extra_art {
             art.merge(&crate::assets::read_ini(manager, extra_art)?);
         }
+        let theater_name = vera20k_core::map::theater::theater_names_and_extensions()
+            .find(|(_, extension)| *extension == theater.extension)
+            .map_or("TEMPERATE", |(name, _)| name);
         let mut catalog = Self {
             rules,
             strings: CsfFile::load_active(manager.ships_ares(), |name| manager.get_ref(name))
                 .ok()
                 .map(|(table, _)| Arc::new(table)),
-            art: Arc::new(vera20k_core::rules::art_data::ArtRegistry::from_ini(&art)),
+            art: Arc::new(crate::assets::art_registry(
+                manager,
+                &art,
+                theater.extension,
+                theater_name,
+            )),
             ..Self::default()
         };
         catalog.read_registries();
-        let theater_name = vera20k_core::map::theater::theater_names_and_extensions()
-            .find(|(_, extension)| *extension == theater.extension)
-            .map_or("TEMPERATE", |(name, _)| name);
         let map = IniFile::from_str(&format!("[Map]\nTheater={theater_name}\n"));
         if let Ok(registries) = crate::mission_resources::scenario_registries_with_art(
             manager, &map, false, None, extra_art,

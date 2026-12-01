@@ -263,7 +263,14 @@ pub fn scenario_registries_with_art(
         )
         .map_err(|error| error.to_string())?
         .into_parts();
-    rules.install_art_data(vera20k_core::rules::art_data::ArtRegistry::from_ini(&art));
+    let theater = map
+        .section_or_empty("Map")
+        .read_name("Theater", 32)
+        .unwrap_or("TEMPERATE");
+    let extension = vera20k_core::map::theater::theater_extension(theater).unwrap_or("tem");
+    rules.install_art_data(crate::assets::art_registry(
+        manager, &art, extension, theater,
+    ));
     let mut country_names = BTreeMap::new();
     for (id, alias) in rules.cooperative_country_candidates() {
         for token in alias.into_iter().chain(std::iter::once(id)) {
@@ -297,11 +304,6 @@ pub fn scenario_registries_with_art(
         .map_while(|index| rules.particle_system_type_id_by_index(index))
         .map(|id| rules.particle_system_type(id).name.clone())
         .collect();
-    let theater = map
-        .section_or_empty("Map")
-        .read_name("Theater", 32)
-        .unwrap_or("TEMPERATE");
-    let extension = vera20k_core::map::theater::theater_extension(theater).unwrap_or("tem");
     rules.bind_terrain_assets(
         manager,
         extension,

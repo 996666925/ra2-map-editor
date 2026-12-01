@@ -21,22 +21,7 @@ fn mix(path: &Path, items: &[(&str, &[u8])]) {
     fs::write(path, data).unwrap();
 }
 fn game() -> crate::test_support::Fixture {
-    let f = crate::test_support::Fixture::new();
-    for name in [
-        "ra2md.mix",
-        "ra2.mix",
-        "cachemd.mix",
-        "cache.mix",
-        "localmd.mix",
-        "local.mix",
-        "conqmd.mix",
-        "conquer.mix",
-        "cameomd.mix",
-        "cameo.mix",
-    ] {
-        mix(&f.0.join(name), &[]);
-    }
-    f
+    crate::test_support::Fixture::with_startup_archives()
 }
 #[test]
 fn stock_city_buildings_share_corrected_palette_in_preview_and_map() {
@@ -292,6 +277,58 @@ fn map_resource_refresh_reuses_verified_game_revision_and_reloads_new_sources() 
     assert_eq!(
         refreshed.manager.get_ref("second.shp"),
         Some(b"second".as_slice())
+    );
+}
+
+#[test]
+fn resource_switch_rebinds_picture_fallback_when_the_same_art_gains_a_shp() {
+    let f = game();
+    let first = dir(&f.0, "first-picture-sources");
+    let second = dir(&f.0, "second-picture-sources");
+    fs::write(
+        f.0.join("rulesmd.ini"),
+        "[InfantryTypes]\n0=PICT\n[PICT]\nImage=PICT\n",
+    )
+    .unwrap();
+    fs::write(
+        f.0.join("artmd.ini"),
+        "[PICT]\nPicture=game.png\nPictureSize=1,1\n",
+    )
+    .unwrap();
+    fs::write(
+        f.0.join("game.png"),
+        vera20k_core::assets::picture_file::encode_frames(1, 1, &[vec![255, 10, 20, 255]]).unwrap(),
+    )
+    .unwrap();
+    for root in [&first, &second] {
+        fs::write(root.join("artmd.ini"), "[PICT]\nImage=PICT\n").unwrap();
+    }
+    fs::copy(f.0.join("gi.shp"), second.join("PICT.shp")).unwrap();
+    let resources = |root: &Path| {
+        Some(MapResources {
+            directories: vec![ResourcePath::map(root)],
+            ..Default::default()
+        })
+    };
+    let initial =
+        crate::assets::Install::open_with_resources(&f.0, resources(&first), &|| false).unwrap();
+    assert!(initial.catalog.art.declares_picture("PICT"));
+    let refreshed = initial
+        .reconfigure_map_resources_reusing_base_revision(resources(&second), &|| false)
+        .unwrap();
+    assert_eq!(initial.base_revision(), refreshed.base_revision());
+    assert!(!refreshed.catalog.art.declares_picture("PICT"));
+    let sprites = crate::sprites::SpritePalette::load(&refreshed, &refreshed.catalog);
+    assert_eq!(
+        sprites
+            .get("Infantry", "PICT")
+            .unwrap()
+            .image
+            .as_ref()
+            .unwrap()
+            .info
+            .name,
+        "PICT.SHP"
     );
 }
 

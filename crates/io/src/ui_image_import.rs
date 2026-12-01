@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn imported_pcx_is_available_to_the_real_playtest_resource_pipeline() {
-        let game = ra2_map_assets::test_support::Fixture::new();
+        let game = ra2_map_assets::test_support::Fixture::with_startup_archives();
         let root = tempfile::tempdir().unwrap();
         let map = root.path().join("test.yrm");
         let bytes = ra2_map_document::test_support::fixture();

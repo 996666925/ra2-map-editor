@@ -705,18 +705,42 @@ impl SessionResources {
         let map = validate(bytes)?;
         crate::wasm_mission::verify_map(&map.ini)?;
         let root = view.materialize(&map.header.theater, &|| false)?;
+        // Preserve the original game's ART when an override relies on its
+        // Picture declarations. Flattening both roots would erase that fallback.
+        let separate_art = root != self.directory
+            && ra2_map_assets::assets::needs_game_folder_picture_fallback(
+                &view.manager_for_theater(&map.header.theater)?,
+                &map.header.theater,
+            );
+        let mod_root = self.selected_mod_root()?;
         let payload = std::collections::BTreeMap::new();
         let directory = prepare_playtest_files(
             folder,
             &self.directory,
-            (root != self.directory).then_some(root.as_path()),
+            (root != self.directory && !separate_art).then_some(root.as_path()),
             payload,
             options,
         )?;
-        if let Some(mod_root) = self.selected_mod_root()? {
+        if separate_art || mod_root.is_some() {
             let mod_name = "MapResources";
             let target = folder.join("settings/Mods").join(mod_name);
-            stage_playtest_mod(&mod_root, &target)?;
+            if let Some(mod_root) = &mod_root {
+                stage_playtest_mod(mod_root, &target)?;
+            }
+            if separate_art {
+                stage_session_assets(
+                    &target,
+                    &[root.as_path()],
+                    std::collections::BTreeMap::new(),
+                )?;
+                if mod_root.is_none() {
+                    fs::write(
+                        target.join("mod.ini"),
+                        "[Mod]\nName=MapResources\nVersion=1\n",
+                    )?;
+                }
+                pin_playtest_mod_loading(&target)?;
+            }
             let config = folder.join("config.toml");
             let text = fs::read_to_string(&config)?;
             let text = vera20k_core::util::config::set_paths_key(&text, "mod", mod_name);
@@ -801,8 +825,8 @@ fn has_mod_manifest(root: &Path) -> Result<bool> {
 }
 
 /// Stage the Mod manifest and its root-level archives in the isolated profile.
-/// Loose INIs and art have already been merged into the playtest asset root;
-/// MIX archives are read-only and may safely use the shared archive staging.
+/// Loose INIs and art are staged separately. Normalize names like the resource
+/// view so later overlays replace these files on case-sensitive hosts too.
 fn stage_playtest_mod(source: &Path, target: &Path) -> Result<()> {
     fs::create_dir_all(target)?;
     let mut entries = fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -820,12 +844,46 @@ fn stage_playtest_mod(source: &Path, target: &Path) -> Result<()> {
         if !is_manifest && !is_archive {
             continue;
         }
-        let to = target.join(name);
+        let to = target.join(name.to_string_lossy().to_ascii_lowercase());
         if is_archive {
             ra2_map_assets::resource_view::stage_file(&from, &to)?;
         } else {
             fs::copy(&from, &to).with_context(|| format!("暂存 Mod 清单：{}", from.display()))?;
         }
+    }
+    Ok(())
+}
+
+/// Moving loose resource files into a Mod must not newly enable launcher/DLL
+/// discovery. An empty loading section keeps the resolved INI roots and default
+/// archives; authored loading declarations remain authoritative.
+fn pin_playtest_mod_loading(directory: &Path) -> Result<()> {
+    let definition = vera20k_core::util::mod_definition::ModDefinition::read(directory)
+        .map_err(anyhow::Error::msg)?;
+    if !definition.declares_loading() {
+        let path = directory.join("mod.ini");
+        let mut bytes = fs::read(&path)?;
+        let loading = b"\n[Archives]\n";
+        // Keep ordinary metadata byte for byte. At the manifest's 64 KiB
+        // reader limit, retain its parsed display fields in a compact form
+        // instead of making a previously valid manifest too large to load.
+        if bytes.len() + loading.len() > 64 * 1024 {
+            bytes = b"[Mod]\n".to_vec();
+            for (key, value) in [
+                ("Name", &definition.name),
+                ("Version", &definition.version),
+                ("Author", &definition.author),
+                ("About", &definition.about),
+                ("Terms", &definition.terms),
+                ("Needs", &definition.needs),
+            ] {
+                if let Some(value) = value {
+                    writeln!(bytes, "{key}={value}")?;
+                }
+            }
+        }
+        bytes.extend_from_slice(loading);
+        fs::write(path, bytes)?;
     }
     Ok(())
 }
@@ -841,30 +899,13 @@ pub(crate) fn prepare_playtest_files(
         directory.to_path_buf()
     } else {
         let assets = folder.join("assets");
-        fs::create_dir(&assets)?;
         // AssetManager reads loose files only under ra2_dir, not cwd. Keep the
         // original resources alongside mission overrides in this session's root.
-        let mut files = std::collections::BTreeMap::new();
-        for root in [Some(directory), additional].into_iter().flatten() {
-            collect_session_assets(root, &mut files)?;
-        }
-        for (name, source) in files {
-            if resources.contains_key(&name) {
-                continue;
-            }
-            let target = assets.join(&name);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            if name.ends_with(".mix") || name.ends_with(".bag") {
-                ra2_map_assets::resource_view::stage_file(&source, &target)?;
-            } else {
-                fs::copy(&source, &target)?;
-            }
-        }
-        for (name, value) in resources {
-            fs::write(assets.join(name), value)?;
-        }
+        let roots: Vec<_> = [Some(directory), additional]
+            .into_iter()
+            .flatten()
+            .collect();
+        stage_session_assets(&assets, &roots, resources)?;
         assets
     };
     let config =
@@ -877,6 +918,49 @@ pub(crate) fn prepare_playtest_files(
     fs::write(folder.join("config.toml"), config)?;
     options.write_settings(&folder.join("settings"))?;
     Ok(game_dir)
+}
+
+/// Copy mutable loose files and share immutable archives in a session root.
+fn stage_session_assets(
+    directory: &Path,
+    roots: &[&Path],
+    resources: std::collections::BTreeMap<String, Vec<u8>>,
+) -> Result<()> {
+    fs::create_dir_all(directory)?;
+    let mut files = std::collections::BTreeMap::new();
+    for root in roots {
+        collect_session_assets(root, &mut files)?;
+    }
+    for (name, source) in files {
+        if resources.contains_key(&name) {
+            continue;
+        }
+        let target = directory.join(&name);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        // A previous layer may be a hard link. Unlink before replacing it so
+        // fs::copy's fallback can never overwrite an original game archive.
+        if fs::symlink_metadata(&target).is_ok() {
+            fs::remove_file(&target)?;
+        }
+        if name.ends_with(".mix") || name.ends_with(".bag") {
+            ra2_map_assets::resource_view::stage_file(&source, &target)?;
+        } else {
+            fs::copy(&source, &target)?;
+        }
+    }
+    for (name, value) in resources {
+        let target = directory.join(name);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if fs::symlink_metadata(&target).is_ok() {
+            fs::remove_file(&target)?;
+        }
+        fs::write(target, value)?;
+    }
+    Ok(())
 }
 
 fn collect_session_assets(

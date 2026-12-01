@@ -299,7 +299,7 @@ fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
 fn playtest_keeps_plain_resource_directories_out_of_the_mod_profile() {
     use ra2_map_assets::map_resources::{MapResources, ResourcePath};
 
-    let game = ra2_map_assets::test_support::Fixture::new();
+    let game = ra2_map_assets::test_support::Fixture::with_startup_archives();
     let root = root();
     let source = root.join("plain-resources.yrm");
     let bytes = ra2_map_document::new_map::NewMapOptions {
@@ -337,6 +337,225 @@ fn playtest_keeps_plain_resource_directories_out_of_the_mod_profile() {
     assert!(!config.paths.mods_dir().join("MapResources").exists());
 
     drop(session);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn playtest_mod_staging_normalizes_names_before_resource_overlays() {
+    let root = root();
+    let native = root.join("native");
+    let overlay = root.join("overlay");
+    let staged = root.join("staged");
+    fs::create_dir(&native).unwrap();
+    fs::create_dir(&overlay).unwrap();
+    let manifest = b"[Mod]\nName=legacy-\xe9\n";
+    fs::write(native.join("MOD.INI"), manifest).unwrap();
+    fs::write(native.join("EXPANDMD99.MIX"), b"original").unwrap();
+    stage_playtest_mod(&native, &staged).unwrap();
+    let names = || {
+        let mut names: Vec<_> = fs::read_dir(&staged)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(), ["expandmd99.mix", "mod.ini"]);
+    fs::write(overlay.join("expandmd99.mix"), b"override").unwrap();
+    stage_session_assets(&staged, &[overlay.as_path()], Default::default()).unwrap();
+    assert_eq!(names(), ["expandmd99.mix", "mod.ini"]);
+    assert_eq!(
+        fs::read(staged.join("expandmd99.mix")).unwrap(),
+        b"override"
+    );
+    assert_eq!(
+        fs::read(native.join("EXPANDMD99.MIX")).unwrap(),
+        b"original"
+    );
+    pin_playtest_mod_loading(&staged).unwrap();
+    assert!(
+        fs::read(staged.join("mod.ini"))
+            .unwrap()
+            .starts_with(manifest)
+    );
+    assert_eq!(fs::read(native.join("MOD.INI")).unwrap(), manifest);
+    // A second pass is inert, and explicit file/archive/extension declarations
+    // are retained byte for byte rather than replaced by session defaults.
+    let pinned = fs::read(staged.join("mod.ini")).unwrap();
+    pin_playtest_mod_loading(&staged).unwrap();
+    assert_eq!(fs::read(staged.join("mod.ini")).unwrap(), pinned);
+    for declarations in [
+        b"[Files]\nArt=custom.ini\n".as_slice(),
+        b"[Archives]\nExpansionPrefix=custom\n".as_slice(),
+        b"[Extensions]\nAres=yes\n".as_slice(),
+    ] {
+        fs::write(staged.join("mod.ini"), declarations).unwrap();
+        pin_playtest_mod_loading(&staged).unwrap();
+        assert_eq!(fs::read(staged.join("mod.ini")).unwrap(), declarations);
+    }
+    let mut maximum_metadata = b"[Mod]\nName=Large manifest\nVersion=1\nAuthor=Author\nAbout=About\nTerms=Terms\nNeeds=Needs\n;".to_vec();
+    maximum_metadata.resize(64 * 1024, b'x');
+    fs::write(staged.join("mod.ini"), &maximum_metadata).unwrap();
+    let before = vera20k_core::util::mod_definition::ModDefinition::read(&staged).unwrap();
+    pin_playtest_mod_loading(&staged).unwrap();
+    let after = vera20k_core::util::mod_definition::ModDefinition::read(&staged).unwrap();
+    assert!(after.declares_loading());
+    assert_eq!(after.name, before.name);
+    assert_eq!(after.version, before.version);
+    assert_eq!(after.author, before.author);
+    assert_eq!(after.about, before.about);
+    assert_eq!(after.terms, before.terms);
+    assert_eq!(after.needs, before.needs);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn staged_archive_overrides_never_modify_original_hard_links() {
+    let root = root();
+    let original = root.join("original.mix");
+    fs::write(&original, b"original archive").unwrap();
+    let overrides = root.join("overrides");
+    fs::create_dir(&overrides).unwrap();
+    fs::write(overrides.join("base.mix"), b"replacement archive").unwrap();
+    for payload in [false, true] {
+        let staged = root.join(format!("staged-{payload}"));
+        fs::create_dir(&staged).unwrap();
+        ra2_map_assets::resource_view::stage_file(&original, &staged.join("base.mix")).unwrap();
+        let resources = if payload {
+            [("base.mix".into(), b"replacement archive".to_vec())].into()
+        } else {
+            Default::default()
+        };
+        stage_session_assets(&staged, &[overrides.as_path()], resources).unwrap();
+        assert_eq!(
+            fs::read(staged.join("base.mix")).unwrap(),
+            b"replacement archive"
+        );
+        assert_eq!(fs::read(&original).unwrap(), b"original archive");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn playtest_preserves_game_folder_art_for_picture_fallback() {
+    use ra2_map_assets::map_resources::{MapResources, ResourcePath};
+    use vera20k_core::assets::asset_manager::{AssetManager, MediaArchiveMode};
+    let game = ra2_map_assets::test_support::Fixture::with_startup_archives();
+    let base_art = b"; picture pack\n[PICT]\nPicture=pack.png\nPictureSize=1,1\n";
+    fs::write(game.0.join("artmd.ini"), base_art).unwrap();
+    fs::write(
+        game.0.join("rulesmd.ini"),
+        b"[InfantryTypes]\n0=PICT\n[PICT]\nImage=PICT\n",
+    )
+    .unwrap();
+    fs::write(
+        game.0.join("pack.png"),
+        vera20k_core::assets::picture_file::encode_frames(1, 1, &[vec![255, 10, 20, 255]]).unwrap(),
+    )
+    .unwrap();
+    let root = root();
+    for (native_mod, client_metadata) in [
+        (false, 0),
+        (true, 0),
+        (false, 1),
+        (true, 1),
+        (false, 2),
+        (true, 2),
+    ] {
+        let source = root.join(format!("picture-{native_mod}-{client_metadata}.yrm"));
+        let bytes = ra2_map_document::new_map::NewMapOptions {
+            width: 40,
+            height: 25,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap();
+        fs::write(&source, &bytes).unwrap();
+        let patch = root.join(format!("patch-{native_mod}-{client_metadata}"));
+        fs::create_dir(&patch).unwrap();
+        let patch_art = b"; legacy mod\n[PICT]\nImage=PICT\n";
+        fs::write(patch.join("artmd.ini"), patch_art).unwrap();
+        if native_mod {
+            fs::write(
+                patch.join("mod.ini"),
+                b"[Mod]\nName=PictureTest\nVersion=1\n",
+            )
+            .unwrap();
+        }
+        if client_metadata != 0 {
+            // Ordinary resource folders may carry unused launcher metadata.
+            // Creating an isolated Mod must not opt into a new loader policy.
+            fs::create_dir(patch.join("Resources")).unwrap();
+            fs::write(
+                patch.join("Resources/ClientDefinitions.ini"),
+                if client_metadata == 2 {
+                    format!("[Settings]\nUnused={}\n", "x".repeat(4096))
+                } else {
+                    "[Settings]\n".to_owned()
+                },
+            )
+            .unwrap();
+            fs::create_dir(patch.join("INI")).unwrap();
+            fs::write(patch.join("INI/MPMaps.ini"), b"[GameModes]\n0=Standard\n").unwrap();
+        }
+        MapResources {
+            directories: vec![ResourcePath::map(&patch)],
+            ..Default::default()
+        }
+        .write(&source)
+        .unwrap();
+        let session = SessionResources::read(&game.0, Some(&source), None).unwrap();
+        let folder = root.join(format!("session-{native_mod}-{client_metadata}"));
+        fs::create_dir(&folder).unwrap();
+        let prepared = session
+            .prepare(&bytes, &folder, &Default::default())
+            .unwrap();
+        let config =
+            vera20k_core::util::config::GameConfig::load_from(&folder, &folder.join("vera20k.exe"))
+                .unwrap();
+        let staged = config.paths.mods_dir().join("MapResources");
+        assert_eq!(config.paths.mod_name(), Some("MapResources"));
+        let selected = vera20k_core::util::mod_package::ModFolder::loose(staged.clone());
+        let definition = vera20k_core::util::mod_definition::ModDefinition::read(&staged).unwrap();
+        let resources =
+            vera20k_core::assets::asset_manager::mod_resources(&selected, &definition, &config.ini)
+                .unwrap();
+        assert!(resources.client_install.is_none());
+        let mut manager = AssetManager::with_mod_and_ares(
+            &prepared.directory,
+            Some(&selected),
+            MediaArchiveMode::STOCK_DIGITAL,
+            prepared.ares,
+            &resources.archives,
+        )
+        .unwrap()
+        .with_resource_config(&resources)
+        .unwrap();
+        assert_eq!(
+            manager
+                .base_asset_candidates("artmd.ini", 64 << 20)
+                .next()
+                .unwrap()
+                .0,
+            base_art,
+            "the game's picture declarations must remain a separate base source"
+        );
+        assert_eq!(manager.get_ref("artmd.ini").unwrap(), patch_art);
+        let theater = vera20k_core::map::theater::load_theater(&mut manager, "TEMPERATE").unwrap();
+        let catalog = ra2_map_assets::catalog::Catalog::load(&manager, &theater);
+        assert_eq!(
+            catalog
+                .art
+                .resolve_declared_picture("PICT", "PICT")
+                .unwrap()
+                .1
+                .file,
+            "pack.png"
+        );
+        fs::write(staged.join("artmd.ini"), b"session-only edit").unwrap();
+        assert_eq!(fs::read(patch.join("artmd.ini")).unwrap(), patch_art);
+        assert_eq!(fs::read(game.0.join("artmd.ini")).unwrap(), base_art);
+    }
     fs::remove_dir_all(root).unwrap();
 }
 

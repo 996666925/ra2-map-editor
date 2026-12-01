@@ -57,6 +57,26 @@ impl Fixture {
         Self(path)
     }
 
+    /// Empty native archives let synthetic resources use the normal mod loader.
+    pub fn with_startup_archives() -> Self {
+        let fixture = Self::new();
+        for name in [
+            "ra2md.mix",
+            "ra2.mix",
+            "cachemd.mix",
+            "cache.mix",
+            "localmd.mix",
+            "local.mix",
+            "conqmd.mix",
+            "conquer.mix",
+            "cameomd.mix",
+            "cameo.mix",
+        ] {
+            std::fs::write(fixture.0.join(name), [0u8; 10]).unwrap();
+        }
+        fixture
+    }
+
     pub fn install(&self) -> Install {
         Install::from_probe_root(&self.0).unwrap()
     }
