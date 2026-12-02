@@ -106,6 +106,47 @@ fn same_overview_inputs(previous: &Snapshot, next: &Snapshot) -> bool {
             })
 }
 
+pub(super) fn suggested_map_file_name(title: &str) -> String {
+    let mut name = title
+        .trim()
+        .chars()
+        .map(|character| {
+            if character.is_control()
+                || matches!(
+                    character,
+                    '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+                )
+            {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect::<String>();
+    while name.ends_with([' ', '.']) {
+        name.pop();
+    }
+    if name.is_empty() {
+        name.push_str("New Map");
+    }
+    let device_name = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    if matches!(device_name.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || device_name
+            .strip_prefix("COM")
+            .or_else(|| device_name.strip_prefix("LPT"))
+            .is_some_and(|number| {
+                matches!(number, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+            })
+    {
+        name.insert(0, '_');
+    }
+    format!("{name}.yrm")
+}
+
 fn navigator_point(bounds: egui::Rect, rect: egui::Rect, pointer: egui::Pos2) -> egui::Pos2 {
     let t = (pointer - rect.min) / rect.size();
     bounds.min + bounds.size() * t.clamp(egui::Vec2::ZERO, egui::Vec2::splat(1.))
@@ -1151,11 +1192,15 @@ impl MapView {
                 });
             });
             if create {
-                self.workbench.new_map = false;
-                self.create(
-                    PathBuf::from(directory.trim()),
-                    self.workbench.new_options.clone(),
-                );
+                let options = self.workbench.new_options.clone();
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter(tr!("YR 地图"), &["yrm", "map"])
+                    .set_file_name(suggested_map_file_name(&options.title))
+                    .save_file()
+                {
+                    self.workbench.new_map = false;
+                    self.create_at(PathBuf::from(directory.trim()), options, path);
+                }
             } else if cancel || modal.should_close() {
                 self.workbench.new_map = false;
             }

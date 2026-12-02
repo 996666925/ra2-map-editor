@@ -29,6 +29,36 @@ pub(crate) struct CampaignUi {
     report: Option<Report>,
     worker: Option<mpsc::Receiver<anyhow::Result<Done>>>,
 }
+fn campaign_map_name(path: &Path) -> String {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let mut name: String = stem
+        .chars()
+        .take(116)
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    name = name.trim_matches('_').to_owned();
+    if name.is_empty() {
+        name = "MISSION".into();
+    }
+    let uppercase = name.to_ascii_uppercase();
+    if matches!(uppercase.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            uppercase.strip_prefix(prefix).is_some_and(|digit| {
+                matches!(digit, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+            })
+        })
+    {
+        name.insert(0, '_');
+    }
+    format!("{name}.map")
+}
+
 impl CampaignUi {
     pub(crate) fn smoke_open(&mut self, path: &Path) {
         let file = path
@@ -133,7 +163,7 @@ impl CampaignUi {
                 ui.horizontal_wrapped(|ui| {
                     if ui.add_enabled(!self.dirty(),egui::Button::new(tr!("从当前地图新建项目"))).clicked() {
                         if let Some(path)=editor.target.as_ref() {
-                            let name=path.file_name().unwrap_or_default().to_string_lossy().to_ascii_uppercase();
+                            let name=campaign_map_name(path).to_ascii_uppercase();
                             self.project=Project {version:1,id:"EDITOR_CAMPAIGN".into(),entry:name.clone(),missions:vec![Mission {file:name.clone(),source:path.to_string_lossy().into(),side:"GDI".into(),..Default::default()}],..Default::default()};
                             self.current_file=name; self.path=None; self.selected=0; self.saved=String::new(); self.report=None;
                         } else { self.message=tr!("请先将当前地图保存为 .map 文件。").into(); }
@@ -283,4 +313,19 @@ pub(crate) fn basic_field(
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::campaign_map_name;
+    use std::path::Path;
+
+    #[test]
+    fn campaign_map_names_are_map_files_even_when_source_is_yrm() {
+        assert_eq!(campaign_map_name(Path::new("Demo.yrm")), "Demo.map");
+        assert_eq!(campaign_map_name(Path::new("中文 地图.yrm")), "MISSION.map");
+        assert_eq!(campaign_map_name(Path::new("....map")), "MISSION.map");
+        assert_eq!(campaign_map_name(Path::new("CON.yrm")), "_CON.map");
+        assert_eq!(campaign_map_name(Path::new("Com1.yrm")), "_Com1.map");
+    }
 }

@@ -1,4 +1,4 @@
-use super::{Workbench, navigator_point, same_overview_inputs};
+use super::{Workbench, navigator_point, same_overview_inputs, suggested_map_file_name};
 use crate::document::{Target, Value};
 use eframe::egui;
 
@@ -245,4 +245,12 @@ fn navigator_positions_use_the_cropped_world_bounds_and_clamp_dragging() {
         navigator_point(bounds, rect, rect.min - egui::vec2(12., 8.)),
         bounds.min
     );
+}
+
+#[test]
+fn suggested_map_file_names_are_valid_windows_leaf_names() {
+    assert_eq!(suggested_map_file_name("Demo Map"), "Demo Map.yrm");
+    assert_eq!(suggested_map_file_name(" A:B/C. "), "A_B_C.yrm");
+    assert_eq!(suggested_map_file_name("CON"), "_CON.yrm");
+    assert_eq!(suggested_map_file_name("..."), "New Map.yrm");
 }

@@ -40,6 +40,7 @@ pub(crate) fn view() -> (MapView, PathBuf) {
         loading_ui_frames: 0,
         directory: PathBuf::new(),
         smoke_loads: Vec::new(),
+        create_save_path: None,
     };
     (view, root)
 }

@@ -214,14 +214,19 @@ impl MapView {
             });
         });
         if create {
-            self.workbench.random_map = false;
-            self.create_map(
-                PathBuf::from(directory.trim()),
-                MapCreation::Random(
-                    self.workbench.random_options.clone(),
-                    self.current_map_resources(),
-                ),
-            );
+            let options = self.workbench.random_options.clone();
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter(tr!("YR 地图"), &["yrm", "map"])
+                .set_file_name(super::workbench::suggested_map_file_name(&options.title))
+                .save_file()
+            {
+                self.workbench.random_map = false;
+                self.create_map(
+                    PathBuf::from(directory.trim()),
+                    MapCreation::Random(options, self.current_map_resources()),
+                    Some(path),
+                );
+            }
         } else if cancel || modal.should_close() {
             self.workbench.random_map = false;
         }

@@ -286,14 +286,20 @@ impl MapLoader {
             })
             .context("地图线程已退出")
     }
-    pub fn create(&self, generation: u64, directory: PathBuf, options: MapCreation) -> Result<()> {
+    pub fn create(
+        &self,
+        generation: u64,
+        directory: PathBuf,
+        name: String,
+        options: MapCreation,
+    ) -> Result<()> {
         options.validate()?;
         self.latest.store(generation, Ordering::Release);
         self.requests
             .send(MapRequest {
                 generation,
                 directory,
-                name: "Untitled.yrm".into(),
+                name,
                 snapshot: None,
                 new_map: Some(options),
                 profile: Default::default(),

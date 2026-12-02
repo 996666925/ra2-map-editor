@@ -712,7 +712,7 @@ impl MapView {
                         crate::new_map::NewMapOptions::default(),
                     );
                     ensure!(
-                        matches!(self.pending, Some(Leave::New(_, _)))
+                        matches!(self.pending, Some(Leave::New(..)))
                             && self
                                 .editor
                                 .doc

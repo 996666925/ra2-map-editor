@@ -57,6 +57,7 @@ pub struct MapView {
     loading_ui_frames: usize,
     directory: PathBuf,
     smoke_loads: Vec<serde_json::Value>,
+    create_save_path: Option<PathBuf>,
 }
 struct CutPreview {
     plan: std::sync::Weak<ra2_map_scene::cliff_tools::PlateauPlan>,
@@ -66,7 +67,7 @@ struct CutPreview {
 
 enum Leave {
     Open(PathBuf, String),
-    New(PathBuf, Box<MapCreation>),
+    New(PathBuf, Box<MapCreation>, Option<PathBuf>),
     Close,
     Restore(PathBuf),
 }
@@ -117,6 +118,7 @@ impl MapView {
             loading_ui_frames: 0,
             directory: PathBuf::new(),
             smoke_loads: Vec::new(),
+            create_save_path: None,
         })
     }
     pub fn open(&mut self, directory: PathBuf, name: String) {
@@ -174,6 +176,19 @@ impl MapView {
         self.create_map(
             directory,
             MapCreation::Blank(options, self.current_map_resources()),
+            None,
+        );
+    }
+    pub fn create_at(
+        &mut self,
+        directory: PathBuf,
+        options: crate::new_map::NewMapOptions,
+        save_path: PathBuf,
+    ) {
+        self.create_map(
+            directory,
+            MapCreation::Blank(options, self.current_map_resources()),
+            Some(save_path),
         );
     }
     fn current_map_resources(&self) -> Option<ra2_map_assets::map_resources::MapResources> {
@@ -186,7 +201,7 @@ impl MapView {
             })
             .flatten()
     }
-    fn create_map(&mut self, directory: PathBuf, options: MapCreation) {
+    fn create_map(&mut self, directory: PathBuf, options: MapCreation, save_path: Option<PathBuf>) {
         if !self.workbench.map_settings.allow_leave()
             || !self.workbench.mission.allow_leave()
             || !self.editor.check_property_draft()
@@ -203,13 +218,19 @@ impl MapView {
             self.editor.pointer(scene, None, false, false, true, None);
         }
         if self.editor.dirty() || self.editor.saving {
-            self.pending = Some(Leave::New(directory, Box::new(options)));
+            self.pending = Some(Leave::New(directory, Box::new(options), save_path));
             self.leave_after_save = false;
             return;
         }
-        self.load_now(directory, "Untitled.yrm".into(), Some(options));
+        let name = save_path.as_ref().map_or_else(
+            || "Untitled.yrm".to_owned(),
+            |path| path.display().to_string(),
+        );
+        self.create_save_path = save_path;
+        self.load_now(directory, name, Some(options));
     }
     fn open_now(&mut self, directory: PathBuf, name: String) {
+        self.create_save_path = None;
         self.load_now(directory, name, None);
     }
     fn load_now(&mut self, directory: PathBuf, name: String, new_map: Option<MapCreation>) {
@@ -244,13 +265,15 @@ impl MapView {
         self.directory = directory.clone();
         self.smoke_loads.clear();
         let request = if let Some(options) = new_map {
-            self.loader.create(self.generation, directory, options)
+            self.loader
+                .create(self.generation, directory, self.name.clone(), options)
         } else {
             self.loader
                 .request(self.generation, directory, self.name.clone())
         };
         if let Err(e) = request {
             self.loading = false;
+            self.create_save_path = None;
             self.error = Some(format!("{e:#}"));
         }
     }
@@ -262,6 +285,7 @@ impl MapView {
             self.generation += 1;
             self.loader.cancel(self.generation);
             self.loading = false;
+            self.create_save_path = None;
             self.stage = tr!("已取消加载");
             self.status = tr!("已取消；编辑数据仍保留，可刷新资源重新加载预览。").into();
         }
@@ -398,6 +422,7 @@ impl MapView {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     if self.loading {
                         self.loading = false;
+                        self.create_save_path = None;
                         self.error = Some(tr!("地图加载线程意外结束，请重启编辑器后重试。").into());
                     }
                     break;
@@ -463,7 +488,13 @@ impl MapView {
                         );
                         if message.created {
                             self.editor.mark_new();
-                            if let Some(recipe) = &recipe {
+                            let auto_saved = if let Some(path) = self.create_save_path.take() {
+                                self.editor.save_to(path);
+                                true
+                            } else {
+                                false
+                            };
+                            if !auto_saved && let Some(recipe) = &recipe {
                                 self.editor.status = tr!(
                                     "已生成随机地图，种子 {arg0}；Ctrl+S 选择保存位置。",
                                     arg0 = recipe.terrain.seed
@@ -494,7 +525,10 @@ impl MapView {
                         .overview_scene_changed(self.scene.as_ref(), &scene);
                     self.scene = Some(scene);
                 }
-                Err(e) => self.error = Some(format!("{e:#}")),
+                Err(e) => {
+                    self.create_save_path = None;
+                    self.error = Some(format!("{e:#}"));
+                }
             }
         }
         self.max_poll_ms = self
@@ -1318,8 +1352,13 @@ impl MapView {
     fn leave(&mut self, action: Leave, ctx: &egui::Context) {
         match action {
             Leave::Open(directory, name) => self.open_now(directory, name),
-            Leave::New(directory, options) => {
-                self.load_now(directory, "Untitled.yrm".into(), Some(*options))
+            Leave::New(directory, options, save_path) => {
+                let name = save_path.as_ref().map_or_else(
+                    || "Untitled.yrm".to_owned(),
+                    |path| path.display().to_string(),
+                );
+                self.create_save_path = save_path;
+                self.load_now(directory, name, Some(*options))
             }
             Leave::Close => {
                 self.allow_close = true;

@@ -690,13 +690,9 @@ impl Editor {
         }
     }
     pub fn save(&mut self, as_new: bool) {
-        if !self.check_property_draft() {
+        if !self.check_property_draft() || self.saving || self.stroking {
             return;
         }
-        if self.saving || self.stroking {
-            return;
-        }
-        let Some(doc) = &self.doc else { return };
         let ask = as_new || self.target.is_none();
         let path = if ask {
             rfd::FileDialog::new()
@@ -714,25 +710,33 @@ impl Editor {
             self.target.clone()
         };
         if let Some(path) = path {
-            let expected = if self.target.as_ref() == Some(&path) {
-                Expected::Exact(self.expected)
-            } else {
-                Expected::Capture
-            };
-            match self.io.send(Job::Save {
-                directory: Some(self.directory.clone()),
-                source: self.target.clone(),
-                snapshot: doc.snapshot(),
-                path,
-                expected,
-            }) {
-                Ok(()) => {
-                    self.saving = true;
-                    self.saved = false;
-                    self.status = tr!("正在后台校验并保存…").into();
-                }
-                Err(e) => self.status = e.to_string(),
+            self.save_to(path);
+        }
+    }
+
+    pub fn save_to(&mut self, path: PathBuf) {
+        if !self.check_property_draft() || self.saving || self.stroking {
+            return;
+        }
+        let Some(doc) = &self.doc else { return };
+        let expected = if self.target.as_ref() == Some(&path) {
+            Expected::Exact(self.expected)
+        } else {
+            Expected::Capture
+        };
+        match self.io.send(Job::Save {
+            directory: Some(self.directory.clone()),
+            source: self.target.clone(),
+            snapshot: doc.snapshot(),
+            path,
+            expected,
+        }) {
+            Ok(()) => {
+                self.saving = true;
+                self.saved = false;
+                self.status = tr!("正在后台校验并保存…").into();
             }
+            Err(e) => self.status = e.to_string(),
         }
     }
     pub fn play(&mut self) {
