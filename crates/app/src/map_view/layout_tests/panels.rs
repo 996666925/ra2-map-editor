@@ -764,7 +764,7 @@ fn all_workbench_panel_layouts_fit_desktop_and_compact_viewports() {
             .build_ui(|ui| {
                 egui::Panel::top("actions").show(ui, |ui| {
                     ui.horizontal(|ui| view.toolbar(ui, &directory));
-                    view.quick_tools(ui);
+                    view.quick_tools(ui, 32.);
                 });
                 egui::Panel::bottom("status").show(ui, |ui| view.status_bar(ui));
                 egui::Panel::left("library")

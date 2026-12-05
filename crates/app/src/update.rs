@@ -409,7 +409,10 @@ impl Updater {
     }
 
     pub(crate) fn button(&mut self, ui: &mut egui::Ui) {
-        if ui.button(tr!("检查更新…")).clicked() {
+        if ui
+            .add_sized([82., 28.], egui::Button::new(tr!("检查更新…")))
+            .clicked()
+        {
             self.show_dialog = true;
             if matches!(
                 self.status,

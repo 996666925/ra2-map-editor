@@ -219,7 +219,7 @@ impl MapView {
             self.workbench.new_map = true;
         }
     }
-    pub fn toolbar(&mut self, ui: &mut egui::Ui, directory: &str) {
+    pub fn toolbar(&mut self, ui: &mut egui::Ui, directory: &str) -> f32 {
         if self.pending.is_none()
             && !self.workbench.new_map
             && !self.workbench.random_map
@@ -245,7 +245,7 @@ impl MapView {
                 self.workbench.playtest = true;
             }
         }
-        ui.menu_button(tr!("文件"), |ui| {
+        let file_button = ui.menu_button(tr!("文件"), |ui| {
             if ui.button(tr!("新建地图…   Ctrl+N")).clicked() {
                 self.show_new_map();
                 ui.close();
@@ -389,6 +389,7 @@ impl MapView {
                 ui.close();
             }
         });
+        let toolbar_button_height = file_button.response.rect.height();
         if ui
             .add_enabled(
                 self.editor.doc.is_some()
@@ -417,33 +418,53 @@ impl MapView {
         }
         if !self.editor.recoveries.is_empty()
             && ui
-                .small_button(tr!("恢复 {arg0}", arg0 = self.editor.recoveries.len()))
+                .add_sized(
+                    [73., toolbar_button_height],
+                    egui::Button::new(tr!("恢复 {arg0}", arg0 = self.editor.recoveries.len())),
+                )
                 .on_hover_text(tr!("发现可恢复的地图快照"))
                 .clicked()
         {
             self.show_project_settings();
         }
         ui.separator();
-        if theme::button(ui, Icon::Folder, tr!("打开"), 73., false)
-            .on_hover_text(tr!("打开地图文件  Ctrl+O"))
-            .clicked()
+        if theme::button_with_height(
+            ui,
+            Icon::Folder,
+            tr!("打开"),
+            73.,
+            toolbar_button_height,
+            false,
+        )
+        .on_hover_text(tr!("打开地图文件  Ctrl+O"))
+        .clicked()
         {
             self.pick_map(directory);
         }
         if let Some(scene) = &self.scene {
             ui.add_enabled_ui(
                 !self.workbench.mission.has_draft() && !self.workbench.map_settings.open,
-                |ui| self.editor.document_actions(ui, scene),
+                |ui| {
+                    self.editor
+                        .document_actions(ui, scene, toolbar_button_height)
+                },
             )
             .response
             .on_disabled_hover_text(tr!("请先完成或取消当前任务输入。"));
         } else {
             ui.add_enabled_ui(false, |ui| {
-                theme::button(ui, Icon::Save, tr!("保存"), 73., false);
+                theme::button_with_height(
+                    ui,
+                    Icon::Save,
+                    tr!("保存"),
+                    73.,
+                    toolbar_button_height,
+                    false,
+                );
             });
         }
         if ui
-            .add_sized([56., 32.], egui::Button::new(tr!("帮助")))
+            .add_sized([73., toolbar_button_height], egui::Button::new(tr!("帮助")))
             .on_hover_text(tr!("操作说明与快捷键  F1"))
             .clicked()
         {
@@ -484,7 +505,14 @@ impl MapView {
             |ui| {
                 if ui
                     .add_enabled_ui(self.editor.doc.is_some() && !self.editor.stroking, |ui| {
-                        theme::button(ui, Icon::Play, tr!("试玩"), 76., false)
+                        theme::button_with_height(
+                            ui,
+                            Icon::Play,
+                            tr!("试玩"),
+                            76.,
+                            toolbar_button_height,
+                            false,
+                        )
                     })
                     .inner
                     .on_hover_text(tr!(
@@ -497,12 +525,15 @@ impl MapView {
                 }
             },
         );
+        toolbar_button_height
     }
-    pub fn quick_tools(&mut self, ui: &mut egui::Ui) {
+    pub fn quick_tools(&mut self, ui: &mut egui::Ui, button_height: f32) {
         if self.layout_workspace_active() {
             return;
         }
-        ui.add_enabled_ui(!self.editing_blocked(), |ui| self.editor.quick_tools(ui));
+        ui.add_enabled_ui(!self.editing_blocked(), |ui| {
+            self.editor.quick_tools(ui, button_height)
+        });
     }
     pub fn toolbox(&mut self, ui: &mut egui::Ui) {
         if self.workbench.management.open {

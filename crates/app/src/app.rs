@@ -564,6 +564,7 @@ impl eframe::App for EditorApp {
             });
         let layout_workspace = self.show_map && self.map.layout_workspace_active();
         if self.show_map {
+            let mut toolbar_button_height = ui.spacing().interact_size.y;
             egui::Panel::top("document-actions")
                 .frame(
                     egui::Frame::new()
@@ -575,7 +576,9 @@ impl eframe::App for EditorApp {
                     if layout_workspace {
                         self.map.layout_toolbar(ui);
                     } else {
-                        ui.horizontal(|ui| self.map.toolbar(ui, &self.directory_text));
+                        ui.horizontal(|ui| {
+                            toolbar_button_height = self.map.toolbar(ui, &self.directory_text);
+                        });
                     }
                 });
             if !layout_workspace {
@@ -586,7 +589,7 @@ impl eframe::App for EditorApp {
                             .inner_margin(egui::Margin::symmetric(12, 5))
                             .stroke(egui::Stroke::new(1., theme::BORDER)),
                     )
-                    .show(ui, |ui| self.map.quick_tools(ui));
+                    .show(ui, |ui| self.map.quick_tools(ui, toolbar_button_height));
             }
             egui::Panel::bottom("workbench-status")
                 .frame(

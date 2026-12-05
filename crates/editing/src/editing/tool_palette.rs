@@ -133,7 +133,7 @@ impl Editor {
         self.brush = index;
     }
 
-    pub fn quick_tools(&mut self, ui: &mut egui::Ui) {
+    pub fn quick_tools(&mut self, ui: &mut egui::Ui, button_height: f32) {
         ui.add_enabled_ui(self.doc.is_some() && !self.stroking, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(tr!("工具")).color(theme::MUTED));
@@ -150,14 +150,21 @@ impl Editor {
                     (Tool::Tunnel, Icon::Move, tr!("隧道")),
                     (Tool::Erase, Icon::Erase, tr!("擦除")),
                 ] {
-                    if theme::button(ui, icon, label, 72., self.tool == tool)
-                        .on_hover_text(format!(
-                            "{}  {}\n{}",
-                            tool.name(),
-                            tool.shortcut(),
-                            tool.hint()
-                        ))
-                        .clicked()
+                    if theme::button_with_height(
+                        ui,
+                        icon,
+                        label,
+                        72.,
+                        button_height,
+                        self.tool == tool,
+                    )
+                    .on_hover_text(format!(
+                        "{}  {}\n{}",
+                        tool.name(),
+                        tool.shortcut(),
+                        tool.hint()
+                    ))
+                    .clicked()
                     {
                         self.activate_tool(tool);
                     }

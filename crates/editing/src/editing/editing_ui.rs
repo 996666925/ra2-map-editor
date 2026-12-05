@@ -91,11 +91,23 @@ impl Editor {
             self.section = section.into();
         }
     }
-    pub fn document_actions(&mut self, ui: &mut egui::Ui, scene: &MapScene) {
+    pub fn document_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        scene: &MapScene,
+        toolbar_button_height: f32,
+    ) {
         ui.add_enabled_ui(self.doc.is_some() && !self.saving && !self.stroking, |ui| {
-            if theme::button(ui, Icon::Save, tr!("保存"), 73., false)
-                .on_hover_text(tr!("保存当前地图  Ctrl+S"))
-                .clicked()
+            if theme::button_with_height(
+                ui,
+                Icon::Save,
+                tr!("保存"),
+                73.,
+                toolbar_button_height,
+                false,
+            )
+            .on_hover_text(tr!("保存当前地图  Ctrl+S"))
+            .clicked()
             {
                 self.save_requested = Some(false);
             }

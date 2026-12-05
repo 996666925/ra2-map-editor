@@ -422,6 +422,17 @@ pub fn button(
     width: f32,
     selected: bool,
 ) -> egui::Response {
+    button_with_height(ui, kind, text, width, 32., selected)
+}
+
+pub fn button_with_height(
+    ui: &mut egui::Ui,
+    kind: Icon,
+    text: &str,
+    width: f32,
+    height: f32,
+    selected: bool,
+) -> egui::Response {
     // These buttons paint their own labels, so egui cannot size them for us.
     // Allow translated text to grow instead of clipping it at Chinese widths.
     let width = if text.is_empty() {
@@ -457,7 +468,7 @@ pub fn button(
     };
     let response = ui
         .push_id(("icon-button", kind as u8, text), |ui| {
-            ui.add_sized([width, 32.], egui::Button::new("").selected(selected))
+            ui.add_sized([width, height], egui::Button::new("").selected(selected))
         })
         .inner;
     let color = if !ui.is_enabled() {
