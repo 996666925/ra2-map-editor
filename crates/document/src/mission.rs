@@ -737,6 +737,9 @@ pub fn delete(doc: &mut MapDocument, kind: Kind, id: &str) -> Result<()> {
                 doc.set_ini(section, id, None)?;
             }
         }
+        if kind == Kind::Trigger {
+            doc.set_ini(markers::SECTION, id, None)?;
+        }
         Ok(())
     })
 }
@@ -808,8 +811,20 @@ pub struct Issue {
     pub message: String,
     pub cell: Option<Cell>,
 }
+#[path = "trigger_authoring.rs"]
+pub mod authoring;
+#[path = "mission_copy_safety.rs"]
+mod copy_safety;
+#[path = "mission_difficulty.rs"]
+pub mod difficulty;
 #[path = "mission_graph.rs"]
 pub mod graph;
+#[path = "mission_inline.rs"]
+pub mod inline;
+#[path = "mission_markers.rs"]
+pub mod markers;
+#[path = "mission_portable.rs"]
+pub mod portable;
 #[path = "mission_schema.rs"]
 pub mod schema;
 #[path = "mission_validation.rs"]

@@ -222,6 +222,11 @@ fn copy_one(doc: &mut MapDocument, kind: Kind, id: &str, new: &str, names: &Name
             doc.set_ini(section, new, Some(bytes))?;
         }
     }
+    if kind == Kind::Trigger
+        && let Some(raw) = doc.ini_value(super::markers::SECTION, id)
+    {
+        doc.set_ini(super::markers::SECTION, new, Some(raw))?;
+    }
     Ok(())
 }
 /// Clone the outgoing local graph (and a trigger's tags); installation definitions
@@ -371,6 +376,9 @@ pub fn rename(doc: &mut MapDocument, kind: Kind, id: &str, new: &str) -> Result<
             } {
                 doc.set_ini(section, id, None)?;
             }
+        }
+        if kind == Kind::Trigger {
+            doc.set_ini(super::markers::SECTION, id, None)?;
         }
         Ok(())
     })

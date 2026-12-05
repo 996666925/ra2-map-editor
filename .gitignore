@@ -17,6 +17,7 @@
 
 # Local verification, playtest and recovery output
 *.log
+/logs/
 /playtest/
 /recovery/
 *.yrrec

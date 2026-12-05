@@ -1262,7 +1262,7 @@ impl MapView {
         if task_hit.is_some() {
             response
                 .clone()
-                .on_hover_text(tr!("Ctrl+单击任务标记，打开对应标签或格子触发点。"));
+                .on_hover_text(tr!("Ctrl+单击任务标记，编辑关联触发器。"));
         }
         let task_navigation = !self.workbench.mission.picking()
             && editing
@@ -1274,7 +1274,9 @@ impl MapView {
             && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
             && let Some((kind, id)) = task_hit
         {
-            self.workbench.mission.navigate(&self.editor, kind, id);
+            self.workbench
+                .mission
+                .open_map_logic(&self.editor, kind, id);
         }
         let (press, down, release) = (primary_press, primary_down, primary_release);
         let parameter_pick = self.workbench.mission.picking();
@@ -1297,7 +1299,13 @@ impl MapView {
             && response.contains_pointer()
             && let Some(at) = at
         {
-            self.workbench.mission.pick_canvas(&self.editor, at, marker);
+            if self.workbench.mission.binding_pick() {
+                self.workbench
+                    .mission
+                    .bind_canvas(&mut self.editor, scene, at, marker);
+            } else {
+                self.workbench.mission.pick_canvas(&self.editor, at, marker);
+            }
         }
         if editing
             && !task_navigation

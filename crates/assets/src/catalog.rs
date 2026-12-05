@@ -126,6 +126,9 @@ pub struct Catalog {
         BTreeMap<(&'static str, String), crate::mission_resources::TheaterShpAppearance>,
     pub water_images: BTreeMap<String, crate::mission_resources::WaterAppearance>,
     pub rules: IniFile,
+    /// Names captured from installation rules before any map INI merge. Map
+    /// [VariableNames] are local variables and must never certify global slots.
+    pub installation_global_names: BTreeMap<u32, String>,
     pub production_inventory: Option<Arc<ra2_map_document::production_settings::Inventory>>,
     /// Active installation language table; shared by map-local catalog clones.
     strings: Option<Arc<CsfFile>>,
@@ -158,6 +161,7 @@ impl Default for Catalog {
             alternate_theater_shps: BTreeMap::new(),
             water_images: BTreeMap::new(),
             rules: IniFile::empty(),
+            installation_global_names: BTreeMap::new(),
             production_inventory: None,
             strings: None,
             object_names: BTreeMap::new(),
@@ -512,8 +516,19 @@ impl Catalog {
         let theater_name = vera20k_core::map::theater::theater_names_and_extensions()
             .find(|(_, extension)| *extension == theater.extension)
             .map_or("TEMPERATE", |(name, _)| name);
+        let installation_global_names = rules
+            .section_or_empty("VariableNames")
+            .raw_entries()
+            .filter_map(|(id, name)| {
+                id.parse::<u32>()
+                    .ok()
+                    .filter(|id| *id < 50)
+                    .map(|id| (id, name.to_owned()))
+            })
+            .collect();
         let mut catalog = Self {
             rules,
+            installation_global_names,
             strings: CsfFile::load_active(manager.ships_ares(), |name| manager.get_ref(name))
                 .ok()
                 .map(|(table, _)| Arc::new(table)),

@@ -20,19 +20,25 @@ pub(super) fn parameter(
 ) -> bool {
     let mut pick = false;
     ui.horizontal_wrapped(|ui| {
-        ui.label(crate::i18n::text(p.label));
+        let label = ui.label(crate::i18n::text(p.label));
+        if let P::Integer { min, max, unit } = p.kind {
+            label.on_hover_text(format!("{min}–{max} {}", crate::i18n::text(unit)));
+        }
         let choices = choices::get(ui.ctx(), p.kind, doc, scene);
         let mut resource_choices = None;
         match p.kind {
-            P::Integer { min, max, unit } => {
-                let unit = crate::i18n::text(unit);
-                ui.small(format!("{min}–{max} {unit}"));
+            P::Integer { unit, .. } => {
+                ui.small(if unit == "秒（15 逻辑帧/秒）" {
+                    tr!("秒")
+                } else {
+                    crate::i18n::text(unit)
+                });
             }
             P::Waypoint { .. } => {
-                pick = ui.small_button(tr!("从地图选取")).clicked();
+                pick = ui.button(tr!("从地图选取")).clicked();
             }
             P::Type(_) => {
-                pick = ui.small_button(tr!("从地图选对象")).clicked();
+                pick = ui.button(tr!("从地图选对象")).clicked();
             }
             P::Reference(_) | P::Country => {}
             P::Csf | P::Sound | P::Eva | P::Theme => {
@@ -47,7 +53,7 @@ pub(super) fn parameter(
                 }
             }
             P::Cell128 => {
-                pick = ui.small_button(tr!("从地图选格子")).clicked();
+                pick = ui.button(tr!("从地图选格子")).clicked();
             }
         }
         let choices = resource_choices.unwrap_or(choices.as_slice());
@@ -65,6 +71,7 @@ pub(super) fn parameter(
                 .width(90.)
                 .height(220.)
                 .show_ui(ui, |ui| {
+                    crate::mission_ui::picker_spacing(ui);
                     // Persistent egui field, separate per operand, keeps large CSF
                     // catalogs searchable without attaching state to document data.
                     let id = ui.scope_id().with("filter");
@@ -81,10 +88,13 @@ pub(super) fn parameter(
                         .filter(|(_, label)| label.to_lowercase().contains(&lower))
                         .take(250)
                     {
-                        ui.selectable_value(value, token.clone(), label);
+                        ui.selectable_value(value, token.clone(), label)
+                            .on_hover_text(label);
                     }
                     ui.data_mut(|d| d.insert_temp(id, filter));
-                });
+                })
+                .response
+                .accessible_name(crate::i18n::text(p.label));
         }
     });
     if let P::Type(section) = p.kind {
@@ -138,19 +148,29 @@ pub(super) fn slots(
         ui.push_id(&key, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(format!("{}", index + 1));
-                if ui.small_button(tr!("插入")).clicked() {
+                if ui.button(tr!("插入")).clicked() {
                     edit = Some(Edit::Insert(index));
                 }
-                if ui.small_button(tr!("复制")).clicked() {
+                if ui.button(tr!("复制")).clicked() {
                     edit = Some(Edit::Copy(index));
                 }
-                if ui.small_button("↑").clicked() {
+                if ui
+                    .add(
+                        egui::Button::new("↑").min_size(egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT)),
+                    )
+                    .clicked()
+                {
                     edit = Some(Edit::Move(index, index.saturating_sub(1)));
                 }
-                if ui.small_button("↓").clicked() {
+                if ui
+                    .add(
+                        egui::Button::new("↓").min_size(egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT)),
+                    )
+                    .clicked()
+                {
                     edit = Some(Edit::Move(index, index + 1));
                 }
-                if ui.small_button(tr!("删除")).clicked() {
+                if ui.button(tr!("删除")).clicked() {
                     edit = Some(Edit::Remove(index));
                 }
             });
@@ -167,6 +187,7 @@ pub(super) fn slots(
                             ),
                         )
                         .show_ui(ui, |ui| {
+                            crate::mission_ui::picker_spacing(ui);
                             for spec in scripts::opcodes() {
                                 if ui
                                     .selectable_label(

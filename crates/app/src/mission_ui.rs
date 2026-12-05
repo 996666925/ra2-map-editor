@@ -13,6 +13,36 @@ mod ai_forms;
 mod authoring_smoke;
 pub(crate) mod choices;
 mod forms;
+mod trigger_workspace;
+
+// Mission controls share a comfortably clickable height, including secondary
+// actions and icon-only buttons. Keep this local rather than enlarging map UI.
+const CONTROL_HEIGHT: f32 = 32.;
+fn control_spacing(ui: &mut egui::Ui) {
+    ui.spacing_mut().interact_size = egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT);
+    ui.spacing_mut().button_padding = egui::vec2(10., 7.);
+}
+
+// Popups get a separate egui style: reapply comfortable hit targets and constrain
+// long definition names to the viewport instead of letting menus grow off screen.
+fn picker_spacing(ui: &mut egui::Ui) {
+    control_spacing(ui);
+    ui.set_max_width((ui.ctx().content_rect().width() - 32.).max(160.));
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+}
+
+fn mission_status(ui: &mut egui::Ui, message: &str) {
+    // Keep the toolbar geometry stable when an edit publishes a status message:
+    // inserting a new row could otherwise move a button between press and release.
+    ui.add_sized(
+        [
+            ui.available_rect_before_wrap().width().max(1.),
+            CONTROL_HEIGHT,
+        ],
+        egui::Label::new(message).truncate(),
+    )
+    .on_hover_text(message);
+}
 
 #[derive(Default)]
 struct AuditCache {
@@ -70,8 +100,46 @@ pub(crate) struct MissionUi {
     clone_dependencies: bool,
     completion: crate::form_edit::EditCompletion,
     edit_error: String,
+    trigger: trigger_workspace::TriggerWorkspace,
 }
 impl MissionUi {
+    fn mission_tools(&mut self, ui: &mut egui::Ui, editor: &mut Editor, scene: &MapScene) {
+        if ui.add_enabled(!editor.stroking&&!self.dirty(),egui::Button::new(tr!("添加最小任务示例"))).on_hover_text(tr!("将当前地图设置为单人任务，添加两个所属方、增援小队、局部变量和触发器：2 秒后增援并置位 → 宣告胜利。保留原有内容，可整笔撤销。")).clicked(){
+                        let result=mission::seed(editor.doc.as_mut().unwrap());
+                        match result {Ok(id)=>{editor.commit(scene,"创建最小任务示例");self.kind=Kind::Trigger;self.selected=id;self.message="已添加：经过时间 → 小队增援 / 设置局部变量 → 宣告胜利。可修改事件时间、动作和脚本后试玩。".into();self.load(editor);},Err(e)=>self.message=format!("{e:#}")}
+                    }
+        if ui
+            .add_enabled(
+                !self.dirty() && !editor.stroking,
+                egui::Button::new(tr!("撤销")),
+            )
+            .clicked()
+        {
+            editor.history(false, scene);
+            self.load(editor);
+        }
+        if ui
+            .add_enabled(
+                !self.dirty() && !editor.stroking,
+                egui::Button::new(tr!("重做")),
+            )
+            .clicked()
+        {
+            editor.history(true, scene);
+            self.load(editor);
+        }
+        if ui.button(tr!("任务试玩…")).clicked() {
+            editor.play_options.mission = true;
+            self.message =
+                tr!("已切换为单人任务试玩；关闭此窗后点击顶栏“试玩”配置难度并启动。").into();
+        }
+        if ui
+            .add_enabled(!self.dirty(), egui::Button::new(tr!("战役与发布…")))
+            .clicked()
+        {
+            self.campaign.open = true;
+        }
+    }
     pub(crate) fn has_draft(&self) -> bool {
         self.dirty()
     }
@@ -94,6 +162,9 @@ impl MissionUi {
             self.open = true;
             return;
         }
+        if self.kind != kind || !mission::same_id(kind, &self.selected, &id) {
+            self.remember_location();
+        }
         self.open = true;
         self.kind = kind;
         self.selected = id;
@@ -102,19 +173,15 @@ impl MissionUi {
     }
 
     pub(crate) fn select_trigger(&mut self, editor: &Editor, id: String) {
-        self.open = true;
-        self.kind = Kind::Trigger;
-        self.selected = id;
-        self.load(editor);
+        self.navigate(editor, Kind::Trigger, id);
     }
 
     fn load(&mut self, editor: &Editor) {
         let Some(doc) = &editor.doc else { return };
+        self.reset_logic_selection(doc.id);
         self.document = doc.id;
         self.state = doc.state_id;
-        self.original = mission::fields(doc, self.kind, &self.selected)
-            .into_iter()
-            .collect();
+        self.original = self.read_fields(doc);
         self.draft = self
             .original
             .iter()
@@ -126,6 +193,9 @@ impl MissionUi {
         self.rename_id = mission::next_id(doc, self.kind);
         self.completion = Default::default();
         self.edit_error.clear();
+        self.trigger.binding = None;
+        self.trigger.deleting = false;
+        self.trigger.invalid_name = None;
     }
     pub(crate) fn finish_edit(
         &mut self,
@@ -153,6 +223,7 @@ impl MissionUi {
         if self.dirty()
             && !editor.stroking
             && self.pick.is_none()
+            && self.trigger.binding.is_none()
             && (save
                 || !self.open
                 || ctx.input(|i| i.viewport().close_requested())
@@ -178,7 +249,12 @@ impl MissionUi {
             self.document == doc.id && self.state == doc.state_id,
             tr!("文档已变化，请取消本次输入后重新编辑。")
         );
-        let changes = draft_changes(&self.original, &self.draft);
+        anyhow::ensure!(
+            self.trigger.invalid_name.is_none(),
+            tr!("触发器名称不能为空，且不能含逗号、分号或换行。")
+        );
+        let mut changes = draft_changes(&self.original, &self.draft);
+        self.preserve_trigger_snippet_bytes(&mut changes);
         // A newly added empty field is only a UI placeholder. Keep it visible
         // until the user fills it, even if another field commits first.
         let placeholders: Vec<_> = self
@@ -187,14 +263,27 @@ impl MissionUi {
             .filter(|(key, value)| value.is_empty() && !self.original.contains_key(*key))
             .map(|(key, _)| (key.clone(), String::new()))
             .collect();
-        mission::write_fields(doc, self.kind, &self.selected, &changes)?;
+        doc.atomic(|doc| {
+            let ordinary: Vec<_> = changes
+                .iter()
+                .filter(|(key, _)| self.kind != Kind::Trigger || !key.starts_with("Tags/"))
+                .cloned()
+                .collect();
+            mission::write_fields(doc, self.kind, &self.selected, &ordinary)?;
+            for (key, value) in &changes {
+                if self.kind == Kind::Trigger
+                    && let Some(tag) = key.strip_prefix("Tags/")
+                {
+                    doc.set_ini("Tags", tag, Some(value.clone()))?;
+                }
+            }
+            Ok(())
+        })?;
         editor.commit(scene, "修改任务字段");
         // Keep UI-only IDs, filters and list state while refreshing the baseline.
         let doc = editor.doc.as_ref().unwrap();
         self.state = doc.state_id;
-        self.original = mission::fields(doc, self.kind, &self.selected)
-            .into_iter()
-            .collect();
+        self.original = self.read_fields(doc);
         self.draft = self
             .original
             .iter()
@@ -205,7 +294,8 @@ impl MissionUi {
         Ok(())
     }
     fn dirty(&self) -> bool {
-        self.original.keys().any(|k| !self.draft.contains_key(k))
+        self.trigger.invalid_name.is_some()
+            || self.original.keys().any(|k| !self.draft.contains_key(k))
             || self.draft.iter().any(|(k, v)| {
                 self.original
                     .get(k)
@@ -213,7 +303,7 @@ impl MissionUi {
             })
     }
     pub(crate) fn picking(&self) -> bool {
-        self.open && (self.pick.is_some() || self.base.active)
+        self.open && (self.pick.is_some() || self.trigger.binding.is_some() || self.base.active)
     }
     pub(crate) fn pick_canvas(&mut self, editor: &Editor, at: Cell, marker: Option<u64>) {
         let Some(pick) = self.pick.clone() else {
@@ -332,15 +422,24 @@ impl MissionUi {
         };
         if self.document != doc.id {
             self.base.stop();
-            self.kind = Kind::Basic;
-            self.selected = "Basic".into();
+            self.trigger = Default::default();
+            self.kind = Kind::Trigger;
+            self.selected = mission::ids(doc, Kind::Trigger)
+                .first()
+                .cloned()
+                .unwrap_or_default();
             self.load(editor);
         }
         if self.state != doc.state_id && !self.dirty() {
             self.load(editor);
         }
+        self.show_inline_creation(ctx, editor, scene);
         if self.base.active {
             self.base.panel(ctx, editor, scene);
+            return None;
+        }
+        if self.trigger.binding.is_some() {
+            self.show_binding_pick(ctx);
             return None;
         }
         if self.pick.is_some() {
@@ -351,6 +450,7 @@ impl MissionUi {
                 egui::vec2(460., 180.),
             )
             .show(ctx, |ui| {
+                control_spacing(ui);
                 ui.label(tr!(
                     "在地图点击航点标记、对象或目标格；选取后自动生效，Esc 取消拾取。"
                 ));
@@ -364,25 +464,53 @@ impl MissionUi {
         }
         let mut open = true;
         let mut jump = None;
-        crate::ui_theme::window(ctx, tr!("任务制作"), "mission-authoring", egui::vec2(1000., 690.))
+        crate::ui_theme::window(ctx, tr!("任务制作"), "mission-authoring", egui::vec2(1180., 800.))
             .open(&mut open).resizable(true)
             .show(ctx,|ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for kind in Kind::ALL {if ui.add_enabled(!self.dirty(),egui::Button::new(crate::i18n::text(kind.label())).selected(self.kind==kind)).clicked(){self.kind=kind;self.selected=mission::ids(editor.doc.as_ref().unwrap(),kind).first().cloned().unwrap_or_default();self.message.clear();self.load(editor);}}
-                });
+                control_spacing(ui);
+                if self.inline_creation_open() {ui.disable();}
+                let compact_navigation = ui.available_width() < 700.;
+                let mut requested_kind = None;
+                if compact_navigation {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.menu_button(crate::i18n::text(self.kind.label()), |ui| {
+                            control_spacing(ui);
+                            for kind in Kind::ALL {
+                                if ui.add_enabled(!self.dirty(), egui::Button::new(crate::i18n::text(kind.label())).selected(self.kind == kind)).clicked() {
+                                    requested_kind = Some(kind);
+                                    ui.close();
+                                }
+                            }
+                        }).response.accessible_name(tr!("任务类别"));
+                        if ui.add_enabled(self.can_go_back(), egui::Button::new(tr!("返回上一步"))).clicked() { self.back(editor, scene); }
+                        ui.menu_button(tr!("任务工具"), |ui| { self.mission_tools(ui, editor, scene); });
+                        mission_status(ui, &self.message);
+                    });
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        for kind in Kind::ALL {
+                            if ui.add_enabled(!self.dirty(), egui::Button::new(crate::i18n::text(kind.label())).selected(self.kind == kind)).clicked() { requested_kind = Some(kind); }
+                        }
+                    });
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.add_enabled(self.can_go_back(),egui::Button::new(tr!("返回上一步"))).clicked() {self.back(editor,scene);}
+                        if ui.available_width()<600. {ui.menu_button(tr!("任务工具"),|ui| {self.mission_tools(ui,editor,scene);});}
+                        else {self.mission_tools(ui,editor,scene);}
+                        mission_status(ui, &self.message);
+                    });
+                }
+                if let Some(kind) = requested_kind {
+                    self.kind = kind;
+                    self.selected = mission::ids(editor.doc.as_ref().unwrap(), kind).first().cloned().unwrap_or_default();
+                    self.message.clear();
+                    self.load(editor);
+                }
                 ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(!editor.stroking&&!self.dirty(),egui::Button::new(tr!("添加最小任务示例"))).on_hover_text(tr!("将当前地图设置为单人任务，添加两个所属方、增援小队、局部变量和触发器：2 秒后增援并置位 → 宣告胜利。保留原有内容，可整笔撤销。")).clicked(){
-                        let result=mission::seed(editor.doc.as_mut().unwrap());
-                        match result {Ok(id)=>{editor.commit(scene,"创建最小任务示例");self.kind=Kind::Trigger;self.selected=id;self.message="已添加：经过时间 → 小队增援 / 设置局部变量 → 宣告胜利。可修改事件时间、动作和脚本后试玩。".into();self.load(editor);},Err(e)=>self.message=format!("{e:#}")}
-                    }
-                    if ui.add_enabled(!self.dirty()&&!editor.stroking,egui::Button::new(tr!("撤销"))).clicked(){editor.history(false,scene);self.load(editor);}
-                    if ui.add_enabled(!self.dirty()&&!editor.stroking,egui::Button::new(tr!("重做"))).clicked(){editor.history(true,scene);self.load(editor);}
-                    if ui.button(tr!("任务试玩…")).clicked(){editor.play_options.mission=true;self.message=tr!("已切换为单人任务试玩；关闭此窗后点击顶栏“试玩”配置难度并启动。").into();}
-                    if ui.add_enabled(!self.dirty(),egui::Button::new(tr!("战役与发布…"))).clicked(){self.campaign.open=true;}
-                });
-                if !self.message.is_empty(){ui.label(&self.message);}
-                ui.separator();
+                if self.kind == Kind::Trigger {
+                    jump = self.trigger_workspace(ui, editor, scene, cell);
+                    return;
+                }
                 egui::ScrollArea::vertical().id_salt("mission-body").auto_shrink([false, false]).max_height((ui.available_height()-45.).max(120.)).show(ui,|ui| {
                     if ui.available_width() < 900. {
                         egui::CollapsingHeader::new(tr!("记录列表 · {arg0}", arg0 = self.selected))
@@ -732,6 +860,8 @@ impl MissionUi {
                 _ => 2,
             });
         }
+        let mut new_related = None;
+        let mut open_related = None;
         for key in keys {
             if matches!(self.kind, Kind::Script | Kind::TaskForce) && key.parse::<usize>().is_ok() {
                 continue;
@@ -816,10 +946,56 @@ impl MissionUi {
                     }
                 }
             });
+            if self.kind == Kind::Team {
+                let target = match key.as_str() {
+                    "Script" => Some(Kind::Script),
+                    "TaskForce" => Some(Kind::TaskForce),
+                    "Tag" => Some(Kind::Tag),
+                    _ => None,
+                };
+                if let Some(kind) = target {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .button(format!(
+                                "{}{}",
+                                tr!("新建"),
+                                crate::i18n::text(kind.label())
+                            ))
+                            .clicked()
+                        {
+                            new_related = Some((
+                                mission::inline::Slot {
+                                    source_kind: self.kind,
+                                    source_id: self.selected.clone(),
+                                    field: key.clone(),
+                                    row: None,
+                                    index: 0,
+                                },
+                                kind,
+                            ));
+                        }
+                        if let Some(value) = self
+                            .draft
+                            .get(&key)
+                            .filter(|value| !value.is_empty() && value.as_str() != "<none>")
+                            && ui.button(tr!("打开关联定义")).clicked()
+                        {
+                            open_related = Some((kind, value.clone()));
+                        }
+                    });
+                }
+            }
             if locate {
                 field.response.scroll_to_me(Some(egui::Align::Center));
                 self.field_target = None;
             }
+        }
+        if let Some((slot, kind)) = new_related {
+            self.begin_inline_creation(editor, scene, slot, kind);
+        }
+        if let Some((kind, id)) = open_related {
+            self.open_parameter_definition(editor, scene, kind, id);
+            return;
         }
         if self.kind.section_definition() {
             ui.horizontal_wrapped(|ui| {
@@ -977,87 +1153,118 @@ fn list_editor(
     pick: &mut Option<forms::Pick>,
 ) {
     let event = key == "Events";
-    ui.strong(if event {
-        tr!("事件列表")
-    } else {
-        tr!("动作列表")
-    });
     if let Ok(mut rows) = mission::decode_list(value, event) {
         let before = rows.clone();
+        let count = rows.len();
         let mut remove = None;
         let mut movement = None;
         let mut copy = None;
+        if rows.is_empty() {
+            ui.weak(if event {
+                tr!("尚无触发条件，请添加事件。")
+            } else {
+                tr!("尚无执行动作，请添加动作。")
+            });
+        }
         for (i, row) in rows.iter_mut().enumerate() {
             ui.push_id(i, |ui| {
-                let specs: Vec<_> = mission::schema::opcodes(event).collect();
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("{}", i + 1));
-                    egui::ComboBox::from_id_salt("opcode")
-                        .selected_text(
-                            specs
-                                .iter()
-                                .find(|s| s.id.to_string() == row[0])
-                                .map_or_else(
-                                    || tr!("原始 ID {arg0}", arg0 = row[0]),
-                                    |s| format!("{} {}", s.id, crate::i18n::text(s.name)),
-                                ),
-                        )
-                        .show_ui(ui, |ui| {
-                            for spec in specs {
-                                if ui
-                                    .selectable_label(
-                                        row[0] == spec.id.to_string(),
-                                        format!("{} {}", spec.id, crate::i18n::text(spec.name)),
-                                    )
-                                    .clicked()
-                                {
+                egui::Frame::new()
+                    .fill(crate::ui_theme::SURFACE)
+                    .inner_margin(10)
+                    .corner_radius(5)
+                    .show(ui, |ui| {
+                        ui.set_width((ui.available_width() - 2.).max(180.));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.weak(format!("{}.", i + 1));
+                            let current = row[0].parse().unwrap_or(-1);
+                            let title = mission::schema::opcode(event, current).map_or_else(
+                                || format!("{} {}", tr!("原始 ID"), row[0]),
+                                |s| format!("{} · {}", s.id, crate::i18n::text(s.name)),
+                            );
+                            if let Some(opcode) =
+                                trigger_workspace::opcode_picker(ui, event, &title, Some(current))
+                                && opcode != current
+                            {
+                                *row = mission::schema::row(event, opcode).unwrap();
+                            }
+                            if ui
+                                .add_enabled(
+                                    i > 0,
+                                    egui::Button::new("↑")
+                                        .min_size(egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT)),
+                                )
+                                .on_hover_text(tr!("上移"))
+                                .clicked()
+                            {
+                                movement = Some((i, i - 1));
+                            }
+                            if ui
+                                .add_enabled(
+                                    i + 1 < count,
+                                    egui::Button::new("↓")
+                                        .min_size(egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT)),
+                                )
+                                .on_hover_text(tr!("下移"))
+                                .clicked()
+                            {
+                                movement = Some((i, i + 1));
+                            }
+                            if ui
+                                .add_enabled(count < 40, egui::Button::new(tr!("复制")))
+                                .clicked()
+                            {
+                                copy = Some(i);
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new("×")
+                                        .min_size(egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT)),
+                                )
+                                .on_hover_text(tr!("删除此项"))
+                                .clicked()
+                            {
+                                remove = Some(i);
+                            }
+                        });
+                        if let Some(spec) =
+                            mission::schema::opcode(event, row[0].parse().unwrap_or(-1))
+                        {
+                            if row[1].parse::<i32>().ok() == Some(spec.parameter_type) {
+                                ui.small(crate::i18n::text(spec.hint));
+                                for parameter in spec.parameters {
+                                    if let Some(v) = row.get_mut(parameter.index)
+                                        && forms::parameter(ui, *parameter, v, doc, scene)
+                                    {
+                                        *pick = Some(forms::Pick {
+                                            key: key.into(),
+                                            row: Some(i),
+                                            index: parameter.index,
+                                            kind: parameter.kind,
+                                        });
+                                    }
+                                }
+                            } else {
+                                ui.colored_label(
+                                    egui::Color32::YELLOW,
+                                    tr!("参数类型与已核对 schema 不同，保留原文。"),
+                                );
+                                if ui.button(tr!("重建标准参数")).clicked() {
                                     *row = mission::schema::row(event, spec.id).unwrap();
                                 }
                             }
-                        });
-                    if i > 0 && ui.small_button("↑").clicked() {
-                        movement = Some((i, i - 1));
-                    }
-                    if ui.small_button("↓").clicked() {
-                        movement = Some((i, i + 1));
-                    }
-                    if ui.small_button(tr!("复制")).clicked() {
-                        copy = Some(i);
-                    }
-                    if ui.small_button("×").clicked() {
-                        remove = Some(i);
-                    }
-                });
-                if let Some(spec) = mission::schema::opcode(event, row[0].parse().unwrap_or(-1)) {
-                    if row[1].parse::<i32>().ok() == Some(spec.parameter_type) {
-                        ui.small(crate::i18n::text(spec.hint));
-                        for p in spec.parameters {
-                            if let Some(v) = row.get_mut(p.index)
-                                && forms::parameter(ui, *p, v, doc, scene)
-                            {
-                                *pick = Some(forms::Pick {
-                                    key: key.into(),
-                                    row: Some(i),
-                                    index: p.index,
-                                    kind: p.kind,
+                        } else {
+                            ui.weak(tr!("未知扩展指令，保留所有原始字段。"));
+                        }
+                        egui::CollapsingHeader::new(tr!("全部原始字段")).show(ui, |ui| {
+                            for (col, token) in row.iter_mut().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label(tr!("字段 {col}", col = col));
+                                    ui.text_edit_singleline(token)
+                                        .accessible_name(tr!("字段 {col}", col = col));
                                 });
                             }
-                        }
-                    } else {
-                        ui.small(tr!(
-                            "参数类型与已核对 schema 不同，保留原文；重新选择动作会采用标准类型。"
-                        ));
-                    }
-                }
-                egui::CollapsingHeader::new(tr!("全部原始字段")).show(ui, |ui| {
-                    for (col, v) in row.iter_mut().enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.label(tr!("字段 {col}", col = col));
-                            ui.text_edit_singleline(v)
-                                .accessible_name(tr!("字段 {col}", col = col));
                         });
-                    }
-                });
+                    });
             });
         }
         if let Some(i) = remove {
@@ -1074,24 +1281,30 @@ fn list_editor(
         {
             rows.insert(i + 1, rows[i].clone());
         }
-        if ui
-            .add_enabled(
-                rows.len() < 40,
-                egui::Button::new(if event {
-                    tr!("＋事件")
-                } else {
-                    tr!("＋动作")
-                }),
-            )
-            .clicked()
-        {
-            rows.push(mission::schema::row(event, if event { 13 } else { 67 }).unwrap());
-        }
+        ui.add_enabled_ui(rows.len() < 40, |ui| {
+            ui.push_id("add-opcode", |ui| {
+                if let Some(opcode) = trigger_workspace::opcode_picker(
+                    ui,
+                    event,
+                    if event {
+                        tr!("＋ 添加事件")
+                    } else {
+                        tr!("＋ 添加动作")
+                    },
+                    None,
+                ) {
+                    rows.push(mission::schema::row(event, opcode).unwrap());
+                }
+            });
+        });
         if rows != before {
             *value = mission::encode_list(&rows);
         }
     } else {
-        ui.small(tr!("存在扩展或无法识别的字段，保留原文。"));
+        ui.colored_label(
+            egui::Color32::YELLOW,
+            tr!("存在扩展或无法识别的字段，保留原文。"),
+        );
     }
     egui::CollapsingHeader::new(tr!("原文（含数量字段）")).show(ui, |ui| {
         ui.text_edit_singleline(value)

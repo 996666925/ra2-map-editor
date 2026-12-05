@@ -557,3 +557,33 @@ fn ares_shp_water_image_uses_water_layout_and_original_facing_and_turret() {
     assert_eq!(water.image(7).indices, [3, 2]);
     assert_eq!(water.image(8).indices, [4, 2]);
 }
+
+#[test]
+fn installation_globals_survive_map_local_names_without_being_merged() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.0.join("rulesmd.ini"),
+        b"[InfantryTypes]\n0=E1\n[E1]\nName=GI\n[VariableNames]\n7=HardGlobal\n50=OutsideRange\n",
+    )
+    .unwrap();
+    let install = fixture.install();
+    let base = Catalog::load(&install.manager, &install.theater);
+    assert_eq!(
+        base.installation_global_names,
+        BTreeMap::from([(7, "HardGlobal".into())])
+    );
+    let local =
+        base.with_map(b"[E1]\nStrength=900\n[VariableNames]\n7=LocalFlag,0\n9=AnotherLocal,0\n");
+    assert_eq!(
+        local
+            .rules
+            .section_or_empty("VariableNames")
+            .read_string("9", "", 64),
+        "AnotherLocal,0"
+    );
+    assert_eq!(
+        local.installation_global_names,
+        base.installation_global_names
+    );
+    assert!(!local.installation_global_names.contains_key(&9));
+}

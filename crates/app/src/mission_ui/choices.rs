@@ -75,14 +75,15 @@ impl Cache {
                             let label = if kind == Kind::Global {
                                 format!("{id} · {}", doc.ini_text("EditorGlobalNames", &id))
                             } else {
-                                format!(
-                                    "{id} · {}",
-                                    if fixed {
-                                        definitions.source.as_str()
-                                    } else {
-                                        tr!("地图")
-                                    }
-                                )
+                                let source = if fixed {
+                                    definitions.source.as_str()
+                                } else {
+                                    tr!("地图")
+                                };
+                                match reference_name(doc, definitions, kind, &id, fixed) {
+                                    Some(name) if name != id => format!("{name} · {id} · {source}"),
+                                    _ => format!("{id} · {source}"),
+                                }
                             };
                             (id, label)
                         })
@@ -134,6 +135,49 @@ impl Cache {
             })
             .clone()
     }
+}
+
+// Fixed Team/Script/TaskForce definitions currently carry IDs only. Never read a
+// map section for their names: it may be an unrelated or unregistered section.
+fn reference_name(
+    doc: &MapDocument,
+    definitions: &mission::ExternalDefinitions,
+    kind: Kind,
+    id: &str,
+    fixed: bool,
+) -> Option<String> {
+    let name = if fixed {
+        if kind != Kind::AiTrigger {
+            return None;
+        }
+        let row = definitions.ai_trigger_rows.get(id).or_else(|| {
+            definitions
+                .ai_trigger_rows
+                .iter()
+                .find(|(key, _)| mission::same_id(kind, key, id))
+                .map(|(_, row)| row)
+        })?;
+        mission::csv(row).into_iter().next()?
+    } else if kind.section_definition() {
+        doc.ini_text(id, "Name")
+    } else {
+        let column = match kind {
+            Kind::Trigger => 2,
+            Kind::Tag => 1,
+            Kind::Variable | Kind::AiTrigger => 0,
+            _ => return None,
+        };
+        mission::csv(&doc.ini_text(kind.registry(), id))
+            .into_iter()
+            .nth(column)?
+    };
+    let name = name.trim();
+    // Missing names and damaged text must not turn a valid ID into a noisy label.
+    (!name.is_empty()
+        && !name.eq_ignore_ascii_case("none")
+        && !name.eq_ignore_ascii_case("<none>")
+        && !name.chars().any(|c| c.is_control() || c == '\u{fffd}'))
+    .then(|| name.to_owned())
 }
 
 pub(crate) fn get(
