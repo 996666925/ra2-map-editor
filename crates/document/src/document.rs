@@ -469,7 +469,10 @@ impl Snapshot {
                                 ensure!(
                                     record.section == original.section
                                         && (record.key == original.key
-                                            || record.section == "Terrain"),
+                                            || matches!(
+                                                record.section.as_str(),
+                                                "Terrain" | "Waypoints"
+                                            )),
                                     "不能改变原记录身份"
                                 );
                                 if record.key == original.key {
@@ -767,13 +770,19 @@ impl MapDocument {
                     ensure!(trees.insert(Some(at)), "该格子已有地形对象");
                 } else {
                     let keys = reserved.entry(record.section.clone()).or_default();
-                    let index = next.entry(record.section.clone()).or_insert(
+                    let index = next.entry(record.section.clone()).or_insert_with(|| {
                         if record.section == "Waypoints" {
-                            u32::from(crate::new_map::MAX_PLAYERS)
+                            // Copies append after the map's current maximum, not
+                            // after every possible multiplayer start slot.
+                            doc.record_iter()
+                                .filter(|(_, r)| r.section == "Waypoints")
+                                .filter_map(|(_, r)| r.key.parse::<u32>().ok())
+                                .max()
+                                .map_or(0, |maximum| maximum.saturating_add(1))
                         } else {
                             0
-                        },
-                    );
+                        }
+                    });
                     let limit = if record.section == "Waypoints" {
                         MAX_WAYPOINT_INDEX + 1
                     } else {
@@ -1222,6 +1231,28 @@ impl MapDocument {
         )?;
         Ok(id)
     }
+    /// Change only a waypoint's number, preserving its position and record ID.
+    /// Mission references intentionally remain unchanged.
+    pub fn renumber_waypoint(&mut self, id: u64, index: u32) -> Result<()> {
+        ensure!(
+            index <= MAX_WAYPOINT_INDEX,
+            "航点索引应为 0..{MAX_WAYPOINT_INDEX}"
+        );
+        let mut record = self.record(id).context("航点不存在")?.clone();
+        ensure!(record.section == "Waypoints", "所选记录不是航点");
+        if record.key.parse::<u32>().ok() == Some(index) {
+            return Ok(());
+        }
+        ensure!(
+            !self.record_iter().any(|(other, r)| other != id
+                && r.section == "Waypoints"
+                && r.key.parse::<u32>().ok() == Some(index)),
+            "航点编号 {index} 已存在"
+        );
+        record.key = index.to_string();
+        self.set(Target::Record(id), Some(Value::Record(record)))
+    }
+
     pub fn waypoint(&mut self, index: u32, cell: Cell) -> Result<()> {
         ensure!(
             index <= MAX_WAYPOINT_INDEX,

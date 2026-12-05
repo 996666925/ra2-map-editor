@@ -326,8 +326,15 @@ fn different_theaters_import_all_spatial_layers_and_preserve_bridge_flags_and_fo
     assert_eq!(leader.cell().unwrap(), at);
     assert!(after.ini_text("Tags", "FOREIGNTAG").is_empty());
     assert!(after.record_iter().any(|(_, r)| r.section == "Terrain"));
-    assert!(after.record_iter().any(|(_, r)| r.section == "Waypoints"
-        && r.key.parse::<u32>().unwrap() >= u32::from(crate::new_map::MAX_PLAYERS)));
+    assert_eq!(
+        after
+            .record_iter()
+            .filter(|(_, r)| r.section == "Waypoints")
+            .map(|(_, r)| r.key.parse::<u32>().unwrap())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([0, 1, 2, 3]),
+        "imported waypoints append after the existing player starts"
+    );
     assert_eq!(
         target.snapshot().bytes().unwrap(),
         before,
@@ -383,16 +390,14 @@ fn later_maps_replace_terrain_overlays_and_objects_but_keep_current_waypoint_ids
     assert_eq!(result.terrain([20, 20]).unwrap().tile, 0);
     assert_eq!(result.overlay([20, 20]), (255, 0));
     assert!(!result.record_iter().any(|(_, r)| r.section == "Units"));
-    assert!(
+    assert_eq!(
         result
             .record_iter()
-            .any(|(_, r)| r.section == "Waypoints" && r.key == "0")
-    );
-    assert!(
-        result
-            .record_iter()
-            .any(|(_, r)| r.section == "Waypoints"
-                && r.key == crate::new_map::MAX_PLAYERS.to_string())
+            .filter(|(_, r)| r.section == "Waypoints")
+            .map(|(_, r)| r.key.parse::<u32>().unwrap())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([0, 1, 2, 3]),
+        "existing waypoint IDs survive and imported waypoints append after them"
     );
 }
 

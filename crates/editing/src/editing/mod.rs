@@ -191,6 +191,7 @@ pub struct Editor {
     property_startup_garrison: Option<String>,
     property_derelict: bool,
     property_type: String,
+    property_waypoint: u32,
     property_health: u16,
     property_facing: u8,
     property_completion: crate::form_edit::EditCompletion,
@@ -372,6 +373,7 @@ impl Editor {
             property_startup_garrison: None,
             property_derelict: false,
             property_type: String::new(),
+            property_waypoint: 0,
             property_health: 256,
             property_facing: 0,
         })

@@ -259,3 +259,138 @@ fn moving_and_deleting_records_preserve_extra_fields_and_duplicate_undo() {
             .is_err()
     );
 }
+
+#[test]
+fn waypoint_renumber_preserves_identity_position_and_roundtrips_history() {
+    let mut doc = document();
+    let (id, original) = doc
+        .records()
+        .into_iter()
+        .find(|(_, r)| r.section == "Waypoints")
+        .unwrap();
+    let before = doc.snapshot().bytes().unwrap();
+    doc.renumber_waypoint(id, 42).unwrap();
+    assert_eq!(doc.record(id).unwrap().key, "42");
+    assert_eq!(doc.record(id).unwrap().value, original.value);
+    assert_eq!(doc.record(id).unwrap().cell(), original.cell());
+    assert!(doc.commit("renumber waypoint"));
+    let after = doc.snapshot().bytes().unwrap();
+    let map = map_file::load_from_bytes(after.clone()).unwrap();
+    assert!(!map.waypoints.contains_key(&0));
+    assert_eq!((map.waypoints[&42].rx, map.waypoints[&42].ry), (2, 2));
+    assert!(doc.undo());
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    assert_eq!(doc.record(id).unwrap(), &original);
+    assert!(doc.redo());
+    assert_eq!(doc.snapshot().bytes().unwrap(), after);
+    doc.renumber_waypoint(id, 43).unwrap();
+    doc.renumber_waypoint(id, 0).unwrap();
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    let mut reopened = MapDocument::new(Baseline::parse(after.into(), &map).unwrap());
+    let id = reopened
+        .record_iter()
+        .find(|(_, r)| r.section == "Waypoints")
+        .unwrap()
+        .0;
+    reopened.renumber_waypoint(id, 7).unwrap();
+    let map = map_file::load_from_bytes(reopened.snapshot().bytes().unwrap()).unwrap();
+    assert!(!map.waypoints.contains_key(&42));
+    assert!(map.waypoints.contains_key(&7));
+}
+
+#[test]
+fn waypoint_renumber_rejects_conflicts_and_invalid_targets_without_changes() {
+    let mut doc = document();
+    let id = doc
+        .record_iter()
+        .find(|(_, r)| r.section == "Waypoints")
+        .unwrap()
+        .0;
+    doc.waypoint(7, [3, 2]).unwrap();
+    let other = doc
+        .record_iter()
+        .find(|(_, r)| r.section == "Waypoints" && r.key == "7")
+        .unwrap()
+        .0;
+    let mut alias = doc.record(other).unwrap().clone();
+    alias.key = "007".into();
+    doc.set(Target::Record(other), Some(Value::Record(alias)))
+        .unwrap();
+    doc.commit("fixture");
+    let before = doc.snapshot().bytes().unwrap();
+    for index in [7, MAX_WAYPOINT_INDEX + 1] {
+        assert!(doc.renumber_waypoint(id, index).is_err());
+        assert_eq!(doc.snapshot().bytes().unwrap(), before);
+        assert_eq!(doc.undo_name(), Some("fixture"));
+    }
+    let infantry = doc
+        .record_iter()
+        .find(|(_, r)| r.section == "Infantry")
+        .unwrap()
+        .0;
+    assert!(doc.renumber_waypoint(infantry, 1).is_err());
+    assert!(doc.renumber_waypoint(u64::MAX, 1).is_err());
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    doc.renumber_waypoint(id, 0).unwrap();
+    assert!(!doc.commit("no-op"));
+    doc.set(Target::Record(other), None).unwrap();
+    doc.renumber_waypoint(id, 7).unwrap();
+    let map = map_file::load_from_bytes(doc.snapshot().bytes().unwrap()).unwrap();
+    assert_eq!(map.waypoints.len(), 1);
+    assert_eq!((map.waypoints[&7].rx, map.waypoints[&7].ry), (2, 2));
+}
+
+#[test]
+fn waypoint_renumber_removes_shadow_rows_and_preserves_opaque_bytes() {
+    let mut bytes = fixture();
+    bytes.extend_from_slice(b"\r\n[Waypoints]\r\n0=3002\r\n");
+    let map = map_file::load_from_bytes(bytes.clone()).unwrap();
+    let mut doc = MapDocument::new(Baseline::parse(bytes.clone().into(), &map).unwrap());
+    let id = doc
+        .record_iter()
+        .find(|(_, r)| r.section == "Waypoints")
+        .unwrap()
+        .0;
+    doc.renumber_waypoint(id, MAX_WAYPOINT_INDEX).unwrap();
+    let after = doc.snapshot().bytes().unwrap();
+    assert!(
+        after
+            .windows(b"A=first\r\nA=second".len())
+            .any(|w| w == b"A=first\r\nA=second")
+    );
+    let map = map_file::load_from_bytes(after).unwrap();
+    assert_eq!(map.waypoints.len(), 1);
+    assert_eq!(
+        (
+            map.waypoints[&MAX_WAYPOINT_INDEX].rx,
+            map.waypoints[&MAX_WAYPOINT_INDEX].ry
+        ),
+        (2, 2)
+    );
+    doc.commit("renumber duplicate waypoint");
+    assert!(doc.undo());
+    assert_eq!(doc.snapshot().bytes().unwrap(), bytes);
+}
+
+#[test]
+fn waypoint_renumber_preserves_automatically_managed_garrison_waypoints() {
+    let mut doc = document();
+    let building = doc
+        .add_record("Structures", [2, 2], "Neutral", "GABUNKER")
+        .unwrap();
+    crate::startup_garrison::set(&mut doc, building, Some(("E1", 5))).unwrap();
+    doc.commit("garrison");
+    let id = doc
+        .record_iter()
+        .find(|(_, r)| r.section == "Waypoints" && r.key != "0")
+        .unwrap()
+        .0;
+    let before = doc.snapshot().bytes().unwrap();
+    assert!(
+        doc.renumber_waypoint(id, 200)
+            .unwrap_err()
+            .to_string()
+            .contains("自动管理")
+    );
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+}

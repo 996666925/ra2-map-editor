@@ -199,7 +199,7 @@ fn boundary_rejection_and_late_record_failure_restore_the_whole_command() {
     assert_eq!(doc.undo_name(), Some("fixture"));
 }
 #[test]
-fn waypoint_copy_allocates_non_player_keys_and_hidden_layers_are_filtered() {
+fn waypoint_copy_appends_after_current_maximum_and_hidden_layers_are_filtered() {
     let mut doc = setup();
     doc.waypoint(3, [20, 20]).unwrap();
     doc.commit("fixture");
@@ -215,12 +215,120 @@ fn waypoint_copy_allocates_non_player_keys_and_hidden_layers_are_filtered() {
         .unwrap()
         .apply(&mut doc, true)
         .unwrap();
-    assert_eq!(
-        doc.records()[&ids[0]].key,
-        crate::new_map::MAX_PLAYERS.to_string()
-    );
+    assert_eq!(doc.records()[&ids[0]].key, "4");
     assert_eq!(doc.records()[&ids[0]].cell(), Some([23, 23]));
 }
+#[test]
+fn waypoint_copy_uses_map_maximum_and_allocates_consecutive_keys_across_pastes() {
+    for maximum in [7, 119, 120, 250] {
+        let mut doc = setup();
+        doc.waypoint(2, [20, 20]).unwrap();
+        doc.waypoint(3, [21, 20]).unwrap();
+        // The maximum is outside the selection; gaps must not be reused.
+        doc.waypoint(maximum, [26, 26]).unwrap();
+        doc.commit("fixture");
+        let before = doc.snapshot().bytes().unwrap();
+        let clip = Clipboard::capture(
+            &doc,
+            &rect(),
+            RegionLayers {
+                waypoints: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(clip.records.len(), 2);
+        for (at, first) in [([23, 23], maximum + 1), ([25, 23], maximum + 3)] {
+            let ids = clip.plan(&doc, at).unwrap().apply(&mut doc, true).unwrap();
+            assert_eq!(doc.records()[&ids[0]].key, first.to_string());
+            assert_eq!(doc.records()[&ids[1]].key, (first + 1).to_string());
+            assert_eq!(doc.records()[&ids[0]].cell(), Some(at));
+            assert_eq!(doc.records()[&ids[1]].cell(), Some([at[0] + 1, at[1]]));
+        }
+        doc.commit("paste twice");
+        let after = doc.snapshot().bytes().unwrap();
+        assert!(doc.undo());
+        assert_eq!(doc.snapshot().bytes().unwrap(), before);
+        assert!(doc.redo());
+        assert_eq!(doc.snapshot().bytes().unwrap(), after);
+        let (source, _) = SourceMap::parse("copied.map".into(), "fixture".into(), after).unwrap();
+        let mut reopened = MapDocument::new(source.edit_base.unwrap());
+        let ids = clip
+            .plan(&reopened, [23, 25])
+            .unwrap()
+            .apply(&mut reopened, true)
+            .unwrap();
+        assert_eq!(reopened.records()[&ids[0]].key, (maximum + 5).to_string());
+        assert_eq!(reopened.records()[&ids[1]].key, (maximum + 6).to_string());
+    }
+}
+
+#[test]
+fn waypoint_copy_into_an_empty_map_starts_at_zero() {
+    let mut source = setup();
+    source.waypoint(3, [20, 20]).unwrap();
+    let clip = Clipboard::capture(
+        &source,
+        &rect(),
+        RegionLayers {
+            waypoints: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut doc = setup();
+    for (id, record) in doc.records() {
+        if record.section == "Waypoints" {
+            doc.set(Target::Record(id), None).unwrap();
+        }
+    }
+    // Reopen so removed player starts no longer reserve physical INI keys.
+    let (source, _) = SourceMap::parse(
+        "empty.map".into(),
+        "fixture".into(),
+        doc.snapshot().bytes().unwrap(),
+    )
+    .unwrap();
+    let mut doc = MapDocument::new(source.edit_base.unwrap());
+    let ids = clip
+        .plan(&doc, [23, 23])
+        .unwrap()
+        .apply(&mut doc, true)
+        .unwrap();
+    assert_eq!(doc.records()[&ids[0]].key, "0");
+}
+
+#[test]
+fn waypoint_copy_respects_the_number_limit_and_rolls_back_failed_batches() {
+    let mut doc = setup();
+    let maximum = crate::mission::schema::MAX_WAYPOINT_INDEX;
+    doc.waypoint(3, [20, 20]).unwrap();
+    doc.waypoint(maximum - 1, [26, 26]).unwrap();
+    doc.commit("fixture");
+    let clip = Clipboard::capture(
+        &doc,
+        &rect(),
+        RegionLayers {
+            waypoints: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut plan = clip.plan(&doc, [23, 23]).unwrap();
+    assert_eq!(plan.records.len(), 1);
+    plan.records.push(plan.records[0].clone());
+    let before = doc.snapshot().bytes().unwrap();
+    assert!(plan.apply(&mut doc, true).is_err());
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    assert_eq!(doc.undo_name(), Some("fixture"));
+    plan.records.pop();
+    let ids = plan.apply(&mut doc, true).unwrap();
+    assert_eq!(doc.records()[&ids[0]].key, maximum.to_string());
+    let after = doc.snapshot().bytes().unwrap();
+    assert!(plan.apply(&mut doc, true).is_err());
+    assert_eq!(doc.snapshot().bytes().unwrap(), after);
+}
+
 #[test]
 fn cloning_does_not_reuse_physical_duplicate_or_deleted_baseline_keys() {
     let mut doc = crate::test_support::document();

@@ -21,7 +21,7 @@ impl Editor {
             return false;
         };
         if r.section == "Waypoints" {
-            return false;
+            return r.key.parse::<u32>().unwrap_or(0) != self.property_waypoint;
         }
         let f = r.fields();
         self.property_type != r.type_id()
@@ -71,6 +71,7 @@ impl Editor {
             let f = r.fields();
             self.property_owner = f.first().cloned().unwrap_or_default();
             self.property_type = r.type_id();
+            self.property_waypoint = r.key.parse().unwrap_or(0);
             self.property_health = f.get(2).and_then(|f| f.parse().ok()).unwrap_or(256);
             self.property_facing = f
                 .get(if r.section == "Infantry" { 7 } else { 5 })
@@ -167,6 +168,20 @@ impl Editor {
         r: &Record,
         id: u64,
     ) -> Result<()> {
+        if r.section == "Waypoints" {
+            self.doc
+                .as_mut()
+                .context(tr!("没有地图"))?
+                .renumber_waypoint(id, self.property_waypoint)?;
+            self.commit(scene, "修改航点编号");
+            self.select(Some(id));
+            // Clicking a marker arms move mode; completing a property edit
+            // ends that preview so Ctrl+Z immediately undoes the renumbering.
+            if self.tool == Tool::Move {
+                self.cancel_active(scene);
+            }
+            return Ok(());
+        }
         if self.property_type != r.type_id() {
             ensure!(
                 scene
@@ -384,10 +399,7 @@ impl Editor {
     }
 
     pub fn selection_properties(&mut self, ui: &mut egui::Ui, scene: &MapScene) {
-        let Some((id, r)) = self
-            .selected
-            .and_then(|id| self.records.get(&id).cloned().map(|r| (id, r)))
-        else {
+        let Some(r) = self.selected.and_then(|id| self.records.get(&id).cloned()) else {
             return;
         };
         let type_id = r.type_id();
@@ -404,10 +416,19 @@ impl Editor {
         if let Some(at) = r.cell() {
             crate::ui_theme::field(ui, tr!("坐标"), format!("{}, {}", at[0], at[1]));
         }
-        if r.section != "Waypoints" {
-            ui.small(tr!(
-                "修改自动生效；文本按回车或移开焦点，数值拖动松手后生效。Ctrl+Z 撤销。"
-            ));
+        ui.small(tr!(
+            "修改自动生效；文本按回车或移开焦点，数值拖动松手后生效。Ctrl+Z 撤销。"
+        ));
+        if r.section == "Waypoints" {
+            crate::form_edit::number(
+                ui,
+                egui::DragValue::new(&mut self.property_waypoint)
+                    .range(0..=ra2_map_document::mission::schema::MAX_WAYPOINT_INDEX)
+                    .prefix(tr!("航点编号  ")),
+                tr!("航点编号"),
+            );
+            ui.small(tr!("仅修改航点编号；请同步检查出生点和任务中的航点引用。"));
+        } else {
             ui.label(tr!("类型"));
             let types: Vec<_> = scene
                 .catalog
@@ -521,27 +542,21 @@ impl Editor {
                     });
             }
             ui.checkbox(&mut self.allow_overlap, tr!("允许对象重叠"));
-            self.finish_property_edit(ui.ctx(), scene);
-            if !self.property_error.is_empty() {
-                ui.colored_label(crate::ui_theme::ACCENT, &self.property_error);
-            }
-            if self.object_properties_dirty() {
-                let cancel = ui.button(tr!("取消本次输入"));
-                self.property_completion.cancel_button(&cancel);
-                if cancel.clicked() {
-                    self.select(Some(id));
-                }
-            }
-            if ui
+        }
+        self.finish_property_edit(ui.ctx(), scene);
+        if !self.property_error.is_empty() {
+            ui.colored_label(crate::ui_theme::ACCENT, &self.property_error);
+        }
+        if r.section != "Waypoints"
+            && ui
                 .add_enabled(
                     !self.object_properties_dirty(),
                     egui::Button::new(tr!("克隆对象  Ctrl+D")),
                 )
                 .on_disabled_hover_text(tr!("请先完成或取消当前属性输入。"))
                 .clicked()
-            {
-                self.tool = Tool::Clone;
-            }
+        {
+            self.tool = Tool::Clone;
         }
         if ui.button(tr!("删除选中对象 / 航点")).clicked() {
             self.delete(scene);
