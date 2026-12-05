@@ -25,6 +25,7 @@ impl Editor {
         }
         let f = r.fields();
         self.property_type != r.type_id()
+            || self.property_derelict != r.derelict
             || self.doc.as_ref().is_some_and(|doc| {
                 startup_owner::get(doc, r) != self.property_startup_owner
                     || startup_garrison::infantry(doc, r) != self.property_startup_garrison
@@ -58,6 +59,7 @@ impl Editor {
         self.property_extra.clear();
         self.property_startup_owner = None;
         self.property_startup_garrison = None;
+        self.property_derelict = false;
         if let Some(r) = id.and_then(|id| self.records.get(&id)) {
             self.property_startup_owner =
                 self.doc.as_ref().and_then(|doc| startup_owner::get(doc, r));
@@ -65,6 +67,7 @@ impl Editor {
                 .doc
                 .as_ref()
                 .and_then(|doc| startup_garrison::infantry(doc, r));
+            self.property_derelict = r.derelict;
             let f = r.fields();
             self.property_owner = f.first().cloned().unwrap_or_default();
             self.property_type = r.type_id();
@@ -235,7 +238,8 @@ impl Editor {
                 }
             }
         }
-        let changed = r.patched(&edits)?;
+        let mut changed = r.patched(&edits)?;
+        changed.derelict = r.section == "Structures" && self.property_derelict;
         let doc = self.doc.as_mut().context(tr!("没有地图"))?;
         let geometry_changed = edits.iter().any(|(index, _)| {
             *index == type_index
@@ -271,6 +275,11 @@ impl Editor {
         } else {
             None
         };
+        let mut wall_cells = BTreeSet::new();
+        if self.auto_walls && r.section == "Structures" {
+            wall_cells.extend(ra2_map_scene::placement::footprint(scene, r)?);
+            wall_cells.extend(ra2_map_scene::placement::footprint(scene, &changed)?);
+        }
         doc.atomic(|doc| {
             if garrison_changed && garrison.is_none() {
                 startup_garrison::set(doc, id, None)?;
@@ -281,6 +290,9 @@ impl Editor {
             }
             if garrison_changed && garrison.is_some() {
                 startup_garrison::set(doc, id, garrison)?;
+            }
+            if !wall_cells.is_empty() {
+                terrain_tools::connect_walls(doc, scene, &wall_cells)?;
             }
             Ok(())
         })?;
@@ -454,6 +466,8 @@ impl Editor {
                 }
                 if r.section == "Structures" && self.property_type == type_id {
                     self.garrison_properties(ui, scene, &r);
+                    ui.checkbox(&mut self.property_derelict, tr!("VERA 废弃建筑"))
+                        .on_hover_text(tr!("保留随机地图废弃建筑身份，使占领后的兵营按 VERA 规则恢复生产；此标记不改变所属方或初始生命。"));
                 }
                 ui.add(egui::Slider::new(&mut self.property_health, 0..=256).text(tr!("生命")));
                 ui.add(egui::Slider::new(&mut self.property_facing, 0..=255).text(tr!("朝向")));

@@ -39,13 +39,25 @@ impl ResourcePath {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AresMode {
+pub enum ExtensionMode {
     #[default]
     Auto,
     On,
     Off,
 }
-impl AresMode {
+/// Backwards-compatible name for the original Ares resource option.
+pub type AresMode = ExtensionMode;
+
+impl ExtensionMode {
+    pub fn extension_setting(self) -> vera20k_core::util::extension_setting::ExtensionSetting {
+        use vera20k_core::util::extension_setting::ExtensionSetting;
+        match self {
+            Self::Auto => ExtensionSetting::Auto,
+            Self::On => ExtensionSetting::On,
+            Self::Off => ExtensionSetting::Off,
+        }
+    }
+
     pub fn setting(self) -> vera20k_core::util::ares_launch::AresSetting {
         use vera20k_core::util::ares_launch::AresSetting;
         match self {

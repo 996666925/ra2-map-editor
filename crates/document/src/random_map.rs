@@ -285,6 +285,20 @@ impl RandomMapOptions {
                 );
             }
         }
+        let derelicts: Vec<_> = map
+            .entities
+            .iter()
+            .filter(|entity| entity.category == EntityCategory::Structure)
+            .enumerate()
+            .filter(|(_, entity)| entity.structure_columns.derelict)
+            .map(|(index, _)| index)
+            .collect();
+        if !derelicts.is_empty() {
+            out.extend_from_slice(b"[VeraDerelicts]\r\n");
+            for index in derelicts {
+                out.extend_from_slice(format!("{index}=yes\r\n").as_bytes());
+            }
+        }
         Ok(out)
     }
 }

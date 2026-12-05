@@ -57,6 +57,8 @@ pub struct Record {
     pub value: Vec<u8>,
     #[serde(default = "default_radix")]
     pub coordinate_radix: u16,
+    #[serde(default)]
+    pub derelict: bool,
 }
 fn default_radix() -> u16 {
     1000
@@ -276,6 +278,11 @@ impl Baseline {
                     records.insert(
                         id as u64,
                         Record {
+                            derelict: line.section == "Structures"
+                                && map
+                                    .ini
+                                    .section_or_empty("VeraDerelicts")
+                                    .read_bool(key, false),
                             section: line.section.clone(),
                             key: key.clone(),
                             value: raw.value(id).to_vec(),
@@ -747,6 +754,10 @@ impl MapDocument {
             let mut ids = Vec::with_capacity(records.len());
             for mut record in records {
                 ensure!(
+                    !record.derelict || record.section == "Structures",
+                    "废弃建筑标记只能用于建筑"
+                );
+                ensure!(
                     !record.value.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)),
                     "记录不能包含换行或 NUL"
                 );
@@ -777,6 +788,7 @@ impl MapDocument {
                     *index += 1;
                 }
                 let id = doc.next_record;
+                crate::derelicts::record_change(doc, None, Some(&record))?;
                 doc.store_validated(Target::Record(id), Some(Value::Record(record)));
                 doc.next_record += 1;
                 ids.push(id);
@@ -871,6 +883,10 @@ impl MapDocument {
             | (Target::Record(_), None) => {}
             (Target::Record(id), Some(Value::Record(record))) => {
                 ensure!(
+                    !record.derelict || record.section == "Structures",
+                    "废弃建筑标记只能用于建筑"
+                );
+                ensure!(
                     !record.value.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)),
                     "记录不能包含换行或 NUL"
                 );
@@ -897,6 +913,14 @@ impl MapDocument {
                 _ => None,
             };
             crate::startup_garrison::record_change(self, &old, new)?;
+        }
+        if let Target::Record(id) = &target {
+            let old = self.record(*id).cloned();
+            let new = match &value {
+                Some(Value::Record(r)) => Some(r),
+                _ => None,
+            };
+            crate::derelicts::record_change(self, old.as_ref(), new)?;
         }
         self.store_validated(target, value);
         Ok(())
@@ -1155,6 +1179,7 @@ impl MapDocument {
                         .to_string(),
                     value: type_id.as_bytes().to_vec(),
                     coordinate_radix,
+                    derelict: false,
                 })),
             )?;
             return Ok(id);
@@ -1192,6 +1217,7 @@ impl MapDocument {
                 key,
                 value: value.into_bytes(),
                 coordinate_radix: 1000,
+                derelict: false,
             })),
         )?;
         Ok(id)
@@ -1219,6 +1245,7 @@ impl MapDocument {
                 key,
                 value: format!("{}", u32::from(cell[1]) * 1000 + u32::from(cell[0])).into_bytes(),
                 coordinate_radix: 1000,
+                derelict: false,
             })),
         )
     }

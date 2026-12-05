@@ -142,7 +142,7 @@ fn retail_voxel_gpu_readback_matches_cpu_and_preserves_composite_depth() {
         let sprites = renderer.render_batch(&model, Some(&hva), &params, false);
         for (params, actual) in params.iter().zip(sprites) {
             let facing = params.facing;
-            let expected = vxl_raster::render_vxl(&model, Some(&hva), params, Some(&vpl));
+            let expected = vxl_raster::render_vxl(&model, Some(&hva), params, Some(&vpl), false);
             assert_eq!(
                 actual.palette_indices, expected.palette_indices,
                 "{name} {facing}"
@@ -178,7 +178,7 @@ fn retail_voxel_gpu_readback_matches_cpu_and_preserves_composite_depth() {
         use_buffer: true,
         ..Default::default()
     };
-    let expected = vxl_raster::render_vxl(&model, None, &params, Some(&vpl));
+    let expected = vxl_raster::render_vxl(&model, None, &params, Some(&vpl), false);
     let actual = renderer.render(&model, None, &params, false);
     assert_eq!(actual.palette_indices, expected.palette_indices);
     assert_eq!(actual.depth, expected.depth);
@@ -198,7 +198,7 @@ fn retail_voxel_gpu_readback_matches_cpu_and_preserves_composite_depth() {
         .iter()
         .zip(renderer.render_batch(&model, None, &params, true))
     {
-        let expected = vxl_raster::render_vxl(&model, None, params, Some(&vpl));
+        let expected = vxl_raster::render_vxl(&model, None, params, Some(&vpl), false);
         assert_eq!(actual.palette_indices, expected.palette_indices);
         assert_eq!(
             actual.depth, expected.depth,
@@ -222,7 +222,7 @@ fn retail_voxel_gpu_readback_matches_cpu_and_preserves_composite_depth() {
         .iter()
         .zip(renderer.render_batch(&model, None, &mixed, false))
     {
-        let expected = vxl_raster::render_vxl(&model, None, params, Some(&vpl));
+        let expected = vxl_raster::render_vxl(&model, None, params, Some(&vpl), false);
         assert_eq!(actual.palette_indices, expected.palette_indices);
         if params.use_buffer {
             assert_eq!(actual.depth, expected.depth);

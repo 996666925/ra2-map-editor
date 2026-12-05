@@ -978,3 +978,57 @@ fn cell_tag_clipboards_preserve_legacy_payloads_and_respect_hidden_layer_on_past
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn derelict_property_checkbox_and_gate_delete_are_undoable() {
+    use egui_kittest::kittest::Queryable as _;
+    use vera20k_core::rules::ini_parser::IniFile;
+    let (mut editor, _, root) = editor();
+    let mut scene = terrain_scene();
+    let catalog = Arc::make_mut(&mut scene.catalog);
+    catalog
+        .object_types
+        .insert("Structures".into(), vec!["GATE".into()]);
+    catalog.overlays = vec!["WALL".into()];
+    catalog.rules = IniFile::from_str("[WALL]\nWall=yes\n");
+    catalog.wall_buildings.gdi_gate_one = Some("GATE".into());
+    editor.attach(&scene);
+    let doc = editor.doc.as_mut().unwrap();
+    let id = doc
+        .add_record("Structures", [20, 20], "Neutral", "GATE")
+        .unwrap();
+    doc.set(Target::Overlay([19, 20]), Some(Value::Overlay(0, 2)))
+        .unwrap();
+    doc.commit("gate");
+    editor.cache(&scene);
+    editor.select(Some(id));
+    {
+        let mut harness = crate::test_support::harness()
+            .with_context_setup(|ctx| {
+                crate::ui_theme::install(ctx);
+                ctx.add_font_provider(Arc::new(
+                    egui_system_font_provider::SystemFontProvider::new(),
+                ));
+            })
+            .with_size([700., 950.])
+            .build_ui(|ui| editor.selection_properties(ui, &scene));
+        harness.get_by_label("VERA 废弃建筑").click();
+        harness.run();
+    }
+    let doc = editor.doc.as_ref().unwrap();
+    let key = doc.record(id).unwrap().key.clone();
+    assert!(doc.record(id).unwrap().derelict);
+    assert_eq!(doc.ini_text("VeraDerelicts", &key), "yes");
+    editor.delete(&scene);
+    let doc = editor.doc.as_ref().unwrap();
+    assert_eq!(doc.overlay([19, 20]), (0, 0));
+    assert_eq!(doc.ini_text("VeraDerelicts", &key), "");
+    editor.history(false, &scene);
+    let doc = editor.doc.as_ref().unwrap();
+    assert!(doc.record(id).unwrap().derelict);
+    assert_eq!(doc.overlay([19, 20]), (0, 2));
+    editor.history(false, &scene);
+    assert!(!editor.doc.as_ref().unwrap().record(id).unwrap().derelict);
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}

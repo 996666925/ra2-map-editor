@@ -324,3 +324,24 @@ fn extended_player_capacity_and_all_start_slots_survive_serialization() {
     let doc = MapDocument::new(source.edit_base.unwrap());
     assert_eq!(doc.snapshot().bytes().unwrap(), bytes);
 }
+
+#[test]
+fn generated_derelict_origins_follow_reindexed_structure_keys() {
+    let mut bytes = NewMapOptions::default().bytes().unwrap();
+    bytes.extend_from_slice(b"\n[Structures]\n7=Neutral,GAPILE,100,20,20,0,None,1,0,0,0,0,None,None,None,0\n9=Neutral,GAPOWR,256,24,24,0,None,1,0,1,0,0,None,None,None,0\n[VeraDerelicts]\n7=yes\n");
+    let map = map_file::load_from_bytes(bytes).unwrap();
+    let output = RandomMapOptions::default()
+        .map_bytes(&map, false, Ok)
+        .unwrap();
+    let parsed = map_file::load_from_bytes(output).unwrap();
+    assert!(parsed.entities[0].structure_columns.derelict);
+    assert!(!parsed.entities[1].structure_columns.derelict);
+    assert_eq!(
+        parsed
+            .ini
+            .section_or_empty("VeraDerelicts")
+            .read_name("0", 16),
+        Some("yes")
+    );
+    assert!(!parsed.ini.section_or_empty("VeraDerelicts").is_present("7"));
+}

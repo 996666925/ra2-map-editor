@@ -85,14 +85,14 @@ impl<'a> Renderer<'a> {
         {
             return params
                 .iter()
-                .map(|p| vxl_raster::render_vxl(model, hva, p, self.vpl))
+                .map(|p| vxl_raster::render_vxl(model, hva, p, self.vpl, false))
                 .collect();
         }
         let mut result = Vec::with_capacity(params.len());
         for chunk in params.chunks(32) {
             let images: Vec<_> = chunk
                 .iter()
-                .map(|p| vxl_raster::voxel_image(model, hva, p, self.vpl))
+                .map(|p| vxl_raster::voxel_image(model, hva, p, self.vpl, false))
                 .collect();
             let pixels = self
                 .rasterize(&images)
@@ -113,7 +113,7 @@ impl<'a> Renderer<'a> {
                     // VoxelImage::Cpu already owns a rasterized fallback. Consuming
                     // it also covers UseBuffer/legacy poses in a mixed batch.
                     image
-                        .render_cpu(self.vpl)
+                        .render_cpu(self.vpl, false)
                         .expect("paint or CPU voxel image")
                 }
             }));

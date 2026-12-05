@@ -99,6 +99,12 @@ impl ResourceView {
             leases: Default::default(),
         })
     }
+    pub fn config_extension_modes(
+        &self,
+    ) -> [(&'static str, crate::map_resources::ExtensionMode); 3] {
+        self.config.extension_modes()
+    }
+
     pub fn manager(&self) -> Result<AssetManager> {
         self.manager_for_theater("TEMPERATE")
     }
@@ -145,8 +151,8 @@ impl ResourceView {
             .resolve(|_| true)
             .map_err(anyhow::Error::msg)?;
         let overlay = (root != self.directory).then_some(root.as_path());
-        let mut manager =
-            native_manager(&self.directory, overlay, self.ares)?.with_selected_ini_roots(roots);
+        let mut manager = native_manager(&self.directory, overlay, self.ares, &self.config)?
+            .with_selected_ini_roots(roots);
         let loaded = vera20k_core::map::theater::load_theater_with_bundled_ice(
             &mut manager,
             theater,
@@ -435,7 +441,7 @@ impl ResourceView {
                     .any(|(_, theater_key, _)| key.eq_ignore_ascii_case(theater_key))
         });
         let mut manager = if !low.is_empty() || needs_ini_products {
-            let mut manager = native_manager(&self.directory, Some(root), self.ares)?;
+            let mut manager = native_manager(&self.directory, Some(root), self.ares, &self.config)?;
             let _ = vera20k_core::map::theater::load_theater(&mut manager, theater);
             Some(manager)
         } else {
@@ -459,7 +465,8 @@ impl ResourceView {
             }
         }
         if needs_ini_products && staged_low {
-            let mut refreshed = native_manager(&self.directory, Some(root), self.ares)?;
+            let mut refreshed =
+                native_manager(&self.directory, Some(root), self.ares, &self.config)?;
             let _ = vera20k_core::map::theater::load_theater(&mut refreshed, theater);
             manager = Some(refreshed);
         }
@@ -472,7 +479,7 @@ impl ResourceView {
             .iter()
             .any(|(key, _)| self.config.is_incremental_ini(key));
         let base_manager = has_incremental
-            .then(|| native_manager(&self.directory, None, self.ares))
+            .then(|| native_manager(&self.directory, None, self.ares, &self.config))
             .transpose()?;
         for (key, source) in &self.config.ini {
             if !self.config.is_incremental_ini(key)
@@ -548,7 +555,7 @@ impl ResourceView {
                 .ini_config()
                 .resolve(|_| true)
                 .map_err(anyhow::Error::msg)?;
-            let mut manager = native_manager(&self.directory, Some(root), self.ares)?
+            let mut manager = native_manager(&self.directory, Some(root), self.ares, &self.config)?
                 .with_selected_ini_roots(roots);
             let _ = vera20k_core::map::theater::load_theater(&mut manager, theater);
             for product in crate::desert_bridge::overrides(&manager)? {
@@ -572,15 +579,24 @@ const THEATERS: &[(&str, &str, &str)] = &[
     ("DESERT", "desert", "desert"),
     ("LUNAR", "lunar", "lunar"),
 ];
-fn native_manager(game: &Path, overlay: Option<&Path>, ares: AresSetting) -> Result<AssetManager> {
-    AssetManager::with_mod_and_ares(
+fn native_manager(
+    game: &Path,
+    overlay: Option<&Path>,
+    ares: AresSetting,
+    config: &MapResources,
+) -> Result<AssetManager> {
+    let mut manager = AssetManager::with_mod_and_ares(
         game,
         overlay,
         MediaArchiveMode::STOCK_DIGITAL,
         ares,
         &Default::default(),
     )
-    .context("无法打开 YR 资源归档")
+    .context("无法打开 YR 资源归档")?;
+    manager.set_npatch_setting(config.npatch.extension_setting());
+    manager.set_kratos_setting(config.kratos.extension_setting());
+    manager.set_phobos_setting(config.phobos.extension_setting());
+    Ok(manager)
 }
 fn effective_ares(game: &Path, config: &MapResources, paths: &ResolvedPaths) -> AresSetting {
     if config.ares != AresMode::Auto {

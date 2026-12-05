@@ -685,3 +685,32 @@ fn crop_cleans_up_a_clipped_buildings_startup_garrison() {
         Some("E1")
     );
 }
+
+#[test]
+fn crop_removes_derelict_marker_with_its_building_and_undo_restores_it() {
+    let mut doc = document();
+    let id = doc
+        .add_record("Structures", [40, 1], "Neutral", "GAPILE")
+        .unwrap();
+    let mut record = doc.record(id).unwrap().clone();
+    record.derelict = true;
+    let key = record.key.clone();
+    doc.set(
+        crate::document::Target::Record(id),
+        Some(crate::document::Value::Record(record)),
+    )
+    .unwrap();
+    doc.commit("derelict");
+    let before = doc.snapshot().bytes().unwrap();
+    let mut options = Options::from_document(&doc);
+    options.width = 36;
+    options.local = [2, 4, 32, 30];
+    options.delete_outside = true;
+    plan(&doc, options, &Footprints::new())
+        .unwrap()
+        .apply(&mut doc)
+        .unwrap();
+    assert_eq!(doc.ini_text("VeraDerelicts", &key), "");
+    doc.undo();
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+}

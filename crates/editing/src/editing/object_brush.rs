@@ -219,6 +219,14 @@ impl Editor {
             if changed && g.created.is_empty() {
                 self.cache(scene);
             }
+            if self.auto_walls && g.settings.section == "Structures" {
+                let result =
+                    terrain_tools::connect_walls(self.doc.as_mut().unwrap(), scene, &self.feedback);
+                if let Err(error) = result {
+                    self.abort_stroke(scene, error);
+                    return true;
+                }
+            }
             self.commit(scene, "刷对象");
             if let Some(id) = g.selected {
                 self.select(Some(id));

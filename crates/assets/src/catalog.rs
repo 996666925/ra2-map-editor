@@ -116,6 +116,7 @@ pub struct TerrainSubtile {
 }
 #[derive(Clone)]
 pub struct Catalog {
+    pub wall_buildings: vera20k_core::rules::ruleset::GeneralBuildingTypes,
     pub radar: Arc<crate::radar::Palette>,
     /// Per-InfantryType retained banks projected by the production Rules owner.
     pub infantry_appearances: BTreeMap<String, crate::mission_resources::InfantryAppearance>,
@@ -154,6 +155,7 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            wall_buildings: Default::default(),
             radar: Default::default(),
             infantry_appearances: BTreeMap::new(),
             shp_vehicle_turrets: BTreeMap::new(),
@@ -550,6 +552,7 @@ impl Catalog {
             catalog.shp_vehicle_body_frames = registries.shp_vehicle_body_frames;
             catalog.alternate_theater_shps = registries.alternate_theater_shps;
             catalog.water_images = registries.water_images;
+            catalog.wall_buildings = registries.wall_buildings;
             catalog.mission_country_indices = registries.countries;
             catalog.mission_country_names = registries.country_names;
             catalog.mission_type_orders = registries.type_orders;

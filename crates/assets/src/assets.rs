@@ -510,7 +510,13 @@ impl Install {
 }
 
 fn catalog_inputs_equal(old: &AssetManager, new: &AssetManager, theater_name: &str) -> bool {
-    if old.ini_roots() != new.ini_roots() || old.ships_ares() != new.ships_ares() {
+    if old.ini_roots() != new.ini_roots()
+        || old.ships_ares() != new.ships_ares()
+        || old.ares_setting() != new.ares_setting()
+        || old.npatch_setting() != new.npatch_setting()
+        || old.kratos_setting() != new.kratos_setting()
+        || old.phobos_setting() != new.phobos_setting()
+    {
         return false;
     }
     // Picture adoption also depends on the base ART and which SHPs/pictures

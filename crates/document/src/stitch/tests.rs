@@ -589,3 +589,31 @@ fn imported_layer_covers_original_and_moving_or_removing_it_restores_original_co
     assert!(target.redo());
     assert_eq!(target.terrain([40, 40]).unwrap().tile, 92);
 }
+
+#[test]
+fn layer_derelicts_follow_their_own_buildings_not_the_destination_key_space() {
+    let mut target = document("TEMPERATE");
+    let id = target
+        .add_record("Structures", [20, 20], "Neutral", "GAPILE")
+        .unwrap();
+    let mut marked = target.record(id).unwrap().clone();
+    marked.derelict = true;
+    target
+        .set(Target::Record(id), Some(Value::Record(marked)))
+        .unwrap();
+    target.commit("derelict base");
+    let mut source = document("TEMPERATE");
+    source
+        .add_record("Structures", [20, 20], "Neutral", "GAPOWR")
+        .unwrap();
+    source.commit("ordinary source with the same key");
+    let mut workspace = Workspace::new(&target, "base".into()).unwrap();
+    workspace.import("ordinary".into(), &source).unwrap();
+    let ordinary = reopen(workspace.layer_bytes(1).unwrap());
+    assert!(ordinary.ini_entries("VeraDerelicts").is_empty());
+    assert!(
+        reopen(workspace.layer_bytes(0).unwrap())
+            .record_iter()
+            .any(|(_, r)| r.derelict)
+    );
+}

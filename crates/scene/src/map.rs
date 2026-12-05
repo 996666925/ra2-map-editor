@@ -420,6 +420,7 @@ pub fn load_scene_bytes_controlled(
             catalog.shp_vehicle_body_frames = registries.shp_vehicle_body_frames;
             catalog.alternate_theater_shps = registries.alternate_theater_shps;
             catalog.water_images = registries.water_images;
+            catalog.wall_buildings = registries.wall_buildings;
             catalog.mission_country_indices = registries.countries;
             catalog.mission_country_names = registries.country_names;
             catalog.mission_type_orders = registries.type_orders;

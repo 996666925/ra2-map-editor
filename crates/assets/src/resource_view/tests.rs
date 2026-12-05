@@ -966,3 +966,63 @@ fn desert_uses_generated_resource_view_without_map_configuration_and_preserves_m
     assert_eq!(manager.get_ref("ovrps01.des"), Some(art.as_slice()));
     assert_eq!(fs::read(extra.join("ovrps01.des")).unwrap(), art);
 }
+
+#[test]
+fn extension_overrides_reach_rules_and_invalidate_resource_and_catalog_caches() {
+    use crate::map_resources::ExtensionMode;
+    use vera20k_core::rules::ini_parser::IniFile;
+    use vera20k_core::rules::process_owner::NativeScenarioRulesPrefix;
+    let fixture = game();
+    fs::write(fixture.0.join("rulesmd.ini"), b"[General]\n").unwrap();
+    fs::write(fixture.0.join("artmd.ini"), b"[Movies]\n").unwrap();
+    let old: MapResources = serde_json::from_str(r#"{"ares":"off"}"#).unwrap();
+    assert!(
+        old.extension_modes()
+            .iter()
+            .all(|(_, mode)| *mode == ExtensionMode::Auto)
+    );
+    let base = ResourceView::open(&fixture.0, Some(&old), &|| false).unwrap();
+    let base_install =
+        crate::assets::Install::open_with_resources(&fixture.0, Some(old.clone()), &|| false)
+            .unwrap();
+    for modes in [
+        [ExtensionMode::On, ExtensionMode::Off, ExtensionMode::Auto],
+        [ExtensionMode::Off, ExtensionMode::On, ExtensionMode::Off],
+    ] {
+        let config = MapResources {
+            npatch: modes[0],
+            kratos: modes[1],
+            phobos: modes[2],
+            ..old.clone()
+        };
+        let encoded = serde_json::to_vec(&config).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<MapResources>(&encoded).unwrap(),
+            config
+        );
+        let view = ResourceView::open(&fixture.0, Some(&config), &|| false).unwrap();
+        assert_ne!(view.revision.resources, base.revision.resources);
+        let manager = view.manager().unwrap();
+        let updated = base_install
+            .reconfigure_map_resources(Some(config.clone()), &|| false)
+            .unwrap();
+        assert!(!std::sync::Arc::ptr_eq(
+            &base_install.catalog,
+            &updated.catalog
+        ));
+        let mut owner = crate::mission_resources::rules_process_owner(&manager, None).unwrap();
+        let map = IniFile::from_str("[General]\nNPatch=yes\nKratos=yes\nPhobos=yes\n");
+        let loaded = owner
+            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(None), &map)
+            .unwrap();
+        let rules = loaded.rules();
+        assert_eq!(
+            [rules.npatch(), rules.kratos(), rules.phobos()],
+            modes.map(|mode| mode != ExtensionMode::Off)
+        );
+        assert!(
+            !rules.ares(),
+            "other extension switches must not force Ares"
+        );
+    }
+}

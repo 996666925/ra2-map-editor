@@ -15,7 +15,7 @@
 | `crates/scene/` | 地图场景、相机坐标换算、编辑算法、拾取与图片合成 |
 | `crates/render/` | GPU 渲染、图集与视口 |
 | `crates/io/` | 保存、恢复、导出、发布与试玩 |
-| `vendor/vera20k/sdk/typescript/` | 引擎内置 TypeScript/AssemblyScript SDK 源码 |
+| `@vera20k/sdk`（npm） | 上游 `YuriPlanet/wasm-sdk` 发布的 TypeScript/AssemblyScript SDK；引擎子模块不再包含 SDK 副本 |
 | `crates/mission-wasm-build/` | 项目内 AssemblyScript 构建器，调用引擎 TSSDK |
 | `crates/create-vera-app/` | AssemblyScript 任务项目模板 |
 | `crates/ui/` | 共享本地化、主题、表单与补全控件、地图界面布局编辑和预览 |
@@ -338,7 +338,7 @@ cargo run --locked -p ra2-map-io --example wasm_ui_smoke -- target/assemblyscrip
 
 水面模型的 `TurretOffset` 取自生产 Rules owner 的替代类型 ART 段，文件名仍使用该类型的规则 `Image`。场景重建使用同一份覆盖物注册表，因此低桥等 `Land=Road` 覆盖物会改变模型选择。粘贴提示按即将写入的地形和覆盖物选择模型；水面复制到陆地、陆地复制到水面及同时粘贴桥面都有与提交结果对照的回归。
 
-地图可在原文规则段设置 `SuperWeaponPerBuilding=yes` 与 `BuildLimit`，由共享引擎解析并在试玩中执行；它们是建筑类型规则，不是 `[Basic]` 或多人对话框字段，编辑器不把客户端的数量滑块写进地图。详见引擎[规则说明](../vendor/vera20k/docs/superweapon-limit.md)。
+地图可在原文规则段设置 `SuperWeaponPerBuilding=yes` 与 `BuildLimit`，由共享引擎解析并在试玩中执行；它们是建筑类型规则，不是 `[Basic]` 或多人对话框字段，编辑器不把客户端的数量滑块写进地图。详见引擎[规则说明](../vendor/vera20k/docs/zh-CN/superweapon-limit.md)。
 
 YR 与 Ares 使用相同构建；自动化测试通过运行时模式覆盖两种 INI 方言和试玩设置。INIs 的 include、继承、迭代键和覆盖策略由引擎解析器拥有。编辑器不重写这些规则；带继承/迭代键的地图保留只读预览和原文导出。常规物理键值地图按引擎选择有效行，空字段仍保留作为任务构建的显式清空请求。
 

@@ -1247,3 +1247,58 @@ fn wasm_cli_round_trip_carries_the_resource_sidecar() {
     fs::remove_file(extracted).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn session_and_spawn_preserve_all_extension_overrides_for_skirmish_and_campaign() {
+    use ra2_map_assets::map_resources::{ExtensionMode, MapResources};
+    use vera20k_core::rules::ini_parser::IniFile;
+    let game = ra2_map_assets::test_support::Fixture::new();
+    let root = root();
+    let source = root.join("extensions.map");
+    let config = MapResources {
+        npatch: ExtensionMode::Off,
+        kratos: ExtensionMode::On,
+        phobos: ExtensionMode::Auto,
+        ..Default::default()
+    };
+    config.write(&source).unwrap();
+    let mut bytes = ra2_map_document::new_map::NewMapOptions::default()
+        .bytes()
+        .unwrap();
+    for (section, values) in [
+        ("Basic", vec![("Player", "Americans")]),
+        ("Houses", vec![("0", "Americans")]),
+        ("Americans", vec![("Country", "Americans")]),
+    ] {
+        bytes = vera20k_core::util::ini_writer::set_ini_values(&bytes, section, &values);
+    }
+    for mission in [false, true] {
+        let folder = root.join(if mission { "campaign" } else { "skirmish" });
+        fs::create_dir(&folder).unwrap();
+        let options = crate::playtest::PlayOptions {
+            mission,
+            ai: 0,
+            ..Default::default()
+        };
+        let prepared = SessionResources::read(&game.0, Some(&source), None)
+            .unwrap()
+            .prepare(&bytes, &folder, &options)
+            .unwrap();
+        let spawn = IniFile::from_str(&prepared.spawn_ini(&options).unwrap());
+        let profile =
+            IniFile::from_bytes(&fs::read(folder.join("settings/VERA.INI")).unwrap()).unwrap();
+        for (key, mode) in config.extension_modes() {
+            let expected = mode.extension_setting().ini_value();
+            assert_eq!(
+                spawn.section_or_empty("Settings").read_name(key, 16),
+                Some(expected)
+            );
+            assert_eq!(
+                profile.section_or_empty("VERA").read_name(key, 16),
+                Some(expected)
+            );
+        }
+    }
+    assert_eq!(MapResources::read(&source).unwrap().unwrap(), config);
+    fs::remove_dir_all(root).unwrap();
+}

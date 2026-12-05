@@ -282,6 +282,10 @@ impl Revision {
             || !resources.ini.is_empty()
             || !resources.incremental_ini.is_empty()
             || resources.ares != crate::map_resources::AresMode::Auto
+            || resources
+                .extension_modes()
+                .iter()
+                .any(|(_, mode)| *mode != crate::map_resources::ExtensionMode::Auto)
         {
             let mut manifest = format!("resources-v1:{}:", revision.resources).into_bytes();
             manifest.extend(serde_json::to_vec(&(
@@ -289,6 +293,13 @@ impl Revision {
                 &resources.incremental_ini,
                 resources.ares,
             ))?);
+            if resources
+                .extension_modes()
+                .iter()
+                .any(|(_, mode)| *mode != crate::map_resources::ExtensionMode::Auto)
+            {
+                manifest.extend(serde_json::to_vec(&resources.extension_modes())?);
+            }
             for (role, path) in paths.directories() {
                 let extra = Self::scan_controlled(path, cancelled)?;
                 manifest.extend_from_slice(format!("{role}:{};", extra.resources).as_bytes());

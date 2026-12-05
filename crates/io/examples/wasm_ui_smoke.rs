@@ -11,7 +11,7 @@ use std::{fs, path::Path};
 use vera20k_wasm_ext::{
     ActionParams, ClientEvent, ClientHost, ClientModule, FindPage, Invalid, Limits, NodeInit,
     Order, Query, Source, Status,
-    client::{CLIENT_FRAME_BUDGET, CLIENT_ONE_TIME_BUDGET, client_event},
+    client::{CLIENT_MAP_FRAME_BUDGET, CLIENT_ONE_TIME_BUDGET, client_event},
 };
 
 const RENDER_FRAMES: i32 = 600;
@@ -131,7 +131,7 @@ fn main() -> Result<()> {
     let path = Path::new(path);
     let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
     // 直接交给引擎的 client 加载器检查导入、签名、delivery 和地图内存上限。
-    let mut module = ClientModule::load(&bytes, Limits::MAP)
+    let mut module = ClientModule::load(&bytes, Limits::MAP, CLIENT_MAP_FRAME_BUDGET)
         .map_err(|error| anyhow::anyhow!("load {} as client ABI: {error}", path.display()))?;
     let exports: Vec<_> = CLIENT_EXPORTS
         .into_iter()
@@ -211,7 +211,7 @@ fn main() -> Result<()> {
     println!(
         "PASS: {RENDER_FRAMES} render frames, render_export={has_render}, \
          {event_batches} event batches, {} log lines; \
-         engine limits: {CLIENT_FRAME_BUDGET} operations/frame (events + render), \
+         engine limits: {CLIENT_MAP_FRAME_BUDGET} operations/frame (events + render), \
          {CLIENT_ONE_TIME_BUDGET} operations/one-time call, {} bytes memory",
         host.log_lines,
         Limits::MAP.memory_bytes,

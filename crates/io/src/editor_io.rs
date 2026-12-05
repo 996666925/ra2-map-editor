@@ -620,7 +620,7 @@ fn launch_with_resources(
     fs::create_dir_all(&folder)?;
     let folder = fs::canonicalize(folder)?;
     let game_dir = resources.prepare(bytes, &folder, options)?;
-    let spawn = options.spawn_ini_with_ares(&game_dir.map, game_dir.ares)?;
+    let spawn = game_dir.spawn_ini(options)?;
     fs::write(folder.join("spawnmap.ini"), bytes)?;
     fs::write(folder.join("spawn.ini"), spawn)?;
     crate::provenance::write(
@@ -657,7 +657,22 @@ pub(crate) struct SessionResources {
 pub(crate) struct PreparedSession {
     pub directory: PathBuf,
     pub ares: vera20k_core::util::ares_launch::AresSetting,
+    pub extensions: [(&'static str, ra2_map_assets::map_resources::ExtensionMode); 3],
     pub map: vera20k_core::map::map_file::MapFile,
+}
+
+impl PreparedSession {
+    pub(crate) fn spawn_ini(&self, options: &crate::playtest::PlayOptions) -> Result<String> {
+        let mut spawn = options.spawn_ini_with_ares(&self.map, self.ares)?;
+        for (name, mode) in self.extensions {
+            spawn = String::from_utf8(vera20k_core::util::ini_writer::set_ini_values(
+                spawn.as_bytes(),
+                "Settings",
+                &[(name, mode.extension_setting().ini_value())],
+            ))?;
+        }
+        Ok(spawn)
+    }
 }
 
 impl SessionResources {
@@ -750,6 +765,9 @@ impl SessionResources {
         let mut text = fs::read_to_string(&settings)?;
         use std::fmt::Write as _;
         writeln!(text, "Ares={}", view.ares.ini_value())?;
+        for (name, mode) in view.config_extension_modes() {
+            writeln!(text, "{name}={}", mode.extension_setting().ini_value())?;
+        }
         fs::write(settings, text)?;
         let ini = view.ini_config();
         let config = folder.join("config.toml");
@@ -783,6 +801,7 @@ impl SessionResources {
         Ok(PreparedSession {
             directory,
             ares: view.ares,
+            extensions: view.config_extension_modes(),
             map,
         })
     }

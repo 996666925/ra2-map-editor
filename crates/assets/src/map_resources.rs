@@ -7,7 +7,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-pub use crate::resource_config::{AresMode, INI_ENTRIES, PathBase, ResolvedPaths, ResourcePath};
+pub use crate::resource_config::{
+    AresMode, ExtensionMode, INI_ENTRIES, PathBase, ResolvedPaths, ResourcePath,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct MapResources {
@@ -19,6 +21,9 @@ pub struct MapResources {
     /// Per-root opt-in for merging over the corresponding game INI.
     pub incremental_ini: std::collections::BTreeSet<String>,
     pub ares: AresMode,
+    pub npatch: ExtensionMode,
+    pub kratos: ExtensionMode,
+    pub phobos: ExtensionMode,
 }
 
 #[derive(Default, Deserialize)]
@@ -31,6 +36,9 @@ struct MapResourcesData {
     ini: std::collections::BTreeMap<String, String>,
     incremental_ini: Option<std::collections::BTreeSet<String>>,
     ares: AresMode,
+    npatch: ExtensionMode,
+    kratos: ExtensionMode,
+    phobos: ExtensionMode,
 }
 
 impl<'de> Deserialize<'de> for MapResources {
@@ -55,11 +63,23 @@ impl<'de> Deserialize<'de> for MapResources {
             ini: data.ini,
             incremental_ini,
             ares: data.ares,
+            npatch: data.npatch,
+            kratos: data.kratos,
+            phobos: data.phobos,
         })
     }
 }
 
 impl MapResources {
+    /// Launch overrides; Auto preserves each extension's rules/map detection.
+    pub fn extension_modes(&self) -> [(&'static str, ExtensionMode); 3] {
+        [
+            ("NPatch", self.npatch),
+            ("Kratos", self.kratos),
+            ("Phobos", self.phobos),
+        ]
+    }
+
     pub fn is_incremental_ini(&self, key: &str) -> bool {
         self.incremental_ini
             .iter()

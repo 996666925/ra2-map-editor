@@ -247,3 +247,43 @@ fn common_sources_reorder_and_clear_without_touching_files() {
     harness.run();
     assert!(harness.state().is_empty());
 }
+
+#[test]
+fn extension_switches_have_independent_accessible_controls() {
+    use egui_kittest::kittest::Queryable as _;
+    let mut error = String::new();
+    let mut harness = egui_kittest::Harness::<MapResources>::builder()
+        .with_context_setup(|ctx| {
+            crate::ui_theme::install(ctx);
+            ctx.add_font_provider(std::sync::Arc::new(
+                egui_system_font_provider::SystemFontProvider::new(),
+            ));
+        })
+        .with_size([490., 900.])
+        .build_ui_state(
+            |ui, config| {
+                show(ui, config, &mut error).unwrap();
+            },
+            MapResources::default(),
+        );
+    harness.get_by_label(tr!("高级设置")).click();
+    harness.run();
+    for label in [
+        tr!("Ares 模式"),
+        tr!("NPatch 模式"),
+        tr!("Kratos 模式"),
+        tr!("Phobos 模式"),
+    ] {
+        harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, label);
+    }
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::ComboBox, tr!("Phobos 模式"))
+        .click();
+    harness.run();
+    harness.get_by_label(tr!("启用")).click();
+    harness.run();
+    assert_eq!(harness.state().phobos, AresMode::On);
+    assert_eq!(harness.state().npatch, AresMode::Auto);
+    assert_eq!(harness.state().kratos, AresMode::Auto);
+    assert_eq!(harness.state().ares, AresMode::Auto);
+}

@@ -4,10 +4,24 @@
 The editor pins the engine through its Git tree entry, rather than a moving branch.
 Use `git submodule status` for the revision selected by your editor checkout.
 
-The current integration targets VERA20k 0.4.4 development at
-`71f9766ccd3d6c810530d29c0b38de4579febc0a` (updated 2026-12-01). The engine
-submodule includes the TypeScript/AssemblyScript TSSDK at `sdk/typescript`; editor
-mission projects build against that SDK rather than a separately maintained API.
+The current integration targets VERA20k 0.4.7 development at
+`133c151a19890c31e5a507c244faa5d3a50ab916` (updated 2026-12-05).
+Updating this submodule does not replace the external `vera20k.exe` selected
+for playtests or HD previews; update that executable separately for runtime fixes.
+The upstream module SDK now lives in `YuriPlanet/wasm-sdk`, not under the
+engine submodule. Editor mission projects consume the published `@vera20k/sdk`
+package; they do not depend on the removed `sdk/typescript` directory.
+Map resource settings expose independent Auto/On/Off launch overrides for
+Ares, NPatch, Kratos and Phobos. The same overrides reach the native Rules
+owner, resource fingerprints, catalog reuse, isolated previews and both
+skirmish/campaign playtests. Auto leaves each extension's detection to the engine.
+Map UI Wasm validation and smoke runs use the engine's separate map budget
+(default 100,000 operations/frame), not the mod UI default (500,000).
+Random-map export retains `[VeraDerelicts]` by the exported structure keys;
+the marker follows object copies, moves, deletions and undo/redo. The building
+property panel can also author it. Automatic wall connections now include
+compatible live gates and wall towers using processed Rules identities and
+building footprints, without changing the wall's authored damage nibble.
 Map resource settings can also select a custom game-mode INI. Replacement and
 incremental merging feed the map's game-mode choices, and isolated playtest/HD
 preview sessions receive the same selected root.
@@ -58,7 +72,7 @@ authoring schema and TypeScript SDK. Extended player starts require an explicit
 MaxPlayers declaration and all declared waypoints (up to 120). Offline `-SPAWN`
 playtests can use all 120 slots with one local human and up to 119 AI opponents.
 See the engine map format
-[specification](vera20k/docs/map-format.md). Overlay pack dimensions already
+[specification](vera20k/docs/en/map-format.md). Overlay pack dimensions already
 follow the map header cell grid, including extended maps with overlays below 512.
 
 The editor uses a single build. Ares mission authoring is always available;

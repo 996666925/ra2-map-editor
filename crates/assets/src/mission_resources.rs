@@ -142,6 +142,7 @@ pub struct TheaterShpAppearance {
 /// loading, including LANG, map passes and implicit identities.
 pub struct NativeRegistries {
     pub production_inventory: std::sync::Arc<ra2_map_document::production_settings::Inventory>,
+    pub wall_buildings: vera20k_core::rules::ruleset::GeneralBuildingTypes,
     pub radar: std::sync::Arc<crate::radar::Palette>,
     pub infantry_appearances: BTreeMap<String, InfantryAppearance>,
     pub shp_vehicle_turrets:
@@ -313,6 +314,7 @@ pub fn scenario_registries_with_art(
         &rules, manager, theater, extension,
     ));
     Ok(NativeRegistries {
+        wall_buildings: rules.general.building_types.clone(),
         production_inventory: Arc::new(ra2_map_document::production_settings::inventory(&rules)),
         radar,
         water_images: rules

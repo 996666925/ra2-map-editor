@@ -34,6 +34,7 @@ fn building(at: Cell) -> Record {
         key: "0".into(),
         value: format!("Neutral,BUILDING,256,{},{},0,None,0,0,1", at[0], at[1]).into_bytes(),
         coordinate_radix: 1000,
+        derelict: false,
     }
 }
 #[test]

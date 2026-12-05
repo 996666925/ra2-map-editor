@@ -188,6 +188,7 @@ fn boundary_rejection_and_late_record_failure_restore_the_whole_command() {
             key: "23023".into(),
             value: b"OTHER".to_vec(),
             coordinate_radix: 1000,
+            derelict: false,
         },
     ));
     assert!(

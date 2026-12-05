@@ -102,7 +102,12 @@ pub fn verify_kind(kind: ModuleKind, module: &[u8]) -> Result<()> {
     );
     match kind {
         ModuleKind::Rules => SimModule::load(module, Limits::MAP).map(|_| ()),
-        ModuleKind::Ui => ClientModule::load(module, Limits::MAP).map(|_| ()),
+        ModuleKind::Ui => ClientModule::load(
+            module,
+            Limits::MAP,
+            vera20k_wasm_ext::client::CLIENT_MAP_FRAME_BUDGET,
+        )
+        .map(|_| ()),
     }
     .map_err(|error| anyhow!("invalid {}: {error}", kind.file_name()))
 }

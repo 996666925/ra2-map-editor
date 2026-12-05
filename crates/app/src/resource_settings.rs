@@ -23,18 +23,25 @@ pub(crate) fn show(
             list(ui, tr!("高优先级目录"), &mut config.high_priority, false);
             list(ui, tr!("低优先级目录"), &mut config.low_priority, false);
         });
-        ui.horizontal(|ui| {
-            let label = ui.label(tr!("Ares 模式"));
-            egui::ComboBox::from_id_salt("resource-ares")
-                .selected_text(mode(config.ares))
-                .show_ui(ui, |ui| {
-                    for value in [AresMode::Auto, AresMode::On, AresMode::Off] {
-                        ui.selectable_value(&mut config.ares, value, mode(value));
-                    }
-                })
-                .response
-                .labelled_by(label.id);
-        });
+        for (id, label, selected) in [
+            ("resource-ares", tr!("Ares 模式"), &mut config.ares),
+            ("resource-npatch", tr!("NPatch 模式"), &mut config.npatch),
+            ("resource-kratos", tr!("Kratos 模式"), &mut config.kratos),
+            ("resource-phobos", tr!("Phobos 模式"), &mut config.phobos),
+        ] {
+            ui.horizontal(|ui| {
+                let label = ui.label(label);
+                egui::ComboBox::from_id_salt(id)
+                    .selected_text(mode(*selected))
+                    .show_ui(ui, |ui| {
+                        for value in [AresMode::Auto, AresMode::On, AresMode::Off] {
+                            ui.selectable_value(selected, value, mode(value));
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             if ui.button(tr!("导入资源配置…")).clicked()
                 && let Some(path) = rfd::FileDialog::new()

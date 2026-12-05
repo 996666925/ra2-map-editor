@@ -616,3 +616,86 @@ fn walls_connect_same_types_preserve_damage_and_repair_after_delete_in_one_undo(
     doc.undo();
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
 }
+
+#[test]
+fn walls_connect_to_live_gate_footprints_by_family_and_axis_and_undo_deletion() {
+    let (mut doc, mut scene) = setup();
+    let catalog = Arc::make_mut(&mut scene.catalog);
+    catalog.overlays = (0..27).map(|i| format!("WALL{i}")).collect();
+    catalog.rules = IniFile::from_str("[WALL2]\nWall=yes\n[WALL26]\nWall=yes\n");
+    catalog.wall_buildings = vera20k_core::rules::ruleset::GeneralBuildingTypes {
+        gdi_gate_one: Some("GATE".into()),
+        wall_tower: Some("TOWER".into()),
+        ..Default::default()
+    };
+    let gate = doc
+        .add_record("Structures", [20, 20], "Neutral", "GATE")
+        .unwrap();
+    for (at, id) in [([19, 20], 2), ([20, 19], 2), ([21, 20], 26)] {
+        doc.set(Target::Overlay(at), Some(Value::Overlay(id, 0x20)))
+            .unwrap();
+    }
+    let touched = BTreeSet::from([[20, 20]]);
+    connect_walls(&mut doc, &scene, &touched).unwrap();
+    assert_eq!(doc.overlay([19, 20]), (2, 0x22));
+    assert_eq!(
+        doc.overlay([20, 19]),
+        (2, 0x20),
+        "EW gate does not join north/south"
+    );
+    assert_eq!(
+        doc.overlay([21, 20]),
+        (26, 0x20),
+        "GDI gate does not join Nod wall"
+    );
+    doc.commit("gate and walls");
+    let before = doc.snapshot().bytes().unwrap();
+    doc.set(Target::Record(gate), None).unwrap();
+    connect_walls(&mut doc, &scene, &touched).unwrap();
+    assert_eq!(doc.overlay([19, 20]), (2, 0x20));
+    doc.commit("remove gate");
+    doc.undo();
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    // Towers join both axes, even when the casing differs from the rules ID.
+    doc.add_record("Structures", [20, 18], "Neutral", "tower")
+        .unwrap();
+    connect_walls(&mut doc, &scene, &BTreeSet::from([[20, 18]])).unwrap();
+    assert_eq!(doc.overlay([20, 19]), (2, 0x21));
+}
+
+#[test]
+fn wall_gate_health_uses_signed_scenario_values() {
+    let (mut doc, mut scene) = setup();
+    let catalog = Arc::make_mut(&mut scene.catalog);
+    catalog.overlays = vec!["WALL".into()];
+    catalog.rules = IniFile::from_str("[WALL]\nWall=yes\n");
+    catalog.wall_buildings.gdi_gate_one = Some("GATE".into());
+    let gate = doc
+        .add_record("Structures", [20, 20], "Neutral", "GATE")
+        .unwrap();
+    let wall = [19, 20];
+    doc.set(Target::Overlay(wall), Some(Value::Overlay(0, 0x20)))
+        .unwrap();
+    for (health, expected_frame) in [
+        ("256", 0x22),
+        ("-1", 0x20),
+        ("-256", 0x20),
+        ("0", 0x20),
+        ("invalid", 0x20),
+        ("256suffix", 0x22),
+    ] {
+        let record = doc
+            .record(gate)
+            .unwrap()
+            .patched(&[(2, health.into())])
+            .unwrap();
+        doc.set(Target::Record(gate), Some(Value::Record(record)))
+            .unwrap();
+        connect_walls(&mut doc, &scene, &BTreeSet::from([[20, 20]])).unwrap();
+        assert_eq!(
+            doc.overlay(wall),
+            (0, expected_frame),
+            "authored health={health}"
+        );
+    }
+}

@@ -447,3 +447,57 @@ fn pending_object_sprites_are_drawn_during_the_drag_and_removed_on_cancel() {
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn multi_cell_gate_brush_move_clone_and_cancel_reconnect_walls_atomically() {
+    let (mut e, _, root) = editor();
+    let mut scene = scene();
+    let catalog = Arc::make_mut(&mut scene.catalog);
+    catalog.overlays = vec!["WALL".into()];
+    catalog.rules = IniFile::from_str("[WALL]\nWall=yes\n");
+    catalog.wall_buildings.gdi_gate_one = Some("BUILDING".into());
+    // The existing fixture's 3x2 foundation must join walls along every cell,
+    // not just the record's northwest anchor.
+    e.attach(&scene);
+    let doc = e.doc.as_mut().unwrap();
+    for at in [[19, 21], [23, 21], [25, 21], [29, 21], [19, 25], [23, 25]] {
+        doc.set(Target::Overlay(at), Some(Value::Overlay(0, 0x20)))
+            .unwrap();
+    }
+    doc.commit("walls");
+    e.cache(&scene);
+    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    start(&mut e, "Structures", "BUILDING");
+    e.pointer(&scene, Some([20, 20]), true, false, true, None);
+    let id = e.selected.unwrap();
+    assert_eq!(e.doc.as_ref().unwrap().overlay([19, 21]), (0, 0x22));
+    assert_eq!(e.doc.as_ref().unwrap().overlay([23, 21]), (0, 0x28));
+    let placed = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    e.history(true, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), placed);
+    e.select(Some(id));
+    e.tool = Tool::Move;
+    e.pointer(&scene, Some([26, 20]), true, false, true, None);
+    let doc = e.doc.as_ref().unwrap();
+    assert_eq!(doc.overlay([19, 21]), (0, 0x20));
+    assert_eq!(doc.overlay([23, 21]), (0, 0x20));
+    assert_eq!(doc.overlay([25, 21]), (0, 0x22));
+    assert_eq!(doc.overlay([29, 21]), (0, 0x28));
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), placed);
+    e.select(Some(id));
+    e.tool = Tool::Clone;
+    e.pointer(&scene, Some([20, 24]), true, false, true, None);
+    assert_eq!(e.doc.as_ref().unwrap().overlay([19, 25]), (0, 0x22));
+    assert_eq!(e.doc.as_ref().unwrap().overlay([23, 25]), (0, 0x28));
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), placed);
+    start(&mut e, "Structures", "BUILDING");
+    e.pointer(&scene, Some([20, 24]), true, true, false, None);
+    e.cancel_operation(&scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), placed);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}

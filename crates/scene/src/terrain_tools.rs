@@ -856,7 +856,7 @@ pub fn height_with_change(
     apply(doc, edits)
 }
 
-/// Wall masks use the engine's N/E/S/W bit order and connect same types only.
+/// Wall masks use the engine's N/E/S/W order and same-type/gate connections.
 /// Recalculate both placed and deleted wall neighbours in the same transaction.
 pub fn connect_walls(
     doc: &mut MapDocument,
@@ -879,6 +879,36 @@ pub fn connect_walls(
         .collect();
     let mut area = touched.clone();
     area.extend(touched.iter().copied().flat_map(neighbors));
+    // CellClass::IsWallConnectableInDirection (0x00480510): gates are live
+    // ground buildings, not overlays. Use processed General identities and
+    // authored footprints, so mod/map overrides and multi-cell gates work.
+    let types = &scene.catalog.wall_buildings;
+    let mut buildings = HashMap::<Cell, u8>::new();
+    for (_, record) in doc.record_iter().filter(|(_, r)| r.section == "Structures") {
+        // Scenario health is signed CRT atoi input, not a u16: negative
+        // health and malformed values must not make a dead gate connect.
+        if record
+            .fields()
+            .get(2)
+            .map_or(0, |value| vera20k_core::rules::ini_value::crt_atoi(value))
+            <= 0
+        {
+            continue;
+        }
+        let id = record.type_id();
+        let is =
+            |slot: &Option<String>| slot.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(&id));
+        let tower = is(&types.wall_tower);
+        let flags = u8::from(tower || is(&types.gdi_gate_one))
+            | (u8::from(tower || is(&types.gdi_gate_two)) << 1)
+            | (u8::from(is(&types.nod_gate_one)) << 2)
+            | (u8::from(is(&types.nod_gate_two)) << 3);
+        if flags != 0 {
+            for cell in crate::placement::footprint(scene, record)? {
+                *buildings.entry(cell).or_default() |= flags;
+            }
+        }
+    }
     let mut changed = Vec::new();
     for at in area {
         if doc.check_cell(at).is_err() {
@@ -893,9 +923,22 @@ pub fn connect_walls(
             let (x, y) = (i32::from(at[0]) + dx, i32::from(at[1]) + dy);
             if (0..i32::from(MAX_CELL_SIDE)).contains(&x)
                 && (0..i32::from(MAX_CELL_SIDE)).contains(&y)
-                && doc.overlay([x as u16, y as u16]).0 == id
             {
-                mask |= 1 << bit;
+                let neighbor = [x as u16, y as u16];
+                let axis = usize::from(bit % 2 == 0);
+                // These are native OverlayTypes ordinals, not INI key numbers.
+                let gate_mask = match id {
+                    0 | 2 => 1 << axis,
+                    26 => 1 << (axis + 2),
+                    _ => 0,
+                };
+                if doc.overlay(neighbor).0 == id
+                    || buildings
+                        .get(&neighbor)
+                        .is_some_and(|flags| flags & gate_mask != 0)
+                {
+                    mask |= 1 << bit;
+                }
             }
         }
         let connected = (frame & 0xf0) | mask;

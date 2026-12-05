@@ -750,6 +750,7 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
             reads_ares,
         )?);
         crate::startup_garrison::remove_clipped(&mut cropped, &clipped_buildings)?;
+        crate::derelicts::remove_clipped(&mut cropped, &clipped_buildings)?;
         cropped.snapshot().bytes()?
     };
     Ok(Plan {

@@ -189,6 +189,7 @@ pub struct Editor {
     property_owner: String,
     property_startup_owner: Option<u8>,
     property_startup_garrison: Option<String>,
+    property_derelict: bool,
     property_type: String,
     property_health: u16,
     property_facing: u8,
@@ -369,6 +370,7 @@ impl Editor {
             property_owner: String::new(),
             property_startup_owner: None,
             property_startup_garrison: None,
+            property_derelict: false,
             property_type: String::new(),
             property_health: 256,
             property_facing: 0,
@@ -945,7 +947,21 @@ impl Editor {
             return;
         }
         if let (Some(doc), Some(id)) = (&mut self.doc, self.selected) {
-            match doc.set(Target::Record(id), None) {
+            let result = (|| -> Result<()> {
+                let cells = doc
+                    .record(id)
+                    .filter(|r| r.section == "Structures" && self.auto_walls)
+                    .map(|r| ra2_map_scene::placement::footprint(scene, r))
+                    .transpose()?;
+                doc.atomic(|doc| {
+                    doc.set(Target::Record(id), None)?;
+                    if let Some(cells) = cells {
+                        terrain_tools::connect_walls(doc, scene, &cells.into_iter().collect())?;
+                    }
+                    Ok(())
+                })
+            })();
+            match result {
                 Ok(()) => {
                     self.selected = None;
                     self.commit(scene, "删除对象 / 航点");
@@ -1221,7 +1237,21 @@ impl Editor {
                                 self.allow_overlap,
                                 &BTreeMap::new(),
                             )?;
-                            doc.set(Target::Record(id), Some(Value::Record(record)))?;
+                            let mut cells = BTreeSet::new();
+                            if self.auto_walls && record.section == "Structures" {
+                                cells.extend(ra2_map_scene::placement::footprint(
+                                    scene,
+                                    self.records.get(&id).unwrap(),
+                                )?);
+                                cells.extend(ra2_map_scene::placement::footprint(scene, &record)?);
+                            }
+                            doc.atomic(|doc| {
+                                doc.set(Target::Record(id), Some(Value::Record(record)))?;
+                                if !cells.is_empty() {
+                                    terrain_tools::connect_walls(doc, scene, &cells)?;
+                                }
+                                Ok(())
+                            })?;
                         }
                         Tool::Clone => {
                             let id = self.selected.context(tr!("请先选择要克隆的对象"))?;
@@ -1239,7 +1269,20 @@ impl Editor {
                                 self.allow_overlap,
                                 &BTreeMap::new(),
                             )?;
-                            self.selected = Some(doc.insert_record(record)?);
+                            let cells = if self.auto_walls && record.section == "Structures" {
+                                ra2_map_scene::placement::footprint(scene, &record)?
+                                    .into_iter()
+                                    .collect()
+                            } else {
+                                BTreeSet::new()
+                            };
+                            self.selected = Some(doc.atomic(|doc| {
+                                let new_id = doc.insert_record(record)?;
+                                if !cells.is_empty() {
+                                    terrain_tools::connect_walls(doc, scene, &cells)?;
+                                }
+                                Ok(new_id)
+                            })?);
                         }
                         _ => {}
                     }

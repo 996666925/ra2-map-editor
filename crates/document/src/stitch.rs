@@ -91,6 +91,7 @@ impl Workspace {
                     | "PreviewPack"
                     | "Digest"
                     | "Structures"
+                    | "VeraDerelicts"
                     | "Units"
                     | "Infantry"
                     | "Aircraft"

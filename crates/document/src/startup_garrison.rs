@@ -183,6 +183,7 @@ pub fn set(doc: &mut MapDocument, record_id: u64, garrison: Option<(&str, u16)>)
                     .to_string()
                     .into_bytes(),
                 coordinate_radix: 1000,
+                derelict: false,
             })?;
             let waypoint = doc
                 .record(waypoint)

@@ -149,13 +149,25 @@ impl Editor {
             }
             if matches!(action, Action::Cut | Action::Delete) {
                 let clear = clear_tile(scene);
+                let mut wall_cells = self.region.cells.clone();
+                if self.auto_walls {
+                    for (_, record) in clip
+                        .records
+                        .iter()
+                        .filter(|(_, r)| r.section == "Structures")
+                    {
+                        wall_cells.extend(placement::footprint(scene, record)?);
+                    }
+                }
                 doc.atomic(|doc| {
                     region::clear(doc, &clip, clear)?;
                     if clip.layers.terrain && self.auto_lat {
                         terrain_tools::recalculate(doc, scene, &self.region.cells)?;
                     }
-                    if clip.layers.overlays && self.auto_walls {
-                        terrain_tools::connect_walls(doc, scene, &self.region.cells)?;
+                    if (clip.layers.overlays || clip.layers.includes("Structures"))
+                        && self.auto_walls
+                    {
+                        terrain_tools::connect_walls(doc, scene, &wall_cells)?;
                     }
                     Ok(())
                 })?;
@@ -223,6 +235,16 @@ impl Editor {
         if moving {
             touched.extend(clip.cells.iter().map(|c| c.at));
         }
+        if self.auto_walls {
+            for (_, record) in clip
+                .records
+                .iter()
+                .chain(&plan.records)
+                .filter(|(_, r)| r.section == "Structures")
+            {
+                touched.extend(placement::footprint(scene, record)?);
+            }
+        }
         doc.atomic(|doc| {
             if moving {
                 region::clear(doc, &clip, clear)?;
@@ -231,7 +253,7 @@ impl Editor {
             if clip.layers.terrain && self.auto_lat {
                 terrain_tools::recalculate(doc, scene, &touched)?;
             }
-            if clip.layers.overlays && self.auto_walls {
+            if (clip.layers.overlays || clip.layers.includes("Structures")) && self.auto_walls {
                 terrain_tools::connect_walls(doc, scene, &touched)?;
             }
             Ok(())
@@ -621,6 +643,7 @@ impl Editor {
                     key: (u32::from(at[1]) * 1000 + u32::from(at[0])).to_string(),
                     value: value.into_bytes(),
                     coordinate_radix: 1000,
+                    derelict: false,
                 },
                 BTreeSet::new(),
             )
