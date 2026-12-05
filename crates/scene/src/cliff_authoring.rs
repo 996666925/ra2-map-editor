@@ -90,6 +90,12 @@ impl CellQueue {
     }
 }
 
+pub(super) struct ExistingCliffs {
+    pub core: BTreeSet<Cell>,
+    pub walls: BTreeSet<Cell>,
+    pub foreign: BTreeMap<Cell, (u16, u8)>,
+}
+
 /// Follow only the touched elevation component; unrelated plateaus are untouched.
 fn existing(
     doc: &MapDocument,
@@ -97,7 +103,7 @@ fn existing(
     seeds: &BTreeSet<Cell>,
     base: u8,
     padding: i32,
-) -> Result<(BTreeSet<Cell>, BTreeSet<Cell>)> {
+) -> Result<ExistingCliffs> {
     let mut queue = CellQueue::new(doc);
     let limit = queue.side as i32 - 1;
     // Seeds are sorted by (x, y). Within each column, expand only the
@@ -121,20 +127,27 @@ fn existing(
     let mut core = BTreeSet::new();
     let mut old = BTreeSet::new();
     let mut stamps = BTreeSet::new();
+    let mut foreign: BTreeMap<Cell, (u16, u8)> = BTreeMap::new();
     while let Some(at) = queue.pop() {
         if !doc.contains_cell(at) {
             continue;
         }
         let v = value(doc, scene, at);
-        let c = cliff(scene, v, at).filter(|c| c.2 == base);
-        if v.level != base + 4 && c.is_none() {
-            continue;
-        }
-        if let Some((id, origin, _)) = c {
-            stamps.insert((id, origin));
-            old.insert(at);
-        } else {
-            core.insert(at);
+        match cliff(scene, v, at) {
+            Some((id, origin, cliff_base)) if cliff_base == base => {
+                stamps.insert((id, origin));
+                old.insert(at);
+            }
+            // A neighboring tier can have cliff subtiles at this plateau's
+            // high-ground level. They are a boundary, not part of its core.
+            Some((id, origin, cliff_base)) => {
+                foreign.insert(origin, (id, cliff_base));
+                continue;
+            }
+            None if v.level == base + 4 => {
+                core.insert(at);
+            }
+            None => continue,
         }
         for dx in -1..=1 {
             for dy in -1..=1 {
@@ -153,7 +166,14 @@ fn existing(
                 .filter(|&at| doc.contains_cell(at) && value(doc, scene, at).level == base + 4),
         );
     }
-    Ok((core, old))
+    for (&origin, &(id, stamp_base)) in &foreign {
+        collect_existing_cliff(doc, scene, id, origin, stamp_base, &mut BTreeSet::new())?;
+    }
+    Ok(ExistingCliffs {
+        core,
+        walls: old,
+        foreign,
+    })
 }
 
 /// Recover the logical high-side cells of an existing standard cliff stamp.
@@ -250,6 +270,55 @@ pub fn infer_base(doc: &MapDocument, scene: &MapScene, at: Cell) -> u8 {
         }
     }
     level
+}
+
+/// Resolve the base of the high-ground tier selected for rectangular cutting.
+/// A lower wall of a nested terrace can share the clicked surface height, so
+/// ordinary ground must use its own four-level plateau relation instead of a
+/// breadth-first search that may encounter that foreign wall first.
+fn infer_cut_base(doc: &MapDocument, scene: &MapScene, at: Cell) -> u8 {
+    if let Some(base) = ramp_join::infer_base(doc, scene, at) {
+        return base;
+    }
+    let start = value(doc, scene, at);
+    if let Some((_, _, base)) = cliff(scene, start, at) {
+        return base;
+    }
+    start.level.checked_sub(4).unwrap_or(start.level)
+}
+
+/// Prefer the lowest wall tier inside the rectangle, independent of drag
+/// direction. Higher tiers in the same selection are then rejected by the cut
+/// guard. Without a selected wall, fall back to the terrace picked at mouse-down.
+pub fn rectangle_cut(
+    doc: &MapDocument,
+    scene: &MapScene,
+    start: Cell,
+    selection: BTreeSet<Cell>,
+    explicit_base: Option<u8>,
+) -> Result<PlateauPlan> {
+    let base = if let Some(base) = explicit_base {
+        base
+    } else if let Some(base) = selection
+        .iter()
+        .filter_map(|&at| cliff(scene, value(doc, scene, at), at).map(|(_, _, base)| base))
+        .min()
+    {
+        base
+    } else {
+        let picked = value(doc, scene, start);
+        let base = infer_cut_base(doc, scene, start);
+        if picked.level.checked_sub(4) == Some(base)
+            && cliff(scene, picked, start).is_none()
+            && (!doc.contains_cell(start)
+                || cut::component(doc, scene, start, base)?.walls.is_empty())
+        {
+            picked.level
+        } else {
+            base
+        }
+    };
+    reshape(doc, scene, selection, base, true)
 }
 
 fn finish(
@@ -436,38 +505,76 @@ pub fn reshape(
         "低地高度须在 0～{} 层",
         cliff_tools::MAX_CLIFF_BASE
     );
-    let (mut core, mut old) = existing(doc, scene, &selection, base, 2)?;
-    let protected = portals(doc, scene, &mut core, &selection, base)?;
     if cut {
-        ensure!(!core.is_empty(), "所选区域没有可切除的同层高台");
-        for at in &selection {
-            core.remove(at);
-        }
-        old.extend(
-            selection
-                .iter()
-                .copied()
-                .filter(|&at| value(doc, scene, at).level == base + 4),
-        );
-    } else if core.is_empty() {
-        core = selection;
-    } else {
-        core.extend(selection);
+        return cut::rectangle(doc, scene, selection, base);
     }
-    let plan = remesh(doc, scene, core, old, base, &protected, None)?;
+    reshape_tier(doc, scene, selection, base, false)
+}
+
+fn reshape_tier(
+    doc: &MapDocument,
+    scene: &MapScene,
+    selection: BTreeSet<Cell>,
+    base: u8,
+    cut: bool,
+) -> Result<PlateauPlan> {
+    let mut topology = existing(doc, scene, &selection, base, 2)?;
+    let protected = portals(doc, scene, &mut topology.core, &selection, base)?;
+    if cut {
+        ensure!(!topology.core.is_empty(), "所选区域没有可切除的同层高台");
+        for at in &selection {
+            topology.core.remove(at);
+        }
+        topology
+            .walls
+            .extend(selection.iter().copied().filter(|&at| {
+                let v = value(doc, scene, at);
+                v.level == base + 4 && cliff(scene, v, at).is_none()
+            }));
+    } else if topology.core.is_empty() {
+        topology.core = selection;
+    } else {
+        topology.core.extend(selection);
+    }
+    let blocked_tiles: BTreeMap<_, _> = topology
+        .foreign
+        .iter()
+        .map(|(&origin, &(id, _))| (origin, id))
+        .collect();
+    let plan = remesh(
+        doc,
+        scene,
+        RemeshInput {
+            core: topology.core,
+            old: topology.walls,
+            base,
+            protected: &protected,
+            lowered: None,
+            blocked: &blocked_tiles,
+        },
+    )?;
     cliff_tools::validate(doc, scene, &plan.edits, base, true)?;
     Ok(plan)
 }
 
-fn remesh(
-    doc: &MapDocument,
-    scene: &MapScene,
+struct RemeshInput<'a> {
     core: BTreeSet<Cell>,
     old: BTreeSet<Cell>,
     base: u8,
-    protected: &BTreeSet<Cell>,
-    lowered: Option<&BTreeSet<Cell>>,
-) -> Result<PlateauPlan> {
+    protected: &'a BTreeSet<Cell>,
+    lowered: Option<&'a BTreeSet<Cell>>,
+    blocked: &'a BTreeMap<Cell, u16>,
+}
+
+fn remesh(doc: &MapDocument, scene: &MapScene, input: RemeshInput<'_>) -> Result<PlateauPlan> {
+    let RemeshInput {
+        core,
+        old,
+        base,
+        protected,
+        lowered,
+        blocked,
+    } = input;
     let mut p = if core.is_empty() {
         PlateauPlan {
             edits: BTreeMap::new(),
@@ -477,9 +584,9 @@ fn remesh(
             base,
         }
     } else if lowered.is_some() {
-        cliff_tools::cut_geometry(doc, scene, core, base)?
+        cliff_tools::cut_geometry_blocked(doc, scene, core, base, Some(blocked))?
     } else {
-        cliff_tools::drag_geometry(doc, scene, core, base)?
+        cliff_tools::drag_geometry_blocked(doc, scene, core, base, Some(blocked))?
     };
     if let Some(lowered) = lowered {
         // Ordinary ground keeps its original material. Old wall pieces are

@@ -117,6 +117,7 @@ struct Gesture {
     start: Cell,
     path: Vec<Cell>,
     base: u8,
+    cut_base: Option<u8>,
     high_left: bool,
     bridge: ra2_map_scene::bridge_tools::BridgeKind,
     road: RoadStyle,
@@ -171,6 +172,7 @@ struct Key {
     mode: TerrainMode,
     path: Vec<Cell>,
     base: u8,
+    cut_base: Option<u8>,
     high_left: bool,
     bridge: ra2_map_scene::bridge_tools::BridgeKind,
     road: RoadStyle,
@@ -393,6 +395,7 @@ impl PlateauEdit {
             mode: g.mode,
             path,
             base: g.base,
+            cut_base: g.cut_base,
             high_left: g.high_left,
             bridge: g.bridge,
             road: g.road,
@@ -507,21 +510,22 @@ impl PlateauEdit {
                         doc, scene, g.start, at, g.base,
                     )?));
                 }
+                if key.mode == TerrainMode::PlateauCut {
+                    return Ok(Arc::new(cliff_authoring::rectangle_cut(
+                        doc,
+                        scene,
+                        g.start,
+                        clipped_rectangle(doc, g.start, at),
+                        key.cut_base,
+                    )?));
+                }
                 let cells = if key.mode != TerrainMode::CliffOutline {
-                    if key.mode == TerrainMode::PlateauCut {
-                        clipped_rectangle(doc, g.start, at)
-                    } else {
-                        cliff_tools::rectangle(g.start, at)
-                    }
+                    cliff_tools::rectangle(g.start, at)
                 } else {
                     cliff_tools::enclose(&key.path)?
                 };
                 Ok(Arc::new(cliff_authoring::reshape(
-                    doc,
-                    scene,
-                    cells,
-                    g.base,
-                    key.mode == TerrainMode::PlateauCut,
+                    doc, scene, cells, g.base, false,
                 )?))
             })()
             .map_err(|e| format!("{e:#}"));
@@ -767,6 +771,11 @@ impl Editor {
                 } else {
                     self.plateau_base_for_click(doc, scene, at)
                 },
+                // Keep the explicit tier separate from automatic picking and
+                // freeze it with the other settings for this gesture.
+                cut_base: self
+                    .template_level
+                    .filter(|_| self.terrain_mode == TerrainMode::PlateauCut),
                 cut,
                 start: at,
                 path: vec![at],

@@ -381,3 +381,141 @@ fn unlit_mask_gpu_matches_cpu_for_boolean_and_full_byte_masks() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires a GPU adapter; uses synthetic assets only"]
+fn nested_rectangle_cut_preview_matches_rebuilt_terrain() {
+    use ra2_map_document::{document::MapDocument, new_map::NewMapOptions};
+    use ra2_map_scene::{cliff_authoring, cliff_tools, map::load_scene_bytes};
+
+    let (device, queue) = gpu_device();
+    let fixture = ra2_map_assets::test_support::Fixture::with_authoring();
+    let mut install = fixture.install();
+    install.catalog = ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
+    let initial_scene = load_scene_bytes(
+        &mut install,
+        "nested-cut.map",
+        "test".into(),
+        NewMapOptions {
+            width: 100,
+            height: 100,
+            level: 0,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+        std::time::Instant::now(),
+    )
+    .unwrap();
+    let mut doc = MapDocument::new(initial_scene.source.edit_base.as_ref().unwrap().clone());
+    for (bounds, base) in [
+        (([40, 40], [120, 120]), 0),
+        (([52, 52], [108, 108]), 4),
+        (([64, 64], [96, 96]), 8),
+    ] {
+        cliff_authoring::reshape(
+            &doc,
+            &initial_scene,
+            cliff_tools::rectangle(bounds.0, bounds.1),
+            base,
+            false,
+        )
+        .unwrap()
+        .apply(&mut doc)
+        .unwrap();
+        doc.commit("nested tier");
+    }
+
+    let before = doc.snapshot().bytes().unwrap();
+    let scene = load_scene_bytes(
+        &mut install,
+        "nested-cut.map",
+        "test".into(),
+        before.clone(),
+        std::time::Instant::now(),
+    )
+    .unwrap();
+    let plan = cliff_authoring::rectangle_cut(
+        &doc,
+        &scene,
+        [45, 80],
+        cliff_tools::rectangle([45, 80], [48, 85]),
+        None,
+    )
+    .unwrap();
+    let projection = scene
+        .visual
+        .terrain_preview(&scene.palette, &plan.edits)
+        .unwrap();
+    assert_eq!(projection.replaced.len(), plan.edits.len());
+
+    let mut pipelines = None;
+    let gpu = TerrainGpu::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &scene,
+        &mut pipelines,
+    )
+    .unwrap();
+    let size = [1024, 640];
+    let world = egui::Rect::from_center_size(egui::pos2(0., 2400.), egui::vec2(4096., 2560.));
+    let target = gpu.target(&device, size);
+    let patch = gpu
+        .prepare_terrain_preview(&device, &queue, &target, projection)
+        .unwrap();
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+
+    let mut result = doc.fork();
+    plan.apply(&mut result).unwrap();
+    let committed = load_scene_bytes(
+        &mut install,
+        "nested-cut.map",
+        "test".into(),
+        result.snapshot().bytes().unwrap(),
+        std::time::Instant::now(),
+    )
+    .unwrap();
+    let revised_gpu = TerrainGpu::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &committed,
+        &mut pipelines,
+    )
+    .unwrap();
+    let revised_target = revised_gpu.target(&device, size);
+    let render =
+        |gpu: &TerrainGpu, target: &Target, options, preview: Option<&TerrainPreviewGpu>| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            gpu.world.render_layer(
+                &mut encoder,
+                &queue,
+                target,
+                world,
+                options,
+                crate::world_gpu::TerrainLayer::Opaque(preview),
+            );
+            queue.submit([encoder.finish()]);
+            target.read_region(&device, &queue, [0, 0], size).unwrap()
+        };
+    for framework in [false, true] {
+        let options = ViewOptions {
+            framework,
+            lighting: false,
+            ..Default::default()
+        };
+        let old = render(&gpu, &target, options, None);
+        let preview = render(&gpu, &target, options, Some(&patch));
+        let expected = render(&revised_gpu, &revised_target, options, None);
+        assert!(
+            old != expected,
+            "the nested cut must change visible terrain"
+        );
+        assert_eq!(
+            preview, expected,
+            "nested cut preview differs from committed terrain (framework={framework})"
+        );
+        assert_eq!(render(&gpu, &target, options, None), old);
+    }
+}

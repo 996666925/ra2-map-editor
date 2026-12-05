@@ -345,7 +345,7 @@ pub(crate) fn open_geometry(
         base,
         Some(edge),
         GeometryKind::Clip,
-        None,
+        GeometryAnchors::default(),
     )
 }
 
@@ -367,7 +367,10 @@ pub(crate) fn repair_geometry(
         base,
         Some(edge),
         GeometryKind::Clip,
-        Some(fixed),
+        GeometryAnchors {
+            fixed: Some(fixed),
+            blocked: None,
+        },
     )
 }
 
@@ -378,7 +381,15 @@ pub(crate) fn geometry(
     interior: BTreeSet<Cell>,
     base: u8,
 ) -> Result<PlateauPlan> {
-    geometry_impl(doc, scene, interior, base, None, GeometryKind::Strict, None)
+    geometry_impl(
+        doc,
+        scene,
+        interior,
+        base,
+        None,
+        GeometryKind::Strict,
+        GeometryAnchors::default(),
+    )
 }
 
 /// Materialize the drag shape first, then crop its output to the map diamond.
@@ -388,16 +399,49 @@ pub(super) fn drag_geometry(
     interior: BTreeSet<Cell>,
     base: u8,
 ) -> Result<PlateauPlan> {
-    geometry_impl(doc, scene, interior, base, None, GeometryKind::Clip, None)
+    drag_geometry_blocked(doc, scene, interior, base, None)
 }
 
-pub(super) fn cut_geometry(
+pub(super) fn drag_geometry_blocked(
     doc: &MapDocument,
     scene: &MapScene,
     interior: BTreeSet<Cell>,
     base: u8,
+    blocked: Option<&BTreeMap<Cell, u16>>,
 ) -> Result<PlateauPlan> {
-    geometry_impl(doc, scene, interior, base, None, GeometryKind::Cut, None)
+    geometry_impl(
+        doc,
+        scene,
+        interior,
+        base,
+        None,
+        GeometryKind::Clip,
+        GeometryAnchors {
+            fixed: None,
+            blocked,
+        },
+    )
+}
+
+pub(super) fn cut_geometry_blocked(
+    doc: &MapDocument,
+    scene: &MapScene,
+    interior: BTreeSet<Cell>,
+    base: u8,
+    blocked: Option<&BTreeMap<Cell, u16>>,
+) -> Result<PlateauPlan> {
+    geometry_impl(
+        doc,
+        scene,
+        interior,
+        base,
+        None,
+        GeometryKind::Cut,
+        GeometryAnchors {
+            fixed: None,
+            blocked,
+        },
+    )
 }
 
 /// Inward-facing cliffs with a lowered floor; ordinary exterior ground is
@@ -415,7 +459,7 @@ pub(crate) fn pit_geometry(
         base,
         None,
         GeometryKind::ClipPit,
-        None,
+        GeometryAnchors::default(),
     )
 }
 
@@ -427,6 +471,12 @@ enum GeometryKind {
     ClipPit,
 }
 
+#[derive(Clone, Copy, Default)]
+struct GeometryAnchors<'a> {
+    fixed: Option<&'a BTreeMap<Cell, u16>>,
+    blocked: Option<&'a BTreeMap<Cell, u16>>,
+}
+
 fn geometry_impl(
     doc: &MapDocument,
     scene: &MapScene,
@@ -434,8 +484,9 @@ fn geometry_impl(
     base: u8,
     edge: Option<&BTreeSet<Cell>>,
     kind: GeometryKind,
-    fixed: Option<&BTreeMap<Cell, u16>>,
+    anchors: GeometryAnchors<'_>,
 ) -> Result<PlateauPlan> {
+    let GeometryAnchors { fixed, blocked } = anchors;
     let low_inside = kind == GeometryKind::ClipPit;
     let cut = kind == GeometryKind::Cut;
     let clip = kind != GeometryKind::Strict;
@@ -480,6 +531,34 @@ fn geometry_impl(
         "高台及悬崖边界超出固定格网，请留出 3 格空间"
     );
     let mut levels = CliffGrid::new(lo, hi, base + if low_inside { 4 } else { 0 });
+    // Keep neighboring elevation tiers as fixed topological walls. Their
+    // complete stamps interrupt this tier's contour and must not be treated
+    // as ordinary low/high cells while closure is checked.
+    if let Some(blocked) = blocked {
+        for (&origin, &tile) in blocked {
+            let template = &scene.palette.templates[&(tile, 0)];
+            for (sub, metadata) in template.cells.iter().enumerate() {
+                if metadata.is_none() {
+                    continue;
+                }
+                let point = (
+                    i32::from(origin[0]) + sub as i32 % i32::from(template.width),
+                    i32::from(origin[1]) + sub as i32 / i32::from(template.width),
+                );
+                let Some(at) = u16::try_from(point.0)
+                    .ok()
+                    .zip(u16::try_from(point.1).ok())
+                    .map(|(x, y)| [x, y])
+                    .filter(|&at| doc.contains_cell(at))
+                else {
+                    continue;
+                };
+                if levels.index(point).is_some() {
+                    levels.set(point, value(doc, scene, at).level | CliffGrid::STAMPED);
+                }
+            }
+        }
+    }
     for &[x, y] in &interior {
         levels.set(
             (i32::from(x), i32::from(y)),
@@ -511,24 +590,23 @@ fn geometry_impl(
         .flatten()
         .copied()
         .chain(dense.into_iter().flatten());
-    let reserved: BTreeMap<_, _> = fixed
-        .into_iter()
-        .flat_map(|fixed| fixed.iter())
-        .flat_map(|(&origin, &tile)| {
+    let mut reserved = BTreeMap::new();
+    for stamps in [fixed, blocked].into_iter().flatten() {
+        for (&origin, &tile) in stamps {
             let t = &scene.palette.templates[&(tile, 0)];
-            t.cells.iter().enumerate().filter_map(move |(sub, c)| {
-                c.map(|_| {
-                    (
+            for (sub, c) in t.cells.iter().enumerate() {
+                if c.is_some() {
+                    reserved.insert(
                         [
                             origin[0] + sub as u16 % t.width,
                             origin[1] + sub as u16 / t.width,
                         ],
                         origin,
-                    )
-                })
-            })
-        })
-        .collect();
+                    );
+                }
+            }
+        }
+    }
     let mut stamped = BTreeMap::new();
     let mut cliffs = Vec::new();
     for (x, y) in coords {

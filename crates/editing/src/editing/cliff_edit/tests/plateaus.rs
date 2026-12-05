@@ -388,3 +388,187 @@ fn plateau_cut_two_click_draft_updates_settings_and_is_one_history_entry() {
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn rectangle_cut_respects_explicit_base_and_freezes_it_for_the_gesture() {
+    let (mut e, _, root) = editor();
+    let scene = scene_at_level(0);
+    e.attach(&scene);
+    for (start, end, base) in [([28, 28], [54, 54], 0), ([36, 36], [46, 46], 4)] {
+        cliff_authoring::reshape(
+            e.doc.as_ref().unwrap(),
+            &scene,
+            cliff_tools::rectangle(start, end),
+            base,
+            false,
+        )
+        .unwrap()
+        .apply(e.doc.as_mut().unwrap())
+        .unwrap();
+        e.commit(&scene, "nested terrace");
+    }
+    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let (start, end) = ([32, 40], [40, 43]);
+    e.activate_terrain_mode(TerrainMode::PlateauCut);
+
+    // A fixed lower-tier base must still reject the upper wall, even if the
+    // setting changes after mouse-down. It must not silently auto-select it.
+    e.template_level = Some(0);
+    e.pointer(&scene, Some(start), true, true, false, None);
+    e.template_level = Some(4);
+    let error = e.plateau_preview_plan(&scene, end).err().unwrap();
+    assert!(error.to_string().contains("一次只能切除一层"), "{error:#}");
+    e.pointer(&scene, Some(end), false, false, true, None);
+    assert!(!e.stroking);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+
+    // Automatic selection also freezes its mode for the current gesture.
+    e.template_level = None;
+    e.pointer(&scene, Some(start), true, true, false, None);
+    e.template_level = Some(0);
+    let automatic = e.plateau_preview_plan(&scene, end).unwrap();
+    assert_eq!(automatic.base, 4);
+    e.cancel_active(&scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+
+    e.template_level = Some(4);
+    e.pointer(&scene, Some(start), true, true, false, None);
+    // Freeze the checkbox and its value at mouse-down, just like other tools.
+    e.template_level = None;
+    let first = e.plateau_preview_plan(&scene, [40, 42]).unwrap();
+    assert_eq!(first.base, 4);
+    e.template_level = Some(0);
+    e.pointer(&scene, Some(end), false, true, false, None);
+    let plan = e.plateau_preview_plan(&scene, end).unwrap();
+    let expected = cliff_authoring::rectangle_cut(
+        e.doc.as_ref().unwrap(),
+        &scene,
+        start,
+        cliff_tools::rectangle(start, end),
+        Some(4),
+    )
+    .unwrap();
+    assert_eq!(plan.base, 4);
+    assert_eq!(plan.edits, expected.edits);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    e.pointer(&scene, Some(end), false, false, true, None);
+    assert!(!e.stroking);
+    let doc = e.doc.as_ref().unwrap();
+    for (&at, &terrain) in &plan.edits {
+        assert_eq!(terrain_tools::value(doc, &scene, at), terrain, "{at:?}");
+    }
+    for (at, level) in [(start, 4), ([39, 41], 4), ([44, 44], 8)] {
+        assert_eq!(terrain_tools::value(doc, &scene, at).level, level, "{at:?}");
+    }
+    let after = doc.snapshot().bytes().unwrap();
+    assert_ne!(after, before);
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    e.history(true, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn rectangle_cut_options_panel_controls_the_cut_tier() {
+    use egui_kittest::kittest::Queryable as _;
+
+    let (mut e, _, root) = editor();
+    let scene = scene_at_level(0);
+    e.attach(&scene);
+    for (lo, hi, base) in [(28, 54, 0), (36, 46, 4)] {
+        cliff_authoring::reshape(
+            e.doc.as_ref().unwrap(),
+            &scene,
+            cliff_tools::rectangle([lo; 2], [hi; 2]),
+            base,
+            false,
+        )
+        .unwrap()
+        .apply(e.doc.as_mut().unwrap())
+        .unwrap();
+        e.commit(&scene, "nested terrace");
+    }
+    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    e.activate_terrain_mode(TerrainMode::PlateauCut);
+    let mut harness = egui_kittest::Harness::<Editor>::builder()
+        .with_context_setup(|ctx| {
+            ctx.add_font_provider(Arc::new(
+                egui_system_font_provider::SystemFontProvider::new(),
+            ));
+        })
+        .with_accessibility_check(false)
+        .with_size([420., 600.])
+        .build_ui_state(|ui, e| e.plateau_options(ui, &scene), e);
+    harness.run();
+    assert_eq!(harness.state().template_level, None);
+    harness.get_by_label("指定低地基准高度").click();
+    harness.run();
+    assert_eq!(harness.state().template_level, Some(0));
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Slider, "低地高度")
+        .set_value_accesskit(4.);
+    harness.run();
+    assert_eq!(harness.state().template_level, Some(4));
+    harness.get_by_label("两点切线").click();
+    harness.run();
+    harness.get_by_label("矩形拖选").click();
+    harness.run();
+    assert_eq!(harness.state().template_level, Some(4));
+
+    let (start, end) = ([32, 40], [40, 43]);
+    let e = harness.state_mut();
+    e.pointer(&scene, Some(start), true, true, false, None);
+    e.pointer(&scene, Some(end), false, true, false, None);
+    let plan = e.plateau_preview_plan(&scene, end).unwrap();
+    assert_eq!(plan.base, 4);
+    e.pointer(&scene, Some(end), false, false, true, None);
+    assert!(!e.stroking);
+    let doc = e.doc.as_ref().unwrap();
+    for (&at, &terrain) in &plan.edits {
+        assert_eq!(terrain_tools::value(doc, &scene, at), terrain, "{at:?}");
+    }
+    assert_eq!(terrain_tools::value(doc, &scene, [39, 41]).level, 4);
+    assert_eq!(terrain_tools::value(doc, &scene, [44, 44]).level, 8);
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+
+    // A fixed height without a matching tier must fail instead of falling
+    // back to whichever plateau happens to be beneath the pointer.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Slider, "低地高度")
+        .set_value_accesskit(8.);
+    harness.run();
+    let e = harness.state_mut();
+    assert_eq!(e.template_level, Some(8));
+    e.pointer(&scene, Some(start), true, true, false, None);
+    let error = e.plateau_preview_plan(&scene, end).err().unwrap();
+    assert!(
+        error.to_string().contains("没有可切除的同层高台"),
+        "{error:#}"
+    );
+    e.pointer(&scene, Some(end), false, false, true, None);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+
+    harness.get_by_label("指定低地基准高度").click();
+    harness.run();
+    assert_eq!(harness.state().template_level, None);
+    let e = harness.state_mut();
+    e.pointer(&scene, Some(start), true, true, false, None);
+    let automatic = e.plateau_preview_plan(&scene, end).unwrap();
+    assert_eq!(automatic.base, 4);
+    assert_eq!(automatic.edits, plan.edits);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    e.pointer(&scene, Some(end), false, false, true, None);
+    for (&at, &terrain) in &automatic.edits {
+        assert_eq!(
+            terrain_tools::value(e.doc.as_ref().unwrap(), &scene, at),
+            terrain
+        );
+    }
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    drop(harness);
+    std::fs::remove_dir_all(root).unwrap();
+}

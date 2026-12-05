@@ -354,7 +354,11 @@ fn plateau_cut_rectangle_canvas_tracks_the_original_surface() {
     assert!(!view.editor.stroking);
     let doc = view.editor.doc.as_ref().unwrap();
     for (&at, &value) in &plan.edits {
-        assert_eq!(doc.terrain(at), Some(value), "{at:?}");
+        assert_eq!(
+            ra2_map_scene::terrain_tools::value(doc, &scene, at),
+            value,
+            "{at:?}"
+        );
     }
     drop(view);
     std::fs::remove_dir_all(root).unwrap();
@@ -507,6 +511,199 @@ fn flat_terrain_manual_cliff_uses_the_selected_subtile_and_base_height() {
             .unwrap(),
         before
     );
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn plateau_cut_targets_lower_tiers_and_protects_overlying_terraces() {
+    use ra2_map_scene::{cliff_authoring, cliff_tools, terrain_tools::TerrainMode};
+
+    let (mut view, root) = view();
+    let mut install = authoring_fixture_with_pickable_ground().install();
+    install.catalog = ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
+    let initial_scene = ra2_map_scene::map::load_scene_bytes(
+        &mut install,
+        "nested.map",
+        "test".into(),
+        crate::new_map::NewMapOptions {
+            width: 100,
+            height: 100,
+            level: 0,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+        Instant::now(),
+    )
+    .unwrap();
+    view.editor.attach(&initial_scene);
+    view.editor.activate_terrain_mode(TerrainMode::Plateau);
+    view.scene = Some(initial_scene.clone());
+
+    let doc = view.editor.doc.as_mut().unwrap();
+    for (bounds, base) in [
+        (([40, 40], [120, 120]), 0),
+        (([52, 52], [108, 108]), 4),
+        (([64, 64], [96, 96]), 8),
+    ] {
+        cliff_authoring::reshape(
+            doc,
+            &initial_scene,
+            cliff_tools::rectangle(bounds.0, bounds.1),
+            base,
+            false,
+        )
+        .unwrap()
+        .apply(doc)
+        .unwrap();
+        doc.commit("nested terrace");
+    }
+    for (at, level) in [([45, 80], 4), ([56, 80], 8), ([80, 80], 12)] {
+        assert_eq!(
+            ra2_map_scene::terrain_tools::value(doc, &initial_scene, at).level,
+            level
+        );
+    }
+
+    // A single drag must not cut through the middle and upper terraces.
+    let before_rejected = view
+        .editor
+        .doc
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
+    let scene = initial_scene.clone();
+    view.editor.activate_terrain_mode(TerrainMode::PlateauCut);
+    for fixed in [None, Some(0), Some(4)] {
+        view.editor.template_level = fixed;
+        view.editor
+            .pointer(&scene, Some([45, 80]), true, true, false, None);
+        view.editor
+            .pointer(&scene, Some([108, 108]), false, true, false, None);
+        let error = view
+            .editor
+            .plateau_preview_plan(&scene, [108, 108])
+            .err()
+            .expect("a multi-tier cut preview must be rejected");
+        assert!(error.to_string().contains("一次只能切除一层"), "{error:#}");
+        assert_eq!(
+            view.editor
+                .doc
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before_rejected
+        );
+        view.editor
+            .pointer(&scene, Some([108, 108]), false, false, true, None);
+        assert_eq!(
+            view.editor
+                .doc
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before_rejected,
+            "releasing an invalid cut preview must not commit edits"
+        );
+    }
+
+    for (start, end, base, lowered, kept_top, highest_cut_base) in [
+        ([45, 80], [47, 85], 0, [46, 82], [80, 80], 0),
+        ([56, 80], [58, 85], 4, [57, 82], [80, 80], 4),
+    ] {
+        let before = view
+            .editor
+            .doc
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap();
+        let scene = ra2_map_scene::map::load_scene_bytes(
+            &mut install,
+            "nested.map",
+            "test".into(),
+            before.clone(),
+            Instant::now(),
+        )
+        .unwrap();
+        view.editor.attach(&scene);
+        view.editor.activate_terrain_mode(TerrainMode::PlateauCut);
+        view.scene = Some(scene.clone());
+        view.editor.template_level = None;
+
+        view.editor
+            .pointer(&scene, Some(start), true, true, false, None);
+        assert!(view.editor.stroking);
+        view.editor
+            .pointer(&scene, Some(end), false, true, false, None);
+        let plan = view.editor.plateau_preview_plan(&scene, end).unwrap();
+        assert_eq!(plan.base, base);
+        assert_eq!(
+            plan.cliffs.iter().map(|stamp| stamp.base).max(),
+            Some(highest_cut_base)
+        );
+        assert_eq!(
+            view.editor
+                .doc
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
+        view.editor
+            .pointer(&scene, Some(end), false, false, true, None);
+        assert!(!view.editor.stroking);
+
+        {
+            let doc = view.editor.doc.as_ref().unwrap();
+            for (&at, &terrain) in &plan.edits {
+                assert_eq!(
+                    ra2_map_scene::terrain_tools::value(doc, &scene, at),
+                    terrain,
+                    "{at:?}"
+                );
+            }
+            assert_eq!(
+                ra2_map_scene::terrain_tools::value(doc, &scene, lowered).level,
+                base
+            );
+            assert_eq!(
+                ra2_map_scene::terrain_tools::value(doc, &scene, kept_top).level,
+                12
+            );
+        }
+        view.editor.history(false, &scene);
+        assert_eq!(
+            view.editor
+                .doc
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
+        view.editor.history(true, &scene);
+        let doc = view.editor.doc.as_ref().unwrap();
+        assert_eq!(
+            ra2_map_scene::terrain_tools::value(doc, &scene, lowered).level,
+            base
+        );
+        assert_eq!(
+            ra2_map_scene::terrain_tools::value(doc, &scene, kept_top).level,
+            12
+        );
+    }
     drop(view);
     std::fs::remove_dir_all(root).unwrap();
 }

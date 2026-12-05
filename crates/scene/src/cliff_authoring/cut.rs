@@ -14,6 +14,102 @@ use std::{
 };
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 
+pub(super) fn rectangle(
+    doc: &MapDocument,
+    scene: &MapScene,
+    selection: BTreeSet<Cell>,
+    base: u8,
+) -> Result<PlateauPlan> {
+    ensure!(!selection.is_empty(), "请先绘制高台区域");
+
+    // A rectangular cut is deliberately limited to the picked tier. Cutting
+    // through an upper terrace would leave its wall unsupported, so reject the
+    // whole preview before producing any edits.
+    for &at in &selection {
+        let terrain = value(doc, scene, at);
+        let tier = cliff(scene, terrain, at)
+            .map(|(_, _, cliff_base)| cliff_base)
+            .or_else(|| terrain.level.checked_sub(4));
+        ensure!(
+            !tier.is_some_and(|tier| tier > base),
+            "一次只能切除一层；选区包含上层悬崖或高台（{},{}），请缩小选区",
+            at[0],
+            at[1]
+        );
+    }
+
+    let plan = super::reshape_tier(doc, scene, selection, base, true)?;
+    validate_output(doc, scene, &plan)?;
+    Ok(plan)
+}
+
+fn slope(scene: &MapScene, value: TerrainValue) -> bool {
+    scene
+        .palette
+        .raw_ids
+        .get(&value.tile)
+        .and_then(|id| scene.palette.templates.get(&(*id, 0)))
+        .and_then(|template| template.cells.get(usize::from(value.sub)))
+        .and_then(|cell| *cell)
+        .is_some_and(|cell| cell.slope != 0)
+}
+
+fn validate_output(doc: &MapDocument, scene: &MapScene, plan: &PlateauPlan) -> Result<()> {
+    let mut result = doc.fork();
+    plan.apply(&mut result)?;
+    let mut checked = BTreeSet::new();
+    for &at in plan.edits.keys() {
+        for cell in [at].into_iter().chain(crate::terrain_tools::neighbors(at)) {
+            if !result.contains_cell(cell) {
+                continue;
+            }
+            let terrain = value(&result, scene, cell);
+            if let Some((tile, origin, base)) = cliff(scene, terrain, cell)
+                && checked.insert((tile, origin, base))
+            {
+                super::collect_existing_cliff(
+                    &result,
+                    scene,
+                    tile,
+                    origin,
+                    base,
+                    &mut BTreeSet::new(),
+                )
+                .context("切割会留下不完整的悬崖模板")?;
+            }
+            if cell != at {
+                continue;
+            }
+            for next in crate::terrain_tools::neighbors(cell).filter(|&p| result.contains_cell(p)) {
+                let other = value(&result, scene, next);
+                let difference = terrain.level.abs_diff(other.level);
+                if difference == 0 {
+                    continue;
+                }
+                let supported = difference <= 4
+                    && (cliff(scene, terrain, cell).is_some()
+                        || cliff(scene, other, next).is_some()
+                        || slope(scene, terrain)
+                        || slope(scene, other));
+                if supported {
+                    continue;
+                }
+                let old = value(doc, scene, cell);
+                let old_other = value(doc, scene, next);
+                ensure!(
+                    old == terrain && old_other == other,
+                    "切割会留下未封闭的高度断层（{},{} 至 {},{}）",
+                    cell[0],
+                    cell[1],
+                    next[0],
+                    next[1]
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CutSide {
     #[default]
@@ -39,6 +135,7 @@ pub struct CliffCut {
     base: u8,
     core: BTreeSet<Cell>,
     old_cliffs: BTreeSet<Cell>,
+    foreign_cliffs: BTreeMap<Cell, (u16, u8)>,
     entrance: BTreeSet<Cell>,
 }
 
@@ -81,14 +178,18 @@ impl CliffCut {
             .or_else(|| picked.level.checked_sub(4))
             .filter(|&base| base <= cliff_tools::MAX_CLIFF_BASE)
             .context(message)?;
-        let (mut core, old_cliffs) = component(doc, scene, start, base)?;
-        ensure!(!core.is_empty() && !old_cliffs.is_empty(), "{message}");
-        let entrance = portals(doc, scene, &mut core, &BTreeSet::new(), base)?;
+        let mut component = component(doc, scene, start, base)?;
+        ensure!(
+            !component.core.is_empty() && !component.walls.is_empty(),
+            "{message}"
+        );
+        let entrance = portals(doc, scene, &mut component.core, &BTreeSet::new(), base)?;
         Ok(Self {
             start,
             base,
-            core,
-            old_cliffs,
+            core: component.core,
+            old_cliffs: component.walls,
+            foreign_cliffs: component.foreign,
             entrance,
         })
     }
@@ -140,14 +241,22 @@ impl CliffCut {
             "削切区域触及已有坡道或桥头，请移开切线"
         );
         let kept = self.core.difference(&removed).copied().collect();
+        let blocked: BTreeMap<_, _> = self
+            .foreign_cliffs
+            .iter()
+            .map(|(&origin, &(id, _))| (origin, id))
+            .collect();
         let mut full = remesh(
             doc,
             scene,
-            kept,
-            self.old_cliffs.clone(),
-            base,
-            &self.entrance,
-            Some(&removed),
+            super::RemeshInput {
+                core: kept,
+                old: self.old_cliffs.clone(),
+                base,
+                protected: &self.entrance,
+                lowered: Some(&removed),
+                blocked: &blocked,
+            },
         )?;
         // Only replace walls belonging to this component. A new stamp must
         // not consume a neighboring plateau's wall, or an existing slope.
@@ -171,18 +280,19 @@ impl CliffCut {
             grade_floor(doc, scene, &removed, &mut full, target)?;
         }
         cliff_tools::validate(doc, scene, &full.edits, base, true)?;
+        validate_output(doc, scene, &full)?;
         Ok(full)
     }
 }
 
 // Follow high ground, accepting an old stamp only from its own high rim.
 // Neighboring low faces can touch even when their plateaus are disconnected.
-fn component(
+pub(super) fn component(
     doc: &MapDocument,
     scene: &MapScene,
     start: Cell,
     base: u8,
-) -> Result<(BTreeSet<Cell>, BTreeSet<Cell>)> {
+) -> Result<super::ExistingCliffs> {
     let side = usize::from(MAX_CELL_SIDE);
     let index = |[x, y]: Cell| usize::from(y) * side + usize::from(x);
     let mut seen = vec![false; side * side];
@@ -191,6 +301,7 @@ fn component(
     let mut core = Vec::new();
     let mut old = BTreeSet::new();
     let mut stamps = HashSet::new();
+    let mut foreign = BTreeMap::new();
     let picked = cliff(scene, value(doc, scene, start), start);
     let high = base + 4;
     let enqueue = |at: Cell, queue: &mut VecDeque<Cell>, top: &mut [bool]| {
@@ -241,7 +352,11 @@ fn component(
                 let Some((id, origin, stamp_base)) = cliff(scene, value(doc, scene, p), p) else {
                     continue;
                 };
-                if stamp_base != base || stamps.contains(&(id, origin)) {
+                if stamp_base != base {
+                    foreign.insert(origin, (id, stamp_base));
+                    continue;
+                }
+                if stamps.contains(&(id, origin)) {
                     continue;
                 }
                 let mut rim = cliff_rim(scene, id, origin, base);
@@ -258,7 +373,14 @@ fn component(
             }
         }
     }
-    Ok((core.into_iter().collect(), old))
+    for (&origin, &(id, stamp_base)) in &foreign {
+        super::collect_existing_cliff(doc, scene, id, origin, stamp_base, &mut BTreeSet::new())?;
+    }
+    Ok(super::ExistingCliffs {
+        core: core.into_iter().collect(),
+        walls: old,
+        foreign,
+    })
 }
 
 fn geometry(scene: &MapScene, old: TerrainValue) -> Option<u8> {

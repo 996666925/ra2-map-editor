@@ -1,6 +1,11 @@
 use super::*;
 
 #[test]
+fn rectangular_cut_rejects_empty_selection_without_panicking() {
+    let (doc, scene) = setup();
+    assert!(reshape(&doc, &scene, BTreeSet::new(), 0, true).is_err());
+}
+#[test]
 fn cliff_cut_rectangular_plateau_at_all_depths() {
     let (mut doc, scene) = setup();
     reshape(
@@ -129,8 +134,9 @@ fn cliff_cut_does_not_follow_touching_low_wall_tiles_into_another_plateau() {
     }
     let cut = CliffCut::select(&doc, &scene, [48, 50]).unwrap();
     let second_plateau = [62, 51];
-    let (low_face_connected, _) =
-        existing(&doc, &scene, &BTreeSet::from([[48, 50]]), 4, 0).unwrap();
+    let low_face_connected = existing(&doc, &scene, &BTreeSet::from([[48, 50]]), 4, 0)
+        .unwrap()
+        .core;
     assert!(low_face_connected.contains(&second_plateau));
     let plan = cut
         .plan(&doc, &scene, [48, 60], CutSide::Left, None)
@@ -246,5 +252,93 @@ fn cliff_cut_protects_ramp_and_rejects_removing_its_high_side() {
         .err()
         .unwrap();
     assert!(error.to_string().contains("坡道或桥头"), "{error:#}");
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+}
+
+#[test]
+fn two_point_cut_on_a_lower_nested_tier_preserves_both_higher_rims() {
+    let (mut doc, scene) = setup_size_at(100, 0);
+    for (bounds, base) in [
+        (([40, 40], [120, 120]), 0),
+        (([52, 52], [108, 108]), 4),
+        (([64, 64], [96, 96]), 8),
+    ] {
+        reshape(
+            &doc,
+            &scene,
+            cliff_tools::rectangle(bounds.0, bounds.1),
+            base,
+            false,
+        )
+        .unwrap()
+        .apply(&mut doc)
+        .unwrap();
+        doc.commit("nested tier");
+    }
+    let protected: BTreeMap<_, _> = scene
+        .cells
+        .iter()
+        .filter_map(|cell| {
+            let at = [cell.rx, cell.ry];
+            let terrain = value(&doc, &scene, at);
+            cliff(&scene, terrain, at)
+                .filter(|(_, _, base)| *base > 0)
+                .map(|_| (at, terrain))
+        })
+        .collect();
+    let cut = CliffCut::select(&doc, &scene, [45, 80]).unwrap();
+    assert_eq!(cut.base(), 0);
+    let plan = cut
+        .plan_line(&doc, &scene, [[45, 60], [45, 100]], CutSide::Right, None)
+        .unwrap();
+    let before = doc.snapshot().bytes().unwrap();
+    plan.apply(&mut doc).unwrap();
+    doc.commit("cut lower tier");
+    for (&at, &terrain) in &protected {
+        assert_eq!(
+            value(&doc, &scene, at),
+            terrain,
+            "higher rim changed at {at:?}"
+        );
+    }
+    assert_eq!(value(&doc, &scene, [80, 80]).level, 12);
+    doc.undo();
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    doc.redo();
+    for (&at, &terrain) in &protected {
+        assert_eq!(
+            value(&doc, &scene, at),
+            terrain,
+            "redo changed higher rim at {at:?}"
+        );
+    }
+}
+
+#[test]
+fn two_point_cut_rejects_a_line_that_would_leave_an_unsupported_upper_wall() {
+    let (mut doc, scene) = setup_size_at(100, 0);
+    for (lo, hi, base) in [(40, 120, 0), (52, 108, 4), (64, 96, 8)] {
+        reshape(
+            &doc,
+            &scene,
+            cliff_tools::rectangle([lo; 2], [hi; 2]),
+            base,
+            false,
+        )
+        .unwrap()
+        .apply(&mut doc)
+        .unwrap();
+        doc.commit("nested tier");
+    }
+    let start = [80, 35];
+    let end = [80, 120];
+    let wall = CliffCut::first_wall(&doc, &scene, start, end).unwrap();
+    let cut = CliffCut::select(&doc, &scene, wall).unwrap();
+    let before = doc.snapshot().bytes().unwrap();
+    let error = match cut.plan_line(&doc, &scene, [start, end], CutSide::Left, None) {
+        Ok(_) => panic!("must not preview an unsupported height seam"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("未封闭的高度断层"), "{error:#}");
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
 }
