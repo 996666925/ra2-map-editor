@@ -122,7 +122,10 @@ fn focused_save_flushes_to_document_and_disk_with_multicomponent_workspace_captu
         harness.state().editor.status
     );
     let disk = std::fs::read(&path).unwrap();
-    assert_eq!(disk, saved_bytes);
+    let published_bytes = ra2_map_document::digest::embed(&saved_bytes).unwrap();
+    assert_eq!(disk, published_bytes);
+    // The derived footer belongs to the saved file, not the undo snapshot.
+    assert_eq!(bytes(&harness), saved_bytes);
     let map = ra2_map_io::editor_io::validate(&disk).unwrap();
     let reopened =
         MapDocument::new(ra2_map_document::document::Baseline::parse(disk.into(), &map).unwrap());
@@ -142,7 +145,7 @@ fn focused_save_flushes_to_document_and_disk_with_multicomponent_workspace_captu
         doc(&harness).dirty(),
         "undo must move away from the saved native state"
     );
-    assert_eq!(std::fs::read(&path).unwrap(), saved_bytes);
+    assert_eq!(std::fs::read(&path).unwrap(), published_bytes);
     toolbar(&mut harness, "重做");
     assert_eq!(bytes(&harness), saved_bytes);
     assert!(!doc(&harness).dirty());

@@ -3,6 +3,7 @@ pub mod ai_triggers;
 pub mod base_nodes;
 pub mod campaign;
 pub mod crate_settings;
+pub mod digest;
 pub mod document;
 pub mod ini_edit;
 pub mod lighting;

@@ -33,11 +33,30 @@ pub fn embed(bytes: &[u8], width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u
         &vera20k_core::util::lzo::compress_chunks(&rgb, 8192),
         nl,
     ));
-    Ok(out)
+    crate::digest::embed(&out)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_preview_keeps_name_visible_to_retail_map_scan() {
+        let source = crate::new_map::NewMapOptions {
+            title: "Named battlefield".into(),
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap();
+        let bytes = embed(&source, 1, 1, &[1, 2, 3, 255]).unwrap();
+        // ReadMPFileHeader (0x006994F0) returns before reading Basic/Name
+        // unless its backwards scan finds the literal [Digest] marker.
+        assert!(bytes.windows(8).any(|w| w == b"[Digest]"));
+        let ini = vera20k_core::rules::ini_parser::IniFile::from_bytes(&bytes).unwrap();
+        assert_eq!(
+            ini.section_or_empty("Basic").read_name("Name", 64),
+            Some("Named battlefield")
+        );
+    }
+
     #[test]
     fn preview_roundtrip_replaces_old_preview_and_retains_opaque_map_bytes() {
         let source=b"[Unknown]\r\nopaque=\xd6\xd0; comment\r\n[Preview]\r\nSize=0,0,9,9\r\n[PreviewPack]\r\n1=old\r\n[Digest]\r\n1=obsolete\r\n";
@@ -50,7 +69,8 @@ mod tests {
             .unwrap();
         assert_eq!(decoded.rgba, rgba);
         assert_eq!((decoded.width, decoded.height), (2, 1));
-        assert!(ini.section("Digest").is_none());
+        assert!(ini.section("Digest").is_some());
+        assert!(!bytes.windows(8).any(|w| w == b"obsolete"));
         assert!(embed(source, 0, 1, &[]).is_err());
     }
 }

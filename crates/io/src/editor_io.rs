@@ -201,7 +201,7 @@ impl EditorIo {
                                     )?;
                                     crate::publication::embed_scene_preview(&scene)?
                                 } else {
-                                    bytes
+                                    ra2_map_document::digest::embed(&bytes)?
                                 };
                                 validate(&bytes)?;
                                 let stamp = replace_map_with_resources(

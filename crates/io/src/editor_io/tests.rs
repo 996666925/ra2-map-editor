@@ -901,6 +901,63 @@ fn retail_map_assets_playtest_uses_the_loaded_profile() {
     );
 }
 #[test]
+fn save_worker_preserves_named_maps_with_and_without_preview_resources() {
+    use ra2_map_document::{
+        document::{Baseline, MapDocument},
+        new_map::NewMapOptions,
+    };
+    let resources = ra2_map_assets::test_support::Fixture::with_startup_archives();
+    let root = root();
+    let bytes = NewMapOptions {
+        title: "Named battlefield".into(),
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let map = validate(&bytes).unwrap();
+    let mut doc = MapDocument::new(Baseline::parse(bytes.into(), &map).unwrap());
+    doc.waypoint(7, [20, 20]).unwrap();
+    doc.commit("edit without renaming");
+    let snapshot = doc.snapshot().bytes().unwrap();
+    let io = EditorIo::new(egui::Context::default(), root.clone()).unwrap();
+    let receive = || {
+        io.results
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap()
+    };
+    assert!(matches!(receive(), Done::Scan(Ok(_))));
+    for (index, directory) in [None, Some(resources.0.clone())].into_iter().enumerate() {
+        let path = root.join(format!("named-{index}.yrm"));
+        io.send(Job::Save {
+            directory,
+            source: None,
+            snapshot: doc.snapshot(),
+            path: path.clone(),
+            expected: Expected::Exact(None),
+        })
+        .unwrap();
+        let Done::Save { result, .. } = receive() else {
+            panic!("save response")
+        };
+        let saved = result.unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(saved.stamp, Stamp::bytes(&bytes));
+        assert_eq!(bytes, ra2_map_document::digest::embed(&bytes).unwrap());
+        assert_eq!(bytes.windows(8).filter(|w| *w == b"[Digest]").count(), 1);
+        let map = validate(&bytes).unwrap();
+        assert_eq!(map.basic.name.as_deref(), Some("Named battlefield"));
+        assert!(map.waypoints.contains_key(&7));
+        assert_eq!(map.preview.decoded.is_some(), index == 1);
+    }
+    // Publishing must not add derived data to the editable/recovery state.
+    assert_eq!(doc.snapshot().bytes().unwrap(), snapshot);
+    drop(io);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn atomic_save_replaces_on_windows_backs_up_original_and_rejects_external_changes() {
     let root = root();
     let path = root.join("中文地图.map");

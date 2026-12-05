@@ -25,9 +25,16 @@ fn late_save_receipt_does_not_clear_new_edits_and_undo_reaches_saved_state() {
     doc.commit("newer start");
     poll_until(&mut editor, &ctx, |e| !e.saving);
     assert!(editor.dirty());
-    assert_eq!(std::fs::read(path).unwrap(), saved_bytes);
+    assert_eq!(
+        std::fs::read(path).unwrap(),
+        ra2_map_document::digest::embed(&saved_bytes).unwrap()
+    );
     editor.doc.as_mut().unwrap().undo();
     assert!(!editor.dirty());
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        saved_bytes
+    );
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -122,7 +129,14 @@ fn untouched_new_map_recovers_without_a_target_and_first_save_clears_dirty() {
     poll_until(&mut editor, &ctx, |e| !e.saving);
     assert!(!editor.dirty());
     assert_eq!(editor.target, Some(path.clone()));
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        ra2_map_document::digest::embed(&bytes).unwrap()
+    );
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        bytes
+    );
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }
