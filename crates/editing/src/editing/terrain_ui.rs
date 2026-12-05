@@ -471,7 +471,7 @@ impl Editor {
                             );
                             p.rect_filled(image_rect, 3, theme::BACKGROUND);
                             if let Some(texture) = texture {
-                                let size = texture.size_vec2();
+                                let size = texture.resolution_vec2();
                                 let factor = (image_rect.width() / size.x)
                                     .min(image_rect.height() / size.y)
                                     .min(2.);
@@ -621,7 +621,7 @@ impl Editor {
             ui.small(tr!("高度跟随鼠标下的格子；所选锚点与该格等高。"));
         }
         if let Some(texture) = template_texture(&mut self.ui_state, ui.ctx(), scene, key) {
-            let size = texture.size_vec2();
+            let size = texture.resolution_vec2();
             let scale = ((ui.available_width() - 8.) / size.x)
                 .min(90. / size.y)
                 .min(2.);

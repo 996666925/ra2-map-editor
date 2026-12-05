@@ -134,7 +134,7 @@ fn png_import_registers_map_resources_selects_art_and_preserves_native_history()
         match resources.ui_art.request(&imported, &harness.ctx) {
             ArtPreview::Ready(image) => {
                 assert_eq!(image.original_size, [96, 40]);
-                assert_eq!(image.image.pixels[0].a(), 0);
+                assert_eq!(image.image.pixels()[0].a(), 0);
                 break;
             }
             ArtPreview::Unavailable => panic!("imported PCX missing"),

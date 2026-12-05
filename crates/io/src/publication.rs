@@ -106,10 +106,10 @@ pub(crate) fn scene_png(
 /// Generate the complete engine terrain preview used by the navigator.
 pub fn render_preview(scene: &MapScene) -> Result<image::RgbaImage> {
     let radar = ra2_map_scene::radar::terrain(scene)?;
-    let size = radar.image.size;
+    let size = radar.image.resolution();
     let rgba = radar
         .image
-        .pixels
+        .pixels()
         .iter()
         .flat_map(|pixel| pixel.to_array())
         .collect();

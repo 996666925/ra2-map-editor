@@ -181,7 +181,7 @@ fn main() -> Result<()> {
     let expected_preview = ra2_map_io::publication::render_preview(&scene)?;
     let radar = ra2_map_scene::radar::terrain(&scene)?;
     ensure!(
-        radar.image.pixels.iter().all(|p| p.a() == 255),
+        radar.image.pixels().iter().all(|p| p.a() == 255),
         "preview is not opaque"
     );
     ensure!(

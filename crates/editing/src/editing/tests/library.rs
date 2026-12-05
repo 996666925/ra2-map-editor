@@ -93,12 +93,12 @@ fn navigator_uses_the_same_complete_engine_image_as_previewpack() {
     let radar = ra2_map_scene::radar::render(&scene, editor.doc.as_ref()).unwrap();
     let preview = ra2_map_io::publication::render_preview(&scene).unwrap();
     assert_eq!(
-        radar.image.size,
+        radar.image.resolution(),
         [preview.width() as usize, preview.height() as usize]
     );
     let pixels: Vec<_> = radar
         .image
-        .pixels
+        .pixels()
         .iter()
         .flat_map(|p| p.to_array())
         .collect();
@@ -111,7 +111,7 @@ fn navigator_uses_the_same_complete_engine_image_as_previewpack() {
     assert!(
         moved
             .image
-            .pixels
+            .pixels()
             .contains(&egui::Color32::from_rgb(240, 0, 0))
     );
     editor.history(false, &scene);

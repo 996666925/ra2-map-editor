@@ -22,5 +22,5 @@ serde_json.workspace = true
 [dev-dependencies]
 ra2-map-scene.workspace = true
 egui_kittest.workspace = true
-egui_system_font_provider = "=0.37.0"
+egui_system_font_provider = "=0.38.0"
 tempfile = "3"

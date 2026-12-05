@@ -1577,12 +1577,12 @@ impl MapView {
         let capture = crate::screen_capture::take(ctx);
         if let Some(image) = capture {
             return Some((|| -> Result<()> {
-                let bytes: Vec<_> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+                let bytes: Vec<_> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
                 image::save_buffer(
                     output.join("window.png"),
                     &bytes,
-                    image.size[0] as u32,
-                    image.size[1] as u32,
+                    image.resolution()[0] as u32,
+                    image.resolution()[1] as u32,
                     image::ColorType::Rgba8,
                 )?;
                 let path = output.join("report.json");
@@ -1590,7 +1590,7 @@ impl MapView {
                     serde_json::from_slice(&std::fs::read(&path)?).context("读取烟测报告")?;
                 report["passed"] = true.into();
                 report["ui_callback_draws"] = gpu.paints.load(Ordering::Relaxed).into();
-                report["window_capture"] = serde_json::json!(image.size);
+                report["window_capture"] = serde_json::json!(image.resolution());
                 std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
                 println!("P1 smoke passed: {}", output.display());
                 Ok(())

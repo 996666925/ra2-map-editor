@@ -44,7 +44,7 @@ pub fn install(ctx: &egui::Context) {
     v.window_fill = PANEL;
     v.extreme_bg_color = BACKGROUND;
     v.faint_bg_color = SURFACE;
-    v.code_bg_color = SURFACE;
+    v.code.bg_color = SURFACE;
     v.weak_text_color = Some(MUTED);
     v.selection.bg_fill = Color32::from_rgb(77, 64, 43);
     v.selection.stroke = Stroke::new(1., ACCENT);
@@ -218,7 +218,7 @@ pub fn thumbnail(ui: &mut egui::Ui, texture: Option<&egui::TextureHandle>, detai
     let p = ui.painter().with_clip_rect(rect);
     p.rect_filled(rect, 4, BACKGROUND);
     if let Some(texture) = texture {
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let scale = (40. / size.x.max(1.)).min(36. / size.y.max(1.)).min(1.);
         p.image(
             texture.id(),

@@ -614,12 +614,12 @@ impl MapView {
             6 => {
                 let capture = crate::screen_capture::take(ctx);
                 if let Some(image) = capture {
-                    let bytes: Vec<_> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+                    let bytes: Vec<_> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
                     image::save_buffer(
                         output.join("window.png"),
                         &bytes,
-                        image.size[0] as u32,
-                        image.size[1] as u32,
+                        image.resolution()[0] as u32,
+                        image.resolution()[1] as u32,
                         image::ColorType::Rgba8,
                     )?;
                     let selected = self.editor.doc.as_ref().and_then(|doc| {
@@ -647,12 +647,12 @@ impl MapView {
             9 => {
                 let capture = crate::screen_capture::take(ctx);
                 if let Some(image) = capture {
-                    let bytes: Vec<_> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+                    let bytes: Vec<_> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
                     image::save_buffer(
                         output.join("window-compact.png"),
                         &bytes,
-                        image.size[0] as u32,
-                        image.size[1] as u32,
+                        image.resolution()[0] as u32,
+                        image.resolution()[1] as u32,
                         image::ColorType::Rgba8,
                     )?;
                     let path = output.join("report.json");
@@ -1586,12 +1586,12 @@ fn save_capture(ctx: &egui::Context, path: &Path) -> Result<bool> {
     let Some(image) = capture else {
         return Ok(false);
     };
-    let bytes: Vec<_> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+    let bytes: Vec<_> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
     image::save_buffer(
         path,
         &bytes,
-        image.size[0] as u32,
-        image.size[1] as u32,
+        image.resolution()[0] as u32,
+        image.resolution()[1] as u32,
         image::ColorType::Rgba8,
     )?;
     Ok(true)

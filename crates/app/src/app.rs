@@ -322,7 +322,7 @@ impl EditorApp {
                     "截图早于 GPU 验证"
                 );
                 let rgba: Vec<u8> = image
-                    .pixels
+                    .pixels()
                     .iter()
                     .flat_map(|pixel| pixel.to_array())
                     .collect();
@@ -333,8 +333,8 @@ impl EditorApp {
                         "window.png"
                     }),
                     &rgba,
-                    image.size[0] as u32,
-                    image.size[1] as u32,
+                    image.resolution()[0] as u32,
+                    image.resolution()[1] as u32,
                     image::ColorType::Rgba8,
                 )?;
                 let report_path = output.join("report.json");
@@ -350,7 +350,7 @@ impl EditorApp {
                     "compact_window_capture"
                 } else {
                     "window_capture"
-                }] = serde_json::json!({ "width": image.size[0], "height": image.size[1] });
+                }] = serde_json::json!({ "width": image.resolution()[0], "height": image.resolution()[1] });
                 report["passed"] = compact.into();
                 std::fs::write(report_path, serde_json::to_vec_pretty(&report)?)?;
                 Ok(())

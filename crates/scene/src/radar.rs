@@ -220,20 +220,20 @@ mod tests {
         assert!(
             after
                 .image
-                .pixels
+                .pixels()
                 .contains(&egui::Color32::from_rgb(32, 160, 64))
         );
         assert!(
             !after
                 .image
-                .pixels
+                .pixels()
                 .contains(&egui::Color32::from_rgb(230, 80, 220)),
             "old editor gem dots must be absent"
         );
         assert!(
             after
                 .image
-                .pixels
+                .pixels()
                 .contains(&egui::Color32::from_rgb(240, 0, 0)),
             "engine's red start squares must be present"
         );
@@ -252,7 +252,7 @@ mod tests {
         let raised = scene(14);
         let radar = terrain(&raised).unwrap();
         assert_eq!(flat.bounds, radar.bounds);
-        assert_eq!(flat.image.size, radar.image.size);
+        assert_eq!(flat.image.resolution(), radar.image.resolution());
         let mut doc = MapDocument::new(raised.source.edit_base.as_ref().unwrap().clone());
         let at = [25, 25];
         let position = cell_position(at);

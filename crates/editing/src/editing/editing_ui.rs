@@ -334,7 +334,7 @@ impl Editor {
                                             ui.image((
                                                 texture.id(),
                                                 fit_size(
-                                                    texture.size_vec2(),
+                                                    texture.resolution_vec2(),
                                                     egui::vec2(240., 180.),
                                                 ),
                                             ));

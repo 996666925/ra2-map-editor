@@ -83,7 +83,7 @@ fn paint_preview(
     }) {
         ArtPreview::Ready(image) => {
             let texture = texture(ui.ctx(), previews.unwrap(), name, &image.image);
-            let size = image.image.size;
+            let size = image.image.resolution();
             let factor = (rect.width() / size[0] as f32)
                 .min(rect.height() / size[1] as f32)
                 .min(2.);

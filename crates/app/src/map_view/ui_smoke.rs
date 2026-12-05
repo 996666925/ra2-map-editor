@@ -293,12 +293,12 @@ impl MapView {
                 let Some(image) = capture else {
                     return Ok(false);
                 };
-                let rgba: Vec<_> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+                let rgba: Vec<_> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
                 image::save_buffer(
                     output.join(file),
                     &rgba,
-                    image.size[0] as u32,
-                    image.size[1] as u32,
+                    image.resolution()[0] as u32,
+                    image.resolution()[1] as u32,
                     image::ColorType::Rgba8,
                 )?;
                 self.ui_smoke.index += 1;

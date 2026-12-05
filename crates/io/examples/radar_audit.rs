@@ -54,11 +54,11 @@ fn main() -> Result<()> {
             path.display()
         );
         ensure!(
-            radar.image.size == flat_radar.image.size,
+            radar.image.resolution() == flat_radar.image.resolution(),
             "height changes changed map aspect ratio"
         );
         ensure!(
-            radar.image.pixels.iter().all(|pixel| pixel.a() == 255),
+            radar.image.pixels().iter().all(|pixel| pixel.a() == 255),
             "radar background differs from RGB PreviewPack"
         );
         let starts: Vec<_> = ra2_map_document::player_starts::from_document(&doc)

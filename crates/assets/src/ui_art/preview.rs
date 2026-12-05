@@ -297,14 +297,17 @@ mod tests {
         let image = wait(&resources.ui_art, "GI.SHP");
         assert_eq!(image.original_size, [4, 4]);
         assert_eq!(image.frames, 1);
-        assert_eq!(image.image.size, [4, 4]);
-        assert_eq!(image.image.pixels[9], egui::Color32::from_rgb(60, 80, 100));
-        assert_eq!(image.image.pixels[10], egui::Color32::TRANSPARENT);
-        assert_eq!(image.image.pixels[0], egui::Color32::TRANSPARENT);
+        assert_eq!(image.image.resolution(), [4, 4]);
+        assert_eq!(
+            image.image.pixels()[9],
+            egui::Color32::from_rgb(60, 80, 100)
+        );
+        assert_eq!(image.image.pixels()[10], egui::Color32::TRANSPARENT);
+        assert_eq!(image.image.pixels()[0], egui::Color32::TRANSPARENT);
         assert_eq!(
             image
                 .image
-                .pixels
+                .pixels()
                 .iter()
                 .filter(|color| color.a() != 0)
                 .count(),
@@ -331,10 +334,10 @@ mod tests {
         let resources = install.mission_resources();
         let image = wait(&resources.ui_art, "wide.pcx");
         assert_eq!(image.original_size, [1024, 512]);
-        assert_eq!(image.image.size, [192, 96]);
-        assert_eq!(image.image.pixels[0], egui::Color32::TRANSPARENT);
+        assert_eq!(image.image.resolution(), [192, 96]);
+        assert_eq!(image.image.pixels()[0], egui::Color32::TRANSPARENT);
         assert_eq!(
-            image.image.pixels[191],
+            image.image.pixels()[191],
             egui::Color32::from_rgb(40, 160, 210)
         );
     }
@@ -346,7 +349,7 @@ mod tests {
         let old_install = fixture.install();
         let old = old_install.mission_resources();
         assert_eq!(
-            wait(&old.ui_art, "gi.shp").image.pixels[9],
+            wait(&old.ui_art, "gi.shp").image.pixels()[9],
             egui::Color32::from_rgb(60, 80, 100)
         );
         let mut palette = vec![0u8; 768];
@@ -356,11 +359,11 @@ mod tests {
         let new = new_install.mission_resources();
         assert_ne!(old.ui_art.id(), new.ui_art.id());
         assert_eq!(
-            wait(&new.ui_art, "gi.shp").image.pixels[9],
+            wait(&new.ui_art, "gi.shp").image.pixels()[9],
             egui::Color32::from_rgb(200, 40, 80)
         );
         assert_eq!(
-            wait(&old.ui_art, "gi.shp").image.pixels[9],
+            wait(&old.ui_art, "gi.shp").image.pixels()[9],
             egui::Color32::from_rgb(60, 80, 100)
         );
     }
