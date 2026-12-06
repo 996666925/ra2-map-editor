@@ -8,6 +8,7 @@ fn map_interface_entry_sits_right_of_flat_mode_and_opens_the_main_workspace() {
     view.scene = Some(scene);
     let layout_sizes = std::sync::Arc::new(std::sync::Mutex::new([0.0; 3]));
     let measured_sizes = layout_sizes.clone();
+    let mut workspace = crate::workspace::Workspace::default();
     let mut harness = crate::test_support::harness()
         .with_context_setup(setup)
         .with_accessibility_check(false)
@@ -21,34 +22,14 @@ fn map_interface_entry_sits_right_of_flat_mode_and_opens_the_main_workspace() {
                 egui::Panel::top("map-interface-actions")
                     .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 6)))
                     .show(ui, |ui| view.layout_toolbar(ui));
-                egui::Panel::left("map-interface-component-tree")
-                    .default_size(260.)
-                    .min_size(210.)
-                    .max_size(320.)
-                    .resizable(true)
-                    .frame(theme::panel_frame())
-                    .show(ui, |ui| {
-                        measured_sizes.lock().unwrap()[0] = ui.max_rect().width();
-                        view.layout_components(ui);
-                    });
-                egui::Panel::right("map-interface-property-editor")
-                    .default_size(300.)
-                    .min_size(220.)
-                    .max_size(350.)
-                    .resizable(true)
-                    .frame(theme::panel_frame())
-                    .show(ui, |ui| {
-                        measured_sizes.lock().unwrap()[1] = ui.max_rect().width();
-                        egui::ScrollArea::vertical()
-                            .id_salt("map-interface-properties-scroll")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| view.layout_properties(ui));
-                    });
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(theme::BACKGROUND))
+                    .frame(egui::Frame::new())
                     .show(ui, |ui| {
-                        measured_sizes.lock().unwrap()[2] = ui.max_rect().width();
-                        view.layout_workspace(ui);
+                        let width = ui.available_width();
+                        workspace.show(ui, &mut view, None);
+                        let rects = workspace.panel_rects(&view, width);
+                        *measured_sizes.lock().unwrap() =
+                            [rects[0].width(), rects[1].width(), rects[3].width()];
                     });
             } else {
                 egui::CentralPanel::default().show(ui, |ui| view.canvas_inner(ui, None));
@@ -63,7 +44,11 @@ fn map_interface_entry_sits_right_of_flat_mode_and_opens_the_main_workspace() {
     );
     harness.get_by_label("地图界面").click();
     harness.run();
-    assert!(harness.query_by_label("组件层级").is_some());
+    assert!(
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Label, "组件层级")
+            .is_some()
+    );
     assert!(harness.query_by_label("属性").is_some());
     assert!(harness.query_by_label("画布尺寸").is_some());
     assert!(harness.query_by_label("2D 地形").is_none());

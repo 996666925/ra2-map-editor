@@ -844,6 +844,7 @@ fn all_workbench_panel_layouts_fit_desktop_and_compact_viewports() {
             .unwrap();
         let canvas = std::cell::Cell::new(egui::Rect::NOTHING);
         let mut directory = String::from("D:/YR");
+        let mut workspace = crate::workspace::Workspace::default();
         let mut harness = crate::test_support::harness()
             .with_context_setup(setup)
             .with_accessibility_check(false)
@@ -855,16 +856,12 @@ fn all_workbench_panel_layouts_fit_desktop_and_compact_viewports() {
                     view.quick_tools(ui, 32.);
                 });
                 egui::Panel::bottom("status").show(ui, |ui| view.status_bar(ui));
-                egui::Panel::left("library")
-                    .exact_size(248.)
-                    .show(ui, |ui| view.toolbox(ui));
-                egui::Panel::right("inspector")
-                    .exact_size(218.)
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new())
                     .show(ui, |ui| {
-                        egui::ScrollArea::vertical().show(ui, |ui| view.inspector(ui));
+                        workspace.show(ui, &mut view, None);
+                        canvas.set(workspace.panel_rects(&view, ui.available_width())[3]);
                     });
-                view.asset_library_panel(ui);
-                egui::CentralPanel::default().show(ui, |ui| canvas.set(ui.max_rect()));
                 view.settings_dialogs(ui.ctx(), &mut directory);
                 view.dialogs(ui.ctx());
             });
@@ -986,6 +983,44 @@ fn resource_settings_controls_stay_inside_viewport_after_resize() {
         }
     }
     drop(harness);
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn docking_keeps_navigator_extent_until_canvas_is_actually_hidden() {
+    let (mut view, _, root) = flat_authoring_view();
+    let mut workspace = crate::workspace::Workspace::default();
+    let ctx = egui::Context::default();
+    setup(&ctx);
+    for _ in 0..3 {
+        crate::test_support::run_ui(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280., 800.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                workspace.show(ui, &mut view, None);
+            },
+        );
+    }
+    let extent = view.workbench.canvas_extent.unwrap();
+    view.clear_workspace_rects();
+    assert!(view.workbench.canvas_rect.is_none());
+    assert_eq!(
+        view.workbench.canvas_extent,
+        Some(extent),
+        "navigator needs previous measured canvas, not full window"
+    );
+    view.finish_workspace_frame();
+    assert!(
+        view.workbench.canvas_extent.is_none(),
+        "inactive canvas must not expose stale geometry"
+    );
     drop(view);
     std::fs::remove_dir_all(root).unwrap();
 }

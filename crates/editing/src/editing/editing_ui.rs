@@ -184,7 +184,7 @@ impl Editor {
         ui.spacing_mut().item_spacing.x = spacing;
     }
 
-    /// Only terrain thumbnails are hosted below the canvas. Other catalogs
+    /// Terrain thumbnails have a separate workspace pane. Other catalogs
     /// remain in the authoring sidebar together with their category tabs.
     pub fn terrain_library_active(&self) -> bool {
         self.ui_state.tab == 0
@@ -202,7 +202,7 @@ impl Editor {
         let Some(scene) = scene else {
             ui.add_space(24.);
             ui.label(RichText::new(tr!("先打开一张地图")).color(theme::MUTED));
-            ui.small(tr!("地形素材在画布下方显示，其他素材在左侧选择。"));
+            ui.small(tr!("地形素材在独立面板显示，其他素材在工具参数中选择。"));
             return;
         };
         if self.tool != Tool::Select {

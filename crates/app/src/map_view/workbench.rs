@@ -553,83 +553,47 @@ impl MapView {
             ))
             .show(ui, |ui| self.editor.toolbox(ui, self.scene.as_ref()));
     }
-    /// Call after both sidebars: only terrain materials split the central region.
-    pub(crate) fn asset_library_panel(&mut self, ui: &mut egui::Ui) -> egui::Rect {
-        if self.scene.is_none()
-            || !self.editor.terrain_library_active()
-            || self.workbench.management.open
-        {
-            return egui::Rect::NOTHING;
+    pub(crate) fn terrain_materials_available(&self) -> bool {
+        self.scene.is_some()
+            && self.editor.terrain_library_active()
+            && !self.workbench.management.open
+    }
+
+    pub(crate) fn terrain_materials(&mut self, ui: &mut egui::Ui) {
+        let enabled = !self.editing_blocked() && !self.editor.stroking;
+        if let Some(scene) = self.scene.as_ref() {
+            self.editor
+                .terrain_library_with_header(ui, scene, enabled, |_| {});
         }
-        let collapsed_id = egui::Id::unique("asset-library-collapsed");
-        let mut collapsed = ui
-            .ctx()
-            .data_mut(|data| data.get_persisted::<bool>(collapsed_id).unwrap_or(false));
-        // A separate ID keeps the expanded height when the strip is collapsed.
-        let panel = if collapsed {
-            egui::Panel::bottom("asset-library-collapsed-panel")
-                .exact_size(34.)
-                .resizable(false)
-        } else {
-            let available = ui.available_height();
-            let maximum = (available - 220.).max(0.).min(available * 0.6);
-            egui::Panel::bottom("asset-library")
-                .default_size(250.)
-                .min_size(180_f32.min(maximum))
-                .max_size(maximum)
-                .resizable(true)
-        };
-        let was_collapsed = collapsed;
-        let response = panel
-            .frame(theme::panel_frame().inner_margin(egui::Margin::symmetric(10, 5)))
-            .show(ui, |ui| {
-                // Keep the chosen panel height even when a tool has no materials.
-                ui.set_min_height(ui.available_height());
-                let enabled = !self.editing_blocked() && !self.editor.stroking;
-                let header = |ui: &mut egui::Ui| {
-                    // Pin the pane action to the right and reserve its space before
-                    // the terrain search sizes itself. Keep it outside editing locks.
-                    let row = ui.available_rect_before_wrap();
-                    let toggle_size = egui::vec2(32., ui.spacing().interact_size.y);
-                    let toggle_rect = egui::Rect::from_min_size(
-                        egui::pos2(row.right() - toggle_size.x, row.top()),
-                        toggle_size,
-                    );
-                    ui.set_max_width(
-                        (ui.max_rect().width() - toggle_size.x - ui.spacing().item_spacing.x)
-                            .max(0.),
-                    );
-                    let toggle_label = if collapsed {
-                        tr!("展开地形素材")
-                    } else {
-                        tr!("收起地形素材")
-                    };
-                    if ui
-                        .place(
-                            toggle_rect,
-                            egui::Button::new(if collapsed { "▸" } else { "▾" }),
-                        )
-                        .on_hover_text(toggle_label)
-                        .accessible_name(toggle_label)
-                        .clicked()
-                    {
-                        collapsed = !collapsed;
-                    }
-                    ui.strong(tr!("地形素材"));
-                };
-                if !was_collapsed && let Some(scene) = self.scene.as_ref() {
-                    self.editor
-                        .terrain_library_with_header(ui, scene, enabled, header);
-                } else {
-                    ui.horizontal(header);
-                }
-            });
-        if collapsed != was_collapsed {
-            ui.ctx().request_repaint();
+    }
+
+    pub(crate) fn workspace_locked(&self) -> bool {
+        self.editor.stroking || self.editor.object_properties_dirty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn workspace_has_canvas(&self) -> bool {
+        self.workbench.canvas_rect.is_some()
+    }
+
+    pub(crate) fn clear_workspace_rects(&mut self) {
+        self.workbench.canvas_rect = None;
+        // The navigator precedes the canvas in the default layout and needs
+        // the previous frame's precise extent, not the whole window size.
+        self.workbench.overview_rect = None;
+    }
+
+    pub(crate) fn finish_workspace_frame(&mut self) {
+        if self.workbench.canvas_rect.is_none() {
+            self.workbench.canvas_extent = None;
+            if self.editor.stroking
+                && let Some(scene) = &self.scene
+            {
+                self.editor.cancel_active(scene);
+            }
+            self.workbench.canvas_pan = false;
+            self.hover = None;
         }
-        ui.ctx()
-            .data_mut(|data| data.insert_persisted(collapsed_id, collapsed));
-        response.response.rect
     }
 
     pub(crate) fn layout_workspace_active(&self) -> bool {

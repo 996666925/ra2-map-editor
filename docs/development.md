@@ -30,6 +30,22 @@
 
 `editing` 中的记录、覆盖物和标记缓存对外只读，应用通过请求和确认方法管理保存与场景刷新，避免直接改写内部缓存。工具回归测试随控制器迁移；工作台、地图设置和任务流程的集成测试保留在 `app`。合成场景与编辑器夹具通过 `editing` 的 `test-support` feature 共享，不依赖另一个 crate 的私有测试模块。布局的源 section 索引与原始字节仍封装在 `ui` 内部。
 
+## 可停靠工作区
+
+`app/src/workspace.rs` 用 `egui_tiles` 管理工作区。布局树仅存储面板枚举，地图文档、草稿、选择、相机和 GPU 资源仍归原来的 `MapView` / `Editor` 管理。工具栏和状态栏保持固定，设置与确认窗口不进入布局树。
+
+地图编辑和界面编辑各有桌面/紧凑两份布局；小于 1050 逻辑像素时将工具/检查器合并为标签页、素材置于左栏下方，不覆盖桌面布局。关闭面板仅记录用户隐藏偏好；地形工具的临时隐藏另行计算。布局按版本存入 eframe storage，恢复前验证节点、引用、唯一面板及分割比例，非法布局独立回退。烟测使用默认布局，不读写用户设置。
+
+`Workspace::show` 是应用和工作台回归共用的入口；`workspace/tabs.rs` 只定制轻量标签的绘制与命中区域，选择与拖拽仍由 egui_tiles 管理。新增面板时应同步更新默认树、持久化验证、最小尺寸和本地化；不要把文档操作放入布局树，拖拽预览不得重复执行业务 UI。重点回归命令：
+
+```powershell
+cargo test --locked -p ra2-map-app docking_ -- --test-threads=1
+cargo test --locked -p ra2-map-app map_view::layout_tests -- --test-threads=1
+cargo test --locked -p ra2-map-app --features ui-test-video asset_library_docking -- --test-threads=1
+```
+
+最后一项在 `target/workspace-layout/` 输出中英文、宽屏和紧凑布局截图。详细设计及本轮验证记录保存在本地 `docs/workspace-layout.md`。
+
 ## 测试组织
 
 单元测试跟随被测模块存放，使用 Rust 默认的模块查找规则。例如 `scene/src/height_tools.rs` 通过 `#[cfg(test)] mod tests;` 加载 `scene/src/height_tools/tests.rs`。跨多个场景服务的回归位于 `scene/src/tests/`，应用整体性能审计位于 `app/src/tests/`。不为本项目测试添加 `#[path]`，也不将需要私有状态的单元测试强行改成 crate 外部的集成测试。

@@ -4,10 +4,8 @@
   "重置地形筛选": "Reset terrain filters",
   "地形素材 {id}：{name}": "Terrain tile {id}: {name}",
   "工具参数": "Tool parameters",
-  "地形素材在画布下方显示，其他素材在左侧选择。": "Terrain tiles appear below the canvas; other assets stay in the left sidebar.",
+  "地形素材在独立面板显示，其他素材在工具参数中选择。": "Terrain tiles appear in a separate panel; select other assets in Tool parameters.",
   "地形素材": "Terrain tiles",
-  "展开地形素材": "Expand terrain tiles",
-  "收起地形素材": "Collapse terrain tiles",
   "已导入 {name}": "Imported {name}",
   "已导入 {name}（半透明已转为二值透明）": "Imported {name} (partial alpha converted to binary transparency)",
   "导入图片失败": "Image import failed",
@@ -2961,5 +2959,13 @@
   "筛选": "Filter",
   "任务类别": "Mission category",
   "图形选项": "Graph options",
-  "滚轮围绕鼠标缩放；右键或中键拖动；单击节点选中，双击打开定义；点击连线编号定位来源。": "Scroll to zoom around the pointer; right or middle drag to pan; click a node to select, double-click to open; click an edge number to locate its source."
+  "滚轮围绕鼠标缩放；右键或中键拖动；单击节点选中，双击打开定义；点击连线编号定位来源。": "Scroll to zoom around the pointer; right or middle drag to pan; click a node to select, double-click to open; click an edge number to locate its source.",
+  "地图画布": "Map canvas",
+  "界面画布": "Interface canvas",
+  "界面属性": "Interface properties",
+  "工作区": "Workspace",
+  "恢复默认布局": "Reset workspace layout",
+  "拖动标签停靠，拖动分隔线调整大小。": "Drag tabs to dock panels; drag separators to resize.",
+  "返回地图画布": "Return to map canvas",
+  "返回界面画布": "Return to interface canvas"
 }

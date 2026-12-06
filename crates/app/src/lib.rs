@@ -21,6 +21,7 @@ mod resource_settings;
 mod screen_capture;
 mod update;
 mod wasm_mission_ui;
+mod workspace;
 
 mod room_options_ui;
 #[cfg(test)]

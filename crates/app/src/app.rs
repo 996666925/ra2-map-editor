@@ -49,6 +49,7 @@ pub struct EditorApp {
     ctx: egui::Context,
     map: crate::map_view::MapView,
     show_map: bool,
+    workspace: crate::workspace::Workspace,
     selection: AssetSelection,
     directory_text: String,
     loader: AssetLoader,
@@ -133,6 +134,11 @@ impl EditorApp {
                     .unwrap_or_else(crate::editor_io::data_root),
             )?,
             show_map,
+            workspace: crate::workspace::Workspace::restore(if options.smoke_output.is_none() {
+                cc.storage
+            } else {
+                None
+            }),
             directory_text: selection.directory.to_string_lossy().into_owned(),
             selection,
             loader: AssetLoader::new(cc.egui_ctx.clone())?,
@@ -551,6 +557,9 @@ impl eframe::App for EditorApp {
                         }
                     }
                     theme::right_to_left(ui, |ui| {
+                        if self.show_map {
+                            self.workspace.menu(ui, &self.map);
+                        }
                         if let Some(updater) = &mut self.updater {
                             updater.button(ui);
                         }
@@ -598,47 +607,6 @@ impl eframe::App for EditorApp {
                         .inner_margin(egui::Margin::symmetric(12, 5)),
                 )
                 .show(ui, |ui| self.map.status_bar(ui));
-            if layout_workspace {
-                egui::Panel::left("map-interface-components")
-                    .default_size(260.)
-                    .min_size(210.)
-                    .max_size(320.)
-                    .resizable(true)
-                    .frame(theme::panel_frame())
-                    .show(ui, |ui| self.map.layout_components(ui));
-                egui::Panel::right("map-interface-properties")
-                    .default_size(300.)
-                    .min_size(220.)
-                    .max_size(350.)
-                    .resizable(true)
-                    .frame(theme::panel_frame())
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt("map-interface-properties-scroll")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| self.map.layout_properties(ui));
-                    });
-            } else {
-                egui::Panel::left("tool-library")
-                    .default_size(280.)
-                    .min_size(248.)
-                    .max_size(420.)
-                    .resizable(true)
-                    .frame(theme::panel_frame())
-                    .show(ui, |ui| self.map.toolbox(ui));
-                egui::Panel::right("property-inspector")
-                    .default_size(248.)
-                    .min_size(218.)
-                    .max_size(360.)
-                    .resizable(true)
-                    .frame(theme::panel_frame())
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt("inspector-scroll")
-                            .show(ui, |ui| self.map.inspector(ui));
-                    });
-                self.map.asset_library_panel(ui);
-            }
         } else {
             egui::Panel::left("resources")
                 .default_size(270.)
@@ -657,11 +625,7 @@ impl eframe::App for EditorApp {
             )
             .show(ui, |ui| {
                 if self.show_map {
-                    if layout_workspace {
-                        self.map.layout_workspace(ui);
-                    } else {
-                        self.map.canvas(ui, &self.gpu);
-                    }
+                    self.workspace.show(ui, &mut self.map, Some(&self.gpu));
                     return;
                 }
                 if let Some(loaded) = &self.loaded {
@@ -708,6 +672,7 @@ impl eframe::App for EditorApp {
             self.selection.directory = PathBuf::from(self.directory_text.trim());
             eframe::set_value(storage, "asset-selection", &self.selection);
             self.map.editor.save_playtest_settings(storage);
+            self.workspace.save(storage);
             crate::i18n::save(&self.ctx, storage);
             #[cfg(windows)]
             if let Some(updater) = &self.updater {

@@ -535,8 +535,12 @@ impl MapView {
             .max_poll_ms
             .max(started.elapsed().as_secs_f64() * 1000.);
     }
-    pub fn canvas(&mut self, ui: &mut egui::Ui, state: &egui_wgpu::RenderState) {
-        self.canvas_inner(ui, Some(state));
+    pub(crate) fn workspace_canvas(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: Option<&egui_wgpu::RenderState>,
+    ) {
+        self.canvas_inner(ui, state);
     }
 
     fn canvas_inner(&mut self, ui: &mut egui::Ui, state: Option<&egui_wgpu::RenderState>) {
@@ -606,7 +610,7 @@ impl MapView {
             );
             return;
         };
-        let editing = !self.editing_blocked();
+        let editing = ui.is_enabled() && !self.editing_blocked();
         if editing {
             self.editor.shortcuts(ui.ctx(), scene);
         }
@@ -751,7 +755,8 @@ impl MapView {
         );
         self.workbench.canvas_extent = Some(rect.size());
         self.workbench.canvas_rect = Some(rect);
-        let keyboard = (editing || self.workbench.management.open)
+        let keyboard = ui.is_enabled()
+            && (editing || self.workbench.management.open)
             && !ui.ctx().text_edit_focused()
             && !crate::form_edit::popup_open(ui.ctx());
         if keyboard

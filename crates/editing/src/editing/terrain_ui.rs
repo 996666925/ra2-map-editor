@@ -548,18 +548,18 @@ impl Editor {
                         .truncate(),
                     );
                 }
-                if ui.available_width() > 80. {
-                    if let Some(brush) = scene.brushes.get(self.brush) {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(crate::labels::terrain_brush(&brush.label))
-                                    .size(10.)
-                                    .color(theme::MUTED),
-                            )
-                            .truncate(),
+                if ui.available_width() > 80.
+                    && let Some(brush) = scene.brushes.get(self.brush)
+                {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(crate::labels::terrain_brush(&brush.label))
+                                .size(10.)
+                                .color(theme::MUTED),
                         )
-                        .on_hover_text(&brush.label);
-                    }
+                        .truncate(),
+                    )
+                    .on_hover_text(&brush.label);
                 }
                 (matching, subtiles)
             })
