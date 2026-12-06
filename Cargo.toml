@@ -7,7 +7,7 @@ default-members = ["."]
 exclude = ["vendor/vera20k"]
 
 [workspace.package]
-version = "0.4.4"
+version = "0.4.5"
 edition = "2024"
 rust-version = "1.100"
 publish = false
