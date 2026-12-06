@@ -19,6 +19,12 @@ fn wasm_panel_creates_an_extension_project_without_an_open_map() {
     harness.run();
     assert!(harness.query_by_label("Extension System").is_some());
     assert!(harness.query_by_label("Project name").is_none());
+    assert!(
+        harness
+            .get_by_label("Open VS Code")
+            .accesskit_node()
+            .is_disabled()
+    );
     assert!(harness.get_by_label("Build").accesskit_node().is_disabled());
     assert!(
         harness
@@ -42,6 +48,12 @@ fn wasm_panel_creates_an_extension_project_without_an_open_map() {
             .is_disabled()
     );
     assert!(harness.query_by_label("Test Mission").is_some());
+    assert!(
+        !harness
+            .get_by_label("Open VS Code")
+            .accesskit_node()
+            .is_disabled()
+    );
     let project = parent.path().join("Test Mission");
     assert!(project.join("rules/src/main.ts").is_file());
     assert!(project.join("ui/src/main.ts").is_file());
@@ -625,4 +637,49 @@ fn combined_build_is_embedded_as_one_undoable_transaction_or_not_at_all() {
         drop(editor);
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[test]
+fn wasm_panel_reports_when_the_vscode_project_was_removed() {
+    let _language = crate::i18n::enter(crate::i18n::Language::English);
+    let parent = tempfile::tempdir().unwrap();
+    let state = std::cell::RefCell::new(WasmMissionUi {
+        open: true,
+        selected_project: Some(parent.path().join("missing")),
+        ..Default::default()
+    });
+    let mut editor = Editor::new(egui::Context::default(), parent.path().to_owned()).unwrap();
+    let opened_urls = std::cell::RefCell::new(Vec::new());
+    let mut harness = crate::test_support::harness()
+        .with_size([800., 600.])
+        .with_context_setup(|ctx| {
+            crate::ui_theme::install(ctx);
+            ctx.add_font_provider(std::sync::Arc::new(
+                egui_system_font_provider::SystemFontProvider::new(),
+            ));
+        })
+        .with_accessibility_check(false)
+        .build_ui(|ui| {
+            state.borrow_mut().show(ui.ctx(), &mut editor, None);
+            ui.ctx().output(|output| {
+                for command in &output.commands {
+                    if let egui::OutputCommand::OpenUrl(url) = command {
+                        opened_urls.borrow_mut().push(url.url.clone());
+                    }
+                }
+            });
+        });
+    harness.run();
+    harness.get_by_label("Open VS Code").click();
+    harness.run();
+    assert!(
+        state
+            .borrow()
+            .project_message
+            .starts_with("Could not open VS Code:")
+    );
+    assert!(
+        opened_urls.borrow().is_empty(),
+        "never fall back to a browser"
+    );
 }

@@ -1,3 +1,4 @@
+mod vscode;
 mod watch;
 
 use crate::{editing::Editor, i18n::tr};
@@ -227,6 +228,20 @@ impl WasmMissionUi {
                     }
                 }
                 let selected = self.selected_project.clone();
+                if ui
+                    .add_enabled(selected.is_some(), egui::Button::new(tr!("打开 VS Code")))
+                    .on_hover_text(tr!("在 VS Code 中打开当前扩展项目（需要已安装 VS Code）"))
+                    .clicked()
+                    && let Some(path) = selected.as_ref()
+                {
+                    match vscode::open_project(path) {
+                        Ok(()) => self.project_message.clear(),
+                        Err(error) => {
+                            self.project_message =
+                                tr!("无法打开 VS Code：{arg0}", arg0 = format!("{error:#}"));
+                        }
+                    }
+                }
                 if ui
                     .add_enabled(selected.is_some(), egui::Button::new(tr!("构建")))
                     .clicked()
