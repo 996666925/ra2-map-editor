@@ -343,7 +343,10 @@ fn ice_fill_is_in_water_tools_and_manual_ice_templates_remain() {
                 events,
                 ..Default::default()
             },
-            |ui| editor.toolbox(ui, Some(scene)),
+            |ui| {
+                editor.toolbox(ui, Some(scene));
+                editor.asset_library(ui, Some(scene));
+            },
         )
     };
     let text_positions = |output: &egui::FullOutput, text: &str| {
@@ -364,7 +367,7 @@ fn ice_fill_is_in_water_tools_and_manual_ice_templates_remain() {
     let ground_panel = frame(&mut editor, &scene, vec![]);
     assert!(text_positions(&ground_panel, ice_label).is_empty());
     assert!(text_positions(&ground_panel, "#4096").is_empty());
-    assert!(!text_positions(&ground_panel, tr!("素材库")).is_empty());
+    assert!(!text_positions(&ground_panel, tr!("筛选")).is_empty());
     assert!(!text_positions(&ground_panel, tr!("框选铺地")).is_empty());
     let click = |editor: &mut Editor, pos| {
         for pressed in [true, false] {
@@ -400,7 +403,7 @@ fn ice_fill_is_in_water_tools_and_manual_ice_templates_remain() {
     assert_eq!(shore.len(), 1);
     click(&mut editor, shore[0]);
     assert!(!editor.ice_soften_shore);
-    assert!(text_positions(&ice_panel, tr!("素材库")).is_empty());
+    assert!(text_positions(&ice_panel, tr!("筛选")).is_empty());
     assert_eq!(text_positions(&ice_panel, tr!("框选铺冰")).len(), 1);
     let brush = text_positions(&ice_panel, tr!("涂抹铺冰"));
     assert_eq!(brush.len(), 1);
@@ -414,7 +417,18 @@ fn ice_fill_is_in_water_tools_and_manual_ice_templates_remain() {
     assert_eq!(editor.terrain_mode, TerrainMode::Template);
     editor.show_library(0, "", "VERA Ice");
     let templates = frame(&mut editor, &scene, vec![]);
-    assert_eq!(text_positions(&templates, "#4096").len(), 1);
+    // Cards retain the numeric id and now include the human-readable group.
+    assert_eq!(
+        templates
+            .shapes
+            .iter()
+            .filter(|shape| match &shape.shape {
+                egui::Shape::Text(t) => t.galley.text().split(" · ").next() == Some("#4096"),
+                _ => false,
+            })
+            .count(),
+        1
+    );
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }

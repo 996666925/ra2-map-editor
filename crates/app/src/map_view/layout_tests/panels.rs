@@ -427,6 +427,94 @@ fn information_rows_do_not_consume_the_panel_height() {
 }
 
 #[test]
+fn document_history_icons_match_toolbar_buttons_in_each_history_state() {
+    use crate::i18n::{self, Language, tr};
+    use egui_kittest::kittest::NodeT as _;
+
+    for language in [Language::Chinese, Language::English] {
+        let _language = i18n::enter(language);
+        let (mut view, root) = view();
+        let scene = terrain_scene();
+        view.editor.attach(&scene);
+        view.scene = Some(scene);
+        let mut harness = egui_kittest::Harness::<MapView>::builder()
+            .with_context_setup(setup)
+            .with_accessibility_check(false)
+            .with_size([1280., 160.])
+            .build_ui_state(
+                |ui, view| {
+                    ui.horizontal(|ui| view.toolbar(ui, "D:/YR"));
+                },
+                view,
+            );
+        harness.run();
+        for history_state in 0..3 {
+            let reference = harness.get_by_label(tr!("文件")).rect();
+            for label in [
+                tr!("打开"),
+                tr!("保存"),
+                tr!("撤销"),
+                tr!("重做"),
+                tr!("帮助"),
+            ] {
+                let rect = harness.get_by_label(label).rect();
+                assert!(
+                    (rect.height() - reference.height()).abs() < 1.
+                        && (rect.center().y - reference.center().y).abs() < 1.,
+                    "toolbar height/alignment differs for {language:?} {label}: {rect:?}, {reference:?}"
+                );
+            }
+            match history_state {
+                0 => {
+                    assert!(
+                        harness
+                            .get_by_label(tr!("撤销"))
+                            .accesskit_node()
+                            .is_disabled()
+                    );
+                    assert!(
+                        harness
+                            .get_by_label(tr!("重做"))
+                            .accesskit_node()
+                            .is_disabled()
+                    );
+                    let view = harness.state_mut();
+                    view.editor
+                        .doc
+                        .as_mut()
+                        .unwrap()
+                        .waypoint(7, [20, 20])
+                        .unwrap();
+                    view.editor
+                        .commit(view.scene.as_ref().unwrap(), "test waypoint");
+                }
+                1 => {
+                    assert!(
+                        !harness
+                            .get_by_label(tr!("撤销"))
+                            .accesskit_node()
+                            .is_disabled()
+                    );
+                    harness.get_by_label(tr!("撤销")).click();
+                }
+                _ => {
+                    assert!(
+                        !harness
+                            .get_by_label(tr!("重做"))
+                            .accesskit_node()
+                            .is_disabled()
+                    );
+                    harness.get_by_label(tr!("重做")).click();
+                }
+            }
+            harness.run();
+        }
+        drop(harness);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
 fn language_settings_switch_both_ways_without_changing_map_or_draft() {
     use crate::i18n::{self, Language};
     let (mut view, root) = view();
@@ -775,6 +863,7 @@ fn all_workbench_panel_layouts_fit_desktop_and_compact_viewports() {
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical().show(ui, |ui| view.inspector(ui));
                     });
+                view.asset_library_panel(ui);
                 egui::CentralPanel::default().show(ui, |ui| canvas.set(ui.max_rect()));
                 view.settings_dialogs(ui.ctx(), &mut directory);
                 view.dialogs(ui.ctx());

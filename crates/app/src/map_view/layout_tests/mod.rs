@@ -158,3 +158,5 @@ mod polylines;
 mod repair;
 mod resource_refresh;
 mod terrain;
+
+mod asset_library;

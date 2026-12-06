@@ -637,6 +637,7 @@ impl eframe::App for EditorApp {
                             .id_salt("inspector-scroll")
                             .show(ui, |ui| self.map.inspector(ui));
                     });
+                self.map.asset_library_panel(ui);
             }
         } else {
             egui::Panel::left("resources")

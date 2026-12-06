@@ -10,7 +10,7 @@ pub(super) struct EditorUi {
     pub framework_textures: crate::framework_view::Textures,
     pub(super) tab: u8,
     pub(super) terrain_page: tool_palette::TerrainPage,
-    filters: [String; 5],
+    pub(super) filters: [String; 5],
     object_category: Option<&'static str>,
     pub sprite_source: Option<Arc<ra2_map_assets::sprites::SpritePalette>>,
     pub sprites: HashMap<(String, String), TextureHandle>,
@@ -22,6 +22,7 @@ pub(super) struct EditorUi {
     pub terrain_group: Option<u16>,
     pub terrain_subtiles: bool,
     pub terrain_variants: bool,
+    pub terrain_query: Option<egui::Id>,
 }
 
 pub(super) fn map_sprite_texture(
@@ -125,7 +126,7 @@ impl Editor {
         ui.add_enabled_ui(
             undo.is_some() || self.stroking || self.object_properties_dirty(),
             |ui| {
-                if theme::button(ui, Icon::Undo, "", 34., false)
+                if theme::button_with_height(ui, Icon::Undo, "", 34., toolbar_button_height, false)
                     .on_hover_text(if self.stroking {
                         tr!("取消当前一笔  Ctrl+Z / Esc").into()
                     } else if self.object_properties_dirty() {
@@ -143,7 +144,7 @@ impl Editor {
             },
         );
         ui.add_enabled_ui(redo.is_some(), |ui| {
-            if theme::button(ui, Icon::Redo, "", 34., false)
+            if theme::button_with_height(ui, Icon::Redo, "", 34., toolbar_button_height, false)
                 .on_hover_text(tr!(
                     "重做  Ctrl+Y\n{arg0}",
                     arg0 = crate::i18n::text(&redo.unwrap_or_default())
@@ -154,23 +155,44 @@ impl Editor {
             }
         });
     }
+    fn library_tabs(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        // Keep each tab in the caller's wrap flow. A nested scope would make
+        // every wrapped line start after the title, wasting narrow-pane space.
+        let padding = ui.spacing().button_padding.x;
+        let spacing = ui.spacing().item_spacing.x;
+        ui.spacing_mut().button_padding.x = 4.;
+        ui.spacing_mut().item_spacing.x = 3.;
+        for (index, name) in [
+            (0, tr!("地形")),
+            (1, tr!("对象")),
+            (2, tr!("航点")),
+            (3, tr!("覆盖物")),
+            (4, tr!("动画")),
+        ] {
+            if ui
+                .add_enabled(
+                    enabled,
+                    egui::Button::selectable(self.ui_state.tab == index, name),
+                )
+                .clicked()
+            {
+                self.ui_state.tab = index;
+                ui.ctx().request_repaint();
+            }
+        }
+        ui.spacing_mut().button_padding.x = padding;
+        ui.spacing_mut().item_spacing.x = spacing;
+    }
+
+    /// Only terrain thumbnails are hosted below the canvas. Other catalogs
+    /// remain in the authoring sidebar together with their category tabs.
+    pub fn terrain_library_active(&self) -> bool {
+        self.ui_state.tab == 0
+    }
+
     pub fn toolbox(&mut self, ui: &mut egui::Ui, scene: Option<&MapScene>) {
         theme::section(ui, tr!("创作面板"), "");
-        ui.scope(|ui| {
-            ui.spacing_mut().button_padding.x = 4.;
-            ui.spacing_mut().item_spacing.x = 3.;
-            ui.horizontal_wrapped(|ui| {
-                for (index, name) in [
-                    (0, tr!("地形")),
-                    (1, tr!("对象")),
-                    (2, tr!("航点")),
-                    (3, tr!("覆盖物")),
-                    (4, tr!("动画")),
-                ] {
-                    ui.selectable_value(&mut self.ui_state.tab, index, name);
-                }
-            });
-        });
+        ui.horizontal_wrapped(|ui| self.library_tabs(ui, !self.stroking));
         if self.ui_state.tab == 0 {
             self.terrain_tools(
                 ui,
@@ -180,7 +202,7 @@ impl Editor {
         let Some(scene) = scene else {
             ui.add_space(24.);
             ui.label(RichText::new(tr!("先打开一张地图")).color(theme::MUTED));
-            ui.small(tr!("地形素材与对象目录将在这里显示。"));
+            ui.small(tr!("地形素材在画布下方显示，其他素材在左侧选择。"));
             return;
         };
         if self.tool != Tool::Select {
@@ -224,24 +246,43 @@ impl Editor {
             }
             return;
         }
-        theme::section(ui, tr!("素材库"), "");
-        if self.ui_state.tab != 2 {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.ui_state.filters[self.ui_state.tab as usize])
-                    .hint_text(tr!("筛选名称或编号…"))
-                    .desired_width(f32::INFINITY),
-            );
+        if !self.terrain_library_active() {
+            theme::section(ui, tr!("素材库"), "");
+            ui.add_enabled_ui(!self.stroking, |ui| self.asset_library(ui, Some(scene)));
         }
-        let filter = self.ui_state.filters[self.ui_state.tab as usize]
-            .trim()
-            .to_ascii_lowercase();
-        match self.ui_state.tab {
-            0 => self.terrain_library(ui, scene, &filter),
-            1 | 4 => {
-                let animations = self.ui_state.tab == 4;
-                if !animations {
+    }
+
+    pub fn asset_library(&mut self, ui: &mut egui::Ui, scene: Option<&MapScene>) {
+        let Some(scene) = scene else {
+            ui.label(tr!("先打开一张地图"));
+            return;
+        };
+        if self.ui_state.tab == 0
+            && self.tool == Tool::Terrain
+            && (self.terrain_mode.planned()
+                || self.terrain_mode.edits_height()
+                || self.terrain_mode == TerrainMode::IceFill)
+        {
+            ui.small(tr!("此工具自动选用当前环境的地形，无需挑选素材。"));
+            return;
+        }
+        if self.ui_state.tab != 0 && self.ui_state.tab != 2 {
+            ui.horizontal(|ui| {
+                let search_width = if self.ui_state.tab == 1 {
+                    (ui.available_width() - 144.).max(60.)
+                } else {
+                    ui.available_width()
+                };
+                ui.add(
+                    egui::TextEdit::singleline(
+                        &mut self.ui_state.filters[self.ui_state.tab as usize],
+                    )
+                    .hint_text(tr!("筛选名称或编号…"))
+                    .desired_width(search_width),
+                );
+                if self.ui_state.tab == 1 {
                     egui::ComboBox::from_id_salt("palette-object-category")
-                        .width(ui.available_width())
+                        .width(120_f32.min(ui.available_width()))
                         .selected_text(category(self.ui_state.object_category))
                         .show_ui(ui, |ui| {
                             for section in std::iter::once(None).chain(OBJECT_SECTIONS.map(Some)) {
@@ -253,6 +294,15 @@ impl Editor {
                             }
                         });
                 }
+            });
+        }
+        let filter = self.ui_state.filters[self.ui_state.tab as usize]
+            .trim()
+            .to_ascii_lowercase();
+        match self.ui_state.tab {
+            0 => self.terrain_library(ui, scene),
+            1 | 4 => {
+                let animations = self.ui_state.tab == 4;
                 let sections: &[&str] = if animations {
                     &["Animations"]
                 } else if let Some(section) = &self.ui_state.object_category {
@@ -291,66 +341,85 @@ impl Editor {
                 if animations {
                     ui.small(tr!("动画预览；游戏中的生成由规则或触发器控制。"));
                 }
+                let columns = (ui.available_width() / 190.).floor().max(1.) as usize;
                 egui::ScrollArea::vertical()
                     .id_salt("object-palette")
+                    // Keep the catalog reachable by the outer sidebar scroll,
+                    // even when the tool parameters use the available height.
                     .max_height((ui.clip_rect().bottom() - ui.cursor().top() - 12.).max(90.))
-                    .show_rows(ui, 40., matching.len(), |ui, rows| {
-                        for index in rows {
-                            let (section, id) = matching[index];
-                            let texture = sprite_texture(
-                                &mut self.ui_state.sprites,
-                                ui.ctx(),
-                                scene,
-                                section,
-                                id,
-                            );
-                            let detail = scene
-                                .sprites
-                                .get(section, id)
-                                .map(|p| p.detail.as_str())
-                                .unwrap_or(tr!("无图像"));
+                    .show_rows(ui, 40., matching.len().div_ceil(columns), |ui, rows| {
+                        let width = (ui.available_width()
+                            - ui.spacing().item_spacing.x * (columns - 1) as f32)
+                            / columns as f32;
+
+                        for row in rows {
                             ui.horizontal(|ui| {
-                                theme::thumbnail(ui, texture.as_ref(), detail);
-                                if ui
-                                    .add_sized(
-                                        [ui.available_width(), 40.],
-                                        egui::Button::new(scene.catalog.object_label(id))
-                                            .truncate()
-                                            .selected(
-                                                self.type_id == *id
-                                                    && (animations || self.section == section),
-                                            ),
-                                    )
-                                    .on_hover_ui(|ui| {
-                                        ui.label(scene.catalog.object_label(id));
-                                        ui.label(detail);
-                                        if let Some(texture) = sprite_texture(
-                                            &mut self.ui_state.sprites,
-                                            ui.ctx(),
-                                            scene,
-                                            section,
-                                            id,
-                                        ) {
-                                            ui.image((
-                                                texture.id(),
-                                                fit_size(
-                                                    texture.resolution_vec2(),
-                                                    egui::vec2(240., 180.),
-                                                ),
-                                            ));
-                                        }
-                                    })
-                                    .clicked()
+                                for &(section, id) in
+                                    matching.iter().skip(row * columns).take(columns)
                                 {
-                                    self.type_id = id.clone();
-                                    if !animations {
-                                        self.section = section.into();
-                                    }
-                                    self.tool = if animations {
-                                        Tool::Select
-                                    } else {
-                                        Tool::Place
-                                    };
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(width, 40.),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            let texture = sprite_texture(
+                                                &mut self.ui_state.sprites,
+                                                ui.ctx(),
+                                                scene,
+                                                section,
+                                                id,
+                                            );
+                                            let detail = scene
+                                                .sprites
+                                                .get(section, id)
+                                                .map(|p| p.detail.as_str())
+                                                .unwrap_or(tr!("无图像"));
+                                            theme::thumbnail(ui, texture.as_ref(), detail);
+                                            if ui
+                                                .add_sized(
+                                                    [ui.available_width(), 40.],
+                                                    egui::Button::new(
+                                                        scene.catalog.object_label(id),
+                                                    )
+                                                    .truncate()
+                                                    .selected(
+                                                        self.type_id == *id
+                                                            && (animations
+                                                                || self.section == section),
+                                                    ),
+                                                )
+                                                .on_hover_ui(|ui| {
+                                                    ui.label(scene.catalog.object_label(id));
+                                                    ui.label(detail);
+                                                    if let Some(texture) = sprite_texture(
+                                                        &mut self.ui_state.sprites,
+                                                        ui.ctx(),
+                                                        scene,
+                                                        section,
+                                                        id,
+                                                    ) {
+                                                        ui.image((
+                                                            texture.id(),
+                                                            fit_size(
+                                                                texture.resolution_vec2(),
+                                                                egui::vec2(240., 180.),
+                                                            ),
+                                                        ));
+                                                    }
+                                                })
+                                                .clicked()
+                                            {
+                                                self.type_id = id.clone();
+                                                if !animations {
+                                                    self.section = section.into();
+                                                }
+                                                self.tool = if animations {
+                                                    Tool::Select
+                                                } else {
+                                                    Tool::Place
+                                                };
+                                            }
+                                        },
+                                    );
                                 }
                             });
                         }
@@ -370,50 +439,66 @@ impl Editor {
                     arg0 = entries.len(),
                     arg1 = scene.catalog.overlays.len()
                 ));
+                let columns = (ui.available_width() / 190.).floor().max(1.) as usize;
                 egui::ScrollArea::vertical()
                     .id_salt("overlay-palette")
+                    // Keep the catalog reachable by the outer sidebar scroll,
+                    // even when the tool parameters use the available height.
                     .max_height((ui.clip_rect().bottom() - ui.cursor().top() - 12.).max(90.))
-                    .show_rows(ui, 40., entries.len(), |ui, rows| {
+                    .show_rows(ui, 40., entries.len().div_ceil(columns), |ui, rows| {
+                        let width = (ui.available_width()
+                            - ui.spacing().item_spacing.x * (columns - 1) as f32)
+                            / columns as f32;
+
                         for row in rows {
-                            let (index, id) = entries[row];
-                            let texture = sprite_texture(
-                                &mut self.ui_state.sprites,
-                                ui.ctx(),
-                                scene,
-                                "Overlay",
-                                id,
-                            );
-                            let detail = scene
-                                .sprites
-                                .get("Overlay", id)
-                                .map(|p| p.detail.as_str())
-                                .unwrap_or(tr!("无图像"));
                             ui.horizontal(|ui| {
-                                theme::thumbnail(ui, texture.as_ref(), detail);
-                                let response = ui
-                                    .add_enabled_ui(index < 255, |ui| {
-                                        ui.add_sized(
-                                            [ui.available_width(), 40.],
-                                            egui::Button::new(format!(
-                                                "{index}: {}",
-                                                scene.catalog.object_label(id)
-                                            ))
-                                            .truncate()
-                                            .selected(
-                                                self.tool == Tool::Overlay
-                                                    && usize::from(self.overlay_id) == index,
-                                            ),
-                                        )
-                                    })
-                                    .inner
-                                    .on_hover_text(format!(
-                                        "{}\n{detail}",
-                                        scene.catalog.object_label(id)
-                                    ));
-                                if response.clicked() {
-                                    self.overlay_id = index as u8;
-                                    self.overlay_frame = 0;
-                                    self.tool = Tool::Overlay;
+                                for &(index, id) in entries.iter().skip(row * columns).take(columns)
+                                {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(width, 40.),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            let texture = sprite_texture(
+                                                &mut self.ui_state.sprites,
+                                                ui.ctx(),
+                                                scene,
+                                                "Overlay",
+                                                id,
+                                            );
+                                            let detail = scene
+                                                .sprites
+                                                .get("Overlay", id)
+                                                .map(|p| p.detail.as_str())
+                                                .unwrap_or(tr!("无图像"));
+                                            theme::thumbnail(ui, texture.as_ref(), detail);
+                                            let response = ui
+                                                .add_enabled_ui(index < 255, |ui| {
+                                                    ui.add_sized(
+                                                        [ui.available_width(), 40.],
+                                                        egui::Button::new(format!(
+                                                            "{index}: {}",
+                                                            scene.catalog.object_label(id)
+                                                        ))
+                                                        .truncate()
+                                                        .selected(
+                                                            self.tool == Tool::Overlay
+                                                                && usize::from(self.overlay_id)
+                                                                    == index,
+                                                        ),
+                                                    )
+                                                })
+                                                .inner
+                                                .on_hover_text(format!(
+                                                    "{}\n{detail}",
+                                                    scene.catalog.object_label(id)
+                                                ));
+                                            if response.clicked() {
+                                                self.overlay_id = index as u8;
+                                                self.overlay_frame = 0;
+                                                self.tool = Tool::Overlay;
+                                            }
+                                        },
+                                    );
                                 }
                             });
                         }
@@ -455,7 +540,9 @@ impl Editor {
                     .collect();
                 egui::ScrollArea::vertical()
                     .id_salt("waypoint-palette")
-                    .max_height((ui.clip_rect().bottom() - ui.cursor().top() - 20.).max(80.))
+                    // Keep the catalog reachable by the outer sidebar scroll,
+                    // even when the tool parameters use the available height.
+                    .max_height((ui.clip_rect().bottom() - ui.cursor().top() - 12.).max(90.))
                     .show_rows(ui, 28., entries.len(), |ui, rows| {
                         for index in rows {
                             let (id, key, cell) = &entries[index];
@@ -710,10 +797,14 @@ impl Editor {
                     .and_then(|p| p.image.as_ref())
                     .map_or(256, |i| i.info.count)
                     .clamp(1, 256);
-                ui.add(
-                    egui::Slider::new(&mut self.overlay_frame, 0..=(count - 1) as u8)
-                        .text(tr!("帧 / 连接阶段")),
-                );
+                // Keep a long translated label from widening the sidebar and
+                // pushing the restored catalog under the canvas.
+                ui.label(tr!("帧 / 连接阶段"));
+                ui.add(egui::Slider::new(
+                    &mut self.overlay_frame,
+                    0..=(count - 1) as u8,
+                ))
+                .accessible_name(tr!("帧 / 连接阶段"));
                 ui.checkbox(&mut self.auto_walls, tr!("自动连接同类墙体"));
                 ui.small(tr!("拖动放置；桥梁连接帧需手动选择。"));
             }

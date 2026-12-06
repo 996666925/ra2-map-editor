@@ -327,7 +327,9 @@ fn object_library_defaults_to_all_and_selects_vehicle_placement_from_the_mixed_l
             })
             .with_accessibility_check(false)
             .with_size([360., 650.])
-            .build_ui(|ui| editor.toolbox(ui, Some(&scene)));
+            .build_ui(|ui| {
+                editor.toolbox(ui, Some(&scene));
+            });
         harness.get_by_label("对象").click();
         harness.run();
         harness.get_by_value("全部");
