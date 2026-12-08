@@ -387,7 +387,13 @@
 
 本轮已有一项真实资源无窗口验证通过：将 `target/engine-sync-final-spawn-run/spawnmap.ini` 经 `SourceMap` 载入，追加定时及两级局部变量串联逻辑，保存为 `target/trigger-workspace/real-map-chain.map`，原对象 `records` 保持完全一致。使用 `D:\rc2\Red-Alert-2-Yuris-Revenge` 的实际资源，经 `vera20k_core::headless_scenario::load` 生产无窗口加载路径运行 96 帧，两级局部变量触发通过；日志为 `target/trigger-workspace/commit-review-runtime-final.log`。这是已通过的 1 项定向测试，不是完整回归总数，也不是原版 `gamemd.exe` 或人工视觉试玩。完整库回归已通过 566 项（0 失败、8 项默认忽略），Clippy、格式、本地化和构建通过；但完整游戏任务效果不能由此替代。
 
-在顶栏打开“扩展系统”，点击“新建项目…”，填写项目名称并选择位置，再点击“创建项目”。不需要先打开地图。新项目使用一份根目录 `package.json` 管理依赖，并以 `"vera": { "kind": "extension" }` 标识扩展项目，逻辑入口为 `rules/src/main.ts`，界面入口为 `ui/src/main.ts`，公共协议放在 `shared/protocol.ts`；一次构建输出 `dist/rules.wasm` 和 `dist/ui.wasm`。也可以用 [create-vera-app](../crates/create-vera-app/README.md) 从命令行创建项目。
+在顶栏打开“扩展系统”，点击“新建项目…”，选择项目语言（默认 **C#**，也可选 **TS (AssemblyScript)**），填写项目名称并选择位置，再点击“创建项目”。不需要先打开地图。创建在后台执行，不覆盖已有目录。
+
+**C#**：安装 .NET SDK 10 或更新版本，并保留 .NET 10 运行时；创建时先检查模板；缺少时自动从 NuGet 安装当前可用版本（包含预发行版），不固定版本号，也无需手动执行命令。已有模板可离线复用。编辑器通过 `dotnet new vera-mod` 创建 SDK 模板，不复制本地 SDK 源码。逻辑项目为 `Rules/Rules.csproj`，界面项目为 `Ui/Ui.csproj`，解决方案为 `Mod.slnx`。创建后可直接点击“构建”，编辑器调用 `dotnet build Mod.slnx --configuration Release`，首次构建需要联网还原 NuGet 依赖及下载 Binaryen。两种模块校验成功后输出 `build/rules.wasm` 和 `build/ui.wasm`；无需 `npm install`。缺少 CLI 时提示安装 .NET SDK；模板自动安装失败时显示错误，可在恢复网络后重试创建。
+
+C# 项目路径含分号（`;`）时可能导致 .NET 构建失败；失败后编辑器会提示尝试不含分号的路径。
+
+**TS (AssemblyScript)**：使用原有模板，一份根目录 `package.json` 管理依赖，并以 `"vera": { "kind": "extension" }` 标识扩展项目，逻辑入口为 `rules/src/main.ts`，界面入口为 `ui/src/main.ts`，公共协议放在 `shared/protocol.ts`；一次构建输出 `dist/rules.wasm` 和 `dist/ui.wasm`。也可以用 [create-vera-app](../crates/create-vera-app/README.md) 从命令行创建 TS 项目。
 
 编辑器不附带 Node.js 或 AssemblyScript 编译器。安装 Node.js >=22.15（含 npm），在扩展项目根目录执行 `npm install`，再回到编辑器点击“构建”。编辑器使用系统 Node.js 调用项目内的 `@ra2-map-editor/mission-wasm-build` 构建器。
 
@@ -395,7 +401,7 @@
 
 成功导入或“构建并嵌入”后，编辑器会在本次会话中监听对应的 Wasm 源文件。文件内容稳定且校验通过后，提示是否重新导入；选择“暂不导入”后，同一版内容不会重复提示，后续修改仍会提示。关闭扩展窗口不影响监听；移除模块、撤销导致模块被替换、切换或关闭地图后停止对应监听。重新打开地图时需再次导入源文件以建立监听。
 
-安装依赖后，也可在扩展项目根目录运行 `npm run check` 检查类型、`npm run build` 构建两个 Wasm，或用 `npm run build:rules`、`npm run build:ui` 单独构建。详见[命令行构建](cli.md#wasm-扩展命令)。
+TS 项目安装依赖后，也可在扩展项目根目录运行 `npm run check` 检查类型、`npm run build` 构建两个 Wasm，或用 `npm run build:rules`、`npm run build:ui` 单独构建。详见[命令行构建](cli.md#wasm-扩展命令)。
 
 原生任务表单可创建地图内的 House、航点、触发器、小队和 AI 定义。Wasm 模块可调用现有小队执行增援，也可写入 Local 变量供地图触发器读取。接口和示例见 [引擎 TSSDK 发布包](../crates/vera20k-sdk/README.md)。
 

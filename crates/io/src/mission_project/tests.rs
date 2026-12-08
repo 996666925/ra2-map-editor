@@ -1,6 +1,6 @@
 use super::*;
 
-fn module(kind: ModuleKind) -> &'static [u8] {
+pub(super) fn module(kind: ModuleKind) -> &'static [u8] {
     // Real ABI-specific host imports, with one () -> i32 function type.
     match kind {
             ModuleKind::Rules => b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x02\x16\x01\x0cvera:sim@1.0\x05frame\0\0",
@@ -114,17 +114,9 @@ fn build_captures_kind_and_promotes_only_validated_matching_artifact() {
 }
 
 #[test]
-fn failed_or_concurrently_reconfigured_build_preserves_both_artifacts() {
+fn failed_build_preserves_both_artifacts() {
     for kind in [ModuleKind::Rules, ModuleKind::Ui] {
-        for failure in [
-            "kind",
-            "package",
-            "entry",
-            "invalid",
-            "wrong-abi",
-            "missing",
-            "compiler",
-        ] {
+        for failure in ["invalid", "wrong-abi", "missing", "compiler"] {
             let root = tempfile::tempdir().unwrap();
             let project = root.path().join("project");
             single_module_fixture(&project, kind);
@@ -132,27 +124,9 @@ fn failed_or_concurrently_reconfigured_build_preserves_both_artifacts() {
             for name in ["rules.wasm", "ui.wasm"] {
                 fs::write(project.join("dist").join(name), name.as_bytes()).unwrap();
             }
-            let result = build_project_using(&project, |project, wasm| {
+            let result = build_project_using(&project, |_, wasm| {
                 fs::write(wasm, module(kind))?;
                 match failure {
-                    "kind" => write_kind(
-                        project,
-                        if kind == ModuleKind::Rules {
-                            "ui"
-                        } else {
-                            "rules"
-                        },
-                    ),
-                    "package" => fs::write(
-                        project.join("package.json"),
-                        br#"{"vera":{"kind":"extension"}}"#,
-                    )?,
-                    "entry" => {
-                        let mut config: serde_json::Value =
-                            serde_json::from_slice(&fs::read(project.join("vera.json"))?)?;
-                        config["entry"] = "src/changed.ts".into();
-                        fs::write(project.join("vera.json"), serde_json::to_vec(&config)?)?;
-                    }
                     "invalid" => fs::write(wasm, b"invalid Wasm")?,
                     "wrong-abi" => fs::write(
                         wasm,
@@ -265,18 +239,7 @@ fn combined_build_publishes_both_validated_artifacts() {
 
 #[test]
 fn combined_build_failures_leave_both_previous_outputs_untouched() {
-    for failure in [
-        "compiler",
-        "invalid",
-        "wrong-abi",
-        "root-config",
-        "rules-config",
-        "ui-config",
-        "package.json",
-        "tsconfig.json",
-        "rules/asconfig.json",
-        "ui/tsconfig.json",
-    ] {
+    for failure in ["compiler", "invalid", "wrong-abi"] {
         let root = tempfile::tempdir().unwrap();
         let project = root.path().join("extension");
         create_project(&project).unwrap();
@@ -292,22 +255,6 @@ fn combined_build_failures_leave_both_previous_outputs_untouched() {
                     "compiler" => anyhow::bail!("second compiler failed"),
                     "invalid" => fs::write(output, b"invalid")?,
                     "wrong-abi" => fs::write(output, module(ModuleKind::Rules))?,
-                    "root-config" => fs::write(
-                        project.join("package.json"),
-                        br#"{"vera":{"kind":"invalid"}}"#,
-                    )?,
-                    "rules-config" => fs::write(
-                        project.join("rules/vera.json"),
-                        br#"{"kind":"rules","entry":"changed.ts"}"#,
-                    )?,
-                    "ui-config" => fs::write(
-                        project.join("ui/vera.json"),
-                        br#"{"kind":"ui","entry":"changed.ts"}"#,
-                    )?,
-                    name @ ("package.json"
-                    | "tsconfig.json"
-                    | "rules/asconfig.json"
-                    | "ui/tsconfig.json") => fs::write(project.join(name), b"{}")?,
                     _ => unreachable!(),
                 }
             }
@@ -372,4 +319,26 @@ fn combined_project_rejects_missing_or_mismatched_modules_before_compiling() {
     );
     fs::remove_file(project.join("ui/vera.json")).unwrap();
     assert!(project_type(&project).is_err());
+}
+
+#[test]
+fn configuration_changes_during_build_do_not_block_publishing() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("extension");
+    create_project(&project).unwrap();
+    let built = build_modules_using(&project, |path, output| {
+        let kind = project_kind(path)?;
+        fs::write(output, module(kind))?;
+        if kind == ModuleKind::Ui {
+            fs::write(project.join("package.json"), b"changed")?;
+            fs::write(project.join("rules/vera.json"), b"changed")?;
+            fs::write(project.join("tsconfig.json"), b"changed")?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(built.len(), 2);
+    for built in built {
+        assert_eq!(fs::read(built.path).unwrap(), module(built.kind));
+    }
 }

@@ -6,6 +6,7 @@ use std::{
     process::{Command, Output},
 };
 
+use super::super::process::command_path;
 use anyhow::{Context, Result, ensure};
 
 const BUILDER: &str = "@ra2-map-editor/mission-wasm-build";
@@ -73,7 +74,7 @@ fn dependency_root(project: &Path) -> Result<PathBuf> {
 
 fn builder_script(root: &Path) -> Result<PathBuf> {
     let package = root.join("node_modules").join(BUILDER);
-    let install = format!("Run npm install in {}", node_path(root).display());
+    let install = format!("Run npm install in {}", command_path(root).display());
     let bytes = fs::read(package.join("package.json"))
         .with_context(|| format!("Project build dependencies are missing. {install}"))?;
     let manifest: serde_json::Value = serde_json::from_slice(&bytes)
@@ -99,32 +100,6 @@ fn builder_script(root: &Path) -> Result<PathBuf> {
     Ok(script)
 }
 
-// Node's module resolver rejects Windows verbatim prefixes even when Rust can
-// open the path. Normalize only process arguments; keep Rust filesystem paths
-// canonical, and preserve non-Unicode path components.
-fn node_path(path: &Path) -> PathBuf {
-    #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-        let mut components = path.components();
-        if let Some(Component::Prefix(prefix)) = components.next() {
-            let mut result = match prefix.kind() {
-                Prefix::VerbatimDisk(drive) => PathBuf::from(format!("{}:", char::from(drive))),
-                Prefix::VerbatimUNC(server, share) => {
-                    let mut result = PathBuf::from(r"\\");
-                    result.push(server);
-                    result.push(share);
-                    result
-                }
-                _ => return path.to_owned(),
-            };
-            result.extend(components);
-            return result;
-        }
-    }
-    path.to_owned()
-}
-
 fn compile_using(
     project: &Path,
     wasm: &Path,
@@ -146,10 +121,10 @@ fn compile_using(
     let script = builder_script(&root)?;
     let mut command = node_command();
     command
-        .current_dir(node_path(&root))
-        .arg(node_path(&script))
-        .arg(node_path(project))
-        .arg(node_path(wasm));
+        .current_dir(command_path(&root))
+        .arg(command_path(&script))
+        .arg(command_path(project))
+        .arg(command_path(wasm));
     let output = run(&mut command).context("Start the project extension compiler")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

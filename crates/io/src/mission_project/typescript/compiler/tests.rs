@@ -35,24 +35,6 @@ fn install_builder(root: &Path, entry: &str) -> PathBuf {
 
 #[cfg(windows)]
 #[test]
-fn node_paths_support_canonical_disks_unc_and_unicode() {
-    for (input, expected) in [
-        (
-            r"\\?\C:\扩展 project\compile.mjs",
-            r"C:\扩展 project\compile.mjs",
-        ),
-        (
-            r"\\?\UNC\server\share\project\out.wasm",
-            r"\\server\share\project\out.wasm",
-        ),
-        (r"C:\ordinary path\out.wasm", r"C:\ordinary path\out.wasm"),
-    ] {
-        assert_eq!(node_path(Path::new(input)), Path::new(expected));
-    }
-}
-
-#[cfg(windows)]
-#[test]
 #[ignore = "requires system Node.js; run explicitly alongside the editor build smoke"]
 fn canonical_windows_paths_start_the_real_project_build_command() {
     let temp = tempfile::tempdir().unwrap();
@@ -77,7 +59,7 @@ writeFileSync(process.argv[3], process.argv[2]);
     compile_module(&root, &output).unwrap();
     assert_eq!(
         fs::read_to_string(output).unwrap(),
-        node_path(&root).to_str().unwrap()
+        command_path(&root).to_str().unwrap()
     );
 }
 
@@ -128,13 +110,16 @@ fn only_project_local_builder_is_used_with_literal_arguments() {
             );
             return Ok(output(0, "v22.15.0", ""));
         }
-        assert_eq!(command.get_current_dir(), Some(node_path(&root).as_path()));
+        assert_eq!(
+            command.get_current_dir(),
+            Some(command_path(&root).as_path())
+        );
         assert_eq!(
             command.get_args().collect::<Vec<_>>(),
             [
-                node_path(&script).as_os_str(),
-                node_path(&root).as_os_str(),
-                node_path(&wasm).as_os_str()
+                command_path(&script).as_os_str(),
+                command_path(&root).as_os_str(),
+                command_path(&wasm).as_os_str()
             ]
         );
         Ok(output(0, "built", ""))
@@ -188,13 +173,16 @@ fn both_joint_children_run_the_root_build_package() {
             if calls == 1 {
                 return Ok(output(0, "v24.0.0", ""));
             }
-            assert_eq!(command.get_current_dir(), Some(node_path(root).as_path()));
+            assert_eq!(
+                command.get_current_dir(),
+                Some(command_path(root).as_path())
+            );
             assert_eq!(
                 command.get_args().collect::<Vec<_>>(),
                 [
-                    node_path(&script).as_os_str(),
-                    node_path(&child).as_os_str(),
-                    node_path(&wasm).as_os_str()
+                    command_path(&script).as_os_str(),
+                    command_path(&child).as_os_str(),
+                    command_path(&wasm).as_os_str()
                 ]
             );
             Ok(output(0, "", ""))

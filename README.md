@@ -15,7 +15,7 @@
 | 隧道编辑 | 绘制、查看、重绘和删除引擎 `[Tubes]` 路径；八方向路线支持撤销与重做 |
 | 对象编辑 | 建筑、车辆、步兵、飞机、树木、污迹、覆盖物和起点；SHP/VXL 外观预览与拖动连刷 |
 | 区域操作 | 按层选择、复制、剪切、粘贴、移动、删除、克隆，以及整笔撤销和重做 |
-| 任务制作 | House、触发器、Tag/CellTag、变量、特遣部队、脚本、小队、基地节点和 AI 触发器；扩展系统（AssemblyScript） |
+| 任务制作 | House、触发器、Tag/CellTag、变量、特遣部队、脚本、小队、基地节点和 AI 触发器；扩展系统（C# / TS） |
 | 地图设置 | 名称、尺寸、可玩区域、光照、箱子规则和生产限制 |
 | 保存与交付 | 后台保存、备份、自动恢复、内嵌预览、PNG 导出、独立 VERA20k 试玩、战役目录和任务包发布 |
 | Mod 与自动化 | 资源配置、发布预设，以及无需窗口或 GPU 的地图校验、图片导出和批量发布 |
@@ -55,7 +55,13 @@ cargo run --locked
 
 ### 4. 构建扩展项目
 
-编辑器不附带 Node.js 或 AssemblyScript 编译器。需要构建扩展时，安装 **Node.js >=22.15**（含 npm），在扩展项目根目录运行：
+在“扩展系统 → 新建项目…”中选择语言，默认 **C#**，也支持 **TS (AssemblyScript)**。编辑器不附带语言工具链。
+
+C# 项目需要 **.NET SDK 10+** 和 .NET 10 运行时。创建时会检查模板，缺少时自动从 NuGet 安装当前可用版本（包含预发行版），无需手动执行命令。已有模板可离线复用。
+
+编辑器使用 `dotnet new vera-mod` 创建项目，点击“构建”会调用 `dotnet build Mod.slnx --configuration Release`，输出 `build/rules.wasm` 和 `build/ui.wasm`。首次构建需要联网还原依赖。
+
+TS 项目需要 **Node.js >=22.15**（含 npm），在扩展项目根目录运行：
 
 ```sh
 npm install
@@ -63,7 +69,7 @@ npm run check
 npm run build
 ```
 
-安装依赖后，也可在编辑器“扩展系统”窗口点击“构建”；编辑器使用系统 Node.js 调用项目内的 `@ra2-map-editor/mission-wasm-build` 构建器。项目结构和嵌入操作见[使用指南](docs/user-guide.md#任务制作)。
+TS 项目安装依赖后，也可在编辑器“扩展系统”窗口点击“构建”；编辑器使用系统 Node.js 调用项目内的 `@ra2-map-editor/mission-wasm-build` 构建器。项目结构和嵌入操作见[使用指南](docs/user-guide.md#任务制作)。
 
 ### 常用启动命令
 

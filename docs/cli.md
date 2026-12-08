@@ -130,7 +130,16 @@ target/release/ra2-map-editor.exe publish --preset examples/presets/publish.exam
 
 ## Wasm 扩展命令
 
-编辑器“扩展系统”与 `create-vera-app` 创建的项目都包含 `package.json`。安装 Node.js >=22.15（含 npm），在扩展项目根目录安装依赖、检查和构建：
+编辑器“扩展系统”新建项目默认选择 C#，可切换为 TS (AssemblyScript)。创建 C# 项目时，编辑器自动检查模板，缺少时从 NuGet 安装当前可用版本（包含预发行版），无需手动安装或填写版本号。以下为可选的命令行创建和构建方式（模板已经由编辑器安装）：
+
+```sh
+dotnet new vera-mod -o my-csharp-extension
+dotnet build my-csharp-extension/Mod.slnx --configuration Release
+```
+
+需要 .NET SDK 10+ 和 .NET 10 运行时，构建生成 `build/rules.wasm`、`build/ui.wasm`。编辑器的 `wasm-build my-csharp-extension` 同样支持该解决方案，不使用 Node.js。
+
+TS 项目和 `create-vera-app` 创建的项目包含 `package.json`。安装 Node.js >=22.15（含 npm），在扩展项目根目录安装依赖、检查和构建：
 
 ```sh
 cd my-extension
@@ -139,11 +148,11 @@ npm run check
 npm run build
 ```
 
-新建时统一创建联合扩展项目，根目录 `package.json` 通过 `"vera": { "kind": "extension" }` 标识项目，`rules/` 和 `ui/` 各自保留 `vera.json` 与源码入口，依赖统一安装在根目录。`npm run build` 一次输出 `dist/rules.wasm`、`dist/ui.wasm`，`npm run build:rules` 和 `npm run build:ui` 可分别构建。两次编译全部成功后才更新联合构建的最终产物。`shared/` 用于双方共享的协议、常量和纯数据结构。
+TS 新建时统一创建联合扩展项目，根目录 `package.json` 通过 `"vera": { "kind": "extension" }` 标识项目，`rules/` 和 `ui/` 各自保留 `vera.json` 与源码入口，依赖统一安装在根目录。`npm run build` 一次输出 `dist/rules.wasm`、`dist/ui.wasm`，`npm run build:rules` 和 `npm run build:ui` 可分别构建。两次编译全部成功后才更新联合构建的最终产物。`shared/` 用于双方共享的协议、常量和纯数据结构。
 
 `vera.json` 的 `kind` 指定模块类型：`rules` 使用逻辑 ABI，输出 `dist/rules.wasm`；`ui` 使用本机界面 ABI，输出 `dist/ui.wasm`。编辑器创建的联合项目会分别设置 `rules/src/main.ts`、`ui/src/main.ts`，并在模块配置中设置 `out`，根 `package.json` 提供 npm 构建脚本。
 
-编辑器不附带 Node.js 或编译器。`wasm-build` 使用系统 Node.js 调用项目内的 `@ra2-map-editor/mission-wasm-build` 构建器，需要先在扩展项目根目录执行 `npm install`。命令按项目配置构建一个或两个模块，校验后输出 `<extension-project>/dist/rules.wasm`、`dist/ui.wasm` 中对应的产物；联合项目两者全部校验成功后才发布。构建期间若项目配置发生变化，命令会拒绝替换原有产物，需重新构建。也可用 [独立构建工具](../crates/mission-wasm-build/README.md)。
+编辑器不附带语言工具链。C# 项目的 `wasm-build` 使用系统 `dotnet` 构建整个解决方案，校验成功后发布到 `build/`。TS 项目的 `wasm-build` 使用系统 Node.js 调用项目内的 `@ra2-map-editor/mission-wasm-build` 构建器，需要先在扩展项目根目录执行 `npm install`。命令按项目配置构建一个或两个模块，校验后输出 `<extension-project>/dist/rules.wasm`、`dist/ui.wasm` 中对应的产物；联合项目两者全部校验成功后才发布。也可用 [独立构建工具](../crates/mission-wasm-build/README.md)。
 
 `wasm-check`、`wasm-embed`、`wasm-extract` 和 `wasm-remove` 默认操作 `rules`，用 `--kind ui` 操作界面模块。校验分别使用引擎的逻辑沙箱和客户端沙箱，并遵守地图模块限制。两个模块存放在独立地图区块中，嵌入、提取或移除其中一个不会修改另一个模块。内嵌命令按当前引擎设置最低版本门槛，并保留地图原有的更高要求；最后一个模块移除时，若最低版本仍是编辑器设置的值，则恢复原值。地图输出携带原地图的资源配置，保存期间若输出文件被其他程序修改则拒绝覆盖。提取命令要求使用新的输出文件名。
 

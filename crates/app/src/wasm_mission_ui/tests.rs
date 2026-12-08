@@ -35,10 +35,22 @@ fn wasm_panel_creates_an_extension_project_without_an_open_map() {
     assert!(harness.query_by_label("No map open").is_some());
     harness.get_by_label("New project…").click();
     harness.run();
+    assert_eq!(state.borrow().project_language, ProjectLanguage::CSharp);
+    harness.get_by_label("Project language").click();
+    harness.run();
+    harness.get_by_label("TS").click();
+    harness.run();
+    assert_eq!(state.borrow().project_language, ProjectLanguage::TypeScript);
     assert!(harness.query_by_label("Module type").is_none());
     assert!(harness.query_by_label("Rules + UI").is_none());
     harness.get_by_label("Create project").click();
     harness.run();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while state.borrow().create_worker.is_some() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        harness.run();
+    }
+    assert!(state.borrow().create_worker.is_none());
     assert!(harness.query_by_label("Project name").is_none());
     assert!(!harness.get_by_label("Build").accesskit_node().is_disabled());
     assert!(
@@ -296,7 +308,7 @@ fn pending_extension_writes_cannot_replace_each_other() {
 }
 
 #[test]
-fn wasm_panel_defaults_to_a_combined_project_without_an_open_map() {
+fn wasm_panel_defaults_to_csharp_without_an_open_map() {
     let _language = crate::i18n::enter(crate::i18n::Language::English);
     let parent = tempfile::tempdir().unwrap();
     let state = std::cell::RefCell::new(WasmMissionUi {
@@ -313,22 +325,32 @@ fn wasm_panel_defaults_to_a_combined_project_without_an_open_map() {
     harness.run();
     harness.get_by_label("New project…").click();
     harness.run();
-    harness.get_by_label("Create project").click();
+    assert_eq!(
+        harness
+            .get_by_label("Project language")
+            .accesskit_node()
+            .value(),
+        Some("C#".to_owned())
+    );
+    assert_eq!(state.borrow().project_language, ProjectLanguage::CSharp);
+    assert!(
+        !harness
+            .get_by_label("Create project")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(state.borrow().selected_project.is_none());
+    // A pending create prevents a second create, switching projects or building.
+    let (send, receive) = mpsc::channel();
+    state.borrow_mut().create_worker = Some(receive);
     harness.run();
-    let project = parent.path().join("Combined Extension");
-    assert_eq!(
-        mission_project::project_type(&project).unwrap(),
-        ProjectKind::Extension
-    );
-    assert!(project.join("rules/src/main.ts").is_file());
-    assert!(project.join("ui/src/main.ts").is_file());
-    assert!(project.join("shared/protocol.ts").is_file());
-    assert_eq!(
-        state.borrow().selected_project_kind,
-        Some(ProjectKind::Extension)
-    );
-    harness.get_by_label("rules.wasm");
-    harness.get_by_label("ui.wasm");
+    for label in ["New project…", "Open project…", "Create project", "Build"] {
+        assert!(
+            harness.get_by_label(label).accesskit_node().is_disabled(),
+            "{label}"
+        );
+    }
+    drop(send);
 }
 
 fn select_unit_for_property_draft(editor: &mut Editor, scene: &MapScene) -> u64 {
@@ -682,4 +704,147 @@ fn wasm_panel_reports_when_the_vscode_project_was_removed() {
         opened_urls.borrow().is_empty(),
         "never fall back to a browser"
     );
+}
+
+#[test]
+fn completed_csharp_creation_selects_project_without_npm_instructions() {
+    let _language = crate::i18n::enter(crate::i18n::Language::English);
+    let (send, receive) = mpsc::channel();
+    let mut state = WasmMissionUi {
+        creating_project: true,
+        create_worker: Some(receive),
+        ..Default::default()
+    };
+    assert_eq!(state.project_language, ProjectLanguage::CSharp);
+    state.poll_create();
+    assert!(state.create_worker.is_some());
+    let target = PathBuf::from("C# extension");
+    send.send(Ok((target.clone(), ProjectLanguage::CSharp)))
+        .unwrap();
+    state.poll_create();
+    assert!(state.create_worker.is_none());
+    assert!(!state.creating_project);
+    assert_eq!(state.selected_project, Some(target));
+    assert_eq!(state.selected_project_kind, Some(ProjectKind::Extension));
+    assert_eq!(state.project_message, "Project created.");
+}
+
+#[test]
+fn failed_creation_keeps_previous_project_and_allows_retry() {
+    let _language = crate::i18n::enter(crate::i18n::Language::English);
+    let (send, receive) = mpsc::channel();
+    let previous = PathBuf::from("previous extension");
+    let mut state = WasmMissionUi {
+        creating_project: true,
+        selected_project: Some(previous.clone()),
+        selected_project_kind: Some(ProjectKind::Extension),
+        create_worker: Some(receive),
+        ..Default::default()
+    };
+    send.send(Err(anyhow::anyhow!(
+        "Automatically install the C# extension template"
+    )))
+    .unwrap();
+    state.poll_create();
+    assert!(state.create_worker.is_none());
+    assert!(state.creating_project);
+    assert_eq!(state.selected_project, Some(previous));
+    assert!(
+        state
+            .project_message
+            .contains("Automatically install the C# extension template")
+    );
+}
+
+#[test]
+fn create_form_keeps_fields_aligned_and_paths_within_the_window() {
+    use crate::i18n::Language;
+    for language in [Language::Chinese, Language::English] {
+        let _language = crate::i18n::enter(language);
+        for size in [[640., 480.], [380., 520.]] {
+            for selected in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                let state = std::cell::RefCell::new(WasmMissionUi {
+                    open: true,
+                    creating_project: true,
+                    project_name: "NewExtension".into(),
+                    project_parent: selected.then(|| PathBuf::from(
+                        r"H:\Projects\非常长的项目目录名称\extensions\another-long-directory\workspace"
+                    )),
+                    ..Default::default()
+                });
+                let mut editor =
+                    Editor::new(egui::Context::default(), root.path().to_owned()).unwrap();
+                let mut harness = crate::test_support::harness()
+                    .with_context_setup(|ctx| {
+                        crate::ui_theme::install(ctx);
+                        ctx.add_font_provider(Arc::new(
+                            egui_system_font_provider::SystemFontProvider::new(),
+                        ));
+                    })
+                    .with_size(size)
+                    .with_accessibility_check(false)
+                    .build_ui(|ui| state.borrow_mut().show(ui.ctx(), &mut editor, None));
+                harness.run();
+                let language_rect = harness
+                    .get_by_role_and_label(egui::accesskit::Role::ComboBox, tr!("项目语言"))
+                    .rect();
+                let name_rect = harness
+                    .get_by_role_and_label(egui::accesskit::Role::TextInput, tr!("项目名称"))
+                    .rect();
+                let location_rect = harness.get_by_label(tr!("选择位置…")).rect();
+                let create = harness.get_by_label(tr!("创建项目"));
+                let create_rect = create.rect();
+                let cancel_rect = harness.get_by_label(tr!("取消")).rect();
+                assert_eq!(create.accesskit_node().is_disabled(), !selected);
+                assert!(
+                    (language_rect.left() - name_rect.left()).abs() < 1.,
+                    "{language_rect:?} / {name_rect:?}"
+                );
+                assert!(
+                    (language_rect.right() - name_rect.right()).abs() < 2.,
+                    "{language_rect:?} / {name_rect:?}"
+                );
+                assert!(
+                    (location_rect.right() - name_rect.right()).abs() < 2.,
+                    "{location_rect:?} / {name_rect:?}"
+                );
+                assert!(name_rect.top() >= language_rect.bottom());
+                assert!(location_rect.top() >= name_rect.bottom());
+                assert!(cancel_rect.right() < create_rect.left());
+                assert!(create_rect.top() >= location_rect.bottom());
+                let window_rect = harness
+                    .ctx
+                    .memory(|memory| memory.area_rect(egui::Id::unique("wasm-mission")))
+                    .unwrap();
+                assert!(
+                    create_rect.bottom() <= window_rect.bottom() - 10.,
+                    "footer clipped: {create_rect:?} / {window_rect:?}"
+                );
+                for rect in [
+                    language_rect,
+                    name_rect,
+                    location_rect,
+                    create_rect,
+                    cancel_rect,
+                ] {
+                    assert!(
+                        rect.left() >= 0. && rect.right() <= size[0],
+                        "overflow: {rect:?} at {size:?}"
+                    );
+                }
+                #[cfg(feature = "ui-test-video")]
+                {
+                    let output = Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../target/extension-create-form");
+                    std::fs::create_dir_all(&output).unwrap();
+                    harness
+                        .render()
+                        .unwrap()
+                        .save(output.join(format!("{language:?}-{}-{selected}.png", size[0])))
+                        .unwrap();
+                }
+            }
+        }
+    }
 }
