@@ -116,6 +116,8 @@ pub struct TerrainSubtile {
 }
 #[derive(Clone)]
 pub struct Catalog {
+    /// Effective engine switch after installation and scenario overrides.
+    pub phobos: bool,
     pub wall_buildings: vera20k_core::rules::ruleset::GeneralBuildingTypes,
     pub radar: Arc<crate::radar::Palette>,
     /// Per-InfantryType retained banks projected by the production Rules owner.
@@ -155,6 +157,7 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            phobos: false,
             wall_buildings: Default::default(),
             radar: Default::default(),
             infantry_appearances: BTreeMap::new(),
@@ -185,6 +188,13 @@ impl Default for Catalog {
     }
 }
 impl Catalog {
+    /// The same scalar-versus-three-axis gate used by the engine renderer.
+    pub fn turret_offset(&self, image: &str) -> [i32; 3] {
+        self.art
+            .get(image)
+            .map_or([0; 3], |art| art.effective_turret_offset(self.phobos))
+    }
+
     pub fn alternate_theater_shp(
         &self,
         section: &str,
@@ -552,6 +562,7 @@ impl Catalog {
             catalog.shp_vehicle_body_frames = registries.shp_vehicle_body_frames;
             catalog.alternate_theater_shps = registries.alternate_theater_shps;
             catalog.water_images = registries.water_images;
+            catalog.phobos = registries.phobos;
             catalog.wall_buildings = registries.wall_buildings;
             catalog.mission_country_indices = registries.countries;
             catalog.mission_country_names = registries.country_names;

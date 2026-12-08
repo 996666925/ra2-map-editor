@@ -2,7 +2,7 @@
 
 Standalone acceptance runner for real VERA map Wasm modules. This crate is
 separate from the editor workspace and links only to the engine's actual
-`vera20k-wasm-ext` implementation through a relative path dependency.
+`vera20k-wasm-ext` implementation through a Git dependency pinned to the same commit as the editor.
 
 Both `fixture/` and `ui-fixture/` are standalone modules identified only by their own `vera.json` (`kind: "rules"` and `kind: "ui"` respectively). They need no `package.json` or separate project marker. Joint projects instead set `"vera": { "kind": "extension" }` in their root `package.json`; see the [builder README](../README.md).
 
@@ -37,7 +37,7 @@ collection, and timer triggers solely to exercise the SDK paths.
 
 - `Limits::MAP`: 16 MiB maximum linear memory.
 - Init/rules/scenario-start: 5,000,000 operations per call, matching
-  `vendor/vera20k/src/sim/ext_modules.rs::ONCE_BUDGET`.
+  the pinned engine's `src/sim/ext_modules.rs::ONCE_BUDGET`.
 - Frames and event batches: 100,000 operations per call, matching
   `MAP_FRAME_BUDGET`.
 - Wasm input file: 8 MiB, enforced by the real engine loader.

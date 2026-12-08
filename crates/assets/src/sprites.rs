@@ -718,6 +718,6 @@ pub(crate) fn decode_shp_frame(
     })
 }
 fn voxel_image(install: &Install, image: &str, use_buffer: bool) -> Result<DecodedImage> {
-    crate::map_sprites::voxel_frames(install, image, false, false, 0, use_buffer)
+    crate::map_sprites::voxel_frames(install, image, false, false, [0; 3], use_buffer)
         .map(|frames| (*frames[0]).clone())
 }

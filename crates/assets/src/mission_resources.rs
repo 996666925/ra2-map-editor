@@ -109,7 +109,7 @@ pub struct WaterAppearance {
     pub image: String,
     pub shp: Option<ShpWaterAppearance>,
     pub turret: bool,
-    pub turret_offset: i32,
+    pub turret_offset: [i32; 3],
     pub use_buffer: bool,
 }
 
@@ -141,6 +141,7 @@ pub struct TheaterShpAppearance {
 /// Registries and appearance data from the same cold/reset Rules owner as game
 /// loading, including LANG, map passes and implicit identities.
 pub struct NativeRegistries {
+    pub phobos: bool,
     pub production_inventory: std::sync::Arc<ra2_map_document::production_settings::Inventory>,
     pub wall_buildings: vera20k_core::rules::ruleset::GeneralBuildingTypes,
     pub radar: std::sync::Arc<crate::radar::Palette>,
@@ -314,6 +315,7 @@ pub fn scenario_registries_with_art(
         &rules, manager, theater, extension,
     ));
     Ok(NativeRegistries {
+        phobos: rules.phobos(),
         wall_buildings: rules.general.building_types.clone(),
         production_inventory: Arc::new(ra2_map_document::production_settings::inventory(&rules)),
         radar,
@@ -349,7 +351,7 @@ pub fn scenario_registries_with_art(
                         turret_offset: rules
                             .art()
                             .get(&selected.id)
-                            .map_or(0, |art| art.turret_offset),
+                            .map_or([0; 3], |art| art.effective_turret_offset(rules.phobos())),
                         use_buffer: rules
                             .art()
                             .exact_entry(&object.id)

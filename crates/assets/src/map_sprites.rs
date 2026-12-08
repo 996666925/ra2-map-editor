@@ -163,7 +163,7 @@ pub(crate) fn load(
                         .section_or_empty(id)
                         .read_bool("Turret", false),
                     true,
-                    catalog.art.get(id).map_or(0, |art| art.turret_offset),
+                    catalog.turret_offset(id),
                     catalog
                         .art
                         .exact_entry(id)
@@ -805,7 +805,7 @@ fn building_gun_frames(
             ..Default::default()
         })
         .collect();
-    let turret_offset = catalog.art.get(image).map_or(0, |art| art.turret_offset);
+    let turret_offset = catalog.turret_offset(image);
     let mut layers = vec![Vec::new(); 32];
     let has_turret = model.auxiliary().is_some();
     let mut info = None;
@@ -1381,7 +1381,7 @@ pub(crate) fn voxel_frames(
     image: &str,
     turret: bool,
     all_facings: bool,
-    turret_offset: i32,
+    turret_offset: [i32; 3],
     use_buffer: bool,
 ) -> Result<Vec<Arc<DecodedImage>>> {
     let name = format!("{image}.vxl");

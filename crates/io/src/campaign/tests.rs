@@ -201,3 +201,34 @@ fn campaign_audit_accepts_indexed_sound_without_a_loose_audio_file() {
             .resolved
     );
 }
+
+#[test]
+fn exported_manifest_describes_git_engine_and_hashes_payload() {
+    let root = tempfile::tempdir().unwrap();
+    let output = root.path().join("campaign");
+    let bytes = b"[Basic]\nName=Manifest test\n".to_vec();
+    let report = Report {
+        passed: true,
+        entry: "test.map".into(),
+        shell_campaign: "all1".into(),
+        dependencies: vec![],
+        warnings: vec![],
+        files: vec!["test.map".into()],
+    };
+    export(
+        Prepared {
+            payload: BTreeMap::from([("test.map".into(), bytes.clone())]),
+            report,
+        },
+        &output,
+    )
+    .unwrap();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(output.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["engine"], "VERA20k (pinned Git dependency)");
+    assert_eq!(
+        manifest["files_sha256"]["test.map"],
+        vera20k_core::util::sha256::sha256_hex(&bytes)
+    );
+    assert_eq!(fs::read(output.join("test.map")).unwrap(), bytes);
+}

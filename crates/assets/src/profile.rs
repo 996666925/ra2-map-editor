@@ -193,16 +193,15 @@ pub(super) fn file_hash_with_cache_status(path: &Path) -> Result<(u64, bool)> {
     }
     Ok((file_hash_controlled(path, &|| false)?, false))
 }
+// Resource profile names (SCHEMA above) describe configuration, not compatibility.
+// Bump this ID only when map/resource interpretation becomes incompatible with
+// existing recovery data or region clipboards. Source edits and engine updates
+// alone must not change it; generated resource caches are versioned separately.
+const SCHEMA_COMPATIBILITY_ID: &str = "vera20k-editor-schema-v1";
+
+/// Stable compatibility ID stored in resource revisions, recovery data and clips.
 pub fn schema_id() -> String {
-    let mut bytes = include_bytes!("../../document/src/mission_schema.rs").to_vec();
-    bytes.extend_from_slice(include_bytes!("../../document/src/mission_ares.rs"));
-    bytes.extend_from_slice(include_bytes!(
-        "../../../vendor/vera20k/src/map/map_file.rs"
-    ));
-    bytes.extend_from_slice(include_bytes!(
-        "../../../vendor/vera20k/src/sim/trigger_runtime.rs"
-    ));
-    format!("{SCHEMA}-{:016x}", hash(&bytes))
+    SCHEMA_COMPATIBILITY_ID.to_owned()
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -361,6 +360,30 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schema_compatibility_is_explicit_and_survives_revision_roundtrip() {
+        assert_eq!(schema_id(), "vera20k-editor-schema-v1");
+        let revision = Revision {
+            schema: schema_id(),
+            resources: "same-resource-content".into(),
+            ..Default::default()
+        };
+        let restored: Revision =
+            serde_json::from_str(&serde_json::to_string(&revision).unwrap()).unwrap();
+        restored.check(Some(&revision.id())).unwrap();
+
+        let incompatible = Revision {
+            schema: "vera20k-editor-schema-v2".into(),
+            ..revision.clone()
+        };
+        assert!(incompatible.check(Some(&restored.id())).is_err());
+        let different_resources = Revision {
+            resources: "different-resource-content".into(),
+            ..revision
+        };
+        assert!(different_resources.check(Some(&restored.id())).is_err());
+    }
 
     #[test]
     fn unchanged_content_hashes_are_reused_and_same_size_edits_invalidate_them() {

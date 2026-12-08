@@ -149,6 +149,7 @@ impl PreviewRenderer {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let empty = vec![0u8; (width * height * 4) as usize];
         queue.write_texture(
@@ -186,7 +187,7 @@ impl PreviewRenderer {
             contents: bytemuck::bytes_of(&View {
                 scale,
                 translation,
-                srgb_target: u32::from(self.format.is_srgb()),
+                srgb_target: u32::from(self.format.has_srgb_suffix()),
                 padding: [0; 3],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -235,7 +236,7 @@ impl PreviewRenderer {
                 image_points.y / rect.height(),
             ],
             translation: [2.0 * pan.x / rect.width(), -2.0 * pan.y / rect.height()],
-            srgb_target: u32::from(self.format.is_srgb()),
+            srgb_target: u32::from(self.format.has_srgb_suffix()),
             padding: [0; 3],
         };
         queue.write_buffer(&image.uniform, 0, bytemuck::bytes_of(&view));
@@ -284,6 +285,7 @@ impl PreviewRenderer {
             format: self.format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let uniform = self.uniform(device, [1.0; 2], [0.0; 2]);
         let bindings = self.bind_group(device, &gpu.texture, &uniform);
@@ -335,7 +337,7 @@ impl PreviewRenderer {
                 let _ = tx.send(result);
             });
         device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: submission,
             timeout: Some(Duration::from_secs(15)),
         })?;
         rx.recv_timeout(Duration::from_secs(15))

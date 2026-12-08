@@ -832,6 +832,7 @@ dependencies = [
 [[package]]
 name = "vera20k-wasm-ext"
 version = "0.1.0"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=1e8139d3c58bd43dedc072427c89d86930ff559c#1e8139d3c58bd43dedc072427c89d86930ff559c"
 dependencies = [
  "js-sys",
  "serde",

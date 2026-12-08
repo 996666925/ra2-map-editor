@@ -1,37 +1,36 @@
 #[test]
 fn packed_turret_blends_match_the_pinned_native_blitter_controls() {
-    let corpus: serde_json::Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../vendor/vera20k/tools/procedural_drawing_oracle/translucent_blitter_a.json"
-    )))
-    .unwrap();
-    let mut checked = 0;
-    for row in corpus["cases"].as_array().unwrap() {
-        if row["profile"] != "plain1"
-            || row["route"] != "shp"
-            || row["displacement"] != 0
-            || row["index"] == 0
-            || row["prior_depths"][0].as_u64().unwrap_or(0) <= 4096
-        {
-            continue;
-        }
-        let selector = row["selector_bits"].as_u64().unwrap() as u8;
-        if ![2, 4, 6].contains(&selector) {
-            continue;
-        }
-        let rgb = std::array::from_fn(|i| row["rgb"][i].as_u64().unwrap() as u8);
-        // The upstream corpus retains the initial surface word as `raw`;
-        // its redundant prior_colors array was removed in 0.3.4.
-        let destination = ra2_map_voxel::preview_unpack(row["raw"].as_u64().unwrap() as u16);
-        let mixed = ra2_map_voxel::packed_blend(destination, rgb, selector);
-        assert_eq!(
-            u64::from(ra2_map_voxel::preview_pack(mixed)),
-            row["colors"][0].as_u64().unwrap()
-        );
-        checked += 1;
+    // Typed fields reject out-of-range values instead of silently truncating
+    // them with `as u8` / `as u16` and testing a different native control.
+    #[derive(serde::Deserialize)]
+    struct Control {
+        selector_bits: u8,
+        rgb: [u8; 3],
+        raw: u16,
+        expected: u16,
     }
-    assert!(
-        checked >= 9,
-        "must cover the three transparency stages and background colours"
+    #[derive(serde::Deserialize)]
+    struct Corpus {
+        cases: Vec<Control>,
+    }
+    let corpus: Corpus = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/translucent_blitter.json"
+    ))
+    .unwrap();
+    let rows = &corpus.cases;
+    assert_eq!(
+        rows.len(),
+        600,
+        "retain every previously checked native control"
     );
+    let mut stages = std::collections::BTreeSet::new();
+    for row in rows {
+        let selector = row.selector_bits;
+        stages.insert(selector);
+        let rgb = row.rgb;
+        let destination = ra2_map_voxel::preview_unpack(row.raw);
+        let mixed = ra2_map_voxel::packed_blend(destination, rgb, selector);
+        assert_eq!(ra2_map_voxel::preview_pack(mixed), row.expected);
+    }
+    assert_eq!(stages, [2, 4, 6].into_iter().collect());
 }

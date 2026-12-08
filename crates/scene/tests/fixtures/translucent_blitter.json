@@ -1,0 +1,6006 @@
+{
+  "source": "https://github.com/YuriPlanet/vera20k/blob/1e8139d3c58bd43dedc072427c89d86930ff559c/tools/procedural_drawing_oracle/translucent_blitter_a.json",
+  "source_sha256": "0b0686103d277f34ee08b4ea6b71f1d3f80f51b11210eda233a493a01a30be68",
+  "cases": [
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 37443
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 51843
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 52266
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 24963
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55843
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56690
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 0,
+      "expected": 12481
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 63808,
+      "expected": 55681
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        200,
+        100,
+        50
+      ],
+      "raw": 65535,
+      "expected": 56950
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 0,
+      "expected": 0
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 1,
+      "expected": 0
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 31,
+      "expected": 7
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 32,
+      "expected": 0
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 2016,
+      "expected": 480
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 2048,
+      "expected": 0
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 63488,
+      "expected": 14336
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 65535,
+      "expected": 14823
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 0,
+      "expected": 0
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 1,
+      "expected": 0
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 31,
+      "expected": 7
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 32,
+      "expected": 0
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 2016,
+      "expected": 480
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 2048,
+      "expected": 0
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 63488,
+      "expected": 14336
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 65535,
+      "expected": 14823
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 0,
+      "expected": 44469
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 1,
+      "expected": 44469
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 31,
+      "expected": 44476
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 32,
+      "expected": 44469
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 2016,
+      "expected": 44949
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 2048,
+      "expected": 44469
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 63488,
+      "expected": 58805
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 65535,
+      "expected": 59292
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 0,
+      "expected": 44469
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 1,
+      "expected": 44469
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 31,
+      "expected": 44476
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 32,
+      "expected": 44469
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 2016,
+      "expected": 44949
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 2048,
+      "expected": 44469
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 63488,
+      "expected": 58805
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 65535,
+      "expected": 59292
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 0,
+      "expected": 43008
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 1,
+      "expected": 43008
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 31,
+      "expected": 43015
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 32,
+      "expected": 43008
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 2016,
+      "expected": 43488
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 2048,
+      "expected": 43008
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 63488,
+      "expected": 57344
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 65535,
+      "expected": 57831
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 0,
+      "expected": 1440
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 1,
+      "expected": 1440
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 31,
+      "expected": 1447
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 32,
+      "expected": 1440
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 2016,
+      "expected": 1920
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 2048,
+      "expected": 1440
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 63488,
+      "expected": 15776
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 65535,
+      "expected": 16263
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 0,
+      "expected": 21
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 1,
+      "expected": 21
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 31,
+      "expected": 28
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 32,
+      "expected": 21
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 2016,
+      "expected": 501
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 2048,
+      "expected": 21
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 63488,
+      "expected": 14357
+    },
+    {
+      "selector_bits": 2,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 65535,
+      "expected": 14844
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 0,
+      "expected": 0
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 1,
+      "expected": 0
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 31,
+      "expected": 15
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 32,
+      "expected": 0
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 2016,
+      "expected": 992
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 2048,
+      "expected": 0
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 63488,
+      "expected": 30720
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 65535,
+      "expected": 31727
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 0,
+      "expected": 0
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 1,
+      "expected": 0
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 31,
+      "expected": 15
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 32,
+      "expected": 0
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 2016,
+      "expected": 992
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 2048,
+      "expected": 0
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 63488,
+      "expected": 30720
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 65535,
+      "expected": 31727
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 0,
+      "expected": 31727
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 1,
+      "expected": 31727
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 31,
+      "expected": 31742
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 32,
+      "expected": 31727
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 2016,
+      "expected": 32719
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 2048,
+      "expected": 31727
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 63488,
+      "expected": 62447
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 65535,
+      "expected": 63454
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 0,
+      "expected": 31727
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 1,
+      "expected": 31727
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 31,
+      "expected": 31742
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 32,
+      "expected": 31727
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 2016,
+      "expected": 32719
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 2048,
+      "expected": 31727
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 63488,
+      "expected": 62447
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 65535,
+      "expected": 63454
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 0,
+      "expected": 30720
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 1,
+      "expected": 30720
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 31,
+      "expected": 30735
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 32,
+      "expected": 30720
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 2016,
+      "expected": 31712
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 2048,
+      "expected": 30720
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 63488,
+      "expected": 61440
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 65535,
+      "expected": 62447
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 0,
+      "expected": 992
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 1,
+      "expected": 992
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 31,
+      "expected": 1007
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 32,
+      "expected": 992
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 2016,
+      "expected": 1984
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 2048,
+      "expected": 992
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 63488,
+      "expected": 31712
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 65535,
+      "expected": 32719
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 0,
+      "expected": 15
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 1,
+      "expected": 15
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 31,
+      "expected": 30
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 32,
+      "expected": 15
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 2016,
+      "expected": 1007
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 2048,
+      "expected": 15
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 63488,
+      "expected": 30735
+    },
+    {
+      "selector_bits": 4,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 65535,
+      "expected": 31742
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 0,
+      "expected": 0
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 1,
+      "expected": 0
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 31,
+      "expected": 21
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 32,
+      "expected": 0
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 2016,
+      "expected": 1440
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 2048,
+      "expected": 0
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 63488,
+      "expected": 43008
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        0
+      ],
+      "raw": 65535,
+      "expected": 44469
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 0,
+      "expected": 0
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 1,
+      "expected": 0
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 31,
+      "expected": 21
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 32,
+      "expected": 0
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 2016,
+      "expected": 1440
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 2048,
+      "expected": 0
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 63488,
+      "expected": 43008
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        8,
+        4,
+        8
+      ],
+      "raw": 65535,
+      "expected": 44469
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 0,
+      "expected": 14823
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 1,
+      "expected": 14823
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 31,
+      "expected": 14844
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 32,
+      "expected": 14823
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 2016,
+      "expected": 16263
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 2048,
+      "expected": 14823
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 63488,
+      "expected": 57831
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        252,
+        248
+      ],
+      "raw": 65535,
+      "expected": 59292
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 0,
+      "expected": 14823
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 1,
+      "expected": 14823
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 31,
+      "expected": 14844
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 32,
+      "expected": 14823
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 2016,
+      "expected": 16263
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 2048,
+      "expected": 14823
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 63488,
+      "expected": 57831
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        255,
+        255,
+        255
+      ],
+      "raw": 65535,
+      "expected": 59292
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 0,
+      "expected": 14336
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 1,
+      "expected": 14336
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 31,
+      "expected": 14357
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 32,
+      "expected": 14336
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 2016,
+      "expected": 15776
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 2048,
+      "expected": 14336
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 63488,
+      "expected": 57344
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        248,
+        0,
+        0
+      ],
+      "raw": 65535,
+      "expected": 58805
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 0,
+      "expected": 480
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 1,
+      "expected": 480
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 31,
+      "expected": 501
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 32,
+      "expected": 480
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 2016,
+      "expected": 1920
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 2048,
+      "expected": 480
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 63488,
+      "expected": 43488
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        252,
+        0
+      ],
+      "raw": 65535,
+      "expected": 44949
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 0,
+      "expected": 7
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 1,
+      "expected": 7
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 31,
+      "expected": 28
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 32,
+      "expected": 7
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 2016,
+      "expected": 1447
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 2048,
+      "expected": 7
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 63488,
+      "expected": 43015
+    },
+    {
+      "selector_bits": 6,
+      "rgb": [
+        0,
+        0,
+        248
+      ],
+      "raw": 65535,
+      "expected": 44476
+    }
+  ]
+}

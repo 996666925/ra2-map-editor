@@ -58,7 +58,7 @@ impl Target {
                 let _ = tx.send(result);
             });
         device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: submission,
             timeout: Some(std::time::Duration::from_secs(15)),
         })?;
         rx.recv_timeout(std::time::Duration::from_secs(15))
@@ -186,7 +186,7 @@ impl TerrainGpu {
                     let _ = tx.send(r);
                 });
                 device.poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission),
+                    submission_index: submission,
                     timeout: Some(std::time::Duration::from_secs(15)),
                 })?;
                 rx.recv_timeout(std::time::Duration::from_secs(15))

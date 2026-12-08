@@ -902,7 +902,7 @@ pub fn export(prepared: Prepared, output: &Path) -> Result<Report> {
         fs::write(
             stage.join("manifest.json"),
             serde_json::to_vec_pretty(
-                &serde_json::json!({"version":1,"engine":"VERA20k fixed submodule","files_sha256":hashes,"scope":"campaign maps and declared mission resources; stock assets supplied by recipient"}),
+                &serde_json::json!({"version":1,"engine":"VERA20k (pinned Git dependency)","files_sha256":hashes,"scope":"campaign maps and declared mission resources; stock assets supplied by recipient"}),
             )?,
         )?;
         fs::write(

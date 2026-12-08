@@ -12,24 +12,13 @@ build:
 run *args:
     cargo run --locked --bin ra2-map-editor -- {{args}}
 
-# Keep this package list in sync with the workspace members in Cargo.toml.
-# Format editor packages without touching vendor dependencies.
-fmt *args:
-    cargo fmt \
-        --package ra2-map-editor \
-        --package ra2-map-document \
-        --package ra2-map-assets \
-        --package ra2-map-scene \
-        --package ra2-map-render \
-        --package ra2-map-io \
-        --package ra2-map-app \
-        --package ra2-map-editing \
-        --package ra2-map-ui \
-        --package ra2-map-voxel \
-        --package ra2-map-release {{args}}
+# Format all editor workspace packages.
+fmt:
+    cargo fmt --all
 
-# Check editor formatting without modifying files.
-fmt-check: (fmt "--check")
+# Check workspace formatting without modifying files.
+fmt-check:
+    cargo fmt --all -- --check
 
 # Run strict Clippy checks for every workspace target.
 clippy:

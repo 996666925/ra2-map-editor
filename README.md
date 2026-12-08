@@ -33,16 +33,16 @@
 
 ### 2. 初始化并启动
 
-克隆时使用 `git clone --recurse-submodules <仓库地址>`，进入仓库根目录后运行：
+克隆时使用 `git clone <仓库地址>`，进入仓库根目录后运行：
 
 ```powershell
-git submodule update --init --recursive
+cargo fetch --locked
 cargo run --locked
 ```
 
 首次启动后，在窗口中选择游戏资源目录，再新建或打开地图。磁盘上的地图也可以直接拖入窗口。
 
-引擎通过 `vendor/vera20k` 子模块固定版本。切换编辑器版本后，再运行一次上述子模块初始化命令；源码 ZIP 不包含子模块，请通过 Git 克隆。详见 [引擎依赖说明](vendor/README.md)。
+引擎通过 Cargo Git 依赖固定到具体提交，首次构建由 Cargo 下载，无需初始化子模块。普通 Git 克隆或源码 ZIP 均可构建；首次下载需要网络，缓存完整后可离线使用。
 
 ### 3. 编辑、保存和试玩
 
@@ -120,4 +120,3 @@ Windows 可执行文件位于 `target/release/ra2-map-editor.exe`。也可通过
 | 用 AssemblyScript 创建任务项目并查阅 API | [create-vera-app](crates/create-vera-app/README.md) · [引擎 TSSDK npm 包](crates/vera20k-sdk/README.md) |
 | 启动参数、Mod 配置和批量校验、导出、发布 | [命令行与批处理](docs/cli.md) |
 | 项目结构、测试组织、错误处理与验证 | [开发与验证](docs/development.md) · [错误处理规范](docs/development.md#错误处理) |
-| 初始化、恢复或升级引擎子模块 | [引擎依赖说明](vendor/README.md) |

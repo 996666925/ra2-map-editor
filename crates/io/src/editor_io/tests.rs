@@ -261,7 +261,8 @@ fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
     );
 
     let selected = vera20k_core::util::mod_package::ModFolder::loose(staged_mod.clone());
-    let definition = vera20k_core::util::mod_definition::ModDefinition::read(&staged_mod).unwrap();
+    let definition =
+        vera20k_core::assets::mod_definition::ModDefinition::read(&staged_mod).unwrap();
     let mod_resources =
         vera20k_core::assets::asset_manager::mod_resources(&selected, &definition, &config.ini)
             .unwrap();
@@ -396,9 +397,9 @@ fn playtest_mod_staging_normalizes_names_before_resource_overlays() {
     let mut maximum_metadata = b"[Mod]\nName=Large manifest\nVersion=1\nAuthor=Author\nAbout=About\nTerms=Terms\nNeeds=Needs\n;".to_vec();
     maximum_metadata.resize(64 * 1024, b'x');
     fs::write(staged.join("mod.ini"), &maximum_metadata).unwrap();
-    let before = vera20k_core::util::mod_definition::ModDefinition::read(&staged).unwrap();
+    let before = vera20k_core::assets::mod_definition::ModDefinition::read(&staged).unwrap();
     pin_playtest_mod_loading(&staged).unwrap();
-    let after = vera20k_core::util::mod_definition::ModDefinition::read(&staged).unwrap();
+    let after = vera20k_core::assets::mod_definition::ModDefinition::read(&staged).unwrap();
     assert!(after.declares_loading());
     assert_eq!(after.name, before.name);
     assert_eq!(after.version, before.version);
@@ -516,7 +517,8 @@ fn playtest_preserves_game_folder_art_for_picture_fallback() {
         let staged = config.paths.mods_dir().join("MapResources");
         assert_eq!(config.paths.mod_name(), Some("MapResources"));
         let selected = vera20k_core::util::mod_package::ModFolder::loose(staged.clone());
-        let definition = vera20k_core::util::mod_definition::ModDefinition::read(&staged).unwrap();
+        let definition =
+            vera20k_core::assets::mod_definition::ModDefinition::read(&staged).unwrap();
         let resources =
             vera20k_core::assets::asset_manager::mod_resources(&selected, &definition, &config.ini)
                 .unwrap();

@@ -1,18 +1,11 @@
 //! Adapter for VERA20k's shared CPU/GPU voxel rasterizer.
 //!
-//! Use the pinned vendor/vera20k submodule shared with the core dependency. Compile
-//! the original renderer sources directly: no copied raster implementation,
-//! engine modifications, game client, window, audio or simulation startup.
-#![allow(dead_code, unused_imports)]
-// --all-targets may build a lib-test target despite test=false. The source's
-// private engine test harness belongs to the engine workspace, not this adapter.
-#![cfg(not(test))]
+//! Use the pinned engine Git revision shared with the core dependency. Reuse
+//! the engine renderer crate directly: no copied raster implementation,
+//! engine modifications, game client, audio or simulation startup.
 pub use vera20k_core::{assets, map, rules, sim, util};
-
-#[rustfmt::skip]
-#[allow(clippy::all)]
-#[path = "../../../vendor/vera20k/src/render/native_surface_format.rs"]
-mod native_surface_format;
+use vera20k_render::render::{atlas_growth, foot_depth, native_surface_format, voxel_gpu};
+pub use vera20k_render::render::{native_z, vxl_normals, vxl_raster};
 
 /// Packed surface operations used by the engine's traditional map preview.
 pub fn preview_pack(rgb: [u8; 3]) -> u16 {
@@ -46,69 +39,9 @@ pub fn packed_blend(destination: [u8; 3], source: [u8; 3], stage: u8) -> [u8; 3]
     [rgba[0], rgba[1], rgba[2]]
 }
 
-// These path modules are upstream sources, linted in the engine workspace.
-// --no-deps does not exclude them; editor-owned adapter code stays linted here.
-#[rustfmt::skip]
-#[allow(clippy::all)]
-#[path = "../../../vendor/vera20k/src/render/vxl_normals.rs"]
-pub mod vxl_normals;
-#[rustfmt::skip]
-#[allow(clippy::all)]
-#[path = "../../../vendor/vera20k/src/render/vxl_raster.rs"]
-pub mod vxl_raster;
-
-#[rustfmt::skip]
-#[allow(clippy::all)]
-#[path = "../../../vendor/vera20k/src/render/native_z.rs"]
-pub mod native_z;
-
-#[rustfmt::skip]
-#[allow(clippy::all)]
-#[path = "../../../vendor/vera20k/src/render/voxel_gpu.rs"]
-mod voxel_gpu;
-#[rustfmt::skip]
-#[allow(clippy::all)]
-#[path = "../../../vendor/vera20k/src/render/atlas_growth.rs"]
-mod atlas_growth;
 mod gpu;
 pub use gpu::Renderer;
 
-pub mod render {
-    pub(crate) use crate::atlas_growth;
-    pub use crate::{native_z, vxl_normals, vxl_raster};
-    // These two descriptor helpers are the GPU raster's only shroud dependency.
-    pub(crate) mod shroud_buffer {
-        pub(crate) fn layout_entry(
-            binding: u32,
-            ty: wgpu::BindingType,
-        ) -> wgpu::BindGroupLayoutEntry {
-            wgpu::BindGroupLayoutEntry {
-                binding,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty,
-                count: None,
-            }
-        }
-        pub(crate) fn texture_entry(
-            binding: u32,
-            sample_type: wgpu::TextureSampleType,
-        ) -> wgpu::BindGroupLayoutEntry {
-            layout_entry(
-                binding,
-                wgpu::BindingType::Texture {
-                    sample_type,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-            )
-        }
-    }
-}
-
-#[rustfmt::skip]
-#[allow(clippy::all)]
-#[path = "../../../vendor/vera20k/src/render/foot_depth.rs"]
-mod foot_depth;
 /// Static map adapter for the engine's FootClass depth and bridge split selectors.
 #[allow(clippy::too_many_arguments)]
 pub fn static_foot_depth(

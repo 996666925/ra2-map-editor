@@ -1,6 +1,6 @@
 # 开发与验证
 
-[返回 README](../README.md) · [引擎依赖说明](../vendor/README.md)
+[返回 README](../README.md)
 
 构建环境和首次运行步骤见 [快速开始](../README.md#快速开始)。以下命令从仓库根目录执行，构建和验证产物写入 `target/`，不加入版本控制。
 
@@ -15,7 +15,7 @@
 | `crates/scene/` | 地图场景、相机坐标换算、编辑算法、拾取与图片合成 |
 | `crates/render/` | GPU 渲染、图集与视口 |
 | `crates/io/` | 保存、恢复、导出、发布与试玩 |
-| `@vera20k/sdk`（npm） | 上游 `YuriPlanet/wasm-sdk` 发布的 TypeScript/AssemblyScript SDK；引擎子模块不再包含 SDK 副本 |
+| `@vera20k/sdk`（npm） | 上游 `YuriPlanet/wasm-sdk` 发布的 TypeScript/AssemblyScript SDK；引擎依赖不再包含 SDK 副本 |
 | `crates/mission-wasm-build/` | 项目内 AssemblyScript 构建器，调用引擎 TSSDK |
 | `crates/create-vera-app/` | AssemblyScript 任务项目模板 |
 | `crates/ui/` | 共享本地化、主题、表单与补全控件、地图界面布局编辑和预览 |
@@ -24,7 +24,6 @@
 | `docs/` | 使用、命令行与开发文档 |
 | `examples/` | 资源配置、发布预设和任务脚本示例 |
 | `tools/` | 翻译检查与兼容验证工具 |
-| `vendor/vera20k/` | 固定版本的引擎子模块 |
 
 `app` 负责窗口、工作台、后台资源刷新与地图和任务面板的流程协调。地图编辑控制器位于 `ra2-map-editing`，统一处理工具选择、地形和对象手势、文档事务与历史提交；它通过 `ra2-map-ui` 使用共享表单控件、主题和本地化。`ui` 和 `editing` 都不依赖 `app`；相机坐标换算由 `scene` 共享，编辑工具不直接依赖 `render` 的 GPU 实现，原有 `ra2_map_render::camera` 路径继续导出同一类型。地图界面布局草稿与预览由 `ui` 提供，保存、历史、导航和试玩仍通过应用流程协调。
 
@@ -175,11 +174,11 @@ python tools/check_i18n.py
 
 `just check` 覆盖上述四项 Rust 与翻译检查。任务 SDK、AssemblyScript 工具和引擎 UI 生命周期的验证仍按 Checks 工作流中的独立步骤执行。
 
-推送分支或提交 PR 时，[Checks 工作流](../.github/workflows/checks.yml) 会在 Windows 上执行上述四项检查。CI 使用固定版本的 Rust 和引擎子模块，不需要游戏资源或 GPU；需要真实资源的忽略测试仍按下文手动执行。全目标 Clippy 包含审计示例，可检查引擎升级后的接口适配。
+推送分支或提交 PR 时，[Checks 工作流](../.github/workflows/checks.yml) 会在 Windows 上执行上述四项检查。CI 使用固定版本的 Rust 和引擎 Git 依赖，不需要游戏资源或 GPU；需要真实资源的忽略测试仍按下文手动执行。全目标 Clippy 包含审计示例，可检查引擎升级后的接口适配。
 
-使用 `just fmt` 格式化代码，使用 `just fmt-check` 只检查格式。任务直接调用 `cargo fmt` 并显式选择编辑器 workspace 中的包，避免 `--all` 遍历本地引擎依赖。新增或移除 workspace 成员时，同步更新 `justfile` 中的包列表。
+使用 `just fmt` 格式化代码，使用 `just fmt-check` 只检查格式，分别对应 `cargo fmt --all` 和 `cargo fmt --all -- --check`。两者覆盖整个编辑器 workspace，不修改下载的 Git 引擎依赖；新增或移除 workspace 成员时，无需维护额外的包列表。
 
-体素适配层通过 `#[path]` 直接编译部分引擎源码，这些模块不受 Clippy 的 `--no-deps` 排除。它们在模块入口沿用上游源码的 lint 边界，由引擎工作区负责检查；编辑器自身的适配代码仍接受上述严格检查。排查本地通过而 CI 失败的问题时，可先执行 `cargo clean -p ra2-map-voxel`，再运行全目标 Clippy，避免已有构建缓存掩盖这些模块的诊断。
+体素适配层依赖引擎公开的 `vera20k-render` crate，不再通过 `#[path]` 编译引擎内部文件。引擎依赖由其工作区负责 lint；编辑器自身的适配代码接受上述严格检查。编辑器和引擎统一使用 wgpu 31.0.1；egui 0.38 系列通过根 Cargo.toml 的 `[patch.crates-io]` 固定到兼容 wgpu 31 的同一 Git 提交，避免测试、停靠库或字体加载器引入第二套 egui 类型。
 
 界面本地化、消息编写和新增语言的步骤见 [语言资源说明](../crates/ui/locales/README.md)。语言切换、持久化与翻译占位符测试位于 `ra2-map-ui`，完整工作台的中英文布局回归位于 `ra2-map-app`。翻译检查递归扫描 `app`、`editing` 和 `ui` 的源文件。
 
@@ -280,7 +279,7 @@ FA2 风格刷平默认按下取高、拖动预览、松手整笔提交。地面�
 
 真实资源 `authoring_audit -- ... ALL --height-only` 输出各环境的地图 / PNG、保存重开、引擎重载和撤销重做结果。除旧高度专项外，新增 `fa2-common-steep` / `vertex` / `force` / `ctrl-cliff-group` / `subtile-fixed-base` / `ctrl-ground-fill` 等用例。`fa2-flatten-drag-from-cliff` / `fa2-flatten-complete-interior` 继续检查从崖顶拖入内部和完整刷平。库回归另覆盖修饰键捕获、Alt 回撤、残缺模板拒绝、崖顶上限、背面负基准、方向键改高、滚轮缩放不改地图的真实画布事件；日志保存到 `target/fa2-common-cliff-tests.log` 和 `target/fa2-common-cliff-input-test.log`。这些检查证明本项目结果可保存、可撤销，不构成 FA2 双 GUI 同图对照。
 
-体素适配直接编译固定版本引擎的 GPU 光栅器和 WGSL，在资源线程按最多 32 个朝向批量生成静态图，每批只提交、读回一次，供预览、拾取与地图图集共享。`UseBuffer` 等上游不支持的 GPU 路径直接复用 CPU 结果；车体、炮塔、炮管相交合成需要几何深度，因此整体走一次 CPU 路径，避免 GPU 绘制后再完整执行 CPU 光栅化。
+体素适配通过固定版本引擎的 `vera20k-render` crate 复用 GPU 光栅器和 WGSL，在资源线程按最多 32 个朝向批量生成静态图，每批只提交、读回一次，供预览、拾取与地图图集共享。`UseBuffer` 等上游不支持的 GPU 路径直接复用 CPU 结果；车体、炮塔、炮管相交合成需要几何深度，因此整体走一次 CPU 路径，避免 GPU 绘制后再完整执行 CPU 光栅化。
 
 使用真实资源验证 GPU 的 32 朝向像素、合成深度和 CPU 回退（测试会要求实际 GPU 执行，不能以回退代替）：
 
@@ -346,7 +345,7 @@ cargo run --locked -p ra2-map-io --example wasm_ui_smoke -- target/assemblyscrip
 
 ## 引擎版本管理
 
-当前固定的 VERA20k 版本、提交与接入说明见 [vendor/README](../vendor/README.md)。引擎和编辑器均不再提供 Ares 编译开关。原生任务 schema 支持 Ares，运行时遵从地图资源设置。
+当前 VERA20k 依赖的固定提交记录在根目录 `Cargo.toml` 和 `Cargo.lock` 中。引擎和编辑器均不再提供 Ares 编译开关。原生任务 schema 支持 Ares，运行时遵从地图资源设置。
 
 地图资源的 Auto / On / Off 传给资源加载和试玩。INI、include、扩展 CSF 跟随 AssetManager::ships_ares()，文档及后台操作保留打开时的解析选择。未选择资源叠加时，Auto 忽略仅安装在游戏根目录的 ares.mix。
 
@@ -354,14 +353,23 @@ cargo run --locked -p ra2-map-io --example wasm_ui_smoke -- target/assemblyscrip
 
 水面模型的 `TurretOffset` 取自生产 Rules owner 的替代类型 ART 段，文件名仍使用该类型的规则 `Image`。场景重建使用同一份覆盖物注册表，因此低桥等 `Land=Road` 覆盖物会改变模型选择。粘贴提示按即将写入的地形和覆盖物选择模型；水面复制到陆地、陆地复制到水面及同时粘贴桥面都有与提交结果对照的回归。
 
-地图可在原文规则段设置 `SuperWeaponPerBuilding=yes` 与 `BuildLimit`，由共享引擎解析并在试玩中执行；它们是建筑类型规则，不是 `[Basic]` 或多人对话框字段，编辑器不把客户端的数量滑块写进地图。详见引擎[规则说明](../vendor/vera20k/docs/zh-CN/superweapon-limit.md)。
+地图可在原文规则段设置 `SuperWeaponPerBuilding=yes` 与 `BuildLimit`，由共享引擎解析并在试玩中执行；它们是建筑类型规则，不是 `[Basic]` 或多人对话框字段，编辑器不把客户端的数量滑块写进地图。详见引擎[规则说明](https://github.com/YuriPlanet/vera20k/blob/1e8139d3c58bd43dedc072427c89d86930ff559c/docs/zh-CN/superweapon-limit.md)。
 
 YR 与 Ares 使用相同构建；自动化测试通过运行时模式覆盖两种 INI 方言和试玩设置。INIs 的 include、继承、迭代键和覆盖策略由引擎解析器拥有。编辑器不重写这些规则；带继承/迭代键的地图保留只读预览和原文导出。常规物理键值地图按引擎选择有效行，空字段仍保留作为任务构建的显式清空请求。
 
-编辑器使用 `vendor/vera20k` 子模块固定的引擎提交，切换编辑器版本后运行：
+编辑器在 `Cargo.toml` 中用完整 Git SHA 固定引擎，切换编辑器版本后可预先下载依赖：
 
 ```powershell
-git submodule update --init --recursive
+cargo fetch --locked
 ```
 
-引擎是独立 workspace；子模块提交与 `Cargo.lock` 共同构成可复现构建输入。初始化、恢复和升级的完整流程见 [引擎依赖说明](../vendor/README.md)。
+引擎由 Cargo 在缓存中管理；manifest 的 Git 提交与 `Cargo.lock` 共同构成可复现构建输入，无需本地引擎 checkout。
+
+### 数据兼容版本与资源缓存
+
+两类版本分别维护，不把引擎提交号当作数据兼容性判断：
+
+- `crates/assets/src/profile.rs` 的 `SCHEMA_COMPATIBILITY_ID` 是显式兼容版本。仅当地图或资源解释规则发生不兼容变化时递增；与资源内容指纹组合，用于恢复数据、区域剪贴板和发布、试玩前的资源校验。修改注释、格式或升级兼容的引擎版本不改变它。
+- `crates/assets/src/resource_cache.rs` 的 `RESOURCE_VIEW_VERSION` 控制生成资源缓存。改变编辑器的资源装配逻辑时递增；缓存键还包含锁定的引擎 Git source，确保引擎升级后重新生成 INI、地形等派生产物，不影响数据兼容版本。
+
+从旧的源码哈希式 schema 切换后，旧恢复数据仍可读取，但可能需要刷新资源；旧区域剪贴板需重新复制。不把未知的旧指纹自动认定为兼容。

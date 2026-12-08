@@ -877,7 +877,7 @@ fn stage_playtest_mod(source: &Path, target: &Path) -> Result<()> {
 /// discovery. An empty loading section keeps the resolved INI roots and default
 /// archives; authored loading declarations remain authoritative.
 fn pin_playtest_mod_loading(directory: &Path) -> Result<()> {
-    let definition = vera20k_core::util::mod_definition::ModDefinition::read(directory)
+    let definition = vera20k_core::assets::mod_definition::ModDefinition::read(directory)
         .map_err(anyhow::Error::msg)?;
     if !definition.declares_loading() {
         let path = directory.join("mod.ini");

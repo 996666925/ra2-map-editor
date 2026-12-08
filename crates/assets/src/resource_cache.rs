@@ -3,7 +3,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::sync::{
-    Mutex,
+    Mutex, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
 
@@ -16,6 +16,48 @@ struct Entry {
 }
 static BUILD: Mutex<()> = Mutex::new(());
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+// Bump when editor-side resource assembly changes its generated output. This
+// version and the engine source affect only disposable caches, not compatibility.
+const RESOURCE_VIEW_VERSION: u32 = 11;
+
+// Cargo generates this format. Ignore unrelated packages and keep the resolved
+// engine commit so an engine upgrade cannot reuse old generated INI/TMP output.
+fn parse_engine_source(lockfile: &str) -> Option<&str> {
+    lockfile.split("[[package]]").find_map(|package| {
+        if !package
+            .lines()
+            .any(|line| line.trim() == "name = \"vera20k-core\"")
+        {
+            return None;
+        }
+        package.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix("source = \"")?
+                .strip_suffix('"')
+                .filter(|source| source.starts_with("git+"))
+        })
+    })
+}
+
+fn engine_source() -> &'static str {
+    static SOURCE: OnceLock<&'static str> = OnceLock::new();
+    SOURCE.get_or_init(|| {
+        parse_engine_source(include_str!("../../../Cargo.lock"))
+            .expect("Cargo.lock must pin vera20k-core to a Git source")
+    })
+}
+
+fn cache_key(view: &ResourceView, theater: &str, engine: &str, version: u32) -> String {
+    let identity = format!(
+        "editor-view-v{version}:{engine}:{}:{:?}:{:?}:{:?}:{theater}",
+        view.revision.id(),
+        view.directory,
+        view.paths,
+        view.ares
+    );
+    format!("{:016x}", crate::profile::hash(identity.as_bytes()))
+}
 pub(super) fn materialize(
     view: &ResourceView,
     theater: &str,
@@ -38,16 +80,11 @@ fn materialize_in(
     cancelled: &dyn Fn() -> bool,
     cache: PathBuf,
 ) -> Result<PathBuf> {
-    let identity = format!(
-        "editor-view-v10-desert-bridge:{}:{:?}:{:?}:{:?}:{theater}",
-        view.revision.id(),
-        view.directory,
-        view.paths,
-        view.ares
-    );
-    let root = cache.join(format!(
-        "{:016x}",
-        crate::profile::hash(identity.as_bytes())
+    let root = cache.join(cache_key(
+        view,
+        theater,
+        engine_source(),
+        RESOURCE_VIEW_VERSION,
     ));
     if valid(&root, cancelled)? {
         return Ok(root);
@@ -241,5 +278,86 @@ fn prune(cache: &Path, current: &Path) {
             // Keep the lock through removal so other processes cannot retire a live view.
             let _ = fs::remove_dir_all(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_source_ignores_unrelated_packages_and_accepts_crlf() {
+        let lock = "[[package]]\nname = \"other\"\nsource = \"registry+example\"\n\n[[package]]\nname = \"vera20k-core\"\nsource = \"git+engine?rev=abc#abc\"\n";
+        assert_eq!(parse_engine_source(lock), Some("git+engine?rev=abc#abc"));
+        assert_eq!(
+            parse_engine_source(&lock.replace('\n', "\r\n")),
+            parse_engine_source(lock)
+        );
+        assert_eq!(
+            parse_engine_source(&lock.replace("other", "unrelated")),
+            parse_engine_source(lock)
+        );
+        assert!(parse_engine_source("[[package]]\nname = \"vera20k-core\"\n").is_none());
+        assert!(
+            parse_engine_source(&lock.replace("git+engine?rev=abc#abc", "registry+example"))
+                .is_none()
+        );
+        assert_eq!(
+            Some(engine_source()),
+            parse_engine_source(include_str!("../../../Cargo.lock"))
+        );
+    }
+
+    #[test]
+    fn processor_updates_invalidate_cache_without_invalidating_saved_revisions() {
+        let fixture = crate::test_support::Fixture::new();
+        let view = ResourceView::open(&fixture.0, None, &|| false).unwrap();
+        let saved = serde_json::to_string(&view.revision).unwrap();
+        let first = cache_key(
+            &view,
+            "TEMPERATE",
+            "git+engine?rev=abc#abc",
+            RESOURCE_VIEW_VERSION,
+        );
+        assert_ne!(
+            first,
+            cache_key(
+                &view,
+                "TEMPERATE",
+                "git+engine?rev=def#def",
+                RESOURCE_VIEW_VERSION
+            )
+        );
+        assert_ne!(
+            first,
+            cache_key(
+                &view,
+                "TEMPERATE",
+                "git+engine?rev=abc#abc",
+                RESOURCE_VIEW_VERSION + 1
+            )
+        );
+        assert_ne!(
+            first,
+            cache_key(
+                &view,
+                "SNOW",
+                "git+engine?rev=abc#abc",
+                RESOURCE_VIEW_VERSION
+            )
+        );
+
+        let refreshed = Revision::scan(&fixture.0).unwrap();
+        let restored: Revision = serde_json::from_str(&saved).unwrap();
+        refreshed.check(Some(&restored.id())).unwrap();
+        assert_eq!(
+            first,
+            cache_key(
+                &view,
+                "TEMPERATE",
+                "git+engine?rev=abc#abc",
+                RESOURCE_VIEW_VERSION
+            )
+        );
     }
 }

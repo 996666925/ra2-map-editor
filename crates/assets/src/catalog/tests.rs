@@ -587,3 +587,40 @@ fn installation_globals_survive_map_local_names_without_being_merged() {
     );
     assert!(!local.installation_global_names.contains_key(&9));
 }
+
+#[test]
+fn voxel_turret_offsets_follow_processed_phobos_switch() {
+    use vera20k_core::{rules::ini_parser::IniFile, util::phobos_launch::PhobosSetting};
+    let fixture = Fixture::with_water_vehicle();
+    let rules_path = fixture.0.join("rulesmd.ini");
+    let rules = std::fs::read_to_string(&rules_path)
+        .unwrap()
+        .replace("[ROBO]", "[ROBO]\nWaterImage=WATER");
+    std::fs::write(&rules_path, format!("{rules}\n[General]\nPhobos=yes\n")).unwrap();
+    let art_path = fixture.0.join("artmd.ini");
+    let art = std::fs::read_to_string(&art_path).unwrap();
+    std::fs::write(
+        &art_path,
+        art.replace("[WATER]", "[WATER]\nTurretOffset=128,64,-32"),
+    )
+    .unwrap();
+    let mut install = fixture.install();
+    let catalog = Catalog::load(&install.manager, &install.theater);
+    assert!(catalog.phobos);
+    assert_eq!(catalog.turret_offset("WATER"), [128, 64, -32]);
+    assert_eq!(catalog.turret_offset("MISSING"), [0; 3]);
+    let off_map = IniFile::from_str("[General]\nPhobos=no\n");
+    let projected =
+        crate::mission_resources::scenario_registries(&install.manager, &off_map, false, None)
+            .unwrap();
+    assert!(
+        !projected.phobos,
+        "map overrides must reach the preview catalog"
+    );
+    assert_eq!(projected.water_images["ROBO"].turret_offset, [128, 0, 0]);
+    install.manager.set_phobos_setting(PhobosSetting::Off);
+    let off = Catalog::load(&install.manager, &install.theater);
+    assert!(!off.phobos, "the launch override must win over game data");
+    assert_eq!(off.turret_offset("WATER"), [128, 0, 0]);
+    assert_eq!(off.water_images["ROBO"].turret_offset, [128, 0, 0]);
+}

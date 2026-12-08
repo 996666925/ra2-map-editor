@@ -1,10 +1,8 @@
 [workspace]
 resolver = "3"
-# The root package is an implicit member. Listing "." explicitly makes Cargo
-# treat every nested path as an explicit member and defeats vendor exclusion.
+# The root package is an implicit member; the engine is a pinned Git dependency.
 members = ["crates/document", "crates/assets", "crates/scene", "crates/render", "crates/io", "crates/app", "crates/editing", "crates/ui", "crates/voxel", "crates/release"]
 default-members = ["."]
-exclude = ["vendor/vera20k"]
 
 [workspace.package]
 version = "0.4.5"
@@ -32,13 +30,13 @@ egui_tiles = "=0.19.0"
 env_logger = "0.11"
 image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
-glam = "0.29"
 rfd = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-vera20k-core = { path = "vendor/vera20k/src", default-features = false }
-vera20k-wasm-ext = { path = "vendor/vera20k/wasm-ext" }
-wgpu = "=30.0.1"
+vera20k-core = { git = "https://github.com/YuriPlanet/vera20k", rev = "1e8139d3c58bd43dedc072427c89d86930ff559c", default-features = false }
+vera20k-render = { git = "https://github.com/YuriPlanet/vera20k", rev = "1e8139d3c58bd43dedc072427c89d86930ff559c" }
+vera20k-wasm-ext = { git = "https://github.com/YuriPlanet/vera20k", rev = "1e8139d3c58bd43dedc072427c89d86930ff559c" }
+wgpu = "=31.0.1"
 
 [package]
 name = "ra2-map-editor"
@@ -70,3 +68,19 @@ strip = true
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# Keep every egui crate on the same wgpu-31-compatible revision, including
+# transitive dependencies (egui_tiles and UI test helpers). Pin the commit, not
+# the moving branch, so a locked build remains reproducible.
+[patch.crates-io]
+ecolor = { git = "https://github.com/M0Rf30/egui", rev = "919318047be52750242306255afcc20126c56cd9" }
+eframe = { git = "https://github.com/M0Rf30/egui", rev = "919318047be52750242306255afcc20126c56cd9" }
+egui = { git = "https://github.com/M0Rf30/egui", rev = "919318047be52750242306255afcc20126c56cd9" }
+egui-wgpu = { git = "https://github.com/M0Rf30/egui", rev = "919318047be52750242306255afcc20126c56cd9" }
+egui-winit = { git = "https://github.com/M0Rf30/egui", rev = "919318047be52750242306255afcc20126c56cd9" }
+egui_glow = { git = "https://github.com/M0Rf30/egui", rev = "919318047be52750242306255afcc20126c56cd9" }
+egui_kittest = { git = "https://github.com/M0Rf30/egui", rev = "919318047be52750242306255afcc20126c56cd9" }
+egui_system_font_provider = { git = "https://github.com/M0Rf30/egui", rev = "919318047be52750242306255afcc20126c56cd9" }
+emath = { git = "https://github.com/M0Rf30/egui", rev = "919318047be52750242306255afcc20126c56cd9" }
+epaint = { git = "https://github.com/M0Rf30/egui", rev = "919318047be52750242306255afcc20126c56cd9" }
+epaint_default_fonts = { git = "https://github.com/M0Rf30/egui", rev = "919318047be52750242306255afcc20126c56cd9" }

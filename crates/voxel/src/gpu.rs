@@ -166,6 +166,7 @@ impl<'a> Renderer<'a> {
             format: wgpu::TextureFormat::R8Uint,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let stride =
             width.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -212,7 +213,7 @@ impl<'a> Renderer<'a> {
                 let _ = send.send(result);
             });
         let polled = device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: submission,
             timeout: Some(std::time::Duration::from_secs(30)),
         });
         if polled.is_err()

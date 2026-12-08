@@ -146,7 +146,11 @@ impl TerrainPipelines {
                 include_str!("terrain.wgsl")
                     .replace(
                         "TARGET_SRGB",
-                        if format.is_srgb() { "true" } else { "false" },
+                        if format.has_srgb_suffix() {
+                            "true"
+                        } else {
+                            "false"
+                        },
                     )
                     .into(),
             ),
@@ -262,6 +266,7 @@ impl TerrainGpu {
                 format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let atlas = texture("TMP color atlas", wgpu::TextureFormat::Rgba8Unorm);
@@ -345,6 +350,7 @@ impl TerrainGpu {
                 format,
                 usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let color = create(
@@ -579,7 +585,7 @@ impl TerrainGpu {
                 let _ = tx.send(r);
             });
             device.poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: submission,
                 timeout: Some(std::time::Duration::from_secs(15)),
             })?;
             rx.recv_timeout(std::time::Duration::from_secs(15))
