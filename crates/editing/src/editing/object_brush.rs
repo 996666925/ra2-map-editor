@@ -147,11 +147,18 @@ impl Editor {
             }
         }
         let g = self.object_brush.gesture.as_mut().unwrap();
+        let symmetry = self.pending_symmetry;
         if down || press || release {
             if let Some(at) = at {
                 let line = cell_line(g.last.unwrap_or(at), at);
                 g.last = Some(at);
-                for cell in line {
+                for (cell, reflected) in line.into_iter().flat_map(|cell| {
+                    let mirror = symmetry
+                        .and_then(|(mode, axis, _)| Self::mirror_cell(scene, cell, mode, axis));
+                    [Some((cell, false)), mirror.map(|cell| (cell, true))]
+                        .into_iter()
+                        .flatten()
+                }) {
                     if !g.visited.insert(cell) {
                         continue;
                     }
@@ -189,7 +196,9 @@ impl Editor {
                     match result {
                         Ok((id, cells)) => {
                             g.created.insert(id);
-                            g.selected = Some(id);
+                            if !reflected || g.selected.is_none() {
+                                g.selected = Some(id);
+                            }
                             self.feedback.extend(cells.iter().copied());
                             g.occupied.extend(cells);
                             changed = true;
@@ -227,6 +236,7 @@ impl Editor {
                     return true;
                 }
             }
+            self.pending_symmetry = None;
             self.commit(scene, "刷对象");
             if let Some(id) = g.selected {
                 self.select(Some(id));

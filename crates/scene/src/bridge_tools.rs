@@ -742,6 +742,103 @@ pub fn plan(
     b: Cell,
     kind: BridgeKind,
 ) -> Result<PlateauPlan> {
+    plan_with_footprint(doc, scene, a, b, kind).map(|(plan, _)| plan)
+}
+
+pub struct MirroredBridge {
+    pub plan: PlateauPlan,
+    /// Render each half at its own deck base, even over asymmetric ground.
+    pub reflected_levels: BTreeMap<Cell, u8>,
+}
+
+/// Reflect the axis-aligned span, then author each bridge using its own
+/// landings, directional head templates, and overlay IDs/frames.
+pub fn plan_mirrored(
+    doc: &MapDocument,
+    scene: &MapScene,
+    a: Cell,
+    b: Cell,
+    kind: BridgeKind,
+    mirror: impl Fn(Cell) -> Result<Cell>,
+) -> Result<MirroredBridge> {
+    let (a, b, _) = endpoints(a, b);
+    let [ma, mb] = [mirror(a)?, mirror(b)?];
+    validate_mirrored_span(a, b, ma, mb)?;
+    let (mut source, source_footprint) = plan_with_footprint(doc, scene, a, b, kind)?;
+    let (reflected, reflected_footprint) =
+        plan_with_footprint(doc, scene, ma, mb, kind).context("对称侧无法架设桥梁")?;
+    let mut reflected_levels = BTreeMap::new();
+    if source.edits != reflected.edits
+        || source.overlays != reflected.overlays
+        || source.base != reflected.base
+    {
+        ensure!(
+            source_footprint.is_disjoint(&reflected_footprint),
+            "两侧桥梁的桥头、落地点或桥面重叠，请调整跨度或对称轴"
+        );
+        if source.base != reflected.base {
+            reflected_levels.extend(reflected.overlays.keys().map(|&at| (at, reflected.base)));
+        }
+        source.edits.extend(reflected.edits);
+        source.overlays.extend(reflected.overlays);
+        source.cliffs.extend(reflected.cliffs);
+    }
+    Ok(MirroredBridge {
+        plan: source,
+        reflected_levels,
+    })
+}
+
+pub fn preview_low_mirrored(
+    doc: &MapDocument,
+    scene: &MapScene,
+    a: Cell,
+    b: Cell,
+    kind: BridgeKind,
+    mirror: impl Fn(Cell) -> Result<Cell>,
+) -> Result<MirroredBridge> {
+    let (a, b, _) = endpoints(a, b);
+    let [ma, mb] = [mirror(a)?, mirror(b)?];
+    validate_mirrored_span(a, b, ma, mb)?;
+    let mut source = preview_low(doc, scene, a, b, kind)?;
+    let reflected = preview_low(doc, scene, ma, mb, kind)?;
+    let mut reflected_levels = BTreeMap::new();
+    if source.overlays != reflected.overlays {
+        ensure!(
+            reflected
+                .overlays
+                .keys()
+                .all(|at| !source.overlays.contains_key(at)),
+            "两侧桥面重叠，请调整跨度或对称轴"
+        );
+        if source.base != reflected.base {
+            reflected_levels.extend(reflected.overlays.keys().map(|&at| (at, reflected.base)));
+        }
+        source.overlays.extend(reflected.overlays);
+    }
+    Ok(MirroredBridge {
+        plan: source,
+        reflected_levels,
+    })
+}
+
+fn validate_mirrored_span(a: Cell, b: Cell, ma: Cell, mb: Cell) -> Result<()> {
+    ensure!(
+        ma.iter().zip(mb).any(|(&a, b)| a == b)
+            && a[0].abs_diff(b[0]) + a[1].abs_diff(b[1])
+                == ma[0].abs_diff(mb[0]) + ma[1].abs_diff(mb[1]),
+        "桥梁无法沿当前对称轴映射为等长直桥"
+    );
+    Ok(())
+}
+
+fn plan_with_footprint(
+    doc: &MapDocument,
+    scene: &MapScene,
+    a: Cell,
+    b: Cell,
+    kind: BridgeKind,
+) -> Result<(PlateauPlan, BTreeSet<Cell>)> {
     ensure!(a != b, "拖动确定桥梁跨度");
     let (mut a, mut b, along_x) = endpoints(a, b);
     doc.check_cell(a)?;
@@ -1013,7 +1110,7 @@ pub fn plan(
             p.overlays.remove(&at);
         }
     }
-    Ok(p)
+    Ok((p, footprint))
 }
 
 #[cfg(test)]

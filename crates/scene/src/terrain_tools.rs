@@ -56,8 +56,6 @@ pub enum TerrainMode {
     Plateau,
     CliffOutline,
     CliffPolyline,
-    CliffFront,
-    CliffBack,
     PlateauCut,
     RampEntrance,
     Bridge,
@@ -73,7 +71,7 @@ pub enum TerrainMode {
     CoastalCliff,
 }
 impl TerrainMode {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 25] = [
         Self::Subtile,
         Self::Template,
         Self::Fill,
@@ -86,8 +84,6 @@ impl TerrainMode {
         Self::Plateau,
         Self::CliffOutline,
         Self::CliffPolyline,
-        Self::CliffFront,
-        Self::CliffBack,
         Self::PlateauCut,
         Self::RampEntrance,
         Self::Bridge,
@@ -116,8 +112,6 @@ impl TerrainMode {
             Self::Plateau => "矩形高台（自动悬崖）",
             Self::CliffOutline => "围合高台（自动拐角）",
             Self::CliffPolyline => "折线悬崖",
-            Self::CliffFront => "悬崖线段（正面）",
-            Self::CliffBack => "悬崖线段（背面）",
             Self::PlateauCut => "切除高台",
             Self::RampEntrance => "插入高台坡道",
             Self::Bridge => "桥梁（拖动连接两端）",
@@ -149,8 +143,6 @@ impl TerrainMode {
                     | Self::Plateau
                     | Self::CliffOutline
                     | Self::CliffPolyline
-                    | Self::CliffFront
-                    | Self::CliffBack
                     | Self::PlateauCut
                     | Self::RampEntrance
                     | Self::Bridge
@@ -172,8 +164,8 @@ impl TerrainMode {
     }
 }
 
-pub fn value(doc: &MapDocument, scene: &MapScene, at: Cell) -> TerrainValue {
-    doc.terrain(at).unwrap_or_else(|| TerrainValue {
+pub fn clear_terrain(scene: &MapScene) -> TerrainValue {
+    TerrainValue {
         tile: scene
             .palette
             .tile_ids
@@ -181,7 +173,11 @@ pub fn value(doc: &MapDocument, scene: &MapScene, at: Cell) -> TerrainValue {
         sub: 0,
         level: scene.source.header.level as u8,
         ice: 0,
-    })
+    }
+}
+
+pub fn value(doc: &MapDocument, scene: &MapScene, at: Cell) -> TerrainValue {
+    doc.terrain(at).unwrap_or_else(|| clear_terrain(scene))
 }
 
 /// Exact floor at an authored object's cell centre, including prospective

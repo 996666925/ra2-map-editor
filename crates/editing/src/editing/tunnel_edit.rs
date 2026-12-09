@@ -747,6 +747,178 @@ fn serialize(entry: Cell, exit: Cell, direction: u8, steps: &[i32]) -> Vec<u8> {
     fields.join(",").into_bytes()
 }
 
+/// Mirror newly authored tunnel routes as part of the caller's pending map transaction.
+pub(super) fn mirror_created_routes(
+    doc: &mut MapDocument,
+    targets: &[Target],
+    mut mirror: impl FnMut(Cell) -> Option<Cell>,
+) -> Result<()> {
+    let targets: BTreeSet<_> = targets.iter().cloned().collect();
+    let entries = doc.ini_entries("Tubes");
+    let reverse_map = doc.ini_fields(REVERSE_SECTION);
+    let reverse_keys: BTreeSet<_> = reverse_map
+        .values()
+        .filter_map(|value| String::from_utf8(value.clone()).ok())
+        .collect();
+
+    // Process the forward record once. This includes both new routes and
+    // existing routes being redrawn, whose physical INI target is IniLine.
+    let sources: Vec<_> = entries
+        .into_iter()
+        .filter(|(target, key, _)| targets.contains(target) && !reverse_keys.contains(key))
+        .collect();
+    for (_source_target, key, value) in sources {
+        let Some((mirrored_value, mirrored_points)) = mirror_tube_value(&value, &mut mirror, doc)?
+        else {
+            continue;
+        };
+        if mirrored_value == value {
+            continue;
+        }
+
+        let reverse_key = reverse_map
+            .get(&key)
+            .and_then(|value| String::from_utf8(value.clone()).ok());
+        let mirrored_key = upsert_mirrored_tube(doc, &mirrored_value, &[&key])?;
+        let mirrored_reverse = if let Some(reverse_key) = reverse_key {
+            let Some(reverse_value) = doc.ini_value("Tubes", &reverse_key) else {
+                continue;
+            };
+            let Some((mirrored_reverse_value, _)) =
+                mirror_tube_value(&reverse_value, &mut mirror, doc)?
+            else {
+                continue;
+            };
+            Some(upsert_mirrored_tube(
+                doc,
+                &mirrored_reverse_value,
+                &[&key, &reverse_key, &mirrored_key],
+            )?)
+        } else {
+            None
+        };
+        if let Some(reverse) = mirrored_reverse {
+            doc.set_ini(REVERSE_SECTION, &mirrored_key, Some(reverse.into_bytes()))?;
+        }
+        if let Some(direction) = mirrored_points.windows(2).last().and_then(|pair| {
+            let dx = i32::from(pair[1][0]) - i32::from(pair[0][0]);
+            let dy = i32::from(pair[1][1]) - i32::from(pair[0][1]);
+            DIRECTIONS.iter().position(|&delta| delta == (dx, dy))
+        }) {
+            doc.set_ini(
+                PORTAL_FACING_SECTION,
+                &mirrored_key,
+                Some(direction.to_string().into_bytes()),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn upsert_mirrored_tube(
+    doc: &mut MapDocument,
+    value: &[u8],
+    excluded_keys: &[&str],
+) -> Result<String> {
+    let endpoints = tube_endpoints(value).context("镜像隧道记录格式无效")?;
+    let mut matches = doc
+        .ini_entries("Tubes")
+        .into_iter()
+        .filter(|(_, key, candidate)| {
+            !excluded_keys.contains(&key.as_str()) && tube_endpoints(candidate) == Some(endpoints)
+        });
+    if let Some((target, key, _)) = matches.next() {
+        if matches.next().is_none() {
+            doc.set(target, Some(Value::Ini(value.to_vec())))?;
+            return Ok(key);
+        }
+    }
+    let key = next_key(doc, None)?;
+    doc.set(
+        Target::IniNew("Tubes".into(), key.clone()),
+        Some(Value::Ini(value.to_vec())),
+    )?;
+    Ok(key)
+}
+
+fn tube_endpoints(value: &[u8]) -> Option<(Cell, Cell)> {
+    let fields: Vec<i32> = value
+        .split(|byte| *byte == b',')
+        .map(|field| std::str::from_utf8(field).ok()?.trim().parse().ok())
+        .collect::<Option<_>>()?;
+    if fields.len() < 5 {
+        return None;
+    }
+    Some((
+        [
+            u16::try_from(fields[0]).ok()?,
+            u16::try_from(fields[1]).ok()?,
+        ],
+        [
+            u16::try_from(fields[3]).ok()?,
+            u16::try_from(fields[4]).ok()?,
+        ],
+    ))
+}
+
+fn mirror_tube_value(
+    value: &[u8],
+    mirror: &mut impl FnMut(Cell) -> Option<Cell>,
+    doc: &MapDocument,
+) -> Result<Option<(Vec<u8>, Vec<Cell>)>> {
+    let fields: Vec<i32> = value
+        .split(|byte| *byte == b',')
+        .map(|field| {
+            std::str::from_utf8(field)
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+        })
+        .collect::<Option<_>>()
+        .context("隧道记录格式无效")?;
+    ensure!(fields.len() >= 6, "隧道记录缺少路径");
+    let entry = [u16::try_from(fields[0])?, u16::try_from(fields[1])?];
+    let steps: Vec<i32> = fields[5..]
+        .iter()
+        .copied()
+        .take_while(|step| *step != -1)
+        .collect();
+    let points = route(entry, &steps);
+    if points.len() < 2 {
+        return Ok(None);
+    }
+    let mut mirrored_points = Vec::new();
+    for &point in &points {
+        let Some(next) = mirror(point) else {
+            return Ok(None);
+        };
+        if doc.check_cell(next).is_err() {
+            return Ok(None);
+        }
+        if mirrored_points.last().is_none_or(|last| *last != next) {
+            if let Some(&last) = mirrored_points.last() {
+                mirrored_points.extend(cell_line(last, next).into_iter().skip(1));
+            } else {
+                mirrored_points.push(next);
+            }
+        }
+    }
+    if mirrored_points
+        .iter()
+        .any(|&cell| doc.check_cell(cell).is_err())
+    {
+        return Ok(None);
+    }
+    let steps = draft_steps(&mirrored_points)?;
+    let direction = *steps.first().context("镜像隧道路径为空")? as u8;
+    let mirrored = serialize(
+        *mirrored_points.first().unwrap(),
+        *mirrored_points.last().unwrap(),
+        direction,
+        &steps,
+    );
+    Ok(Some((mirrored, mirrored_points)))
+}
+
 fn next_key(doc: &MapDocument, reserved: Option<&str>) -> Result<String> {
     let mut used: BTreeSet<_> = doc
         .ini_entries("Tubes")

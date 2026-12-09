@@ -61,15 +61,11 @@ fn cliff_authoring_draws_directly_on_water() {
     let selection = cliff_tools::enclose(&loop_path).unwrap();
     let plans = [
         (
-            cliff_authoring::line(&doc, &scene, [60, 62], [72, 62], 4, false),
-            None,
-        ),
-        (
-            cliff_authoring::line(&doc, &scene, [60, 62], [72, 62], 4, true),
-            None,
-        ),
-        (
             cliff_authoring::polyline(&doc, &scene, &[[60, 62], [72, 62]], 4, false),
+            None,
+        ),
+        (
+            cliff_authoring::polyline(&doc, &scene, &[[60, 62], [72, 62]], 4, true),
             None,
         ),
         (
@@ -85,9 +81,9 @@ fn cliff_authoring_draws_directly_on_water() {
             Some([66, 66]),
         ),
     ];
-    for (i, (plan, summit)) in plans.into_iter().enumerate() {
+    for (plan, summit) in plans {
         let plan = plan.unwrap();
-        if i != 2 {
+        if summit.is_some() {
             assert!(plan.cliffs.iter().any(|s| {
                 coastal_cliffs::piece(&scene, s.tile).is_some_and(|(_, water)| water)
             }));
@@ -327,7 +323,14 @@ fn water_cliffs_fall_back_when_coastal_art_is_missing() {
         .unwrap()
         .images
         .retain(|key, _| !(base..base + 22).contains(&key.tile_id));
-    let plan = cliff_authoring::line(&doc, &scene, [60, 62], [72, 62], 4, false).unwrap();
+    let plan = cliff_authoring::reshape(
+        &doc,
+        &scene,
+        cliff_tools::rectangle([60, 62], [72, 70]),
+        4,
+        false,
+    )
+    .unwrap();
     assert!(!plan.cliffs.is_empty());
     assert!(
         plan.cliffs

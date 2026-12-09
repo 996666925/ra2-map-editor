@@ -1,9 +1,11 @@
 //! Deferred plateau gestures and cached, side-effect-free generation previews.
 use super::*;
 use crate::i18n::tr;
+use ra2_map_scene::bridge_tools;
 use ra2_map_scene::cliff_authoring::{self, CliffCut, CutSide};
 use ra2_map_scene::cliff_tools::{self, PlateauPlan};
 use ra2_map_scene::road_tools::{self, RoadStyle};
+use ra2_map_scene::shore_tools;
 use std::sync::Weak;
 
 fn click_polyline(mode: TerrainMode) -> bool {
@@ -17,6 +19,29 @@ fn clipped_rectangle(doc: &MapDocument, start: Cell, end: Cell) -> BTreeSet<Cell
     let mut cells = cliff_tools::rectangle(start, end);
     cells.retain(|&at| doc.contains_cell(at));
     cells
+}
+
+fn plans_both_sides(mode: TerrainMode) -> bool {
+    matches!(
+        mode,
+        TerrainMode::Water
+            | TerrainMode::WaterOutline
+            | TerrainMode::WaterPolyline
+            | TerrainMode::LandFill
+            | TerrainMode::ShoreRepair
+            | TerrainMode::Bridge
+            | TerrainMode::Road
+            | TerrainMode::RoadCut
+            | TerrainMode::RoadPolyline
+            | TerrainMode::Plateau
+            | TerrainMode::CliffOutline
+    )
+}
+
+fn closed_high_cliff(mode: TerrainMode, path: &[Cell], high_left: bool) -> bool {
+    mode == TerrainMode::CliffPolyline
+        && path.first() == path.last()
+        && !cliff_authoring::polyline_is_pit(path, high_left)
 }
 
 #[derive(Default)]
@@ -114,6 +139,7 @@ fn cut_ray(start: Cell, end: Cell) -> [i32; 2] {
 
 struct Gesture {
     mode: TerrainMode,
+    symmetry: (SymmetryMode, i16),
     start: Cell,
     path: Vec<Cell>,
     base: u8,
@@ -156,6 +182,29 @@ impl RepairBrush {
 }
 
 impl Gesture {
+    fn expand_shore_selection(
+        (symmetry, axis): (SymmetryMode, i16),
+        doc: &MapDocument,
+        scene: &MapScene,
+        mut selection: BTreeSet<Cell>,
+    ) -> Result<BTreeSet<Cell>> {
+        if symmetry != SymmetryMode::Off {
+            // Mirror the wet/dry input, not the fitted directional TMPs.
+            let mirrored = selection
+                .iter()
+                .map(|&at| {
+                    Editor::mirror_cell(scene, at, symmetry, axis)
+                        .filter(|&at| doc.contains_cell(at))
+                        .context(tr!(
+                            "水域或岸线选区不能完整映射到对称轴另一侧，请调整选区或对称轴"
+                        ))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            selection.extend(mirrored);
+        }
+        Ok(selection)
+    }
+
     fn road_endpoint(&self, at: Cell) -> Cell {
         if self.road_axis_lock {
             road_tools::axis_endpoint(*self.path.last().unwrap(), at)
@@ -183,6 +232,7 @@ struct Preview {
     key: Key,
     result: std::result::Result<Arc<PlateauPlan>, String>,
     bridge_draft: Option<Arc<PlateauPlan>>,
+    bridge_levels: BTreeMap<Cell, u8>,
 }
 #[derive(Default)]
 struct PreviewDrawOrder {
@@ -247,13 +297,14 @@ impl RoadDraft {
         vertices: &[Cell],
         end: Cell,
         style: RoadStyle,
+        mirror: road_tools::RoadMirror<'_>,
     ) -> RoadResult {
         let (resolved, previous) = self.last_valid().unzip();
         let mut ends = vertices[resolved.unwrap_or(0)..].to_vec();
         ends.push(end);
         let (route, plan) = match previous {
-            Some(previous) => previous.route.extend(doc, scene, &ends),
-            None => road_tools::plan_route(doc, scene, &ends, style),
+            Some(previous) => previous.route.extend_with_mirror(doc, scene, &ends, mirror),
+            None => road_tools::plan_route_with_mirror(doc, scene, &ends, style, mirror),
         }
         .map_err(|e| format!("{e:#}"))?;
         Ok(RoadCandidate {
@@ -269,6 +320,7 @@ impl RoadDraft {
         vertices: &[Cell],
         end: Cell,
         style: RoadStyle,
+        mirror: road_tools::RoadMirror<'_>,
     ) -> std::result::Result<Arc<PlateauPlan>, String> {
         let key = RoadDraftKey {
             document: doc.id,
@@ -290,7 +342,7 @@ impl RoadDraft {
                 .take()
                 .filter(|(at, _)| *at == placed)
                 .map_or_else(
-                    || self.candidate(doc, scene, &vertices[..index], placed, style),
+                    || self.candidate(doc, scene, &vertices[..index], placed, style, mirror),
                     |(_, result)| result,
                 );
             self.confirmed.push(result);
@@ -301,7 +353,10 @@ impl RoadDraft {
                 .ok_or_else(|| tr!("连续道路至少需要两个不同的点").to_owned())?
         } else {
             if self.hover.as_ref().is_none_or(|(at, _)| *at != end) {
-                self.hover = Some((end, self.candidate(doc, scene, vertices, end, style)));
+                self.hover = Some((
+                    end,
+                    self.candidate(doc, scene, vertices, end, style, mirror),
+                ));
             }
             &self.hover.as_ref().unwrap().1
         };
@@ -343,10 +398,23 @@ impl PlateauEdit {
         cut: CutOptions,
     ) -> std::result::Result<Arc<PlateauPlan>, String> {
         let g = self.gesture.as_mut().ok_or(tr!("按下并拖动绘制高台"))?;
+        let (symmetry, offset) = g.symmetry;
+        let mirror = |at| {
+            Editor::mirror_cell(scene, at, symmetry, offset)
+                .filter(|&at| doc.contains_cell(at))
+                .context(tr!("路线不能完整映射到对称轴另一侧，请调整端点或对称轴"))
+        };
+        let mirror =
+            (symmetry != SymmetryMode::Off).then_some(&mirror as &dyn Fn(Cell) -> Result<Cell>);
         if g.mode == TerrainMode::RoadPolyline {
-            return self
-                .road_draft
-                .generate(doc, scene, &g.path, g.road_endpoint(at), g.road);
+            return self.road_draft.generate(
+                doc,
+                scene,
+                &g.path,
+                g.road_endpoint(at),
+                g.road,
+                mirror,
+            );
         }
         let palette = Arc::as_ptr(&scene.palette) as usize;
         let selection = if let Some(draft) = &mut g.cut {
@@ -403,6 +471,9 @@ impl PlateauEdit {
             cut: cut_key,
         };
         if self.preview.as_ref().is_none_or(|p| p.key != key) {
+            let expand_shore =
+                |cells| Gesture::expand_shore_selection((symmetry, offset), doc, scene, cells);
+            let mut bridge_levels = BTreeMap::new();
             let result = (|| -> Result<Arc<PlateauPlan>> {
                 if let (Some(selection), Some((options, _))) = (selection, key.cut) {
                     return Ok(Arc::new(selection.plan_line(
@@ -436,7 +507,7 @@ impl PlateauEdit {
                     )?));
                 }
                 if matches!(key.mode, TerrainMode::Road | TerrainMode::RoadCut) {
-                    return Ok(Arc::new(road_tools::plan_segment(
+                    return Ok(Arc::new(road_tools::plan_segment_with_mirror(
                         doc,
                         scene,
                         g.start,
@@ -444,6 +515,7 @@ impl PlateauEdit {
                         key.road,
                         key.mode == TerrainMode::RoadCut,
                         key.road_axis_lock,
+                        mirror,
                     )?));
                 }
                 if let Some(brush) = &g.repair_brush {
@@ -455,22 +527,24 @@ impl PlateauEdit {
                         );
                         return Ok(Arc::new(plan));
                     }
-                    return Ok(Arc::new(ra2_map_scene::shore_tools::plan(
-                        doc,
-                        scene,
-                        brush.cells.clone(),
-                        None,
-                    )?));
+                    let cells = expand_shore(brush.cells.clone())?;
+                    return Ok(Arc::new(shore_tools::plan(doc, scene, cells, None)?));
                 }
                 if key.mode.joining() {
-                    if key.mode == TerrainMode::WaterPolyline {
-                        return Ok(Arc::new(ra2_map_scene::shore_tools::polyline(
-                            doc, scene, &key.path,
-                        )?));
-                    }
-                    if key.mode == TerrainMode::WaterOutline {
-                        return Ok(Arc::new(ra2_map_scene::shore_tools::outline(
-                            doc, scene, &key.path,
+                    if matches!(
+                        key.mode,
+                        TerrainMode::WaterPolyline | TerrainMode::WaterOutline
+                    ) {
+                        let selection = if key.mode == TerrainMode::WaterPolyline {
+                            shore_tools::polyline_selection(doc, &key.path)?
+                        } else {
+                            shore_tools::outline_selection(doc, &key.path)?
+                        };
+                        return Ok(Arc::new(shore_tools::fit_outline(
+                            doc,
+                            scene,
+                            selection,
+                            expand_shore,
                         )?));
                     }
                     let cells = clipped_rectangle(doc, g.start, at);
@@ -484,25 +558,25 @@ impl PlateauEdit {
                         TerrainMode::LandFill => Some(false),
                         _ => unreachable!("joining mode handled above"),
                     };
-                    return Ok(Arc::new(ra2_map_scene::shore_tools::plan(
-                        doc, scene, cells, paint,
+                    return Ok(Arc::new(shore_tools::plan(
+                        doc,
+                        scene,
+                        expand_shore(cells)?,
+                        paint,
                     )?));
                 }
                 if key.mode == TerrainMode::Bridge {
                     doc.check_cell(at)?;
-                    return Ok(Arc::new(ra2_map_scene::bridge_tools::plan(
-                        doc, scene, g.start, at, key.bridge,
-                    )?));
-                }
-                if matches!(key.mode, TerrainMode::CliffFront | TerrainMode::CliffBack) {
-                    return Ok(Arc::new(cliff_authoring::line(
-                        doc,
-                        scene,
-                        g.start,
-                        at,
-                        g.base,
-                        key.mode == TerrainMode::CliffBack,
-                    )?));
+                    let plan = if let Some(mirror) = mirror {
+                        let mirrored = bridge_tools::plan_mirrored(
+                            doc, scene, g.start, at, key.bridge, mirror,
+                        )?;
+                        bridge_levels = mirrored.reflected_levels;
+                        mirrored.plan
+                    } else {
+                        bridge_tools::plan(doc, scene, g.start, at, key.bridge)?
+                    };
+                    return Ok(Arc::new(plan));
                 }
                 if key.mode == TerrainMode::RampEntrance {
                     doc.check_cell(at)?;
@@ -528,15 +602,42 @@ impl PlateauEdit {
                     doc, scene, cells, g.base, false,
                 )?))
             })()
+            .and_then(|plan| {
+                if symmetry == SymmetryMode::Off
+                    || !(matches!(key.mode, TerrainMode::Plateau | TerrainMode::CliffOutline)
+                        || closed_high_cliff(key.mode, &key.path, key.high_left))
+                {
+                    return Ok(plan);
+                }
+                // Compile the combined contour before displaying or committing
+                // it. In particular, never write the source half if the two
+                // sets of cliff templates collide near the shifted axis.
+                let mut interior = plan.interior.clone();
+                interior.extend(
+                    plan.interior
+                        .iter()
+                        .filter_map(|&at| Editor::mirror_cell(scene, at, symmetry, offset)),
+                );
+                cliff_authoring::reshape(doc, scene, interior, plan.base, false)
+                    .map(Arc::new)
+                    .context(tr!("对称悬崖无法完整闭合，本笔未修改"))
+            })
             .map_err(|e| format!("{e:#}"));
             let bridge_draft = if result.is_err()
                 && key.mode == TerrainMode::Bridge
                 && !key.bridge.high()
                 && doc.contains_cell(at)
             {
-                ra2_map_scene::bridge_tools::preview_low(doc, scene, g.start, at, key.bridge)
-                    .ok()
-                    .map(Arc::new)
+                let draft = if let Some(mirror) = mirror {
+                    bridge_tools::preview_low_mirrored(doc, scene, g.start, at, key.bridge, mirror)
+                        .map(|mirrored| {
+                            bridge_levels = mirrored.reflected_levels;
+                            mirrored.plan
+                        })
+                } else {
+                    bridge_tools::preview_low(doc, scene, g.start, at, key.bridge)
+                };
+                draft.ok().map(Arc::new)
             } else {
                 None
             };
@@ -544,6 +645,7 @@ impl PlateauEdit {
                 key,
                 result,
                 bridge_draft,
+                bridge_levels,
             });
         }
         self.preview.as_ref().unwrap().result.clone()
@@ -604,6 +706,7 @@ impl Editor {
         let last = *g.path.last().unwrap();
         let mode = g.mode;
         let two_point_cut = g.cut.is_some();
+        let closed_cliff_polyline = closed_high_cliff(mode, &g.path, g.high_left);
         let result = self
             .plateau
             .generate(self.doc.as_ref().unwrap(), scene, last, self.cliff_cut);
@@ -620,29 +723,36 @@ impl Editor {
         self.plateau.cancel();
         self.stroking = false;
         match result {
-            Ok(plan) => match plan.apply(self.doc.as_mut().unwrap()) {
-                Ok(cells) => {
-                    self.feedback = cells.into_iter().collect();
-                    self.commit(scene, mode.name());
-                    if mode == TerrainMode::PlateauCut {
-                        let doc = self.doc.as_ref().unwrap();
-                        self.plateau.committed_cut = Some(CommittedCut {
-                            plan: plan.clone(),
-                            document: doc.id,
-                            revision: doc.edit_revision(),
-                            previous_scene: Arc::downgrade(&scene.visual),
-                        });
+            Ok(plan) => {
+                match plan.apply(self.doc.as_mut().unwrap()) {
+                    Ok(cells) => {
+                        if plans_both_sides(mode) || closed_cliff_polyline {
+                            // The preview and final plan already include both sides.
+                            // Do not re-mirror the fitted subtiles or bridge overlays.
+                            self.pending_symmetry = None;
+                        }
+                        self.feedback = cells.into_iter().collect();
+                        self.commit(scene, mode.name());
+                        if mode == TerrainMode::PlateauCut {
+                            let doc = self.doc.as_ref().unwrap();
+                            self.plateau.committed_cut = Some(CommittedCut {
+                                plan: plan.clone(),
+                                document: doc.id,
+                                revision: doc.edit_revision(),
+                                previous_scene: Arc::downgrade(&scene.visual),
+                            });
+                        }
+                        self.status = tr!(
+                            "{arg0} · {arg1} 格 · {arg2} 个地形模板 · {arg3} 个桥面格",
+                            arg0 = mode.name(),
+                            arg1 = self.feedback.len(),
+                            arg2 = plan.cliffs.len(),
+                            arg3 = plan.overlays.len()
+                        );
                     }
-                    self.status = tr!(
-                        "{arg0} · {arg1} 格 · {arg2} 个地形模板 · {arg3} 个桥面格",
-                        arg0 = mode.name(),
-                        arg1 = self.feedback.len(),
-                        arg2 = plan.cliffs.len(),
-                        arg3 = plan.overlays.len()
-                    );
+                    Err(e) => self.abort_stroke(scene, e),
                 }
-                Err(e) => self.abort_stroke(scene, e),
-            },
+            }
             Err(e) => self.abort_stroke(scene, anyhow::anyhow!(e)),
         }
     }
@@ -766,6 +876,7 @@ impl Editor {
             self.stroking = true;
             self.plateau.gesture = Some(Gesture {
                 mode: self.terrain_mode,
+                symmetry: (self.symmetry, self.symmetry_offset(scene)),
                 base: if two_point_cut {
                     terrain_tools::value(doc, scene, at).level
                 } else {
@@ -1178,7 +1289,11 @@ impl Editor {
                 for (&at, &(id, frame)) in overlays {
                     let high = vera20k_core::rules::overlay_types::is_high_bridge_index(id);
                     let level = if high || error.is_some() {
-                        plan.base
+                        self.plateau
+                            .preview
+                            .as_ref()
+                            .and_then(|p| p.bridge_levels.get(&at).copied())
+                            .unwrap_or(plan.base)
                     } else {
                         plan.edits
                             .get(&at)
@@ -1794,12 +1909,6 @@ impl Editor {
             TerrainMode::PlateauCut => {
                 ui.small(tr!("拖到对角格：切除所选高台，修补剩余边界；可整块删除。"));
                 ui.small(tr!("黄色框线显示拖选范围，绿色预览显示切除后的地形。"));
-            }
-            TerrainMode::CliffFront | TerrainMode::CliffBack => {
-                ui.small(tr!(
-                    "拖出悬崖线段，自动吸附八方向。正面高地朝屏幕上方，背面相反。"
-                ));
-                ui.small(tr!("高侧生成窄高台，末端和后侧自动封口。接续时合并高地并移除内部旧崖壁；可用高台工具继续扩建。"));
             }
             TerrainMode::RampEntrance => {
                 ui.small(tr!("在悬崖边缘按住左键拖动加宽；点在矩形角落会生成向外下降的坡面；接到同高度、同坡向的已有入口时自动合并，松开生成。"));

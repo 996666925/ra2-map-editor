@@ -1,6 +1,102 @@
 use super::*;
 
 #[test]
+fn mirrored_high_bridges_use_directional_heads_and_decks_in_one_transaction() {
+    use ra2_map_scene::{
+        bridge_tools::{self, BridgeKind},
+        cliff_tools,
+    };
+    let fixture = ra2_map_assets::test_support::Fixture::with_joining();
+    let mut install = fixture.install();
+    install.catalog = ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
+    let scene = crate::map::load_scene_bytes(
+        &mut install,
+        "mirrored-bridge.map",
+        "test".into(),
+        crate::new_map::NewMapOptions {
+            width: 80,
+            height: 80,
+            level: 4,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+        Instant::now(),
+    )
+    .unwrap();
+    let (mut editor, _, root) = editor();
+    editor.attach(&scene);
+    let swap = |[x, y]: Cell| [y, x];
+    let doc = editor.doc.as_mut().unwrap();
+    // The source and reflected banks are deliberately disjoint.
+    for (a, b) in [([66, 48], [80, 63]), ([94, 48], [110, 63])] {
+        for (a, b) in [(a, b), (swap(a), swap(b))] {
+            cliff_tools::plan(doc, &scene, cliff_tools::rectangle(a, b), 4)
+                .unwrap()
+                .apply(doc)
+                .unwrap();
+        }
+    }
+    doc.commit("both banks");
+    let before = doc.snapshot().bytes().unwrap();
+    let mut reference = doc.fork();
+    let (a, b) = ([78, 55], [97, 55]);
+    for (a, b) in [(a, b), (swap(a), swap(b))] {
+        bridge_tools::plan(&reference, &scene, a, b, BridgeKind::HighConcrete)
+            .unwrap()
+            .apply(&mut reference)
+            .unwrap();
+    }
+    editor.symmetry = SymmetryMode::Vertical;
+    editor.activate_terrain_mode(TerrainMode::Bridge);
+    editor.pointer(&scene, Some(a), true, true, false, None);
+    editor.pointer(&scene, Some(b), false, true, false, None);
+    let preview = editor.plateau_preview_plan(&scene, b).unwrap();
+    assert!(preview.overlays.values().any(|&v| v == (24, 0)));
+    assert!(preview.overlays.values().any(|&v| v == (25, 9)));
+    editor.pointer(&scene, Some(b), false, false, true, None);
+    let after = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    assert!(
+        after == reference.snapshot().bytes().unwrap(),
+        "{}",
+        editor.status
+    );
+    editor.history(false, &scene);
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn rejected_mirrored_bridge_does_not_leave_the_source_bridge_behind() {
+    let scene = scene();
+    let (mut editor, _, root) = editor();
+    editor.attach(&scene);
+    let doc = editor.doc.as_mut().unwrap();
+    doc.set(Target::Overlay([27, 36]), Some(Value::Overlay(1, 0)))
+        .unwrap();
+    doc.commit("block only the reflected deck");
+    let before = doc.snapshot().bytes().unwrap();
+    editor.symmetry = SymmetryMode::Vertical;
+    editor.bridge_kind = bridge_tools::BridgeKind::LowWood;
+    editor.activate_terrain_mode(TerrainMode::Bridge);
+    editor.pointer(&scene, Some([30, 27]), true, true, false, None);
+    editor.pointer(&scene, Some([43, 27]), false, true, false, None);
+    assert!(editor.plateau_preview_plan(&scene, [43, 27]).is_err());
+    editor.pointer(&scene, Some([43, 27]), false, false, true, None);
+    assert!(editor.status.contains("27,36"), "{}", editor.status);
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn bridge_gesture_freezes_type_previews_and_commits_all_rows_once() {
     let (mut e, ctx, root) = editor();
     let scene = scene();
@@ -157,6 +253,29 @@ fn eraser_removes_whole_bridgeheads_and_undoes_the_complete_drag() {
             assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
             e.history(true, &scene);
             assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+            if axis == 0 && kind == BridgeKind::HighConcrete {
+                e.history(false, &scene);
+                e.erase_layers.terrain = true;
+                e.erase_layers.height = true;
+                e.pointer(&scene, Some([37, 35]), true, true, false, None);
+                e.pointer(&scene, Some([56, 35]), false, false, true, None);
+                let doc = e.doc.as_ref().unwrap();
+                let clear = TerrainValue {
+                    level: 0,
+                    ..terrain_tools::clear_terrain(&scene)
+                };
+                for at in cell_line([37, 35], [56, 35]) {
+                    assert_eq!(doc.terrain(at), Some(clear));
+                }
+                assert!(
+                    bridge
+                        .overlays
+                        .keys()
+                        .all(|&at| doc.overlay(at) == (255, 0))
+                );
+                e.history(false, &scene);
+                assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            }
             drop(e);
             std::fs::remove_dir_all(root).unwrap();
         }

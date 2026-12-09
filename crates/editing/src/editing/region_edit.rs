@@ -135,6 +135,7 @@ impl Editor {
                 self.tool = Tool::RegionMove;
                 return Ok(());
             }
+            let offset = self.symmetry_offset(scene);
             let doc = self.doc.as_mut().context(tr!("没有可编辑地图"))?;
             let clip = Clipboard::capture(
                 doc,
@@ -148,6 +149,7 @@ impl Editor {
                 self.region.clipboard = Some(clip.clone());
             }
             if matches!(action, Action::Cut | Action::Delete) {
+                self.pending_symmetry = Some((self.symmetry, offset, Tool::Erase));
                 let clear = clear_tile(scene);
                 let mut wall_cells = self.region.cells.clone();
                 if self.auto_walls {
@@ -193,6 +195,7 @@ impl Editor {
             Ok(())
         })();
         if let Err(e) = result {
+            self.pending_symmetry = None;
             self.status = format!("{e:#}");
         }
         self.region.preview = None;

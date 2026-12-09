@@ -27,8 +27,6 @@ impl TerrainPage {
             | TerrainMode::Plateau
             | TerrainMode::CliffOutline
             | TerrainMode::CliffPolyline
-            | TerrainMode::CliffFront
-            | TerrainMode::CliffBack
             | TerrainMode::PlateauCut
             | TerrainMode::RampEntrance => Self::Cliffs,
             TerrainMode::Water
@@ -63,8 +61,6 @@ impl TerrainPage {
                 (CliffOutline, "围合悬崖 C"),
                 (CliffPolyline, "折线悬崖"),
                 (Plateau, "矩形高台 H"),
-                (CliffFront, "正面悬崖"),
-                (CliffBack, "背面悬崖"),
                 (RampEntrance, "坡道入口"),
                 (PlateauCut, "切除高台"),
             ],

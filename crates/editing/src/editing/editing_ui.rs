@@ -205,6 +205,37 @@ impl Editor {
             ui.small(tr!("地形素材在独立面板显示，其他素材在工具参数中选择。"));
             return;
         };
+        ui.add_space(4.);
+        theme::section(ui, tr!("对称绘制"), "");
+        ui.add_enabled_ui(!self.stroking, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.symmetry, SymmetryMode::Off, tr!("关闭"));
+                ui.selectable_value(&mut self.symmetry, SymmetryMode::Horizontal, tr!("水平轴"));
+                ui.selectable_value(&mut self.symmetry, SymmetryMode::Vertical, tr!("垂直轴"));
+            });
+            if let Some((_, limit)) = self.symmetry_offset_slot(scene) {
+                let mut offset = self.symmetry_offset(scene);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr!("轴偏移"));
+                    if ui
+                        .add(egui::DragValue::new(&mut offset).range(-limit..=limit))
+                        .changed()
+                    {
+                        self.set_symmetry_offset(scene, offset);
+                    }
+                    if ui
+                        .add_enabled(offset != 0, egui::Button::new(tr!("居中")))
+                        .clicked()
+                    {
+                        self.set_symmetry_offset(scene, 0);
+                    }
+                });
+                ui.small(match self.symmetry {
+                    SymmetryMode::Horizontal => tr!("按地图行移动，正值向下。"),
+                    _ => tr!("按地图列移动，正值向右。"),
+                });
+            }
+        });
         if self.tool != Tool::Select {
             ui.add_space(4.);
             ui.add_enabled_ui(!self.stroking, |ui| {
@@ -658,7 +689,8 @@ impl Editor {
         {
             ui.add_space(4.);
             ui.label(RichText::new(tr!("笔刷大小")).color(theme::MUTED).size(11.));
-            ui.add(egui::Slider::new(self.brush_size_mut(), 1..=5).text(tr!("格")));
+            let max_size = self.max_brush_size();
+            ui.add(egui::Slider::new(self.brush_size_mut(), 1..=max_size).text(tr!("格")));
         }
         match self.tool {
             Tool::Terrain => {
@@ -854,10 +886,22 @@ impl Editor {
                 ui.small(tr!("点击地图吸取地形，并切换到地形画笔。"));
             }
             Tool::Erase => {
-                ui.checkbox(&mut self.auto_walls, tr!("自动重连剩余墙体"));
-                ui.small(tr!(
-                    "拖动清除矿石、覆盖物及高桥桥头；桥头按完整模板擦除并补回悬崖。"
-                ));
+                ui.add_enabled_ui(!self.stroking, |ui| {
+                    let layers = &mut self.erase_layers;
+                    ui.checkbox(&mut layers.overlays, tr!("擦除覆盖物"))
+                        .on_hover_text(tr!(
+                            "拖动清除矿石、覆盖物及高桥桥头；桥头按完整模板擦除并补回悬崖。"
+                        ));
+                    ui.checkbox(&mut layers.terrain, tr!("擦除地形"))
+                        .on_hover_text(tr!("将刷过的格子恢复为当前地图主题的基础地形。"));
+                    ui.checkbox(&mut layers.height, tr!("擦除高度"))
+                        .on_hover_text(tr!("将刷过的格子高度归零。"));
+                    ui.checkbox(&mut layers.objects, tr!("擦除对象"))
+                        .on_hover_text(tr!("删除笔刷碰到的建筑、单位、树木及污迹；保留航点。"));
+                });
+                if self.erase_layers.overlays || self.erase_layers.objects {
+                    ui.checkbox(&mut self.auto_walls, tr!("自动重连剩余墙体"));
+                }
             }
         }
     }

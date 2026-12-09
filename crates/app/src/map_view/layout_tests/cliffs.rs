@@ -1,11 +1,10 @@
 use super::*;
 
 #[test]
-fn cliff_canvas_release_beyond_map_and_viewport_crops_the_full_stroke() {
-    use ra2_map_scene::{cliff_authoring, terrain_tools::TerrainMode};
+fn plateau_canvas_release_beyond_map_and_viewport_crops_the_full_stroke() {
+    use ra2_map_scene::{cliff_authoring, cliff_tools};
 
     let (mut view, scene, root) = flat_authoring_view();
-    view.editor.activate_terrain_mode(TerrainMode::CliffFront);
     view.center = crate::flat_view::position([49, 49]);
     let ctx = egui::Context::default();
     flat_frame(&mut view, &ctx, None, None, None);
@@ -23,8 +22,17 @@ fn cliff_canvas_release_beyond_map_and_viewport_crops_the_full_stroke() {
     let doc = view.editor.doc.as_ref().unwrap();
     assert!(doc.check_cell(end).is_err());
     let before = doc.snapshot().bytes().unwrap();
-    let expected = cliff_authoring::line(doc, &scene, start, end, 4, false).unwrap();
-    let short = cliff_authoring::line(doc, &scene, start, last_visible, 4, false).unwrap();
+    let expected =
+        cliff_authoring::reshape(doc, &scene, cliff_tools::rectangle(start, end), 4, false)
+            .unwrap();
+    let short = cliff_authoring::reshape(
+        doc,
+        &scene,
+        cliff_tools::rectangle(start, last_visible),
+        4,
+        false,
+    )
+    .unwrap();
     assert!(expected.interior.iter().any(|at| at[0] + at[1] == 120));
     assert!(expected.edits.len() > short.edits.len());
 
@@ -66,117 +74,6 @@ fn cliff_canvas_release_beyond_map_and_viewport_crops_the_full_stroke() {
             .unwrap(),
         before
     );
-    drop(view);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn cliff_canvas_crops_each_map_edge_and_supports_cancel_reentry_and_redo() {
-    use ra2_map_scene::{cliff_authoring, terrain_tools::TerrainMode};
-
-    let (mut view, scene, root) = flat_authoring_view();
-    let ctx = egui::Context::default();
-    let start = [40, 40];
-    view.center = crate::flat_view::position(start);
-    view.zoom = 0.22;
-    flat_frame(&mut view, &ctx, None, None, None);
-    let bytes = |view: &MapView| {
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap()
-    };
-    let before = bytes(&view);
-    for (side, end) in [[16, 16], [68, 68], [14, 66], [66, 14]]
-        .into_iter()
-        .enumerate()
-    {
-        for back in [false, true] {
-            view.editor.activate_terrain_mode(if back {
-                TerrainMode::CliffBack
-            } else {
-                TerrainMode::CliffFront
-            });
-            let doc = view.editor.doc.as_ref().unwrap();
-            assert!(doc.check_cell(end).is_err());
-            let expected = cliff_authoring::line(doc, &scene, start, end, 4, back).unwrap();
-            assert!(expected.interior.iter().any(|&[x, y]| match side {
-                0 => x + y == 41,
-                1 => x + y == 120,
-                2 => y - x == 39,
-                3 => x - y == 39,
-                _ => unreachable!(),
-            }));
-            assert!(expected.edits.keys().all(|&at| doc.check_cell(at).is_ok()));
-            flat_frame(&mut view, &ctx, Some(start), None, None);
-            flat_frame(&mut view, &ctx, Some(start), Some(true), None);
-            flat_frame(&mut view, &ctx, Some(end), None, None);
-            assert!(view.hover.is_none() && view.editor.stroking);
-            assert_eq!(bytes(&view), before);
-            flat_frame(&mut view, &ctx, Some(end), Some(false), None);
-            assert_eq!(
-                view.editor.feedback,
-                expected.edits.keys().copied().collect()
-            );
-            let after = bytes(&view);
-            let (reopened, _) =
-                crate::map::SourceMap::parse("edge.map".into(), "test".into(), after.clone())
-                    .unwrap();
-            let reopened = crate::document::MapDocument::new(reopened.edit_base.unwrap());
-            for (&at, &value) in &expected.edits {
-                assert_eq!(reopened.terrain(at), Some(value), "{at:?}");
-            }
-            view.editor.history(false, &scene);
-            assert_eq!(bytes(&view), before);
-            view.editor.history(true, &scene);
-            assert_eq!(bytes(&view), after);
-            view.editor.history(false, &scene);
-        }
-    }
-
-    view.editor.activate_terrain_mode(TerrainMode::CliffFront);
-    let outside = [68, 68];
-    let inside = [48, 48];
-    flat_frame(&mut view, &ctx, Some(start), None, None);
-    flat_frame(&mut view, &ctx, Some(start), Some(true), None);
-    flat_frame(
-        &mut view,
-        &ctx,
-        Some(outside),
-        None,
-        Some(egui::Key::Escape),
-    );
-    flat_frame(&mut view, &ctx, Some(outside), Some(false), None);
-    assert_eq!(bytes(&view), before);
-    assert!(!view.editor.stroking);
-
-    let expected = cliff_authoring::line(
-        view.editor.doc.as_ref().unwrap(),
-        &scene,
-        start,
-        inside,
-        4,
-        false,
-    )
-    .unwrap();
-    flat_frame(&mut view, &ctx, Some(start), None, None);
-    flat_frame(&mut view, &ctx, Some(start), Some(true), None);
-    flat_frame(&mut view, &ctx, Some(outside), None, None);
-    flat_frame(&mut view, &ctx, Some(inside), None, None);
-    assert_eq!(
-        view.hover.map(|i| [scene.cells[i].rx, scene.cells[i].ry]),
-        Some(inside)
-    );
-    flat_frame(&mut view, &ctx, Some(inside), Some(false), None);
-    assert_eq!(
-        view.editor.feedback,
-        expected.edits.keys().copied().collect()
-    );
-    view.editor.history(false, &scene);
-    assert_eq!(bytes(&view), before);
     drop(view);
     std::fs::remove_dir_all(root).unwrap();
 }

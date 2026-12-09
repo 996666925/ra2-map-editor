@@ -44,7 +44,7 @@ impl Tool {
             Self::Waypoint => tr!("单击设置当前航点；编号已存在时会移动该航点"),
             Self::Tunnel => tr!("点击或拖动依次绘制隧道路径；完成后在左侧保存"),
             Self::Erase => {
-                tr!("拖动擦除覆盖物、资源与高桥桥头；按住 Shift 锁定地图轴向，Ctrl+Z 撤销整笔")
+                tr!("勾选要擦除的内容后拖动；按住 Shift 锁定地图轴向，Ctrl+Z 撤销整笔")
             }
             Self::Terrain => {
                 tr!(
@@ -96,6 +96,7 @@ impl Editor {
             return;
         }
         self.tool = tool;
+        self.pending_symmetry = None;
         self.move_press = None;
         if tool == Tool::Tunnel && !self.tunnel_edit.has_draft() {
             self.tunnel_edit.begin_new();
@@ -114,6 +115,7 @@ impl Editor {
     /// Cancel just the in-progress transaction; never pop committed history.
     pub fn cancel_active(&mut self, scene: &MapScene) -> bool {
         if self.tool == Tool::Move {
+            self.pending_symmetry = None;
             self.move_press = None;
             self.region.cancel();
             self.feedback.clear();
@@ -134,6 +136,7 @@ impl Editor {
         if let Some(doc) = &mut self.doc {
             doc.cancel();
         }
+        self.pending_symmetry = None;
         self.stroking = false;
         self.last = None;
         self.feedback.clear();
@@ -146,6 +149,7 @@ impl Editor {
     }
 
     pub fn cancel_operation(&mut self, scene: &MapScene) {
+        self.pending_symmetry = None;
         self.move_press = None;
         if self.cancel_active(scene) {
             return;
@@ -209,13 +213,14 @@ impl Editor {
             && (self.terrain_mode == ra2_map_scene::terrain_tools::TerrainMode::Subtile
                 || self.terrain_mode.edits_height())
         {
+            let max_size = self.max_brush_size();
             let size = self.brush_size_mut();
             ctx.input_mut(|i| {
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::OpenBracket) {
                     *size = size.saturating_sub(1).max(1);
                 }
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::CloseBracket) {
-                    *size = (*size + 1).min(5);
+                    *size = (*size + 1).min(max_size);
                 }
             });
         }

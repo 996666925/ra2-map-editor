@@ -299,7 +299,7 @@ fn audit(
         .is_none()
     {
         ensure!(
-            cliff_authoring::line(&doc, &scene, [75, 75], [87, 75], 4, false).is_err(),
+            cliff_authoring::polyline(&doc, &scene, &[[75, 75], [87, 75]], 4, true).is_err(),
             "unsupported cliff theater accepted"
         );
         return Ok(serde_json::json!({"theater":theater,"unsupported_cliffs_rejected":true}));
@@ -896,52 +896,6 @@ fn audit(
         return Ok(serde_json::json!({"theater":theater,"cases":cases,
             "standard_cliff_templates_checked":standard_templates,"standard_cliff_subtiles_checked":standard_subtiles}));
     }
-    for back in [false, true] {
-        for (dx, dy) in [
-            (12, 0),
-            (0, 12),
-            (-12, 0),
-            (0, -12),
-            (12, 12),
-            (-12, 12),
-            (12, -12),
-            (-12, -12),
-        ] {
-            let p = cliff_authoring::line(
-                &doc,
-                &scene,
-                [75, 75],
-                [(75 + dx) as u16, (75 + dy) as u16],
-                4,
-                back,
-            )?;
-            cases.push(verify(
-                install,
-                &scene,
-                &mut doc,
-                &p,
-                out,
-                &format!("line-{dx}-{dy}-{back}"),
-                dx == 12 && dy == 0,
-            )?);
-            doc.undo();
-        }
-    }
-    let p = cliff_authoring::line(&doc, &scene, [65, 70], [75, 70], 4, false)?;
-    p.apply(&mut doc)?;
-    doc.commit("line one");
-    let p = cliff_authoring::line(&doc, &scene, [75, 70], [85, 70], 4, false)?;
-    cases.push(verify(
-        install,
-        &scene,
-        &mut doc,
-        &p,
-        out,
-        "line-continued",
-        true,
-    )?);
-    doc.undo();
-    doc.undo();
     cliff_tools::plan(&doc, &scene, cliff_tools::rectangle([60, 60], [74, 74]), 4)?
         .apply(&mut doc)?;
     doc.commit("plateau");

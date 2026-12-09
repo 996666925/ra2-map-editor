@@ -184,8 +184,6 @@ impl Editor {
             TerrainMode::Plateau
                 | TerrainMode::CliffOutline
                 | TerrainMode::CliffPolyline
-                | TerrainMode::CliffFront
-                | TerrainMode::CliffBack
                 | TerrainMode::RampEntrance
         );
         if !manual && !automatic {

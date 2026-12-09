@@ -624,69 +624,6 @@ fn style_clipped_cliffs(doc: &MapDocument, scene: &MapScene, p: &mut PlateauPlan
 /// A snapped cliff stroke raises a narrow band on the selected high side.
 /// Complete return faces close free ends and the rear boundary. Continuing a
 /// stroke unions that band with existing high ground and removes internal faces.
-pub fn line(
-    doc: &MapDocument,
-    scene: &MapScene,
-    start: Cell,
-    end: Cell,
-    base: u8,
-    back: bool,
-) -> Result<PlateauPlan> {
-    ensure!(
-        base <= cliff_tools::MAX_CLIFF_BASE,
-        "低地高度须在 0～{} 层",
-        cliff_tools::MAX_CLIFF_BASE
-    );
-    ensure!(start != end, "拖动绘制悬崖线段");
-    let dx = i32::from(end[0]) - i32::from(start[0]);
-    let dy = i32::from(end[1]) - i32::from(start[1]);
-    let (sx, sy) = if dx.abs() > dy.abs() * 2 {
-        (dx.signum(), 0)
-    } else if dy.abs() > dx.abs() * 2 {
-        (0, dy.signum())
-    } else {
-        (dx.signum(), dy.signum())
-    };
-    let length = dx.abs().max(dy.abs());
-    let mut normal = (-sy, sx);
-    if normal.0 + normal.1 > 0 || normal.0 + normal.1 == 0 && normal.0 > 0 {
-        normal = (-normal.0, -normal.1);
-    }
-    if back {
-        normal = (-normal.0, -normal.1);
-    }
-    let norm = sx * sx + sy * sy;
-    let mut band = BTreeSet::new();
-    let header = &doc.base.header;
-    let limit = (header.width + header.height + 8).min(u32::from(MAX_CELL_SIDE) + 8) as i32;
-    let [start_x, start_y] = start.map(i32::from);
-    let reach = length + 6;
-    for x in (-reach).max(-start_x)..=reach.min(limit - start_x) {
-        let mut min_y = (-reach).max(-start_y);
-        let mut max_y = reach.min(limit - start_y);
-        // Intersect the two projection intervals with this column. Only
-        // visit cells in the narrow band, even for a long diagonal stroke.
-        for (fixed, y_step, end) in [
-            (x * sx, sy, length * norm),
-            (x * normal.0, normal.1, 3 * norm),
-        ] {
-            let (lo, hi) = match y_step {
-                -1 => (fixed - end, fixed),
-                1 => (-fixed, end - fixed),
-                _ if (0..=end).contains(&fixed) => continue,
-                _ => {
-                    max_y = min_y - 1;
-                    break;
-                }
-            };
-            min_y = min_y.max(lo);
-            max_y = max_y.min(hi);
-        }
-        band.extend((min_y..=max_y).map(|y| [(start_x + x) as u16, (start_y + y) as u16]));
-    }
-    reshape(doc, scene, band, base, false)
-}
-
 /// Clicked vertices describe a directed edge; `high_left` selects the high
 /// side as seen on the isometric canvas. Repeating the first vertex closes it.
 /// Closed paths keep the reference exterior height and raise or lower the

@@ -377,10 +377,11 @@ fn tall_cliffs_support_reshaping_ramps_save_reload_and_atomic_height_limits() {
         }
         doc.undo();
         assert_eq!(doc.snapshot().bytes().unwrap(), ground);
-        let p = line(&doc, &scene, [43, 50], [59, 50], base, false).unwrap();
+        let path = [[43, 50], [59, 50]];
+        let p = polyline(&doc, &scene, &path, base, false).unwrap();
         p.apply(&mut doc).unwrap();
         complete(&doc, &scene, &p);
-        doc.commit("tall line");
+        doc.commit("tall open cliff");
         doc.undo();
         assert_eq!(doc.snapshot().bytes().unwrap(), ground);
         for invalid in [cliff_tools::MAX_CLIFF_BASE + 1, u8::MAX] {
@@ -403,7 +404,7 @@ fn tall_cliffs_support_reshaping_ramps_save_reload_and_atomic_height_limits() {
                 )
                 .is_err()
             );
-            assert!(line(&doc, &scene, [43, 50], [59, 50], invalid, false).is_err());
+            assert!(polyline(&doc, &scene, &path, invalid, false).is_err());
             assert!(ramp(&doc, &scene, [49, 58], [51, 58], invalid).is_err());
             assert_eq!(doc.snapshot().bytes().unwrap(), ground);
         }

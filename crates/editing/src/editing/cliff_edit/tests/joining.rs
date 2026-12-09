@@ -240,19 +240,21 @@ fn joining_gestures_cache_previews_freeze_the_mode_and_cancel_invalid_strokes() 
         }
         if mode == TerrainMode::Water {
             let lake = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
-            e.activate_terrain_mode(TerrainMode::CliffFront);
+            e.activate_terrain_mode(TerrainMode::CliffPolyline);
             let start = [32, 36];
             let end = [43, 36];
             assert!(ra2_map_scene::shore_tools::wet(
                 &scene,
                 e.doc.as_ref().unwrap().terrain(start).unwrap()
             ));
-            e.pointer(&scene, Some(start), true, true, false, None);
-            e.pointer(&scene, Some(end), false, true, false, None);
+            for at in [start, end] {
+                e.pointer(&scene, Some(at), true, true, false, None);
+                e.pointer(&scene, Some(at), false, false, true, None);
+            }
             let cliffs = e.plateau_preview_plan(&scene, end).unwrap();
             assert!(!cliffs.cliffs.is_empty());
             assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), lake);
-            e.pointer(&scene, Some(end), false, false, true, None);
+            polyline_key(&mut e, &ctx, &scene, egui::Key::Enter);
             for (&at, &v) in &cliffs.edits {
                 assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
             }

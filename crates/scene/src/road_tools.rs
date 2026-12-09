@@ -605,7 +605,7 @@ pub fn plan(
     b: Cell,
     cut: bool,
 ) -> Result<PlateauPlan> {
-    plan_selected(doc, scene, a, b, RoadStyle::Paved, cut, true, false)
+    plan_selected(doc, scene, a, b, RoadStyle::Paved, cut, true, false, None)
 }
 
 /// Preview and commit share this operation. A diagonal is approximated with
@@ -619,7 +619,24 @@ pub fn plan_segment(
     cut: bool,
     axis_lock: bool,
 ) -> Result<PlateauPlan> {
-    plan_selected(doc, scene, a, b, style, cut, axis_lock || cut, true)
+    plan_selected(doc, scene, a, b, style, cut, axis_lock || cut, true, None)
+}
+
+/// Reflect the resolved centerline before fitting the combined road network.
+pub type RoadMirror<'a> = Option<&'a dyn Fn(Cell) -> Result<Cell>>;
+
+#[expect(clippy::too_many_arguments)]
+pub fn plan_segment_with_mirror(
+    doc: &MapDocument,
+    scene: &MapScene,
+    a: Cell,
+    b: Cell,
+    style: RoadStyle,
+    cut: bool,
+    axis_lock: bool,
+    mirror: RoadMirror<'_>,
+) -> Result<PlateauPlan> {
+    plan_selected(doc, scene, a, b, style, cut, axis_lock || cut, true, mirror)
 }
 
 #[expect(clippy::too_many_arguments)]
@@ -632,6 +649,7 @@ fn plan_selected(
     cut: bool,
     axis_lock: bool,
     grades: bool,
+    mirror: RoadMirror<'_>,
 ) -> Result<PlateauPlan> {
     let kit = RoadKit::load(scene, style).context("当前环境没有这种道路的完整连接模板")?;
     cliff_tools::validate_polyline_coords(doc, &[a, b])?;
@@ -648,7 +666,7 @@ fn plan_selected(
     let (a, b) = (a.min(b), a.max(b));
     let span = [a[0].abs_diff(b[0]), a[1].abs_diff(b[1])];
     if span.contains(&0) {
-        return build_segment(doc, scene, &kit, &cell_line(a, b), cut, grades);
+        return build_segment(doc, scene, &kit, &cell_line(a, b), cut, grades, mirror);
     }
     let runs = segment_runs(a, b, kit.width);
     // Try both bend orientations and progressively fewer bends when a bend
@@ -663,7 +681,7 @@ fn plan_selected(
         for first_axis in 0..2 {
             let mut path = vec![a];
             append_segment(&mut path, b, steps, first_axis);
-            match build_segment(doc, scene, &kit, &path, cut, grades) {
+            match build_segment(doc, scene, &kit, &path, cut, grades, mirror) {
                 Ok(p) => return Ok(p),
                 Err(e) => {
                     first_error.get_or_insert(e);
@@ -731,7 +749,17 @@ impl RoadRoute {
         scene: &MapScene,
         ends: &[Cell],
     ) -> Result<(Self, PlateauPlan)> {
-        plan_route_with_prefix(doc, scene, ends, self.style, &self.centerline)
+        self.extend_with_mirror(doc, scene, ends, None)
+    }
+
+    pub fn extend_with_mirror(
+        &self,
+        doc: &MapDocument,
+        scene: &MapScene,
+        ends: &[Cell],
+        mirror: RoadMirror<'_>,
+    ) -> Result<(Self, PlateauPlan)> {
+        plan_route_with_prefix(doc, scene, ends, self.style, &self.centerline, mirror)
     }
 }
 
@@ -741,7 +769,17 @@ pub fn plan_route(
     vertices: &[Cell],
     style: RoadStyle,
 ) -> Result<(RoadRoute, PlateauPlan)> {
-    plan_route_with_prefix(doc, scene, vertices, style, &[])
+    plan_route_with_mirror(doc, scene, vertices, style, None)
+}
+
+pub fn plan_route_with_mirror(
+    doc: &MapDocument,
+    scene: &MapScene,
+    vertices: &[Cell],
+    style: RoadStyle,
+    mirror: RoadMirror<'_>,
+) -> Result<(RoadRoute, PlateauPlan)> {
+    plan_route_with_prefix(doc, scene, vertices, style, &[], mirror)
 }
 
 fn plan_route_with_prefix(
@@ -750,6 +788,7 @@ fn plan_route_with_prefix(
     ends: &[Cell],
     style: RoadStyle,
     prefix: &[Cell],
+    mirror: RoadMirror<'_>,
 ) -> Result<(RoadRoute, PlateauPlan)> {
     let kit = RoadKit::load(scene, style).context("当前环境没有这种道路的完整连接模板")?;
     let mut vertices = Vec::with_capacity(ends.len() + 1);
@@ -778,7 +817,7 @@ fn plan_route_with_prefix(
         vertices.reverse();
     }
     let build = |mut path: Vec<Cell>| {
-        let plan = build_segment(doc, scene, &kit, &path, false, true)?;
+        let plan = build_segment(doc, scene, &kit, &path, false, true, mirror)?;
         if reverse {
             path.reverse();
         }
@@ -865,18 +904,34 @@ fn build_segment(
     path: &[Cell],
     cut: bool,
     grades: bool,
+    mirror: RoadMirror<'_>,
 ) -> Result<PlateauPlan> {
     // Crop the resolved staircase. A route can leave Size and come back,
     // so only grade consecutive cells that are both still on the map.
     let on_map = |at| doc.contains_cell(at);
-    let selected: BTreeSet<_> = path.iter().copied().filter(|&at| on_map(at)).collect();
+    let reflected = if let Some(mirror) = mirror {
+        path.iter()
+            .copied()
+            // Preserve the source route's clipping and its breaks. A skipped
+            // off-map cell must not connect two unrelated in-map segments.
+            .map(|at| on_map(at).then(|| mirror(at)).transpose())
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
+    let selected: BTreeSet<_> = path
+        .iter()
+        .copied()
+        .chain(reflected.iter().copied().flatten())
+        .filter(|&at| on_map(at))
+        .collect();
     let &first = path
         .iter()
         .find(|&&at| on_map(at))
         .context("拖动一段距离以生成道路")?;
     let base = value(doc, scene, first).level;
     let mut queue = VecDeque::new();
-    for &at in path.iter().filter(|&&at| on_map(at)) {
+    for &at in &selected {
         let g = grade(scene, value(doc, scene, at));
         ensure!(
             g.slope == 0 || (grades && !cut && g.slope <= 4 && g.level < 127),
@@ -896,15 +951,16 @@ fn build_segment(
         }
     }
     if !cut {
-        for pair in path.windows(2) {
-            let [a, b] = [pair[0], pair[1]];
+        let source_pairs = path.windows(2).map(|pair| (pair[0], pair[1]));
+        let mirror_pairs = reflected.windows(2).filter_map(|pair| pair[0].zip(pair[1]));
+        for (a, b) in source_pairs.chain(mirror_pairs) {
             if !on_map(a) || !on_map(b) {
                 continue;
             }
             let port = DIRS
                 .iter()
                 .find(|&&(dx, dy, _)| offset(a, dx, dy) == Some(b))
-                .unwrap()
+                .context("对称道路无法映射为连续的格网路线")?
                 .2;
             let a = grade(scene, value(doc, scene, a));
             let b = grade(scene, value(doc, scene, b));

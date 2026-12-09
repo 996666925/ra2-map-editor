@@ -279,6 +279,11 @@ fn solve(candidates: &[Candidate], by_edge: &[Vec<usize>]) -> Result<Vec<usize>>
 /// Close a click-authored path with a straight edge and fill its interior.
 /// Validate that edge together with the drawn edges before rasterizing.
 pub fn polyline(doc: &MapDocument, scene: &MapScene, path: &[Cell]) -> Result<PlateauPlan> {
+    fit_outline(doc, scene, polyline_selection(doc, path)?, Ok)
+}
+
+/// Resolve the logical water footprint before fitting any directional TMPs.
+pub fn polyline_selection(doc: &MapDocument, path: &[Cell]) -> Result<BTreeSet<Cell>> {
     let mut path = path.to_vec();
     path.dedup();
     if path.len() > 1 && path.first() == path.last() {
@@ -294,7 +299,7 @@ pub fn polyline(doc: &MapDocument, scene: &MapScene, path: &[Cell]) -> Result<Pl
     )?;
     let mut selection = polygon_cells(&path)?;
     selection.retain(|&at| doc.contains_cell(at));
-    fit_outline(doc, scene, selection)
+    Ok(selection)
 }
 
 /// Fill a validated, closed polygon using its actual edge crossings. A flood
@@ -337,17 +342,26 @@ fn polygon_cells(path: &[Cell]) -> Result<BTreeSet<Cell>> {
 /// blocks, adding at most one cell per axis around the enclosed selection.
 /// Only tiling failures trigger snapping; both attempts validate terrain and protection.
 pub fn outline(doc: &MapDocument, scene: &MapScene, path: &[Cell]) -> Result<PlateauPlan> {
-    let mut selection = cliff_tools::enclose(path)?;
-    selection.retain(|&at| doc.check_cell(at).is_ok());
-    fit_outline(doc, scene, selection)
+    fit_outline(doc, scene, outline_selection(doc, path)?, Ok)
 }
 
-fn fit_outline(
+/// Resolve the logical water footprint before fitting any directional TMPs.
+pub fn outline_selection(doc: &MapDocument, path: &[Cell]) -> Result<BTreeSet<Cell>> {
+    let mut selection = cliff_tools::enclose(path)?;
+    selection.retain(|&at| doc.check_cell(at).is_ok());
+    Ok(selection)
+}
+
+/// Expand each candidate footprint (e.g. for symmetry) before fitting it.
+/// Retry snapping the original footprint, not the expanded one, so any
+/// expansion is applied consistently to the exact and snapped attempts.
+pub fn fit_outline(
     doc: &MapDocument,
     scene: &MapScene,
     selection: BTreeSet<Cell>,
+    expand: impl Fn(BTreeSet<Cell>) -> Result<BTreeSet<Cell>>,
 ) -> Result<PlateauPlan> {
-    match plan(doc, scene, selection.clone(), Some(true)) {
+    match plan(doc, scene, expand(selection.clone())?, Some(true)) {
         Ok(plan) => Ok(plan),
         Err(e) if e.is::<ShoreGeometryError>() => {
             let mut snapped = BTreeSet::new();
@@ -357,7 +371,7 @@ fn fit_outline(
                 snapped.extend([[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]]);
             }
             snapped.retain(|&at| doc.check_cell(at).is_ok());
-            plan(doc, scene, snapped, Some(true))
+            plan(doc, scene, expand(snapped)?, Some(true))
         }
         Err(e) => Err(e),
     }

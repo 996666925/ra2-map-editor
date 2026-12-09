@@ -1,6 +1,86 @@
 use super::*;
 
 #[test]
+fn mirrored_road_routes_reflect_the_resolved_staircase_and_commit_it_once() {
+    let (mut editor, ctx, root) = editor();
+    let scene = scene_from_fixture(&ra2_map_assets::test_support::Fixture::with_joining(), 4);
+    editor.attach(&scene);
+    editor.symmetry = SymmetryMode::Vertical;
+    editor.activate_terrain_mode(TerrainMode::RoadPolyline);
+    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    for at in [[44, 23], [53, 32], [53, 39]] {
+        editor.pointer(&scene, Some(at), true, false, true, None);
+    }
+    let preview = editor.plateau_preview_plan(&scene, [53, 39]).unwrap();
+    assert!(preview.interior.len() > 30);
+    assert!(
+        preview
+            .interior
+            .iter()
+            .all(|&[x, y]| preview.interior.contains(&[y, x])),
+        "mirroring only the endpoints can choose a different staircase"
+    );
+    polyline_key(&mut editor, &ctx, &scene, egui::Key::Enter);
+    let doc = editor.doc.as_ref().unwrap();
+    assert!(!editor.stroking, "{}", editor.status);
+    assert!(
+        preview
+            .edits
+            .iter()
+            .all(|(&at, &v)| doc.terrain(at) == Some(v))
+    );
+    assert!(doc.snapshot().bytes().unwrap() != before);
+    editor.history(false, &scene);
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn roads_crossing_the_axis_are_fitted_as_one_network_and_cut_in_one_step() {
+    let (mut editor, _, root) = editor();
+    let scene = scene_from_fixture(&ra2_map_assets::test_support::Fixture::with_joining(), 4);
+    editor.attach(&scene);
+    editor.symmetry = SymmetryMode::Vertical;
+    let draw = |editor: &mut Editor, mode, a, b| {
+        editor.activate_terrain_mode(mode);
+        editor.pointer(&scene, Some(a), true, true, false, None);
+        editor.pointer(&scene, Some(b), false, true, false, None);
+        let preview = editor.plateau_preview_plan(&scene, b).unwrap();
+        editor.pointer(&scene, Some(b), false, false, true, None);
+        let doc = editor.doc.as_ref().unwrap();
+        assert!(!preview.edits.is_empty());
+        assert!(
+            preview
+                .edits
+                .iter()
+                .all(|(&at, &v)| doc.terrain(at) == Some(v))
+        );
+        preview
+    };
+    let cross = draw(&mut editor, TerrainMode::Road, [26, 39], [53, 39]);
+    assert!(cross.cliffs.iter().any(|stamp| {
+        scene.palette.templates[&(stamp.tile, 0)].width > 1
+            && scene.palette.templates[&(stamp.tile, 0)].height > 1
+            && stamp.origin[0].abs_diff(39) <= 2
+            && stamp.origin[1].abs_diff(39) <= 2
+    }));
+    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let cut = draw(&mut editor, TerrainMode::RoadCut, [45, 39], [49, 39]);
+    assert!(cut.edits.contains_key(&[47, 39]) && cut.edits.contains_key(&[39, 47]));
+    editor.history(false, &scene);
+    assert_eq!(
+        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn road_line_respects_shift_and_commits_the_rendered_plan_in_one_edit() {
     let (mut editor, _, root) = editor();
     let scene = scene_from_fixture(&ra2_map_assets::test_support::Fixture::with_joining(), 4);

@@ -158,6 +158,15 @@ fn escape_exits_repeat_placement_and_bracket_keys_clamp_the_brush() {
     assert_eq!(*e.brush_size_mut(), 1);
     e.activate_tool(Tool::Erase);
     assert_eq!(*e.brush_size_mut(), 4);
+    e.erase_brush_size = 49;
+    for _ in 0..2 {
+        let _ = crate::test_support::run_ui(
+            &ctx,
+            key(egui::Key::CloseBracket, egui::Modifiers::NONE),
+            |ui| e.shortcuts(ui.ctx(), &scene),
+        );
+        assert_eq!(e.erase_brush_size, 50);
+    }
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }

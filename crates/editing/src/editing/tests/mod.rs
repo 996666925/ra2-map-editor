@@ -20,5 +20,6 @@ mod library;
 mod object_moves;
 mod persistence;
 mod previews;
+mod symmetry;
 
 mod waypoints;

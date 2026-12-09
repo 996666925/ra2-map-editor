@@ -33,6 +33,35 @@ fn start(e: &mut Editor, section: &str, type_id: &str) {
 }
 
 #[test]
+fn crossed_object_stroke_keeps_both_halves_without_creating_duplicates() {
+    let (mut e, _, root) = editor();
+    let scene = scene();
+    e.attach(&scene);
+    start(&mut e, "Units", "HTNK");
+    e.allow_overlap = true;
+    e.symmetry = SymmetryMode::Vertical;
+    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    e.pointer(&scene, Some([15, 20]), true, true, false, None);
+    e.pointer(&scene, Some([25, 20]), false, true, false, None);
+    let expected: BTreeSet<_> = (15..=25).flat_map(|x| [[x, 20], [20, x]]).collect();
+    let units = |e: &Editor| {
+        e.records
+            .values()
+            .filter(|r| r.section == "Units")
+            .filter_map(Record::cell)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(units(&e).len(), expected.len());
+    assert_eq!(units(&e).into_iter().collect::<BTreeSet<_>>(), expected);
+    e.pointer(&scene, Some([25, 20]), false, false, true, None);
+    assert_eq!(units(&e).len(), expected.len());
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn shift_object_brush_locks_both_axes_and_preserves_undo_and_cancel() {
     let (mut e, _, root) = editor();
     let scene = scene();

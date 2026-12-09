@@ -245,6 +245,136 @@ fn shift_erase_retraction_restores_original_overlays_under_a_wide_brush() {
 }
 
 #[test]
+fn eraser_checkboxes_combine_terrain_and_object_erase_in_one_stroke() {
+    use egui_kittest::kittest::Queryable as _;
+    use vera20k_core::rules::{art_data::ArtRegistry, ini_parser::IniFile};
+
+    let (mut e, _, root) = editor();
+    let mut scene = terrain_scene();
+    let clear_id = scene.palette.tile_ids.unwrap().clear as u16;
+    let catalog = Arc::make_mut(&mut scene.catalog);
+    catalog.raw_tiles.insert(clear_id, 42);
+    catalog.art = Arc::new(ArtRegistry::from_ini(&IniFile::from_str(
+        "[BUILDING]\nFoundation=3x2\n",
+    )));
+    e.attach(&scene);
+    let start = [20, 20];
+    let end = [22, 20];
+    let untouched = [21, 21];
+    let original = TerrainValue {
+        tile: 79,
+        sub: 3,
+        level: 4,
+        ice: 1,
+    };
+    let doc = e.doc.as_mut().unwrap();
+    for at in [start, [21, 20], end, untouched] {
+        doc.set(Target::Terrain(at), Some(Value::Terrain(original)))
+            .unwrap();
+        doc.set(Target::Overlay(at), Some(Value::Overlay(102, 7)))
+            .unwrap();
+    }
+    let object = doc.add_record("Units", end, "Neutral", "HTNK").unwrap();
+    let building = doc
+        .add_record("Structures", [20, 19], "Neutral", "BUILDING")
+        .unwrap();
+    doc.waypoint(9, end).unwrap();
+    e.commit(&scene, "original terrain and overlays");
+    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    e.activate_tool(Tool::Erase);
+    e.erase_brush_size = 1;
+    e.pointer(&scene, Some(start), true, false, true, None);
+    let doc = e.doc.as_ref().unwrap();
+    assert_eq!(doc.overlay(start), (255, 0));
+    assert_eq!(doc.terrain(start), Some(original));
+    e.history(false, &scene);
+
+    {
+        let _language = crate::i18n::enter(crate::i18n::Language::English);
+        let mut harness = crate::test_support::harness()
+            .with_accessibility_check(false)
+            .with_size([320., 480.])
+            .build_ui(|ui| e.tool_options(ui, &scene));
+        let role = egui::accesskit::Role::CheckBox;
+        harness.get_by_role_and_label(role, "Erase height");
+        for label in ["Erase terrain", "Erase objects", "Erase overlays"] {
+            harness.get_by_role_and_label(role, label).click();
+            harness.run();
+        }
+    }
+
+    e.pointer(&scene, Some(start), true, true, false, None);
+    e.pointer(&scene, Some(end), false, false, true, None);
+    let doc = e.doc.as_ref().unwrap();
+    for at in [start, [21, 20], end] {
+        assert_eq!(
+            doc.terrain(at),
+            Some(TerrainValue {
+                tile: 42,
+                sub: 0,
+                level: original.level,
+                ice: 0,
+            })
+        );
+        assert_eq!(doc.overlay(at), (102, 7));
+    }
+    assert_eq!(doc.terrain(untouched), Some(original));
+    assert!(doc.record(object).is_none());
+    assert!(
+        doc.record(building).is_none(),
+        "brush hit the foundation below its anchor"
+    );
+    assert!(
+        doc.record_iter()
+            .any(|(_, record)| record.section == "Waypoints" && record.cell() == Some(end))
+    );
+    let after = doc.snapshot().bytes().unwrap();
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    e.history(true, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn eraser_height_only_and_empty_selections_leave_other_layers_intact() {
+    let (mut e, _, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    let at = [20, 20];
+    let value = TerrainValue {
+        tile: 4,
+        sub: 1,
+        level: 8,
+        ice: 1,
+    };
+    let doc = e.doc.as_mut().unwrap();
+    doc.set(Target::Terrain(at), Some(Value::Terrain(value)))
+        .unwrap();
+    doc.set(Target::Overlay(at), Some(Value::Overlay(102, 7)))
+        .unwrap();
+    let unit = doc.add_record("Units", at, "Neutral", "HTNK").unwrap();
+    e.commit(&scene, "raised cell with overlay and unit");
+    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    e.activate_tool(Tool::Erase);
+    e.erase_brush_size = 1;
+    e.erase_layers.overlays = false;
+    e.pointer(&scene, Some(at), true, false, true, None);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    e.erase_layers.height = true;
+    e.pointer(&scene, Some(at), true, false, true, None);
+    let doc = e.doc.as_ref().unwrap();
+    assert_eq!(doc.terrain(at), Some(TerrainValue { level: 0, ..value }));
+    assert_eq!(doc.overlay(at), (102, 7));
+    assert!(doc.record(unit).is_some());
+    e.history(false, &scene);
+    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn custom_height_modes_freeze_on_press_and_undo_as_one_stroke() {
     let (mut e, _, root) = editor();
     let scene = terrain_scene();
