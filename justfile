@@ -38,9 +38,13 @@ test-package package *args:
 
 # Validate translation keys and placeholders.
 check-i18n:
-    python tools/check_i18n.py
+    dotnet run tools/check_i18n.cs
 
-# Run formatting, translation, strict Clippy, and Rust test checks in order.
+# Test the C# verification helpers without launching a game client.
+test-tools:
+    dotnet run tools/tests/verification_tests.cs
+
+# Run formatting, translation, strict Clippy, and Rust tests in order.
 check: fmt-check check-i18n clippy test
 
 # Build and package the editor. Defaults to the native target and Cargo version.

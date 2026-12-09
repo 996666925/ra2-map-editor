@@ -154,8 +154,10 @@ fn read_optional_file(path: &Path) -> Result<Option<Vec<u8>>> {
 cargo test --locked --workspace -- --test-threads=1
 cargo clippy --locked --workspace --no-deps --all-targets -- -D warnings
 just fmt-check
-python tools/check_i18n.py
+dotnet run tools/check_i18n.cs
 ```
+
+翻译校验与 `tools/` 中的验证脚本使用 C# 文件式应用，需要安装 .NET SDK 10.0.300 或更新版本（使用 .NET 11 SDK 时也需保留 .NET 10 运行时）。直接用 `dotnet run tools/<脚本名>.cs -- <参数>` 运行；具体用法见 [工具说明](../tools/README.md)。
 
 格式化统一通过仓库根目录的 `justfile` 执行，需要安装 `just`；其他开发命令也可通过该文件运行。运行 `just` 或 `just --list` 查看全部命令：
 
@@ -169,6 +171,7 @@ python tools/check_i18n.py
 | `just test` | 单线程运行 workspace 测试 |
 | `just test-package ra2-map-assets --lib` | 单线程运行指定 crate 的库测试，可追加测试名称筛选 |
 | `just check-i18n` | 检查翻译键与占位符 |
+| `just test-tools` | 单独运行 C# 验证工具的离线回归测试，不启动游戏，不包含在 `just check` 中 |
 | `just check` | 依次检查格式、翻译、Clippy，并运行 Rust 测试；任一步失败即停止 |
 | `just release` | 构建并打包编辑器 |
 

@@ -36,10 +36,10 @@ jobs:
           toolchain: 1.100.1
           components: rustfmt, clippy
 
-      - name: Install Python
-        uses: actions/setup-python@v5
+      - name: Install .NET SDK
+        uses: actions/setup-dotnet@v4
         with:
-          python-version: "3.13"
+          dotnet-version: "10.0.x"
 
       - name: Install just
         uses: extractions/setup-just@v3
@@ -54,7 +54,10 @@ jobs:
         run: just fmt-check
 
       - name: Check translations
-        run: python tools/check_i18n.py
+        run: dotnet run tools/check_i18n.cs
+
+      - name: Test verification tools
+        run: just test-tools
 
       - name: Install mission build runtime
         uses: actions/setup-node@v4
