@@ -1897,7 +1897,7 @@ impl Editor {
             })
             .unwrap_or(Ok(()));
         if let Err(error) = route_result {
-            self.status = tr!("对称隧道路径未能写入：{error}", error = error).into();
+            self.status = tr!("对称隧道路径未能写入：{error}", error = error);
         }
         let mut wall_cells = BTreeSet::new();
         // Never overwrite another explicit edit from this same gesture. Its
@@ -1936,10 +1936,10 @@ impl Editor {
                                 .into();
                         continue;
                     };
-                    if let Some(doc) = &mut self.doc {
-                        if let Err(error) = doc.set(Target::Terrain(mirrored), Some(value)) {
-                            self.status = tr!("对称地形未能写入：{error}", error = error).into();
-                        }
+                    if let Some(doc) = &mut self.doc
+                        && let Err(error) = doc.set(Target::Terrain(mirrored), Some(value))
+                    {
+                        self.status = tr!("对称地形未能写入：{error}", error = error);
                     }
                 }
                 Target::Overlay(at) => {
@@ -1959,10 +1959,10 @@ impl Editor {
                         let (id, frame) = doc.overlay(at);
                         Value::Overlay(id, frame)
                     });
-                    if let Some(doc) = &mut self.doc {
-                        if let Err(error) = doc.set(Target::Overlay(mirrored), value) {
-                            self.status = tr!("对称覆盖物未能写入：{error}", error = error).into();
-                        }
+                    if let Some(doc) = &mut self.doc
+                        && let Err(error) = doc.set(Target::Overlay(mirrored), value)
+                    {
+                        self.status = tr!("对称覆盖物未能写入：{error}", error = error);
                     }
                 }
                 Target::Record(id) => {
@@ -2123,7 +2123,7 @@ impl Editor {
             && let Some(doc) = &mut self.doc
             && let Err(error) = terrain_tools::connect_walls(doc, scene, &wall_cells)
         {
-            self.status = tr!("对称墙体连接未完成：{error}", error = error).into();
+            self.status = tr!("对称墙体连接未完成：{error}", error = error);
         }
     }
     fn abort_stroke(&mut self, scene: &MapScene, error: anyhow::Error) {

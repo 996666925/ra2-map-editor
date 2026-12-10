@@ -827,11 +827,11 @@ fn upsert_mirrored_tube(
         .filter(|(_, key, candidate)| {
             !excluded_keys.contains(&key.as_str()) && tube_endpoints(candidate) == Some(endpoints)
         });
-    if let Some((target, key, _)) = matches.next() {
-        if matches.next().is_none() {
-            doc.set(target, Some(Value::Ini(value.to_vec())))?;
-            return Ok(key);
-        }
+    if let Some((target, key, _)) = matches.next()
+        && matches.next().is_none()
+    {
+        doc.set(target, Some(Value::Ini(value.to_vec())))?;
+        return Ok(key);
     }
     let key = next_key(doc, None)?;
     doc.set(

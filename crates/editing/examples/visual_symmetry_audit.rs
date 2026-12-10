@@ -26,7 +26,7 @@ use std::{
 fn write_ppm(path: &Path, rgba: &[u8], size: [u32; 2]) -> Result<()> {
     let mut out = Vec::with_capacity(32 + (size[0] * size[1] * 3) as usize);
     out.extend_from_slice(format!("P6\n{} {}\n255\n", size[0], size[1]).as_bytes());
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         out.extend_from_slice(&px[..3]);
     }
     std::fs::write(path, out)?;
@@ -36,10 +36,11 @@ fn render(install: &mut Install, bytes: Vec<u8>, path: &Path, name: &str) -> Res
     let scene = load_scene_bytes(install, "audit.map", "audit".into(), bytes, Instant::now())?;
     let mut bounds = egui::Rect::NOTHING;
     for cell in &scene.cells {
-        if (40..=120).contains(&cell.rx) && (40..=120).contains(&cell.ry) {
-            if let Some(r) = scene.cell_rect(cell) {
-                bounds = bounds.union(r);
-            }
+        if (40..=120).contains(&cell.rx)
+            && (40..=120).contains(&cell.ry)
+            && let Some(r) = scene.cell_rect(cell)
+        {
+            bounds = bounds.union(r);
         }
     }
     bounds = bounds.expand(60.);
@@ -89,12 +90,10 @@ fn spatial_diff(install: &mut Install, left: Vec<u8>, right: Vec<u8>) -> Result<
             let b = right.terrain(at);
             let oa = left.overlay(at);
             let ob = right.overlay(at);
-            if a != b || oa != ob {
-                if diff.len() < 40 {
-                    diff.push(format!(
-                        "{at:?}: terrain {a:?} != {b:?}; overlay {oa:?} != {ob:?}"
-                    ));
-                }
+            if (a != b || oa != ob) && diff.len() < 40 {
+                diff.push(format!(
+                    "{at:?}: terrain {a:?} != {b:?}; overlay {oa:?} != {ob:?}"
+                ));
             }
         }
     }
