@@ -1,8 +1,27 @@
-//! VERA offline -SPAWN Battle options: one local player and up to 119 AI opponents.
+//! VERA offline -SPAWN options: one local player or observer and up to 119 AIs.
 use anyhow::{Context, Result, ensure};
 use vera20k_core::map::map_file::MapFile;
 pub const MAX_PLAYTEST_PLAYERS: u8 = vera20k_core::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as u8;
 pub const PLAYER_COLOR_COUNT: u8 = 8;
+const BOT_FILE_NAME: &str = "editor-bot.wasm";
+
+/// One validated snapshot; launch metadata and the staged file must use identical bytes.
+pub(crate) struct PlaytestBot {
+    pub(crate) bytes: Vec<u8>,
+    digest: String,
+}
+
+/// Validate a computer-seat module with the engine's Bot limits, not the map-module ABI.
+pub fn verify_bot(bytes: &[u8]) -> Result<()> {
+    ensure!(
+        bytes.len() <= vera20k_core::map::ext_module_pack::MAX_MODULE_BYTES,
+        "Wasm module exceeds 8 MiB"
+    );
+    vera20k_core::sim::ext_modules::PreparedExtModules::default()
+        .add_bot(1, BOT_FILE_NAME, bytes)
+        .map_err(anyhow::Error::msg)
+        .context("试玩 AI 模块不符合引擎 Bot ABI")
+}
 
 pub use ra2_map_document::player_starts::indices as player_start_indices;
 
@@ -56,6 +75,9 @@ pub struct PlayOptions {
     /// Existing VERA profile scale: 0 for Auto, otherwise 100 and up in steps of 50.
     pub zoom: u32,
     pub mission: bool,
+    pub observer: bool,
+    /// Empty uses native AI; otherwise all computer seats use this Wasm module.
+    pub ai_bot: String,
     pub mission_difficulty: u8,
     pub side: u8,
     pub color: u8,
@@ -79,6 +101,8 @@ impl Default for PlayOptions {
             full_screen: false,
             zoom: 100,
             mission: false,
+            observer: false,
+            ai_bot: String::new(),
             mission_difficulty: 1,
             side: 0,
             color: 0,
@@ -98,6 +122,30 @@ impl Default for PlayOptions {
     }
 }
 impl PlayOptions {
+    pub fn ai_capacity(&self, starts: usize) -> u8 {
+        starts
+            .saturating_sub(usize::from(!self.observer))
+            .min(usize::from(MAX_PLAYTEST_PLAYERS - 1)) as u8
+    }
+
+    pub(crate) fn load_bot(&self) -> Result<Option<PlaytestBot>> {
+        if self.mission || self.ai == 0 || self.ai_bot.is_empty() {
+            return Ok(None);
+        }
+        let bytes = crate::wasm_mission::read_module(std::path::Path::new(&self.ai_bot))
+            .with_context(|| format!("读取试玩 AI 模块失败：{}", self.ai_bot))?;
+        verify_bot(&bytes)?;
+        let digest = vera20k_core::util::sha256::sha256_hex(&bytes);
+        Ok(Some(PlaytestBot { bytes, digest }))
+    }
+
+    pub(crate) fn stage_bot(bot: &PlaytestBot, folder: &std::path::Path) -> Result<()> {
+        let bots = folder.join("settings/Bots");
+        std::fs::create_dir_all(&bots)?;
+        std::fs::write(bots.join(BOT_FILE_NAME), &bot.bytes)?;
+        Ok(())
+    }
+
     pub(crate) fn write_settings(&self, directory: &std::path::Path) -> Result<()> {
         ensure!(
             self.zoom == 0 || ((100..=10_000).contains(&self.zoom) && self.zoom.is_multiple_of(50)),
@@ -128,6 +176,16 @@ impl PlayOptions {
         map: &MapFile,
         setting: vera20k_core::util::ares_launch::AresSetting,
     ) -> Result<String> {
+        let bot = self.load_bot()?;
+        self.spawn_ini_with_bot(map, setting, bot.as_ref())
+    }
+
+    pub(crate) fn spawn_ini_with_bot(
+        &self,
+        map: &MapFile,
+        setting: vera20k_core::util::ares_launch::AresSetting,
+        bot: Option<&PlaytestBot>,
+    ) -> Result<String> {
         let ares = setting.ini_value();
         if self.mission {
             ensure!(
@@ -153,10 +211,11 @@ impl PlayOptions {
             ));
         }
         ensure!(
-            self.side <= 9
+            (self.observer
+                || (self.side <= 9
+                    && self.color < PLAYER_COLOR_COUNT
+                    && self.start < MAX_PLAYTEST_PLAYERS))
                 && self.ai_side <= 9
-                && self.color < PLAYER_COLOR_COUNT
-                && self.start < MAX_PLAYTEST_PLAYERS
                 && self.ai < MAX_PLAYTEST_PLAYERS
                 && self.difficulty <= 2
                 && vera20k_core::sim::game_options::is_selectable_game_speed(self.speed)
@@ -164,13 +223,20 @@ impl PlayOptions {
                 && self.credits <= i32::MAX as u32,
             "试玩参数超出 VERA -SPAWN 支持范围"
         );
+        ensure!(
+            !self.observer || self.ai >= 2,
+            "旁观 AI 对战至少需要 2 个电脑"
+        );
         let starts = map_player_starts(map);
         ensure!(
-            starts.contains(&self.start),
+            self.observer || starts.contains(&self.start),
             "航点 {} 不在可试玩的起点范围内，试玩起点需从航点 0 连续编号",
             self.start
         );
-        let available: Vec<_> = starts.into_iter().filter(|&n| n != self.start).collect();
+        let available: Vec<_> = starts
+            .into_iter()
+            .filter(|&n| self.observer || n != self.start)
+            .collect();
         ensure!(
             available.len() >= usize::from(self.ai),
             "地图有效玩家起点不足以容纳 {} 个 AI",
@@ -178,10 +244,8 @@ impl PlayOptions {
         );
         let yes = |v| if v { "Yes" } else { "No" };
         let mut out = format!(
-            "[Settings]\nScenario=spawnmap.ini\nAres={ares}\nIsSinglePlayer=No\nGameMode=1\nSpecialHouseIsAlly=No\nPlayerCount=1\nAIPlayers={}\nSide={}\nColor={}\nGameSpeed={}\nSeed={}\nCredits={}\nUnitCount={}\nTechLevel={}\nBases={}\nSuperweapons={}\nCrates={}\nShortGame={}\n",
+            "[Settings]\nScenario=spawnmap.ini\nAres={ares}\nIsSinglePlayer=No\nGameMode=1\nSpecialHouseIsAlly=No\nPlayerCount=1\nAIPlayers={}\nGameSpeed={}\nSeed={}\nCredits={}\nUnitCount={}\nTechLevel={}\nBases={}\nSuperweapons={}\nCrates={}\nShortGame={}\n",
             self.ai,
-            self.side,
-            self.color,
             self.speed,
             self.seed,
             self.credits,
@@ -195,7 +259,14 @@ impl PlayOptions {
             yes(self.crates),
             yes(self.short_game)
         );
-        out.push_str(&format!("[SpawnLocations]\nMulti1={}\n", self.start));
+        if self.observer {
+            out.push_str("[IsSpectator]\nMulti1=yes\n[SpawnLocations]\n");
+        } else {
+            out.push_str(&format!(
+                "Side={}\nColor={}\n[SpawnLocations]\nMulti1={}\n",
+                self.side, self.color, self.start
+            ));
+        }
         for (i, start) in available.iter().take(usize::from(self.ai)).enumerate() {
             out.push_str(&format!("Multi{}={}\n", i + 2, start));
         }
@@ -211,12 +282,29 @@ impl PlayOptions {
         out.push_str("[HouseColors]\n");
         // Keep up to eight participants distinct; larger sessions reuse the
         // stock eight color priorities, without assuming Mod color indices.
-        let colors: Vec<_> = (0..PLAYER_COLOR_COUNT)
-            .filter(|&n| n != self.color)
-            .chain(std::iter::once(self.color))
-            .collect();
+        let colors: Vec<_> = if self.observer {
+            (0..PLAYER_COLOR_COUNT).collect()
+        } else {
+            (0..PLAYER_COLOR_COUNT)
+                .filter(|&n| n != self.color)
+                .chain(std::iter::once(self.color))
+                .collect()
+        };
         for (i, color) in colors.iter().cycle().take(usize::from(self.ai)).enumerate() {
             out.push_str(&format!("Multi{}={}\n", i + 2, color));
+        }
+        if self.ai > 0
+            && let Some(bot) = bot
+        {
+            for (section, value) in [
+                ("HouseBots", BOT_FILE_NAME),
+                ("HouseBotDigests", bot.digest.as_str()),
+            ] {
+                out.push_str(&format!("[{section}]\n"));
+                for i in 0..self.ai {
+                    out.push_str(&format!("Multi{}={value}\n", i + 2));
+                }
+            }
         }
         Ok(out)
     }

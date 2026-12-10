@@ -1,4 +1,5 @@
 use super::*;
+use egui_kittest::kittest::NodeT as _;
 
 #[derive(Default)]
 struct SettingsStorage(BTreeMap<String, String>);
@@ -25,6 +26,8 @@ fn playtest_settings_survive_restart_and_map_loading() {
         full_screen: true,
         zoom: 200,
         mission: true,
+        observer: true,
+        ai_bot: r"D:\机器人\rush.wasm".into(),
         mission_difficulty: 2,
         side: 9,
         color: 4,
@@ -272,4 +275,117 @@ fn selectable_starts_follow_pending_waypoint_edits_and_history() {
     assert_eq!(map_starts(&doc), vec![0, 1, 2, 3]);
     doc.redo();
     assert_eq!(map_starts(&doc), vec![0]);
+}
+
+fn playtest_harness(players: u8, options: PlayOptions) -> egui_kittest::Harness<'static, Editor> {
+    let (mut editor, _ctx, _root) = crate::test_support::editor();
+    let bytes = crate::new_map::NewMapOptions {
+        players,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let map = vera20k_core::map::map_file::load_from_bytes(bytes.clone()).unwrap();
+    editor.doc = Some(MapDocument::new(
+        crate::document::Baseline::parse(bytes.into(), &map).unwrap(),
+    ));
+    editor.executable = std::env::current_exe().unwrap().display().to_string();
+    editor.play_options = options;
+    egui_kittest::Harness::<Editor>::builder()
+        .with_context_setup(setup)
+        .with_accessibility_check(false)
+        .with_size([720., 1300.])
+        .build_ui_state(|ui, editor| editor.playtest_controls(ui), editor)
+}
+
+#[test]
+fn observer_ui_uses_two_starts_and_retains_player_choices() {
+    use egui_kittest::kittest::Queryable as _;
+    let mut harness = playtest_harness(
+        2,
+        PlayOptions {
+            ai: 1,
+            start: 1,
+            side: 8,
+            color: 4,
+            ..Default::default()
+        },
+    );
+    harness.get_by_label("旁观 AI 对战").click();
+    harness.run();
+    assert!(harness.state().play_options.observer);
+    assert!(
+        harness
+            .get_by_label("启动试玩")
+            .accesskit_node()
+            .is_disabled()
+    );
+    harness.get_by_label("旁观 AI 对战至少需要 2 个电脑。");
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::ComboBox, "电脑数量")
+        .click();
+    harness.run();
+    harness.get_by_label("2 个电脑").click();
+    harness.run();
+    assert_eq!(harness.state().play_options.ai, 2);
+    assert!(
+        !harness
+            .get_by_label("启动试玩")
+            .accesskit_node()
+            .is_disabled()
+    );
+    harness.get_by_label("旁观 AI 对战").click();
+    harness.run();
+    let options = &harness.state().play_options;
+    assert_eq!((options.start, options.side, options.color), (1, 8, 4));
+    // Do not silently discard a saved choice when a map/mode has fewer starts.
+    assert_eq!(options.ai, 2);
+    harness.get_by_label("当前地图最多容纳 1 个电脑，请减少电脑数量。");
+    assert!(
+        harness
+            .get_by_label("启动试玩")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn dormant_bot_path_is_ignored_until_computer_seats_are_enabled() {
+    use egui_kittest::kittest::Queryable as _;
+    let mut harness = playtest_harness(
+        2,
+        PlayOptions {
+            ai_bot: "missing-bot.wasm".into(),
+            ..Default::default()
+        },
+    );
+    assert!(
+        !harness
+            .get_by_label("启动试玩")
+            .accesskit_node()
+            .is_disabled()
+    );
+    harness.state_mut().play_options.ai = 1;
+    harness.run();
+    harness.get_by_label("AI Wasm 模块文件不存在。");
+    assert!(
+        harness
+            .get_by_label("启动试玩")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        harness
+            .query_by_label("AI Wasm 模块（留空使用原生 AI）")
+            .is_none()
+    );
+    harness.state_mut().play_options.ai = 0;
+    harness.run();
+    assert_eq!(harness.state().play_options.ai_bot, "missing-bot.wasm");
+    assert!(
+        !harness
+            .get_by_label("启动试玩")
+            .accesskit_node()
+            .is_disabled()
+    );
 }

@@ -655,6 +655,7 @@ pub(crate) struct SessionResources {
     revision: ra2_map_assets::profile::Revision,
 }
 pub(crate) struct PreparedSession {
+    bot: Option<crate::playtest::PlaytestBot>,
     pub directory: PathBuf,
     pub ares: vera20k_core::util::ares_launch::AresSetting,
     pub extensions: [(&'static str, ra2_map_assets::map_resources::ExtensionMode); 3],
@@ -663,7 +664,7 @@ pub(crate) struct PreparedSession {
 
 impl PreparedSession {
     pub(crate) fn spawn_ini(&self, options: &crate::playtest::PlayOptions) -> Result<String> {
-        let mut spawn = options.spawn_ini_with_ares(&self.map, self.ares)?;
+        let mut spawn = options.spawn_ini_with_bot(&self.map, self.ares, self.bot.as_ref())?;
         for (name, mode) in self.extensions {
             spawn = String::from_utf8(vera20k_core::util::ini_writer::set_ini_values(
                 spawn.as_bytes(),
@@ -719,6 +720,7 @@ impl SessionResources {
         let _dialect = vera20k_core::rules::ares_switch::read_ares_way(reads_ares);
         let map = validate(bytes)?;
         crate::wasm_mission::verify_map(&map.ini)?;
+        let bot = options.load_bot()?;
         let root = view.materialize(&map.header.theater, &|| false)?;
         // Preserve the original game's ART when an override relies on its
         // Picture declarations. Flattening both roots would erase that fallback.
@@ -736,6 +738,9 @@ impl SessionResources {
             payload,
             options,
         )?;
+        if let Some(bot) = &bot {
+            crate::playtest::PlayOptions::stage_bot(bot, folder)?;
+        }
         if separate_art || mod_root.is_some() {
             let mod_name = "MapResources";
             let target = folder.join("settings/Mods").join(mod_name);
@@ -799,6 +804,7 @@ impl SessionResources {
         }
         fs::write(config, text)?;
         Ok(PreparedSession {
+            bot,
             directory,
             ares: view.ares,
             extensions: view.config_extension_modes(),

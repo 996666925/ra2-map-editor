@@ -1,3 +1,4 @@
+mod bots;
 mod vscode;
 mod watch;
 
@@ -37,6 +38,7 @@ struct EmbeddedModules {
 pub(super) struct WasmMissionUi {
     pub(super) open: bool,
     message: String,
+    bot_check: bots::BotCheck,
     creating_project: bool,
     project_name: String,
     project_language: ProjectLanguage,
@@ -61,6 +63,7 @@ impl WasmMissionUi {
         editor: &mut Editor,
         scene: Option<&MapScene>,
     ) {
+        self.bot_check.poll(ctx, &editor.play_options.ai_bot);
         self.poll_create();
         self.poll(editor, scene);
         self.poll_build(ctx, editor, scene);
@@ -81,75 +84,86 @@ impl WasmMissionUi {
         window.open(&mut open).vscroll(true).show(ctx, |ui| {
             self.project_controls(ui, ctx, editor, scene);
             ui.separator();
-            ui.strong(tr!("地图扩展"));
-            let Some(doc) = editor.doc.as_ref().filter(|_| scene.is_some()) else {
-                ui.weak(tr!("未打开地图"));
-                return;
-            };
-            let revision = (doc.id, doc.edit_revision());
-            if self
-                .embedded
-                .as_ref()
-                .is_none_or(|entry| entry.revision != revision)
-            {
-                let bytes = doc.snapshot().bytes();
-                let modules = [ModuleKind::Rules, ModuleKind::Ui].map(|kind| match &bytes {
-                    Ok(bytes) => wasm_mission::extract_kind(kind, bytes),
-                    Err(error) => Err(anyhow::anyhow!("{error:#}")),
-                });
-                self.embedded = Some(EmbeddedModules { revision, modules });
-            }
-            let mut update = None;
-            let can_update = self.worker.is_none() && self.embed_after_build.is_none();
-            for (kind, embedded) in [ModuleKind::Rules, ModuleKind::Ui]
-                .into_iter()
-                .zip(&self.embedded.as_ref().unwrap().modules)
-            {
-                ui.push_id(kind.as_str(), |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.monospace(kind.file_name());
-                        match embedded {
-                            Ok(Some(module)) => {
-                                ui.label(tr!("{arg0} 字节", arg0 = module.len()));
-                            }
-                            Ok(None) => {
-                                ui.weak(tr!("未嵌入扩展"));
-                            }
-                            Err(_) => {}
-                        }
-                        ui.add_enabled_ui(can_update, |ui| {
-                            if ui.button(tr!("导入…")).clicked()
-                                && let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("WebAssembly", &["wasm"])
-                                    .pick_file()
-                            {
-                                update = Some((kind, Some(path)));
-                            }
-                            if let Ok(Some(module)) = embedded
-                                && ui.button(tr!("导出…")).clicked()
-                                && let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("WebAssembly", &["wasm"])
-                                    .set_file_name(kind.file_name())
-                                    .save_file()
-                            {
-                                self.message = match std::fs::write(path, module) {
-                                    Ok(()) => tr!("已导出 {arg0}", arg0 = kind.file_name()),
-                                    Err(error) => error.to_string(),
-                                };
-                            }
-                            if !matches!(embedded, Ok(None)) && ui.button(tr!("移除")).clicked() {
-                                update = Some((kind, None));
-                            }
-                        });
+            if let Some(doc) = editor.doc.as_ref().filter(|_| scene.is_some()) {
+                let revision = (doc.id, doc.edit_revision());
+                if self
+                    .embedded
+                    .as_ref()
+                    .is_none_or(|entry| entry.revision != revision)
+                {
+                    let bytes = doc.snapshot().bytes();
+                    let modules = [ModuleKind::Rules, ModuleKind::Ui].map(|kind| match &bytes {
+                        Ok(bytes) => wasm_mission::extract_kind(kind, bytes),
+                        Err(error) => Err(anyhow::anyhow!("{error:#}")),
                     });
-                    if let Err(error) = embedded {
-                        ui.label(format!("{error:#}"));
+                    self.embedded = Some(EmbeddedModules { revision, modules });
+                }
+                let mut update = None;
+                let can_update = self.worker.is_none() && self.embed_after_build.is_none();
+                for (kind, embedded) in [ModuleKind::Rules, ModuleKind::Ui]
+                    .into_iter()
+                    .zip(&self.embedded.as_ref().unwrap().modules)
+                {
+                    ui.push_id(kind.as_str(), |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.monospace(kind.file_name());
+                            match embedded {
+                                Ok(Some(module)) => {
+                                    ui.label(tr!("{arg0} 字节", arg0 = module.len()));
+                                }
+                                Ok(None) => {
+                                    ui.weak(tr!("未嵌入扩展"));
+                                }
+                                Err(_) => {}
+                            }
+                            ui.add_enabled_ui(can_update, |ui| {
+                                if ui.button(tr!("导入…")).clicked()
+                                    && let Some(path) = rfd::FileDialog::new()
+                                        .add_filter("WebAssembly", &["wasm"])
+                                        .pick_file()
+                                {
+                                    update = Some((kind, Some(path)));
+                                }
+                                if let Ok(Some(module)) = embedded
+                                    && ui.button(tr!("导出…")).clicked()
+                                    && let Some(path) = rfd::FileDialog::new()
+                                        .add_filter("WebAssembly", &["wasm"])
+                                        .set_file_name(kind.file_name())
+                                        .save_file()
+                                {
+                                    self.message = match std::fs::write(path, module) {
+                                        Ok(()) => tr!("已导出 {arg0}", arg0 = kind.file_name()),
+                                        Err(error) => error.to_string(),
+                                    };
+                                }
+                                if !matches!(embedded, Ok(None)) && ui.button(tr!("移除")).clicked()
+                                {
+                                    update = Some((kind, None));
+                                }
+                            });
+                        });
+                        if let Err(error) = embedded {
+                            ui.label(format!("{error:#}"));
+                        }
+                    });
+                }
+                if let Some((kind, path)) = update {
+                    self.begin(ctx, doc, kind, path);
+                }
+            } else {
+                ui.weak(tr!("未打开地图"));
+                // Keep all module types in one list even without a map. Only the
+                // map-backed rows need a document; the external AI stays usable.
+                ui.add_enabled_ui(false, |ui| {
+                    for kind in [ModuleKind::Rules, ModuleKind::Ui] {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.monospace(kind.file_name());
+                            let _ = ui.button(tr!("导入…"));
+                        });
                     }
                 });
             }
-            if let Some((kind, path)) = update {
-                self.begin(ctx, doc, kind, path);
-            }
+            self.bot_check.controls(ui, &mut editor.play_options.ai_bot);
             if !self.message.is_empty() {
                 ui.label(&self.message);
             }

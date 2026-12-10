@@ -2978,5 +2978,22 @@
   "恢复默认布局": "Reset workspace layout",
   "拖动标签停靠，拖动分隔线调整大小。": "Drag tabs to dock panels; drag separators to resize.",
   "返回地图画布": "Return to map canvas",
-  "返回界面画布": "Return to interface canvas"
+  "返回界面画布": "Return to interface canvas",
+  "旁观 AI 对战": "Observe AI battle",
+  "旁观者不占用地图起点；至少需要 2 个电脑。": "The observer takes no map start; at least 2 AIs are required.",
+  "旁观 AI 对战至少需要 2 个电脑。": "Observing an AI battle requires at least 2 AIs.",
+  "AI Wasm 模块（留空使用原生 AI）": "AI Wasm module (empty for native AI)",
+  "使用原生 AI": "Use native AI",
+  "所有电脑使用此模块，每个席位独立运行；模块仅用于本次试玩，不嵌入地图。": "All AIs use this module in independent instances; it is only staged for this playtest, not embedded in the map.",
+  "AI Wasm 模块文件不存在。": "The AI Wasm module file does not exist.",
+  "AI 控制：原生 AI": "AI control: native AI",
+  "AI 控制：扩展系统中的 Wasm 模块": "AI control: Wasm module from Extension System",
+  "在“扩展系统”的 AI 扩展行中选择、校验或移除模块。": "Select, validate or remove the module in the AI extension row of Extension System.",
+  "AI 扩展": "AI extension",
+  "外置 AI，仅用于试玩，不嵌入地图。": "External AI, for playtests only; not embedded in the map.",
+  "单人任务和无电脑的遭遇战忽略此设置。": "Campaign missions and skirmishes without AIs ignore this setting.",
+  "校验 AI 模块": "Validate AI module",
+  "正在校验 AI 模块…": "Validating AI module…",
+  "AI 模块校验通过；启动试玩时仍会重新校验文件。": "AI module validated; the file will be checked again when starting a playtest.",
+  "AI 模块校验线程意外结束。": "The AI module validation worker ended unexpectedly."
 }

@@ -359,3 +359,170 @@ fn speed_and_ai_choices_are_written_to_spawn_settings() {
         .is_err()
     );
 }
+
+fn battle_map(players: u8) -> MapFile {
+    vera20k_core::map::map_file::load_from_bytes(
+        ra2_map_document::new_map::NewMapOptions {
+            players,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn observer_uses_every_start_without_reserving_a_player_color() {
+    let options = PlayOptions {
+        observer: true,
+        ai: 2,
+        start: 119,
+        color: 255,
+        side: 255,
+        ..Default::default()
+    };
+    assert_eq!(options.ai_capacity(2), 2);
+    let text = options.spawn_ini(&battle_map(2)).unwrap();
+    let ini = vera20k_core::rules::ini_parser::IniFile::from_str(&text);
+    assert!(
+        ini.section_or_empty("IsSpectator")
+            .read_bool("Multi1", false)
+    );
+    assert_eq!(
+        ini.section_or_empty("Settings").read_int("PlayerCount", -1),
+        1
+    );
+    for section in ["Settings", "HouseCountries", "HouseColors"] {
+        let section = ini.section_or_empty(section);
+        assert!(!section.is_present("Multi1"));
+        assert!(!section.is_present("Side"));
+        assert!(!section.is_present("Color"));
+    }
+    let locations = ini.section_or_empty("SpawnLocations");
+    assert!(!locations.is_present("Multi1"));
+    assert_eq!(locations.read_int("Multi2", -1), 0);
+    assert_eq!(locations.read_int("Multi3", -1), 1);
+    let colors = ini.section_or_empty("HouseColors");
+    assert_eq!(colors.read_int("Multi2", -1), 0);
+    assert_eq!(colors.read_int("Multi3", -1), 1);
+}
+
+#[test]
+fn observer_requires_two_ais_and_still_uses_one_house_slot() {
+    let mut options = PlayOptions {
+        observer: true,
+        ..Default::default()
+    };
+    for ai in [0, 1, 3, 120] {
+        options.ai = ai;
+        assert!(options.spawn_ini(&battle_map(2)).is_err());
+    }
+    options.ai = 2;
+    assert!(options.spawn_ini(&battle_map(2)).is_ok());
+    assert_eq!(options.ai_capacity(120), 119);
+    assert_eq!(options.ai_capacity(0), 0);
+    options.ai = 119;
+    assert!(options.spawn_ini(&battle_map(120)).is_ok());
+    options.ai = 120;
+    assert!(options.spawn_ini(&battle_map(120)).is_err());
+    options.observer = false;
+    assert_eq!(options.ai_capacity(2), 1);
+    options.ai = 2;
+    assert!(options.spawn_ini(&battle_map(2)).is_err());
+}
+
+#[test]
+fn bots_validate_stage_and_use_the_same_snapshot_for_every_ai() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("机器人.wasm");
+    let bytes = b"\0asm\x01\0\0\0";
+    std::fs::write(&source, bytes).unwrap();
+    let options = PlayOptions {
+        observer: true,
+        ai: 2,
+        ai_bot: source.display().to_string(),
+        ..Default::default()
+    };
+    let bot = options.load_bot().unwrap().unwrap();
+    std::fs::write(&source, b"changed after validation").unwrap();
+    PlayOptions::stage_bot(&bot, root.path()).unwrap();
+    assert_eq!(
+        std::fs::read(root.path().join("settings/Bots/editor-bot.wasm")).unwrap(),
+        bytes
+    );
+    let text = options
+        .spawn_ini_with_bot(
+            &battle_map(2),
+            vera20k_core::util::ares_launch::AresSetting::Auto,
+            Some(&bot),
+        )
+        .unwrap();
+    let ini = vera20k_core::rules::ini_parser::IniFile::from_str(&text);
+    for slot in ["Multi2", "Multi3"] {
+        assert_eq!(
+            ini.section_or_empty("HouseBots").read_name(slot, 65),
+            Some(BOT_FILE_NAME)
+        );
+        assert_eq!(
+            ini.section_or_empty("HouseBotDigests").read_name(slot, 65),
+            Some(bot.digest.as_str())
+        );
+    }
+    assert!(!ini.section_or_empty("HouseBots").is_present("Multi1"));
+    assert!(options.load_bot().is_err());
+}
+
+#[test]
+fn bots_reject_missing_invalid_oversized_and_rules_stage_modules() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("bot.wasm");
+    let options = PlayOptions {
+        ai: 1,
+        ai_bot: source.display().to_string(),
+        ..Default::default()
+    };
+    assert!(options.load_bot().is_err());
+    for bytes in [b"not wasm".to_vec(), vec![0; 8 * 1024 * 1024 + 1],
+        // (module (func (export "on_rules") (param i32) (result i32) local.get 0))
+        b"\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x02\x01\0\x07\x0c\x01\x08on_rules\0\0\x0a\x06\x01\x04\0\x20\0\x0b".to_vec(),
+    ] {
+        std::fs::write(&source, bytes).unwrap();
+        assert!(options.load_bot().is_err());
+    }
+    std::fs::write(&source, b"\0asm\x01\0\0\0").unwrap();
+    assert!(options.load_bot().is_ok());
+    let rules_module = b"\0asm\x01\0\0\0\x01\x06\x01\x60\x01\x7f\x01\x7f\x03\x02\x01\0\x07\x0c\x01\x08on_rules\0\0\x0a\x06\x01\x04\0\x20\0\x0b";
+    std::fs::write(&source, rules_module).unwrap();
+    assert!(format!("{:#}", options.load_bot().err().unwrap()).contains("on_rules"));
+}
+
+#[test]
+fn dormant_bot_and_observer_options_do_not_affect_native_ai_or_campaign() {
+    let mut options = PlayOptions {
+        ai_bot: "missing.wasm".into(),
+        ..Default::default()
+    };
+    assert!(options.load_bot().unwrap().is_none());
+    let text = options.spawn_ini(&battle_map(2)).unwrap();
+    assert!(!text.contains("HouseBots"));
+    assert!(!text.contains("IsSpectator"));
+    options.mission = true;
+    options.observer = true;
+    options.ai = 120;
+    assert!(options.load_bot().unwrap().is_none());
+    let mut bytes = ra2_map_document::new_map::NewMapOptions::default()
+        .bytes()
+        .unwrap();
+    for (section, key, value) in [
+        ("Basic", "Player", "Americans"),
+        ("Houses", "0", "Americans"),
+        ("Americans", "Country", "Americans"),
+    ] {
+        bytes = vera20k_core::util::ini_writer::set_ini_values(&bytes, section, &[(key, value)]);
+    }
+    let map = vera20k_core::map::map_file::load_from_bytes(bytes).unwrap();
+    let text = options.spawn_ini(&map).unwrap();
+    assert!(!text.contains("HouseBots"));
+    assert!(!text.contains("IsSpectator"));
+}

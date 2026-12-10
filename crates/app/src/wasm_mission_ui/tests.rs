@@ -276,11 +276,15 @@ fn pending_extension_writes_cannot_replace_each_other() {
         .build_ui(|ui| state.borrow_mut().show(ui.ctx(), &mut editor, Some(&scene)));
     harness.run();
     let imports: Vec<_> = harness.get_all_by_label("Import\u{2026}").collect();
-    assert_eq!(imports.len(), 2);
+    assert_eq!(imports.len(), 3);
     assert!(
-        imports
+        imports[..2]
             .iter()
             .all(|node| node.accesskit_node().is_disabled())
+    );
+    assert!(
+        !imports[2].accesskit_node().is_disabled(),
+        "external AI does not write the map"
     );
     assert!(
         harness

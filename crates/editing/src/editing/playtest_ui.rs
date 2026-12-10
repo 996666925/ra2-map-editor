@@ -240,7 +240,6 @@ impl Editor {
         });
         ui.separator();
         let starts = self.doc.as_ref().map(map_starts).unwrap_or_default();
-        let capacity = starts.len().saturating_sub(1) as u8;
         let mut invalid = None;
         egui::ScrollArea::vertical()
             .id_salt("playtest-options")
@@ -274,23 +273,30 @@ impl Editor {
                     }
                 } else {
                     ui.strong(tr!("玩家与电脑"));
-                    country(ui, "playtest-player-country", tr!("玩家国家"), &mut o.side);
-                    ui.horizontal(|ui| {
-                        ui.label(tr!("玩家起点"));
-                        egui::ComboBox::from_id_salt("playtest-start")
-                            .selected_text(tr!("航点 {arg0}", arg0 = o.start))
-                            .show_ui(ui, |ui| {
-                                for start in &starts {
-                                    ui.selectable_value(
-                                        &mut o.start,
-                                        *start,
-                                        tr!("航点 {start}", start = start),
-                                    );
-                                }
-                            });
+                    ui.checkbox(&mut o.observer, tr!("旁观 AI 对战"));
+                    if o.observer {
+                        ui.small(tr!("旁观者不占用地图起点；至少需要 2 个电脑。"));
+                    }
+                    let capacity = o.ai_capacity(starts.len());
+                    ui.add_enabled_ui(!o.observer, |ui| {
+                        country(ui, "playtest-player-country", tr!("玩家国家"), &mut o.side);
+                        ui.horizontal(|ui| {
+                            ui.label(tr!("玩家起点"));
+                            egui::ComboBox::from_id_salt("playtest-start")
+                                .selected_text(tr!("航点 {arg0}", arg0 = o.start))
+                                .show_ui(ui, |ui| {
+                                    for start in &starts {
+                                        ui.selectable_value(
+                                            &mut o.start,
+                                            *start,
+                                            tr!("航点 {start}", start = start),
+                                        );
+                                    }
+                                });
+                        });
                     });
                     ui.horizontal(|ui| {
-                        ui.label(tr!("电脑数量"));
+                        let label = ui.label(tr!("电脑数量"));
                         egui::ComboBox::from_id_salt("playtest-ai-count")
                             .selected_text(if o.ai == 0 {
                                 tr!("不添加电脑").into()
@@ -298,15 +304,19 @@ impl Editor {
                                 tr!("{arg0} 个电脑", arg0 = o.ai)
                             })
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut o.ai, 0, tr!("不添加电脑"));
-                                for count in 1..=capacity {
+                                if !o.observer {
+                                    ui.selectable_value(&mut o.ai, 0, tr!("不添加电脑"));
+                                }
+                                for count in (if o.observer { 2 } else { 1 })..=capacity {
                                     ui.selectable_value(
                                         &mut o.ai,
                                         count,
                                         tr!("{count} 个电脑", count = count),
                                     );
                                 }
-                            });
+                            })
+                            .response
+                            .labelled_by(label.id);
                     });
                     ui.add_enabled_ui(o.ai > 0, |ui| {
                         country(ui, "playtest-ai-country", tr!("电脑国家"), &mut o.ai_side);
@@ -320,6 +330,15 @@ impl Editor {
                             }
                         });
                     });
+                    if o.ai_bot.is_empty() {
+                        ui.small(tr!("AI 控制：原生 AI"));
+                    } else {
+                        ui.small(tr!("AI 控制：扩展系统中的 Wasm 模块"));
+                        ui.small(tr!("在“扩展系统”的 AI 扩展行中选择、校验或移除模块。"));
+                        if o.ai > 0 && !Path::new(&o.ai_bot).is_file() {
+                            invalid = Some(tr!("AI Wasm 模块文件不存在。").into());
+                        }
+                    }
                     ui.small(tr!(
                         "地图可用玩家起点 {arg0} 个，最多添加 {capacity} 个电脑。",
                         arg0 = starts.len(),
@@ -329,7 +348,9 @@ impl Editor {
                     if o.ai >= PLAYER_COLOR_COUNT {
                         ui.small(tr!("超过 8 人时循环使用现有 8 种玩家颜色。"));
                     }
-                    if !starts.contains(&o.start) {
+                    if o.observer && o.ai < 2 {
+                        invalid = Some(tr!("旁观 AI 对战至少需要 2 个电脑。").into());
+                    } else if !o.observer && !starts.contains(&o.start) {
                         invalid = Some(
                             tr!("试玩起点需从航点 0 连续编号，请选择范围内的起点。").to_owned(),
                         );
@@ -355,7 +376,8 @@ impl Editor {
                         );
                         ui.add(egui::Slider::new(&mut o.units, 0..=50).text(tr!("初始单位")));
                         ui.add(egui::Slider::new(&mut o.tech, 0..=10).text(tr!("科技等级")));
-                        ui.add(
+                        ui.add_enabled(
+                            !o.observer,
                             egui::Slider::new(&mut o.color, 0..=PLAYER_COLOR_COUNT - 1)
                                 .text(tr!("玩家颜色")),
                         );

@@ -1304,3 +1304,42 @@ fn session_and_spawn_preserve_all_extension_overrides_for_skirmish_and_campaign(
     assert_eq!(MapResources::read(&source).unwrap().unwrap(), config);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn prepared_playtest_keeps_the_validated_bot_after_the_source_is_removed() {
+    let game = ra2_map_assets::test_support::Fixture::new();
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("机器人.wasm");
+    let bytes = b"\0asm\x01\0\0\0";
+    fs::write(&source, bytes).unwrap();
+    let folder = temp.path().join("session");
+    fs::create_dir(&folder).unwrap();
+    let options = crate::playtest::PlayOptions {
+        observer: true,
+        ai: 2,
+        ai_bot: source.display().to_string(),
+        ..Default::default()
+    };
+    let map = ra2_map_document::new_map::NewMapOptions {
+        players: 2,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let prepared = SessionResources::read(&game.0, None, None)
+        .unwrap()
+        .prepare(&map, &folder, &options)
+        .unwrap();
+    fs::remove_file(&source).unwrap();
+    let spawn = prepared.spawn_ini(&options).unwrap();
+    let ini = vera20k_core::rules::ini_parser::IniFile::from_str(&spawn);
+    let staged = fs::read(folder.join("settings/Bots/editor-bot.wasm")).unwrap();
+    assert_eq!(staged, bytes);
+    let digest = vera20k_core::util::sha256::sha256_hex(&staged);
+    for slot in ["Multi2", "Multi3"] {
+        assert_eq!(
+            ini.section_or_empty("HouseBotDigests").read_name(slot, 65),
+            Some(digest.as_str())
+        );
+    }
+}
