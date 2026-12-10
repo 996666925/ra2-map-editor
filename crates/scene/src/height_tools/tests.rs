@@ -730,3 +730,187 @@ fn raw_cliff_height_moves_cropped_subtiles_and_checks_the_implied_base() {
     );
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
 }
+
+#[test]
+fn ground_selection_stays_inside_the_brush_and_does_not_cross_partial_cliff_art() {
+    let (mut doc, scene) = setup_level(0);
+    let brush = scene
+        .brushes
+        .iter()
+        .find(|b| {
+            scene
+                .palette
+                .groups
+                .get(&b.key.tile_id)
+                .is_some_and(|g| g.category == TerrainCategory::Cliff)
+        })
+        .unwrap();
+    for y in 43..=49 {
+        doc.set(
+            Target::Terrain([46, y]),
+            Some(Value::Terrain(TerrainValue {
+                tile: brush.raw,
+                sub: brush.key.sub_tile,
+                level: 0,
+                ice: 0,
+            })),
+        )
+        .unwrap();
+    }
+    let selected = cliff_tools::rectangle([43, 43], [49, 49]);
+    let before = doc.snapshot().bytes().unwrap();
+    let left = ground_selection(&doc, &scene, &selected, [45, 46]).unwrap();
+    assert_eq!(left.len(), 21);
+    assert!(left.iter().all(|at| at[0] < 46));
+    let right = ground_selection(&doc, &scene, &selected, [47, 46]).unwrap();
+    assert_eq!(right.len(), 21);
+    assert!(right.iter().all(|at| at[0] > 46));
+    assert!(
+        ground_selection(&doc, &scene, &selected, [46, 46])
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    // This open line may be walked around only if that route was brushed too.
+    let wider = cliff_tools::rectangle([43, 42], [49, 50]);
+    assert!(
+        ground_selection(&doc, &scene, &wider, [45, 46])
+            .unwrap()
+            .contains(&[47, 46])
+    );
+}
+
+#[test]
+fn ground_selection_keeps_diagonally_touching_cliff_corners_closed() {
+    let (mut doc, scene) = setup_level(0);
+    let brush = scene
+        .brushes
+        .iter()
+        .find(|b| {
+            scene
+                .palette
+                .groups
+                .get(&b.key.tile_id)
+                .is_some_and(|g| g.category == TerrainCategory::Cliff)
+        })
+        .unwrap();
+    let selected = cliff_tools::rectangle([43, 43], [49, 49]);
+    for x in 43..=49 {
+        doc.set(
+            Target::Terrain([x, x]),
+            Some(Value::Terrain(TerrainValue {
+                tile: brush.raw,
+                sub: brush.key.sub_tile,
+                level: 0,
+                ice: 0,
+            })),
+        )
+        .unwrap();
+    }
+    let ground = ground_selection(&doc, &scene, &selected, [45, 46]).unwrap();
+    assert_eq!(ground.len(), 21);
+    assert!(ground.iter().all(|at| at[0] < at[1]));
+}
+
+#[test]
+fn ground_selection_leaves_an_ordinary_brush_unchanged_and_handles_edges_and_empty_input() {
+    let (doc, scene) = setup_level(0);
+    let seed = [60, 1];
+    let selected = cliff_tools::rectangle([58, 0], [62, 3])
+        .into_iter()
+        .filter(|&at| doc.contains_cell(at))
+        .collect();
+    assert_eq!(
+        ground_selection(&doc, &scene, &selected, seed).unwrap(),
+        selected
+    );
+    assert!(
+        ground_selection(&doc, &scene, &BTreeSet::new(), seed)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn ground_selection_keeps_one_cell_diagonal_brush_strokes_connected() {
+    let (doc, scene) = setup_level(0);
+    let selected = (43..=49).map(|x| [x, x]).collect();
+    assert_eq!(
+        ground_selection(&doc, &scene, &selected, [43, 43]).unwrap(),
+        selected
+    );
+}
+
+#[test]
+fn ground_selection_preserves_disjoint_samples_when_no_cliff_is_nearby() {
+    let (doc, scene) = setup_level(0);
+    let selected = BTreeSet::from([[40, 40], [50, 50]]);
+    assert_eq!(
+        ground_selection(&doc, &scene, &selected, [40, 40]).unwrap(),
+        selected
+    );
+}
+
+#[test]
+fn ground_selection_cannot_squeeze_between_unbrushed_cliff_corners() {
+    let (mut doc, scene) = setup_level(0);
+    let brush = scene
+        .brushes
+        .iter()
+        .find(|b| {
+            scene
+                .palette
+                .groups
+                .get(&b.key.tile_id)
+                .is_some_and(|g| g.category == TerrainCategory::Cliff)
+        })
+        .unwrap();
+    for at in [[45, 45], [46, 46]] {
+        doc.set(
+            Target::Terrain(at),
+            Some(Value::Terrain(TerrainValue {
+                tile: brush.raw,
+                sub: brush.key.sub_tile,
+                level: 0,
+                ice: 0,
+            })),
+        )
+        .unwrap();
+    }
+    let selected = BTreeSet::from([[45, 46], [46, 45]]);
+    assert_eq!(
+        ground_selection(&doc, &scene, &selected, [45, 46]).unwrap(),
+        BTreeSet::from([[45, 46]])
+    );
+}
+
+#[test]
+fn ground_selection_treats_malformed_unedited_cliff_art_as_a_barrier_not_an_edit_error() {
+    let (mut doc, scene) = setup_level(0);
+    let brush = scene
+        .brushes
+        .iter()
+        .find(|b| {
+            scene
+                .palette
+                .groups
+                .get(&b.key.tile_id)
+                .is_some_and(|g| g.category == TerrainCategory::Cliff)
+        })
+        .unwrap();
+    doc.set(
+        Target::Terrain([46, 46]),
+        Some(Value::Terrain(TerrainValue {
+            tile: brush.raw,
+            sub: 255,
+            level: 0,
+            ice: 0,
+        })),
+    )
+    .unwrap();
+    let selected = BTreeSet::from([[45, 46]]);
+    assert_eq!(
+        ground_selection(&doc, &scene, &selected, [45, 46]).unwrap(),
+        selected
+    );
+}

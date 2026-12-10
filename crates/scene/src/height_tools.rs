@@ -9,6 +9,16 @@ use ra2_map_assets::terrain_library::TerrainCategory;
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// Boundary detection needs tile identity, not complete or valid TMP geometry.
+pub(crate) fn is_cliff(scene: &MapScene, value: TerrainValue) -> bool {
+    scene
+        .palette
+        .raw_ids
+        .get(&value.tile)
+        .and_then(|tile| scene.palette.groups.get(tile))
+        .is_some_and(|group| group.category == TerrainCategory::Cliff)
+}
+
 /// Per-cell geometry also works for deliberately hand-assembled partial stamps.
 pub(crate) fn cliff_geometry(scene: &MapScene, v: TerrainValue) -> Result<Option<(u8, u8)>> {
     let Some(&tile) = scene.palette.raw_ids.get(&v.tile) else {
@@ -156,6 +166,74 @@ pub fn cliff_selection(
         }
     }
     Ok(Some(selected))
+}
+
+/// Keep the ground reachable from the stroke origin inside the brushed area.
+/// Cliff subtiles are barriers even when both banks still have the same height.
+/// Diagonal brush samples join only across cliff-free corners, so a one-cell
+/// diagonal stroke still works without leaking through touching cliff faces.
+pub fn ground_selection(
+    doc: &MapDocument,
+    scene: &MapScene,
+    selected: &BTreeSet<Cell>,
+    seed: Cell,
+) -> Result<BTreeSet<Cell>> {
+    if !selected.contains(&seed) {
+        return Ok(BTreeSet::new());
+    }
+    // Include corner intermediates so thin diagonal strokes cannot squeeze
+    // through two touching cliff cells, even when neither face was brushed.
+    let nearby: BTreeSet<_> = selected
+        .iter()
+        .copied()
+        .flat_map(|at| std::iter::once(at).chain(terrain_tools::neighbors(at)))
+        .collect();
+    let mut cliffs = BTreeSet::new();
+    for at in nearby {
+        if selected.contains(&at) {
+            doc.check_cell(at)?;
+        }
+        if is_cliff(scene, value(doc, scene, at)) {
+            cliffs.insert(at);
+        }
+    }
+    if cliffs.is_empty() {
+        // Leaving and re-entering the canvas may create disjoint samples.
+        // Preserve the ordinary height brush when no cliff boundary is nearby.
+        return Ok(selected.clone());
+    }
+    let mut queue = VecDeque::from([seed]);
+    let mut seen = BTreeSet::new();
+    let mut ground = BTreeSet::new();
+    while let Some(at) = queue.pop_front() {
+        if !selected.contains(&at) || !seen.insert(at) {
+            continue;
+        }
+        if cliffs.contains(&at) {
+            continue;
+        }
+        ground.insert(at);
+        queue.extend(terrain_tools::neighbors(at));
+        for dx in [-1, 1] {
+            for dy in [-1, 1] {
+                let (Ok(x), Ok(y)) = (
+                    u16::try_from(i32::from(at[0]) + dx),
+                    u16::try_from(i32::from(at[1]) + dy),
+                ) else {
+                    continue;
+                };
+                let diagonal = [x, y];
+                if selected.contains(&diagonal)
+                    && !seen.contains(&diagonal)
+                    && !cliffs.contains(&[x, at[1]])
+                    && !cliffs.contains(&[at[0], y])
+                {
+                    queue.push_back(diagonal);
+                }
+            }
+        }
+    }
+    Ok(ground)
 }
 
 /// A cliff click samples its top even when the picked subtile is the lower face.

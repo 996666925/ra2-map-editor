@@ -86,7 +86,25 @@ impl HeightEdit {
                     force: settings.force,
                     paved_roads: true,
                 };
-                let mut vertex_cells = cells.clone();
+                // Ground strokes stay on the starting side of existing cliffs,
+                // including raw edits and contours whose interior is still low.
+                let ground_cells = if settings.mode == TerrainMode::Raise
+                    && cliff_cells.is_none()
+                    && !settings.force
+                    && let Some(origin) = settings.origin
+                {
+                    if settings.vertices {
+                        ra2_map_scene::flatten_tools::vertex_selection(
+                            doc, scene, cells, origin, options,
+                        )?
+                    } else {
+                        ra2_map_scene::height_tools::ground_selection(doc, scene, cells, origin)?
+                    }
+                } else {
+                    cells.clone()
+                };
+                let excluded: BTreeSet<_> = cells.difference(&ground_cells).copied().collect();
+                let mut vertex_cells = ground_cells.clone();
                 vertex_cells.extend(settings.origin);
                 let vertex_heights = if settings.vertices {
                     ra2_map_scene::flatten_tools::vertex_heights_with_options(
@@ -108,17 +126,20 @@ impl HeightEdit {
                 let source = settings.origin.map(old_height);
                 let editable = if settings.smooth && cliff_cells.is_none() {
                     if settings.vertices {
-                        cells
+                        ground_cells
                             .intersection(&vertex_heights.keys().copied().collect())
                             .copied()
                             .collect()
                     } else {
                         ra2_map_scene::flatten_tools::editable_cells_with_options(
-                            doc, scene, cells, options,
+                            doc,
+                            scene,
+                            &ground_cells,
+                            options,
                         )?
                     }
                 } else {
-                    cells.clone()
+                    ground_cells
                 };
                 let ground: BTreeSet<_> = editable
                     .iter()
@@ -153,8 +174,10 @@ impl HeightEdit {
                         terrain_tools::HeightChange::To(level) => level,
                         _ => settings.change.target(settings.mode, source.unwrap_or(0)),
                     };
-                    let plan = ra2_map_scene::flatten_tools::plan_with_options(
-                        doc, scene, selected, target, true, options,
+                    // Only cliff reachability exclusions become barriers. Cells
+                    // skipped by the source-height filter still accept slopes.
+                    let plan = ra2_map_scene::flatten_tools::plan_height_stroke(
+                        doc, scene, selected, &excluded, target, options,
                     )?;
                     let changed = plan.apply(&mut copy)?;
                     road_slopes = plan.cliffs;

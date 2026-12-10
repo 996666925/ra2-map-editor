@@ -265,3 +265,120 @@ fn smooth_lowering_beside_high_bridges_uses_the_ordinary_terrain_plan() {
         assert!(actual.overlays.is_empty());
     }
 }
+
+#[test]
+fn vertex_selection_uses_the_picked_surface_on_both_banks_and_cliff_coordinates() {
+    let (mut doc, scene) = setup();
+    wall(&mut doc, &scene);
+    let cells = crate::cliff_tools::rectangle([43, 43], [49, 49]);
+    let options = Options {
+        vertices: true,
+        ..Default::default()
+    };
+    let left = vertex_selection(&doc, &scene, &cells, [45, 46], options).unwrap();
+    assert!(
+        left.contains(&[46, 46]),
+        "a coordinate on the cliff can pick the left ground vertex"
+    );
+    assert!(left.iter().all(|at| at[0] <= 46));
+    assert_eq!(
+        vertex_selection(&doc, &scene, &cells, [46, 46], options).unwrap(),
+        left
+    );
+    let right = vertex_selection(&doc, &scene, &cells, [47, 46], options).unwrap();
+    assert!(right.contains(&[47, 46]));
+    assert!(right.iter().all(|at| at[0] >= 47));
+    assert!(left.is_disjoint(&right));
+}
+
+#[test]
+fn vertex_selection_does_not_join_surfaces_across_diagonally_touching_cliffs() {
+    let (mut doc, scene) = setup();
+    let brush = scene
+        .brushes
+        .iter()
+        .find(|b| {
+            scene.palette.groups.get(&b.key.tile_id).is_some_and(|g| {
+                g.category == ra2_map_assets::terrain_library::TerrainCategory::Cliff
+            })
+        })
+        .unwrap();
+    for x in 35..=55 {
+        doc.set(
+            Target::Terrain([x, x]),
+            Some(Value::Terrain(TerrainValue {
+                tile: brush.raw,
+                sub: brush.key.sub_tile,
+                level: 4,
+                ice: 0,
+            })),
+        )
+        .unwrap();
+    }
+    let cells = crate::cliff_tools::rectangle([43, 43], [49, 49]);
+    for steep in [false, true] {
+        let options = Options {
+            vertices: true,
+            steep,
+            ..Default::default()
+        };
+        for (seed, left) in [([45, 46], true), ([46, 45], false)] {
+            let selected = vertex_selection(&doc, &scene, &cells, seed, options).unwrap();
+            let plan = plan_with_options(&doc, &scene, &selected, 5, true, options).unwrap();
+            assert!(!plan.edits.is_empty());
+            assert!(
+                plan.edits
+                    .keys()
+                    .all(|at| if left { at[0] < at[1] } else { at[0] > at[1] })
+            );
+        }
+    }
+}
+
+#[test]
+fn vertex_selection_preserves_disjoint_samples_without_cliffs_and_handles_empty_input() {
+    let (doc, scene) = setup();
+    let selected = BTreeSet::from([[40, 40], [50, 50]]);
+    let options = Options {
+        vertices: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        vertex_selection(&doc, &scene, &selected, [40, 40], options).unwrap(),
+        selected
+    );
+    assert!(
+        vertex_selection(&doc, &scene, &BTreeSet::new(), [40, 40], options)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        vertex_selection(&doc, &scene, &selected, [45, 45], options)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn vertex_selection_preserves_thin_diagonal_strokes_beside_cliffs_in_steep_mode() {
+    let (mut doc, scene) = setup();
+    wall(&mut doc, &scene);
+    let cells = BTreeSet::from([[44, 44], [45, 45], [46, 46]]);
+    for steep in [false, true] {
+        assert_eq!(
+            vertex_selection(
+                &doc,
+                &scene,
+                &cells,
+                [44, 44],
+                Options {
+                    steep,
+                    vertices: true,
+                    ..Default::default()
+                }
+            )
+            .unwrap(),
+            cells
+        );
+    }
+}

@@ -420,6 +420,56 @@ pub fn vertex_heights_with_options(
         .collect())
 }
 
+/// Select picked vertices on the starting surface, not terrain cells at the
+/// same coordinates. A vertex may be on a cliff cell yet belong to a valid
+/// adjacent ground surface; its part identifies the correct bank at corners.
+pub fn vertex_selection(
+    doc: &MapDocument,
+    scene: &MapScene,
+    cells: &BTreeSet<Cell>,
+    seed: Cell,
+    options: Options,
+) -> Result<BTreeSet<Cell>> {
+    let mut surface = surface(doc, scene, options)?;
+    // Reachability is topological; steepness only constrains slope propagation.
+    surface.steep = false;
+    let mut picked = BTreeMap::new();
+    let mut near_cliff = false;
+    for &at in cells {
+        doc.check_cell(at)?;
+        if let Some(vertex) = picked_vertex(&mut surface, at) {
+            picked.insert(at, vertex);
+        }
+        near_cliff |= Surface::owners(Vertex {
+            x: i32::from(at[0]),
+            y: i32::from(at[1]),
+            part: 0,
+        })
+        .into_iter()
+        .filter_map(|(x, y)| Some([u16::try_from(x).ok()?, u16::try_from(y).ok()?]))
+        .any(|at| crate::height_tools::is_cliff(scene, value(doc, scene, at)));
+    }
+    let Some(&seed) = picked.get(&seed) else {
+        return Ok(BTreeSet::new());
+    };
+    if !near_cliff {
+        return Ok(picked.into_keys().collect());
+    }
+    let allowed: BTreeSet<_> = picked.values().copied().collect();
+    let mut queue = VecDeque::from([seed]);
+    let mut reached = BTreeSet::new();
+    while let Some(vertex) = queue.pop_front() {
+        if !allowed.contains(&vertex) || !reached.insert(vertex) {
+            continue;
+        }
+        queue.extend(surface.neighbours(vertex));
+    }
+    Ok(picked
+        .into_iter()
+        .filter_map(|(at, vertex)| reached.contains(&vertex).then_some(at))
+        .collect())
+}
+
 /// Smooth through editable ground surfaces, treating cliff faces as holes in
 /// that surface rather than locking every adjacent corner (the RMG rule).
 /// This follows FA2's vertex maximum, one-level neighbour limit, and ramp
@@ -465,6 +515,61 @@ pub fn plan_with_options(
     smooth: bool,
     options: Options,
 ) -> Result<crate::cliff_tools::PlateauPlan> {
+    plan_on_surface(
+        doc,
+        scene,
+        selected,
+        target,
+        smooth,
+        options,
+        &BTreeSet::new(),
+    )
+}
+
+/// Smooth a height stroke without revisiting the bank excluded by cliff
+/// selection. Keep barriers in the solver, rather than cropping its output.
+pub fn plan_height_stroke(
+    doc: &MapDocument,
+    scene: &MapScene,
+    selected: &BTreeSet<Cell>,
+    excluded: &BTreeSet<Cell>,
+    target: u8,
+    options: Options,
+) -> Result<crate::cliff_tools::PlateauPlan> {
+    let mut barriers = excluded.clone();
+    if options.vertices {
+        let mut surface = surface(doc, scene, options)?;
+        let mut kept = BTreeSet::new();
+        let mut protected = BTreeSet::new();
+        for &at in selected.iter().chain(excluded) {
+            let Some(vertex) = picked_vertex(&mut surface, at) else {
+                continue;
+            };
+            let cells = if selected.contains(&at) {
+                &mut kept
+            } else {
+                &mut protected
+            };
+            for (i, (x, y)) in Surface::owners(vertex).into_iter().enumerate() {
+                if vertex.part & (1 << i) != 0 {
+                    cells.insert([u16::try_from(x)?, u16::try_from(y)?]);
+                }
+            }
+        }
+        barriers = protected.difference(&kept).copied().collect();
+    }
+    plan_on_surface(doc, scene, selected, target, true, options, &barriers)
+}
+
+fn plan_on_surface(
+    doc: &MapDocument,
+    scene: &MapScene,
+    selected: &BTreeSet<Cell>,
+    target: u8,
+    smooth: bool,
+    options: Options,
+    barriers: &BTreeSet<Cell>,
+) -> Result<crate::cliff_tools::PlateauPlan> {
     use crate::{cliff_tools::PlateauPlan, terrain_tools::TerrainMode};
     if !smooth {
         let mut copy = doc.fork();
@@ -497,6 +602,7 @@ pub fn plan_with_options(
         "当前环境没有可用的坡面模板"
     );
     let mut surface = surface(doc, scene, options)?;
+    surface.blocked.extend(barriers);
     let mut seeds = BTreeSet::new();
     for &at in selected {
         doc.check_cell(at)?;

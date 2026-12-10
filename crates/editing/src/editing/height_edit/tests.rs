@@ -280,3 +280,291 @@ fn raise_preview_draws_paved_slope_textures_and_commits_the_same_tiles() {
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// Place only the cliff art: both banks deliberately remain at level zero.
+fn unfilled_cliff_scene(e: &mut Editor) -> (MapScene, BTreeSet<Cell>) {
+    let fixture = ra2_map_assets::test_support::Fixture::with_authoring();
+    let mut install = fixture.install();
+    install.catalog = ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
+    let scene = crate::map::load_scene_bytes(
+        &mut install,
+        "unfilled-cliffs.map",
+        "test".into(),
+        crate::new_map::NewMapOptions {
+            width: 60,
+            height: 60,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+        Instant::now(),
+    )
+    .unwrap();
+    e.attach(&scene);
+    let ring = ra2_map_scene::cliff_tools::plan(
+        e.doc.as_ref().unwrap(),
+        &scene,
+        ra2_map_scene::cliff_tools::rectangle([40, 40], [52, 52]),
+        0,
+    )
+    .unwrap();
+    for (&at, &v) in &ring.edits {
+        let cliff = scene
+            .palette
+            .raw_ids
+            .get(&v.tile)
+            .and_then(|tile| scene.palette.groups.get(tile))
+            .is_some_and(|group| {
+                group.category == ra2_map_assets::terrain_library::TerrainCategory::Cliff
+            });
+        if cliff {
+            e.doc
+                .as_mut()
+                .unwrap()
+                .set(Target::Terrain(at), Some(Value::Terrain(v)))
+                .unwrap();
+        }
+    }
+    e.doc.as_mut().unwrap().commit("unfilled cliff outline");
+    assert_eq!(
+        terrain_tools::value(e.doc.as_ref().unwrap(), &scene, [46, 46]).level,
+        0
+    );
+    assert_eq!(
+        terrain_tools::value(e.doc.as_ref().unwrap(), &scene, [35, 46]).level,
+        0
+    );
+    (scene, ring.interior)
+}
+
+#[test]
+fn raising_unfilled_cliff_interior_protects_the_exterior_in_raw_and_smooth_modes() {
+    let (mut e, _, root) = editor();
+    let (scene, interior) = unfilled_cliff_scene(&mut e);
+    e.activate_terrain_mode(TerrainMode::Raise);
+    e.radius = 31;
+    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    for smooth in [false, true] {
+        for absolute in [false, true] {
+            for lat in [false, true] {
+                e.smooth_heights = smooth;
+                e.auto_lat = lat;
+                e.height_absolute = absolute;
+                e.height_step = 1;
+                e.height_target = 4;
+                let hover = e.raise_lower_plan(&scene, Some([46, 46])).unwrap();
+                assert!(hover.edits.contains_key(&[46, 46]));
+                assert!(
+                    hover.edits.keys().all(|at| interior.contains(at)),
+                    "smooth={smooth}, absolute={absolute}, lat={lat}"
+                );
+                e.pointer(&scene, Some([46, 46]), true, true, false, None);
+                e.pointer(&scene, Some([54, 46]), false, true, false, None);
+                let plan = e.raise_lower_plan(&scene, None).unwrap();
+                assert!(plan.edits.contains_key(&[46, 46]));
+                assert!(
+                    plan.edits.keys().all(|at| interior.contains(at)),
+                    "dragging across the wall must keep the starting bank"
+                );
+                assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+                e.pointer(&scene, None, false, false, true, None);
+                for (&at, &v) in &plan.edits {
+                    assert_eq!(terrain_tools::value(e.doc.as_ref().unwrap(), &scene, at), v);
+                }
+                e.history(false, &scene);
+                assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+                e.history(true, &scene);
+                for (&at, &v) in &plan.edits {
+                    assert_eq!(terrain_tools::value(e.doc.as_ref().unwrap(), &scene, at), v);
+                }
+                e.history(false, &scene);
+            }
+        }
+    }
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn raising_from_outside_cliffs_protects_the_unfilled_interior() {
+    let (mut e, _, root) = editor();
+    let (scene, interior) = unfilled_cliff_scene(&mut e);
+    e.activate_terrain_mode(TerrainMode::Raise);
+    e.radius = 31;
+    e.height_step = 1;
+    e.auto_lat = false;
+    for smooth in [false, true] {
+        e.smooth_heights = smooth;
+        let plan = e.raise_lower_plan(&scene, Some([35, 46])).unwrap();
+        assert!(plan.edits.contains_key(&[35, 46]));
+        assert!(plan.edits.keys().all(|at| !interior.contains(at)));
+    }
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn raising_one_cell_diagonal_strokes_still_edits_every_sample() {
+    let (mut e, _, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    e.activate_terrain_mode(TerrainMode::Raise);
+    e.smooth_heights = false;
+    e.auto_lat = false;
+    e.radius = 1;
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    e.pointer(&scene, Some([24, 24]), false, true, false, None);
+    e.pointer(&scene, None, false, true, false, None);
+    e.pointer(&scene, Some([26, 24]), false, true, false, None);
+    let plan = e.raise_lower_plan(&scene, None).unwrap();
+    assert_eq!(
+        plan.edits.keys().copied().collect::<BTreeSet<_>>(),
+        (20..=24).map(|x| [x, x]).chain([[26, 24]]).collect()
+    );
+    e.pointer(&scene, None, false, false, true, None);
+    for at in (20..=24).map(|x| [x, x]).chain([[26, 24]]) {
+        assert_eq!(
+            terrain_tools::value(e.doc.as_ref().unwrap(), &scene, at).level,
+            1
+        );
+    }
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn raising_vertices_respects_cliffs_but_explicit_force_morphing_can_cross_them() {
+    let (mut e, _, root) = editor();
+    let (scene, interior) = unfilled_cliff_scene(&mut e);
+    e.activate_terrain_mode(TerrainMode::Raise);
+    e.radius = 31;
+    e.smooth_heights = true;
+    e.height_step = 1;
+    e.auto_lat = false;
+    e.height_vertices = true;
+    let plan = e.raise_lower_plan(&scene, Some([46, 46])).unwrap();
+    assert!(plan.edits.contains_key(&[46, 46]));
+    assert!(plan.edits.keys().all(|at| interior.contains(at)));
+    e.height_vertices = false;
+    e.brush_modifiers(egui::Modifiers::CTRL | egui::Modifiers::SHIFT);
+    let forced = e.raise_lower_plan(&scene, Some([46, 46])).unwrap();
+    assert!(
+        forced.edits.contains_key(&[35, 46]),
+        "explicit force morphing retains its ability to edit both banks"
+    );
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn vertex_raise_at_cliff_coordinates_keeps_the_picked_adjacent_ground_vertex() {
+    let (mut e, _, root) = editor();
+    let (scene, _) = unfilled_cliff_scene(&mut e);
+    e.activate_terrain_mode(TerrainMode::Raise);
+    e.radius = 1;
+    e.smooth_heights = true;
+    e.height_vertices = true;
+    e.height_step = 1;
+    e.auto_lat = false;
+    let doc = e.doc.as_ref().unwrap();
+    let at = ra2_map_scene::cliff_tools::rectangle([38, 38], [54, 54])
+        .into_iter()
+        .find(|&at| {
+            let value = terrain_tools::value(doc, &scene, at);
+            scene
+                .palette
+                .raw_ids
+                .get(&value.tile)
+                .and_then(|tile| scene.palette.groups.get(tile))
+                .is_some_and(|group| {
+                    group.category == ra2_map_assets::terrain_library::TerrainCategory::Cliff
+                })
+                && ra2_map_scene::flatten_tools::vertex_height(doc, &scene, at, false).unwrap()
+                    == Some(0)
+        })
+        .unwrap();
+    let expected = ra2_map_scene::flatten_tools::plan_with_options(
+        doc,
+        &scene,
+        &BTreeSet::from([at]),
+        1,
+        true,
+        ra2_map_scene::flatten_tools::Options {
+            vertices: true,
+            paved_roads: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!expected.edits.is_empty());
+    let actual = e.raise_lower_plan(&scene, Some(at)).unwrap();
+    assert_eq!(
+        actual.edits, expected.edits,
+        "vertex coordinates on a cliff still refer to a valid adjacent surface at {at:?}"
+    );
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn smooth_raise_cannot_walk_around_an_open_cliff_and_raise_the_excluded_brush_bank() {
+    let (mut e, _, root) = editor();
+    let (scene, _) = unfilled_cliff_scene(&mut e);
+    let cliff = scene
+        .brushes
+        .iter()
+        .find(|b| {
+            scene.palette.groups.get(&b.key.tile_id).is_some_and(|g| {
+                g.category == ra2_map_assets::terrain_library::TerrainCategory::Cliff
+            })
+        })
+        .unwrap();
+    let doc = e.doc.as_mut().unwrap();
+    for at in ra2_map_scene::cliff_tools::rectangle([30, 30], [60, 60]) {
+        if !doc.contains_cell(at) {
+            continue;
+        }
+        doc.set(
+            Target::Terrain(at),
+            Some(Value::Terrain(terrain_tools::clear_terrain(&scene))),
+        )
+        .unwrap();
+    }
+    for y in 43..=49 {
+        doc.set(
+            Target::Terrain([46, y]),
+            Some(Value::Terrain(crate::document::TerrainValue {
+                tile: cliff.raw,
+                sub: cliff.key.sub_tile,
+                level: 0,
+                ice: 0,
+            })),
+        )
+        .unwrap();
+    }
+    doc.commit("open cliff");
+    e.activate_terrain_mode(TerrainMode::Raise);
+    e.radius = 5;
+    e.smooth_heights = true;
+    e.height_absolute = true;
+    e.height_target = 12;
+    e.auto_lat = false;
+    for vertices in [false, true] {
+        for steep in [false, true] {
+            e.height_vertices = vertices;
+            e.brush_modifiers(if steep {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            });
+            let plan = e.raise_lower_plan(&scene, Some([45, 46])).unwrap();
+            assert!(!plan.edits.is_empty());
+            assert!(
+                !plan.edits.contains_key(&[47, 46]),
+                "slope propagation must not reintroduce the excluded bank; vertices={vertices}, steep={steep}"
+            );
+        }
+    }
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
