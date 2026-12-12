@@ -72,6 +72,7 @@ impl Tool {
 }
 mod brush_stroke;
 mod erase_edit;
+mod persistence;
 use symmetry::SymmetryOffsets;
 pub mod interaction;
 mod playtest_ui;
@@ -162,9 +163,7 @@ pub struct Editor {
     pub io: EditorIo,
     pub saving: bool,
     pub saved: bool,
-    recovering: bool,
-    last_edit: Instant,
-    last_recovery: Option<(u64, u64)>,
+    persistence: persistence::Lifecycle,
     pub recovery: Option<PathBuf>,
     pub recoveries: Vec<RecoveryEntry>,
     pub restored: Option<(Arc<crate::document::Baseline>, RecoveryMeta, PathBuf)>,
@@ -341,9 +340,7 @@ impl Editor {
             io: EditorIo::new(ctx, root)?,
             saving: false,
             saved: false,
-            recovering: false,
-            last_edit: Instant::now(),
-            last_recovery: None,
+            persistence: persistence::Lifecycle::default(),
             recovery: None,
             recoveries: vec![],
             restored: None,
@@ -400,7 +397,7 @@ impl Editor {
         self.stroke = None;
         self.refresh = false;
         self.status.clear();
-        self.last_recovery = None;
+        self.persistence.attached();
         self.recovery = self
             .doc
             .as_ref()
@@ -431,7 +428,7 @@ impl Editor {
         self.expected = meta.expected;
         self.recovery = Some(path.clone());
         self.recoveries.retain(|e| e.path != path);
-        self.last_recovery = None;
+        self.persistence.restored();
         self.selected = None;
         self.records.clear();
         self.move_press = None;
@@ -440,7 +437,7 @@ impl Editor {
         self.stroking = false;
         self.feedback.clear();
         self.refresh = true;
-        self.last_edit = Instant::now();
+        self.persistence.edited();
         self.status = tr!("已恢复快照；请确认后保存。恢复不包含崩溃前的撤销历史。").into();
     }
     pub fn mark_new(&mut self) {
@@ -449,7 +446,7 @@ impl Editor {
         }
         self.target = None;
         self.expected = None;
-        self.last_edit = Instant::now();
+        self.persistence.edited();
         self.status = tr!("已新建地图；Ctrl+S 选择保存位置。").into();
     }
     pub fn cache(&mut self, scene: &MapScene) {
@@ -499,7 +496,7 @@ impl Editor {
                 Ok(None) => break,
                 Err(error) => {
                     self.saving = false;
-                    self.recovering = false;
+                    self.persistence.worker_disconnected();
                     self.exporting = false;
                     self.launching = false;
                     self.status = tr!(
@@ -535,10 +532,8 @@ impl Editor {
                     self.saving = false;
                     match result {
                         Ok(saved) => {
-                            if let Some(doc) = &mut self.doc
-                                && doc.id == document
-                            {
-                                doc.saved_state = Some(state);
+                            if self.persistence.saved(self.doc.as_mut(), document, state) {
+                                let still_dirty = self.dirty();
                                 self.target = Some(path.clone());
                                 self.document_name = path.display().to_string();
                                 self.expected = Some(saved.stamp);
@@ -546,7 +541,7 @@ impl Editor {
                                 self.status = tr!(
                                     "已保存：{arg0}{arg1}",
                                     arg0 = path.display(),
-                                    arg1 = if doc.dirty() {
+                                    arg1 = if still_dirty {
                                         tr!("（仍有较新的修改）")
                                     } else {
                                         ""
@@ -555,7 +550,6 @@ impl Editor {
                                 if let Some(warning) = saved.warning {
                                     self.status.push_str(&tr!("；{warning}", warning = warning));
                                 }
-                                self.last_recovery = None;
                                 if let Some(path) = &self.recovery {
                                     let _ = self.io.send(Job::Discard(path.clone()));
                                 }
@@ -569,26 +563,22 @@ impl Editor {
                     state,
                     path,
                     result,
-                } => {
-                    self.recovering = false;
-                    match result {
-                        Ok(()) => {
-                            if self
-                                .doc
-                                .as_ref()
-                                .is_some_and(|doc| doc.id == document && doc.dirty())
-                            {
-                                self.last_recovery = Some((document, state));
-                            } else {
-                                let _ = self.io.send(Job::Discard(path));
-                            }
-                        }
-                        Err(e) => {
-                            self.status = tr!("自动恢复快照失败：{e}", e = format!("{:#}", e));
-                            self.last_edit = Instant::now();
+                } => match result {
+                    Ok(()) => {
+                        if self.persistence.recovered(
+                            document,
+                            self.doc.as_ref().map(|doc| (doc.id, doc.dirty())),
+                            state,
+                        ) == persistence::RecoveryDisposition::Discard
+                        {
+                            let _ = self.io.send(Job::Discard(path));
                         }
                     }
-                }
+                    Err(e) => {
+                        self.persistence.recovery_failed();
+                        self.status = tr!("自动恢复快照失败：{e}", e = format!("{:#}", e));
+                    }
+                },
                 Done::Restore { path, result } => match result {
                     Ok((base, meta)) => self.restored = Some((base, meta, path)),
                     Err(e) => self.status = tr!("恢复失败：{e}", e = format!("{:#}", e)),
@@ -625,17 +615,19 @@ impl Editor {
                 Ok(None) => {}
             }
         }
-        if !self.dirty() && self.last_recovery.take().is_some() {
+        if !self.dirty() && self.persistence.became_clean() {
             self.discard_recovery();
         }
-        if self.dirty()
-            && !self.io.is_disconnected()
-            && !self.stroking
-            && !self.recovering
-            && self.last_edit.elapsed() > Duration::from_secs(3)
-            && let Some(doc) = &self.doc
-            && self.last_recovery != Some((doc.id, doc.state_id))
-            && let Some(path) = &self.recovery
+        if let Some(doc) = self.doc.as_ref().filter(|doc| {
+            self.persistence.recovery_due(
+                doc.id,
+                doc.state_id,
+                self.dirty(),
+                self.stroking,
+                self.io.is_disconnected(),
+                Instant::now(),
+            )
+        }) && let Some(path) = &self.recovery
         {
             let meta = RecoveryMeta {
                 version: 1,
@@ -651,13 +643,13 @@ impl Editor {
                 path: path.clone(),
                 meta,
             }) {
-                Ok(()) => self.recovering = true,
+                Ok(()) => self.persistence.begin_recovery(),
                 Err(e) => self.status = e.to_string(),
             }
         }
         if self.dirty()
             || self.saving
-            || self.recovering
+            || self.persistence.recovering()
             || self.exporting
             || self.process.is_some()
             || self.launching
@@ -879,7 +871,7 @@ impl Editor {
     }
     fn changed(&mut self, scene: &MapScene, spatial: bool) {
         self.refresh = true;
-        self.last_edit = Instant::now();
+        self.persistence.edited();
         if spatial {
             self.cache(scene);
         }
@@ -899,7 +891,7 @@ impl Editor {
         self.tunnel_edit = Default::default();
         self.select(None);
         self.refresh = true;
-        self.last_edit = Instant::now();
+        self.persistence.edited();
     }
     pub fn commit(&mut self, scene: &MapScene, name: &str) {
         self.apply_pending_symmetry(scene);

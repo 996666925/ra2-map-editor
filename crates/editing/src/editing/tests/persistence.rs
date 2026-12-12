@@ -64,13 +64,13 @@ fn late_recovery_is_removed_after_undo_to_clean_document() {
             meta,
         })
         .unwrap();
-    editor.recovering = true;
+    editor.persistence.begin_recovery();
     editor.doc.as_mut().unwrap().undo();
     assert_eq!(
         editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
         fixture()
     );
-    poll_until(&mut editor, &ctx, |e| !e.recovering);
+    poll_until(&mut editor, &ctx, |e| !e.persistence.recovering());
     // Fence the discard behind a real read on the same worker queue.
     editor.io.send(Job::Restore(path.clone())).unwrap();
     poll_until(&mut editor, &ctx, |e| e.status.starts_with("恢复失败"));
@@ -108,8 +108,10 @@ fn untouched_new_map_recovers_without_a_target_and_first_save_clears_dirty() {
         editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
         bytes
     );
-    editor.last_edit = Instant::now() - Duration::from_secs(4);
-    poll_until(&mut editor, &ctx, |e| e.last_recovery.is_some());
+    editor
+        .persistence
+        .set_last_edit(Instant::now() - Duration::from_secs(4));
+    poll_until(&mut editor, &ctx, |e| e.persistence.has_recovery());
     let (meta, recovered) =
         crate::editor_io::read_recovery(editor.recovery.as_ref().unwrap()).unwrap();
     assert_eq!(meta.target, None);
@@ -155,17 +157,24 @@ fn file_worker_disconnect_releases_busy_states_without_losing_unsaved_data() {
     let saved_state = doc.saved_state;
     editor.target = Some(target.clone());
     editor.saving = true;
-    editor.recovering = true;
+    editor.persistence.begin_recovery();
     editor.exporting = true;
     editor.launching = true;
-    editor.last_edit = Instant::now() - Duration::from_secs(10);
+    editor
+        .persistence
+        .set_last_edit(Instant::now() - Duration::from_secs(10));
     let (sender, receiver) = std::sync::mpsc::channel();
     editor.io.results = receiver;
     drop(sender);
 
     editor.poll(&ctx);
     assert!(editor.io.is_disconnected());
-    assert!(!editor.saving && !editor.recovering && !editor.exporting && !editor.launching);
+    assert!(
+        !editor.saving
+            && !editor.persistence.recovering()
+            && !editor.exporting
+            && !editor.launching
+    );
     assert!(!editor.saved);
     assert!(!editor.status.is_empty());
     assert!(editor.dirty());
@@ -181,7 +190,7 @@ fn file_worker_disconnect_releases_busy_states_without_losing_unsaved_data() {
     editor.status = "later message".into();
     editor.poll(&ctx);
     assert_eq!(editor.status, "later message");
-    assert!(!editor.recovering);
+    assert!(!editor.persistence.recovering());
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }
