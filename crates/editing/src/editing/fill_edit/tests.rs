@@ -42,6 +42,21 @@ fn setup() -> MapScene {
 }
 
 #[test]
+fn fill_brush_size_keeps_its_default_and_clamps_at_fifty_cells() {
+    let (mut e, _, root) = editor();
+    e.terrain_mode = TerrainMode::Fill;
+    e.fill_style = FillStyle::Brush;
+    assert_eq!(e.fill_brush_size, 3);
+    assert!(e.fill_shape() == Shape::Brush(3));
+    e.fill_brush_size = 50;
+    assert!(e.fill_shape() == Shape::Brush(50));
+    e.fill_brush_size = 51;
+    assert!(e.fill_shape() == Shape::Brush(50));
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn ctrl_ground_fill_captures_source_and_material_and_commits_once_after_release() {
     let (mut e, _, root) = editor();
     let scene = setup();

@@ -126,13 +126,21 @@ fn escape_exits_repeat_placement_and_bracket_keys_clamp_the_brush() {
         });
     assert_eq!(e.tool, Tool::Select);
     e.tool = Tool::Ore;
-    e.radius = 5;
+    assert_eq!(e.radius, 1, "keep the default terrain brush size");
+    e.radius = 49;
     let _ = crate::test_support::run_ui(
         &ctx,
         key(egui::Key::CloseBracket, egui::Modifiers::NONE),
         |ui| e.shortcuts(ui.ctx(), &scene),
     );
-    assert_eq!(e.radius, 5);
+    assert_eq!(e.radius, 50);
+    let _ = crate::test_support::run_ui(
+        &ctx,
+        key(egui::Key::CloseBracket, egui::Modifiers::NONE),
+        |ui| e.shortcuts(ui.ctx(), &scene),
+    );
+    assert_eq!(e.radius, 50);
+    e.radius = 5;
     let _ = crate::test_support::run_ui(
         &ctx,
         key(egui::Key::OpenBracket, egui::Modifiers::NONE),

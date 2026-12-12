@@ -1596,8 +1596,7 @@ impl Editor {
         if self.terrain_mode == TerrainMode::CliffRepair {
             ui.add_enabled(
                 !self.stroking,
-                egui::Slider::new(&mut self.cliff_brush_width, 1..=21)
-                    .step_by(2.)
+                egui::Slider::new(&mut self.cliff_brush_width, 1..=MAX_BRUSH_SIZE)
                     .text(tr!("画笔宽度（格）")),
             );
             ui.small(tr!("按住左键涂抹缺口或错接处，松开修复；Esc 或右键取消。支持缺失子块、断线、转角和手工斜向错接，未填高的悬崖线也能连接。"));
@@ -1669,8 +1668,7 @@ impl Editor {
                 TerrainMode::ShoreRepair => {
                     ui.add_enabled(
                         !self.stroking,
-                        egui::Slider::new(&mut self.shore_brush_width, 1..=21)
-                            .step_by(2.)
+                        egui::Slider::new(&mut self.shore_brush_width, 1..=MAX_BRUSH_SIZE)
                             .text(tr!("画笔宽度（格）")),
                     );
                     tr!(

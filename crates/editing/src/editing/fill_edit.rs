@@ -19,8 +19,6 @@ pub(super) enum FillStyle {
     Brush,
 }
 
-const MAX_BRUSH_SIZE: u16 = 9;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Rectangle,

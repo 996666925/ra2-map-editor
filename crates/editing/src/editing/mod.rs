@@ -18,6 +18,8 @@ use std::{
 };
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 
+const MAX_BRUSH_SIZE: u16 = 50;
+
 pub use symmetry::SymmetryMode;
 mod symmetry;
 
@@ -230,7 +232,7 @@ impl Editor {
     }
 
     fn max_brush_size(&self) -> u16 {
-        if self.tool == Tool::Erase { 50 } else { 5 }
+        MAX_BRUSH_SIZE
     }
 
     pub(crate) fn brush_size_mut(&mut self) -> &mut u16 {
