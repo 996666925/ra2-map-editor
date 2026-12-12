@@ -95,8 +95,8 @@ impl Editor {
         doc.commit("opaque fixture");
         self.cache(scene);
         self.select(Some(id));
-        self.property_extra.insert(6, "Hunt".into());
-        self.property_extra.insert(8, "100".into());
+        self.property_draft.extra.insert(6, "Hunt".into());
+        self.property_draft.extra.insert(8, "100".into());
         self.apply_object_properties(scene, &r, id)?;
         ensure!(
             self.doc.as_ref().unwrap().records()[&id]

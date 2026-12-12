@@ -352,8 +352,8 @@ fn startup_owner_property_dropdown_auto_commits_and_undo_restores_graph() {
         harness.run();
     }
     assert!(!editor.object_properties_dirty());
-    assert_eq!(editor.property_startup_owner, Some(0));
-    assert_eq!(editor.property_owner, "Neutral");
+    assert_eq!(editor.property_draft.startup_owner, Some(0));
+    assert_eq!(editor.property_draft.owner, "Neutral");
     assert_eq!(
         startup_owner::get(editor.doc.as_ref().unwrap(), &editor.records[&id]),
         Some(0)
@@ -369,7 +369,7 @@ fn startup_owner_property_dropdown_auto_commits_and_undo_restores_graph() {
         editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
         after
     );
-    editor.property_startup_owner = None;
+    editor.property_draft.startup_owner = None;
     let ctx = egui::Context::default();
     let _ = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
         editor.finish_property_for_save(ui.ctx(), &scene)
@@ -422,10 +422,10 @@ fn object_drafts_survive_reselection_and_block_save_until_applied_or_discarded()
     e.commit(&scene, "place");
     e.select(Some(id));
     let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
-    e.property_health = 64;
+    e.property_draft.health = 64;
     assert!(e.object_properties_dirty());
     assert!(e.select_from_canvas(Some(id)));
-    assert_eq!(e.property_health, 64);
+    assert_eq!(e.property_draft.health, 64);
     assert!(!e.select_from_canvas(None));
     e.save(false); // A draft must not open a dialog or save stale properties.
     assert!(!e.saving);
@@ -434,13 +434,13 @@ fn object_drafts_survive_reselection_and_block_save_until_applied_or_discarded()
     assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
     e.history(false, &scene);
     assert!(!e.object_properties_dirty());
-    assert_eq!(e.property_health, 256);
+    assert_eq!(e.property_draft.health, 256);
     assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
-    e.property_health = 128;
+    e.property_draft.health = 128;
     let r = e.records[&id].clone();
     e.apply_object_properties(&scene, &r, id).unwrap();
     e.history(false, &scene);
-    assert_eq!(e.property_health, 256);
+    assert_eq!(e.property_draft.health, 256);
     assert!(!e.object_properties_dirty());
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
@@ -473,7 +473,7 @@ fn object_edits_auto_commit_once_after_drag_and_keep_invalid_input_out_of_histor
                 ..Default::default()
             },
             |ui| {
-                editor.property_health = value;
+                editor.property_draft.health = value;
                 editor.finish_property_edit(ui.ctx(), &scene);
             },
         );
@@ -503,7 +503,7 @@ fn object_edits_auto_commit_once_after_drag_and_keep_invalid_input_out_of_histor
         after
     );
     editor.select(Some(id));
-    editor.property_type = "INVALID".into();
+    editor.property_draft.type_id = "INVALID".into();
     let _ = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
         editor.finish_property_edit(ui.ctx(), &scene)
     });
@@ -648,13 +648,13 @@ fn unchanged_unknown_types_and_legacy_owners_do_not_block_nonspatial_property_ed
     editor.cache(&scene);
     editor.select(Some(id));
     let r = editor.records[&id].clone();
-    editor.property_extra.insert(8, "100".into());
+    editor.property_draft.extra.insert(8, "100".into());
     editor.apply_object_properties(&scene, &r, id).unwrap();
     let r = editor.doc.as_ref().unwrap().records()[&id].clone();
     assert_eq!(r.fields()[0], "Map House");
     assert_eq!(r.type_id(), "UNLISTED");
     assert_eq!(r.fields()[8], "100");
-    editor.property_type = "ANOTHER_UNKNOWN".into();
+    editor.property_draft.type_id = "ANOTHER_UNKNOWN".into();
     assert!(editor.apply_object_properties(&scene, &r, id).is_err());
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
@@ -839,7 +839,10 @@ fn startup_garrison_property_applies_and_undoes() {
     );
     assert_eq!(mission::ids(doc, Kind::Team).len(), 1);
     editor.history(false, &scene);
-    assert_eq!(editor.property_startup_garrison.as_deref(), Some("E1"));
+    assert_eq!(
+        editor.property_draft.startup_garrison.as_deref(),
+        Some("E1")
+    );
     editor.history(false, &scene);
     let doc = editor.doc.as_ref().unwrap();
     assert!(startup_garrison::infantry(doc, doc.record(id).unwrap()).is_none());
@@ -873,9 +876,9 @@ fn property_edit_preserves_non_utf8_tail_and_aircraft_uses_its_own_recruitment_c
     doc.commit("fixture");
     editor.cache(&scene);
     editor.select(Some(id));
-    editor.property_extra.insert(6, "Hunt".into());
-    editor.property_extra.insert(8, "100".into());
-    editor.property_extra.insert(10, "0".into());
+    editor.property_draft.extra.insert(6, "Hunt".into());
+    editor.property_draft.extra.insert(8, "100".into());
+    editor.property_draft.extra.insert(10, "0".into());
     editor.apply_object_properties(&scene, &r, id).unwrap();
     let r = editor.doc.as_ref().unwrap().records()[&id].clone();
     assert!(r.value.ends_with(b",\xd6\xd0,extension"));

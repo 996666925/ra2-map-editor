@@ -4,6 +4,7 @@ use crate::i18n::tr;
 use ra2_map_document::region::{self, Clipboard, RegionLayers};
 use ra2_map_scene::placement;
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
+mod transfer;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum SelectionOp {
@@ -136,43 +137,32 @@ impl Editor {
                 return Ok(());
             }
             let offset = self.symmetry_offset(scene);
-            let doc = self.doc.as_mut().context(tr!("没有可编辑地图"))?;
+            let layers = self
+                .region
+                .layers
+                .visible(self.layers)
+                .with_cell_tags_visible(self.task_labels);
             let clip = Clipboard::capture(
-                doc,
+                self.doc.as_ref().context(tr!("没有可编辑地图"))?,
                 &self.region.cells,
-                self.region
-                    .layers
-                    .visible(self.layers)
-                    .with_cell_tags_visible(self.task_labels),
+                layers,
             )?;
             if matches!(action, Action::Copy | Action::Cut) {
                 self.region.clipboard = Some(clip.clone());
             }
             if matches!(action, Action::Cut | Action::Delete) {
                 self.pending_symmetry = Some((self.symmetry, offset, Tool::Erase));
-                let clear = clear_tile(scene);
-                let mut wall_cells = self.region.cells.clone();
-                if self.auto_walls {
-                    for (_, record) in clip
-                        .records
-                        .iter()
-                        .filter(|(_, r)| r.section == "Structures")
-                    {
-                        wall_cells.extend(placement::footprint(scene, record)?);
-                    }
-                }
-                doc.atomic(|doc| {
-                    region::clear(doc, &clip, clear)?;
-                    if clip.layers.terrain && self.auto_lat {
-                        terrain_tools::recalculate(doc, scene, &self.region.cells)?;
-                    }
-                    if (clip.layers.overlays || clip.layers.includes("Structures"))
-                        && self.auto_walls
-                    {
-                        terrain_tools::connect_walls(doc, scene, &wall_cells)?;
-                    }
-                    Ok(())
-                })?;
+                transfer::cut(
+                    self.doc.as_mut().context(tr!("没有可编辑地图"))?,
+                    scene,
+                    &clip,
+                    &self.region.cells,
+                    &transfer::Options {
+                        auto_lat: self.auto_lat,
+                        auto_walls: self.auto_walls,
+                        allow_overlap: self.allow_overlap,
+                    },
+                )?;
                 self.commit(
                     scene,
                     if matches!(action, Action::Cut) {
@@ -202,15 +192,16 @@ impl Editor {
         self.region.revision += 1;
     }
     fn paste_region(&mut self, scene: &MapScene, at: Cell, moving: bool) -> Result<()> {
-        let doc = self.doc.as_mut().context(tr!("没有可编辑地图"))?;
+        let layers = self
+            .region
+            .layers
+            .visible(self.layers)
+            .with_cell_tags_visible(self.task_labels);
         let mut clip = if moving {
             Clipboard::capture(
-                doc,
+                self.doc.as_ref().context(tr!("没有可编辑地图"))?,
                 &self.region.cells,
-                self.region
-                    .layers
-                    .visible(self.layers)
-                    .with_cell_tags_visible(self.task_labels),
+                layers,
             )?
         } else {
             self.region
@@ -220,50 +211,21 @@ impl Editor {
                 .clone()
         };
         clip.layers.cell_tags &= self.task_labels;
-        let plan = clip.plan(doc, at)?;
-        let ignored = if moving {
-            clip.records.iter().map(|(id, _)| *id).collect()
-        } else {
-            BTreeSet::new()
-        };
-        let records: Vec<_> = plan.records.iter().map(|(_, r)| r.clone()).collect();
-        let ground = plan
-            .cells
-            .iter()
-            .filter_map(|c| c.terrain.map(|v| (c.at, v)))
-            .collect();
-        placement::validate(doc, scene, &records, &ignored, self.allow_overlap, &ground)?;
-        let clear = clear_tile(scene);
-        let mut touched: BTreeSet<_> = plan.cells.iter().map(|c| c.at).collect();
+        let result = transfer::paste(
+            self.doc.as_mut().context(tr!("没有可编辑地图"))?,
+            scene,
+            &clip,
+            at,
+            moving,
+            &transfer::Options {
+                auto_lat: self.auto_lat,
+                auto_walls: self.auto_walls,
+                allow_overlap: self.allow_overlap,
+            },
+        )?;
+        self.feedback = result.touched;
         if moving {
-            touched.extend(clip.cells.iter().map(|c| c.at));
-        }
-        if self.auto_walls {
-            for (_, record) in clip
-                .records
-                .iter()
-                .chain(&plan.records)
-                .filter(|(_, r)| r.section == "Structures")
-            {
-                touched.extend(placement::footprint(scene, record)?);
-            }
-        }
-        doc.atomic(|doc| {
-            if moving {
-                region::clear(doc, &clip, clear)?;
-            }
-            plan.apply(doc, !moving)?;
-            if clip.layers.terrain && self.auto_lat {
-                terrain_tools::recalculate(doc, scene, &touched)?;
-            }
-            if (clip.layers.overlays || clip.layers.includes("Structures")) && self.auto_walls {
-                terrain_tools::connect_walls(doc, scene, &touched)?;
-            }
-            Ok(())
-        })?;
-        self.feedback = touched;
-        if moving {
-            self.region.cells = plan.cells.iter().map(|c| c.at).collect();
+            self.region.cells = result.cells;
             self.tool = Tool::Region;
         }
         self.selected = None;

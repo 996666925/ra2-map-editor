@@ -3,6 +3,9 @@ use super::*;
 use crate::i18n::tr;
 use ra2_map_document::object_properties::{self, Kind};
 use ra2_map_document::{startup_garrison, startup_owner};
+mod draft;
+mod plan;
+pub(super) use draft::Draft;
 
 impl Editor {
     pub fn check_property_draft(&mut self) -> bool {
@@ -17,31 +20,10 @@ impl Editor {
         false
     }
     pub fn object_properties_dirty(&self) -> bool {
-        let Some(r) = self.selected.and_then(|id| self.records.get(&id)) else {
-            return false;
-        };
-        if r.section == "Waypoints" {
-            return r.key.parse::<u32>().unwrap_or(0) != self.property_waypoint;
-        }
-        let f = r.fields();
-        self.property_type != r.type_id()
-            || self.property_derelict != r.derelict
-            || self.doc.as_ref().is_some_and(|doc| {
-                startup_owner::get(doc, r) != self.property_startup_owner
-                    || startup_garrison::infantry(doc, r) != self.property_startup_garrison
-            })
-            || (!matches!(r.section.as_str(), "Terrain" | "Smudge")
-                && (f.first() != Some(&self.property_owner)
-                    || f.get(2).and_then(|n| n.parse().ok()).unwrap_or(256)
-                        != self.property_health
-                    || f.get(if r.section == "Infantry" { 7 } else { 5 })
-                        .and_then(|n| n.parse().ok())
-                        .unwrap_or(0)
-                        != self.property_facing
-                    || self
-                        .property_extra
-                        .iter()
-                        .any(|(index, v)| f.get(*index) != Some(v))))
+        self.property_draft.is_dirty(
+            self.doc.as_ref(),
+            self.selected.and_then(|id| self.records.get(&id)),
+        )
     }
     pub fn select_from_canvas(&mut self, id: Option<u64>) -> bool {
         if self.selected != id && !self.check_property_draft() {
@@ -56,33 +38,8 @@ impl Editor {
         self.selected = id;
         self.property_error.clear();
         self.property_completion = Default::default();
-        self.property_extra.clear();
-        self.property_startup_owner = None;
-        self.property_startup_garrison = None;
-        self.property_derelict = false;
-        if let Some(r) = id.and_then(|id| self.records.get(&id)) {
-            self.property_startup_owner =
-                self.doc.as_ref().and_then(|doc| startup_owner::get(doc, r));
-            self.property_startup_garrison = self
-                .doc
-                .as_ref()
-                .and_then(|doc| startup_garrison::infantry(doc, r));
-            self.property_derelict = r.derelict;
-            let f = r.fields();
-            self.property_owner = f.first().cloned().unwrap_or_default();
-            self.property_type = r.type_id();
-            self.property_waypoint = r.key.parse().unwrap_or(0);
-            self.property_health = f.get(2).and_then(|f| f.parse().ok()).unwrap_or(256);
-            self.property_facing = f
-                .get(if r.section == "Infantry" { 7 } else { 5 })
-                .and_then(|f| f.parse().ok())
-                .unwrap_or(0);
-            for field in object_properties::fields(&r.section) {
-                if let Some(value) = f.get(field.index) {
-                    self.property_extra.insert(field.index, value.clone());
-                }
-            }
-        }
+        self.property_draft
+            .load(self.doc.as_ref(), id.and_then(|id| self.records.get(&id)));
     }
     pub fn finish_property_edit(&mut self, ctx: &egui::Context, scene: &MapScene) {
         self.finish_property_edit_inner(ctx, scene, false);
@@ -172,7 +129,7 @@ impl Editor {
             self.doc
                 .as_mut()
                 .context(tr!("没有地图"))?
-                .renumber_waypoint(id, self.property_waypoint)?;
+                .renumber_waypoint(id, self.property_draft.waypoint)?;
             self.commit(scene, "修改航点编号");
             self.select(Some(id));
             // Clicking a marker arms move mode; completing a property edit
@@ -182,135 +139,17 @@ impl Editor {
             }
             return Ok(());
         }
-        if self.property_type != r.type_id() {
-            ensure!(
-                scene
-                    .catalog
-                    .object_types
-                    .get(&r.section)
-                    .is_some_and(|types| types.contains(&self.property_type)),
-                tr!("对象类型不在当前目录中")
-            );
-        }
-        let old = r.fields();
-        let mut edits = Vec::new();
-        let type_index = if matches!(r.section.as_str(), "Terrain" | "Smudge") {
-            0
-        } else {
-            1
-        };
-        if old.get(type_index) != Some(&self.property_type) {
-            edits.push((type_index, self.property_type.clone()));
-        }
-        if !matches!(r.section.as_str(), "Terrain" | "Smudge" | "Waypoints") {
-            ensure!(
-                old.first() == Some(&self.property_owner)
-                    || (!self.property_owner.is_empty()
-                        && self
-                            .property_owner
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')),
-                tr!("所属方必须是 ASCII ID")
-            );
-            for (index, value) in [
-                (0, self.property_owner.clone()),
-                (2, self.property_health.to_string()),
-                (
-                    if r.section == "Infantry" { 7 } else { 5 },
-                    self.property_facing.to_string(),
-                ),
-            ] {
-                if old.get(index).is_none_or(|v| *v != value) {
-                    edits.push((index, value));
-                }
-            }
-            for field in object_properties::fields(&r.section) {
-                if let Some(value) = self.property_extra.get(&field.index)
-                    && old.get(field.index) != Some(value)
-                {
-                    match field.kind {
-                        Kind::Number(min, max) => {
-                            let n = value.parse::<i32>().context(tr!("属性必须为整数"))?;
-                            ensure!(
-                                (min..=max).contains(&n),
-                                "{}",
-                                tr!("{arg0} 超出范围", arg0 = crate::i18n::text(field.name))
-                            );
-                        }
-                        Kind::Flag => {
-                            ensure!(
-                                matches!(value.as_str(), "0" | "1"),
-                                tr!("布尔标志须为 0 或 1")
-                            )
-                        }
-                        Kind::Text => {
-                            if field.index == 6 && r.section != "Structures" {
-                                ensure!(value.eq_ignore_ascii_case("None") || vera20k_core::rules::mission_data::MissionType::from_map_name(value).is_some(),tr!("初始任务名称无效"));
-                            }
-                        }
-                    }
-                    edits.push((field.index, value.clone()));
-                }
-            }
-        }
-        let mut changed = r.patched(&edits)?;
-        changed.derelict = r.section == "Structures" && self.property_derelict;
         let doc = self.doc.as_mut().context(tr!("没有地图"))?;
-        let geometry_changed = edits.iter().any(|(index, _)| {
-            *index == type_index
-                || (r.section == "Infantry" && matches!(index, 5 | 11))
-                || (r.section == "Units" && *index == 10)
-        });
-        if geometry_changed {
-            ra2_map_scene::placement::validate(
-                doc,
-                scene,
-                std::slice::from_ref(&changed),
-                &BTreeSet::from([id]),
-                self.allow_overlap,
-                &BTreeMap::new(),
-            )?;
-        }
-        let startup_changed = startup_owner::get(doc, r) != self.property_startup_owner;
-        let garrison_changed = startup_garrison::infantry(doc, r) != self.property_startup_garrison
-            || (self.property_startup_garrison.is_some() && r.type_id() != self.property_type);
-        let garrison = if garrison_changed {
-            self.property_startup_garrison
-                .as_deref()
-                .map(|infantry| -> Result<_> {
-                    let count = garrison_capacity(scene, &self.property_type)
-                        .context(tr!("这类建筑没有可用的驻军容量"))?;
-                    ensure!(
-                        can_garrison(scene, infantry),
-                        tr!("请选择具有驻军能力的步兵")
-                    );
-                    Ok((infantry, count))
-                })
-                .transpose()?
-        } else {
-            None
-        };
-        let mut wall_cells = BTreeSet::new();
-        if self.auto_walls && r.section == "Structures" {
-            wall_cells.extend(ra2_map_scene::placement::footprint(scene, r)?);
-            wall_cells.extend(ra2_map_scene::placement::footprint(scene, &changed)?);
-        }
-        doc.atomic(|doc| {
-            if garrison_changed && garrison.is_none() {
-                startup_garrison::set(doc, id, None)?;
-            }
-            doc.set(Target::Record(id), Some(Value::Record(changed)))?;
-            if startup_changed {
-                startup_owner::set(doc, id, self.property_startup_owner)?;
-            }
-            if garrison_changed && garrison.is_some() {
-                startup_garrison::set(doc, id, garrison)?;
-            }
-            if !wall_cells.is_empty() {
-                terrain_tools::connect_walls(doc, scene, &wall_cells)?;
-            }
-            Ok(())
-        })?;
+        let plan = plan::Plan::prepare(
+            doc,
+            scene,
+            r,
+            id,
+            &self.property_draft,
+            self.allow_overlap,
+            self.auto_walls,
+        )?;
+        plan.apply(doc, scene)?;
         self.commit(scene, "修改对象属性");
         self.select(Some(id));
         Ok(())
@@ -332,11 +171,11 @@ impl Editor {
                 Err(error) => self.property_error = format!("{error:#}"),
             }
         }
-        let count = garrison_capacity(scene, &self.property_type);
-        if count.is_none() && self.property_startup_garrison.is_none() {
+        let count = garrison_capacity(scene, &self.property_draft.type_id);
+        if count.is_none() && self.property_draft.startup_garrison.is_none() {
             return;
         }
-        let mut enabled = self.property_startup_garrison.is_some();
+        let mut enabled = self.property_draft.startup_garrison.is_some();
         let candidates = scene.catalog.object_types.get("Infantry");
         let default = candidates.and_then(|types| {
             ["E1", "E2"]
@@ -351,7 +190,10 @@ impl Editor {
         });
         let can_enable = count.is_some()
             && default.is_some()
-            && self.property_startup_owner.is_none_or(|slot| slot < 8);
+            && self
+                .property_draft
+                .startup_owner
+                .is_none_or(|slot| slot < 8);
         if ui
             .add_enabled(
                 enabled || can_enable,
@@ -359,13 +201,13 @@ impl Editor {
             )
             .changed()
         {
-            self.property_startup_garrison = if enabled {
+            self.property_draft.startup_garrison = if enabled {
                 default.map(str::to_owned)
             } else {
                 None
             };
         }
-        if let Some(infantry) = &mut self.property_startup_garrison {
+        if let Some(infantry) = &mut self.property_draft.startup_garrison {
             let label = |id: &str| {
                 if crate::i18n::selected_language() == crate::i18n::Language::Chinese {
                     let name = scene.catalog.object_name_zh(id);
@@ -422,7 +264,7 @@ impl Editor {
         if r.section == "Waypoints" {
             crate::form_edit::number(
                 ui,
-                egui::DragValue::new(&mut self.property_waypoint)
+                egui::DragValue::new(&mut self.property_draft.waypoint)
                     .range(0..=ra2_map_document::mission::schema::MAX_WAYPOINT_INDEX)
                     .prefix(tr!("航点编号  ")),
                 tr!("航点编号"),
@@ -441,36 +283,36 @@ impl Editor {
             crate::completion::reference(
                 ui,
                 ui.make_persistent_id("object-type"),
-                &mut self.property_type,
+                &mut self.property_draft.type_id,
                 &types,
                 tr!("对象类型 ID"),
                 ui.available_width(),
             );
-            ui.small(scene.catalog.object_name(&self.property_type));
+            ui.small(scene.catalog.object_name(&self.property_draft.type_id));
             if !matches!(r.section.as_str(), "Terrain" | "Smudge") {
                 let houses = self.houses(scene);
                 ui.label(tr!("所属方"));
-                ui.add_enabled_ui(self.property_startup_owner.is_none(), |ui| {
-                    Self::house_picker(ui, "object-owner", &mut self.property_owner, &houses);
+                ui.add_enabled_ui(self.property_draft.startup_owner.is_none(), |ui| {
+                    Self::house_picker(ui, "object-owner", &mut self.property_draft.owner, &houses);
                 });
                 if let Some(doc) = &self.doc {
                     ui.label(tr!("开局交给"));
                     ui.add_enabled_ui(startup_owner::available(doc, &r), |ui| {
                         egui::ComboBox::from_id_salt("object-startup-owner")
-                            .selected_text(self.property_startup_owner.map_or_else(
+                            .selected_text(self.property_draft.startup_owner.map_or_else(
                                 || tr!("保持所属方").into(),
                                 |slot| tr!("航点 {slot} 的玩家", slot = slot),
                             ))
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(
-                                    &mut self.property_startup_owner,
+                                    &mut self.property_draft.startup_owner,
                                     None,
                                     tr!("保持所属方"),
                                 );
                                 for slot in ra2_map_document::player_starts::from_document(doc) {
                                     ui.selectable_value(
-                                        &mut self.property_startup_owner,
+                                        &mut self.property_draft.startup_owner,
                                         Some(slot),
                                         tr!("航点 {slot} 的玩家", slot = slot),
                                     );
@@ -485,13 +327,17 @@ impl Editor {
                         ui.small(tr!("对象已有关联标签，请通过任务触发器设置开局归属。"));
                     }
                 }
-                if r.section == "Structures" && self.property_type == type_id {
+                if r.section == "Structures" && self.property_draft.type_id == type_id {
                     self.garrison_properties(ui, scene, &r);
-                    ui.checkbox(&mut self.property_derelict, tr!("VERA 废弃建筑"))
+                    ui.checkbox(&mut self.property_draft.derelict, tr!("VERA 废弃建筑"))
                         .on_hover_text(tr!("保留随机地图废弃建筑身份，使占领后的兵营按 VERA 规则恢复生产；此标记不改变所属方或初始生命。"));
                 }
-                ui.add(egui::Slider::new(&mut self.property_health, 0..=256).text(tr!("生命")));
-                ui.add(egui::Slider::new(&mut self.property_facing, 0..=255).text(tr!("朝向")));
+                ui.add(
+                    egui::Slider::new(&mut self.property_draft.health, 0..=256).text(tr!("生命")),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.property_draft.facing, 0..=255).text(tr!("朝向")),
+                );
                 egui::CollapsingHeader::new(tr!("分类属性"))
                     .default_open(true)
                     .show(ui, |ui| {
@@ -505,7 +351,8 @@ impl Editor {
                                 ui.label(tr!("关联标签：由开局归属自动管理"));
                                 continue;
                             }
-                            let Some(value) = self.property_extra.get_mut(&field.index) else {
+                            let Some(value) = self.property_draft.extra.get_mut(&field.index)
+                            else {
                                 continue;
                             };
                             match field.kind {

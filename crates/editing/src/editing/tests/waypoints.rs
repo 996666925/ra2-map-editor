@@ -17,7 +17,7 @@ fn waypoint_number_property_edits_canvas_selection_and_preserves_history() {
     editor.waypoint = 99;
     editor.pointer(&scene, Some([20, 20]), true, false, true, Some(id));
     assert_eq!(editor.selected, Some(id));
-    assert_eq!(editor.property_waypoint, 42);
+    assert_eq!(editor.property_draft.waypoint, 42);
     let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
     {
         let mut harness = crate::test_support::harness()
@@ -73,13 +73,13 @@ fn waypoint_number_property_edits_canvas_selection_and_preserves_history() {
         editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
         before
     );
-    assert_eq!(editor.property_waypoint, 42);
+    assert_eq!(editor.property_draft.waypoint, 42);
     editor.history(true, &scene);
     assert_eq!(
         editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
         after
     );
-    assert_eq!(editor.property_waypoint, 73);
+    assert_eq!(editor.property_draft.waypoint, 73);
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -122,7 +122,7 @@ fn waypoint_number_property_rejects_collisions_and_undo_cancels_input() {
         assert!(harness.query_by_label("取消本次输入").is_none());
     }
     assert!(editor.object_properties_dirty());
-    assert_eq!(editor.property_waypoint, 73);
+    assert_eq!(editor.property_draft.waypoint, 73);
     assert_eq!(editor.records[&id].key, "42");
     assert_eq!(
         editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
@@ -130,7 +130,7 @@ fn waypoint_number_property_rejects_collisions_and_undo_cancels_input() {
     );
     editor.history(false, &scene);
     assert_eq!(editor.records[&id].key, "42");
-    assert_eq!(editor.property_waypoint, 42);
+    assert_eq!(editor.property_draft.waypoint, 42);
     assert!(editor.property_error.is_empty());
     assert!(!editor.object_properties_dirty());
     assert_eq!(
