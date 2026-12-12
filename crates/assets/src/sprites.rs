@@ -6,7 +6,11 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::{collections::HashMap, sync::Arc};
 use vera20k_core::{
-    assets::{pal_file::Palette, picture_file::PictureFrames, shp_file::ShpFile},
+    assets::{
+        pal_file::Palette,
+        picture_file::{PictureFrames, PictureHeader},
+        shp_file::ShpFile,
+    },
     rules::art_data::{self, EffectImageKind},
 };
 
@@ -16,21 +20,32 @@ pub struct SpritePalette {
     pub overlay_frames: HashMap<(String, u8), Arc<DecodedImage>>,
     pub objects: HashMap<(String, String), crate::map_sprites::ObjectSprite>,
     pub water_objects: HashMap<String, crate::map_sprites::ObjectSprite>,
+    pub building_variants_limited: bool,
 }
 pub struct SpritePreview {
     pub image: Option<Arc<DecodedImage>>,
     pub detail: String,
     pub voxel: bool,
     pub(crate) empty_building_body: bool,
+    pub(crate) building_shp: Option<String>,
 }
 impl SpritePalette {
     pub fn get(&self, section: &str, id: &str) -> Option<&SpritePreview> {
         self.entries.get(&(section.to_owned(), id.to_owned()))
     }
     pub fn load(install: &Install, catalog: &Catalog) -> Self {
+        Self::load_controlled(install, catalog, &|| false).expect("uncancelled sprite preparation")
+    }
+
+    pub(crate) fn load_controlled(
+        install: &Install,
+        catalog: &Catalog,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
         let mut palette = Self::default();
         for (section, ids) in &catalog.object_types {
             for id in ids {
+                ensure!(!cancelled(), "operation cancelled");
                 palette.entries.insert(
                     (section.clone(), id.clone()),
                     preview(install, catalog, section, id),
@@ -38,6 +53,7 @@ impl SpritePalette {
             }
         }
         for id in &catalog.overlays {
+            ensure!(!cancelled(), "operation cancelled");
             let entry = preview(install, catalog, "Overlay", id);
             if let Some(image) = &entry.image {
                 let picture = picture_declaration(catalog, "Overlay", id)
@@ -74,7 +90,8 @@ impl SpritePalette {
                 .entries
                 .insert(("Overlay".into(), id.clone()), entry);
         }
-        palette.objects = crate::map_sprites::load(install, catalog, &palette);
+        (palette.objects, palette.building_variants_limited) =
+            crate::map_sprites::load(install, catalog, &palette, cancelled)?;
         for (key, object) in &palette.objects {
             if let Some(preview) = palette.entries.get_mut(key)
                 && preview.empty_building_body
@@ -85,7 +102,8 @@ impl SpritePalette {
             }
         }
         palette.water_objects = crate::map_sprites::load_water(install, catalog, &palette);
-        palette
+        ensure!(!cancelled(), "operation cancelled");
+        Ok(palette)
     }
 }
 
@@ -93,16 +111,19 @@ impl SpritePalette {
 ///
 /// The editor used to treat every non-voxel preview as an SHP and therefore
 /// silently ignored VERA's picture art.  Keep this resolution in one place so
-/// objects, animations and overlays all follow the same Image= rules as the
-/// engine.
+/// objects and overlays follow the engine's Image= rules, while animations
+/// keep their own ART section's declaration regardless of the SHP Image=.
 pub(crate) fn picture_declaration<'a>(
     catalog: &'a Catalog,
     section: &str,
     id: &str,
 ) -> Option<(&'a str, &'a vera20k_core::rules::art_data::PictureDecl)> {
-    let rules_image = if section == "Animations" {
-        catalog.art.resolve_anim_image_id(id)
-    } else if section == "Infantry" {
+    if section == "Animations" {
+        // AnimType Picture belongs to its own ART body. Image= only selects
+        // its SHP filename; following it here disagrees with the native binder.
+        return catalog.art.resolve_declared_picture(id, "");
+    }
+    let rules_image = if section == "Infantry" {
         catalog
             .infantry_image(id)
             .map(str::to_owned)
@@ -139,6 +160,234 @@ pub(crate) fn decode_picture_frame(
     PictureDecoder::read(install, catalog, section, id)?.frame(frame)
 }
 
+/// Cumulative admission budget for independent Picture declarations.
+///
+/// Successful loads charge both sources (including the mask) and a conservative
+/// whole-pair decode peak. Scratch is deliberately not refunded: reusing this
+/// budget bounds a batch, even when individual decoders have already been dropped.
+/// Failed/cancelled loads do not charge it. AssetManager may still retain a source
+/// snapshot from an unsuccessful read; this is not an allocator/cache quota.
+pub(crate) struct PictureBudget {
+    source_remaining: usize,
+    decoded_remaining: usize,
+}
+
+impl PictureBudget {
+    pub(crate) fn new(max_source_bytes: usize, max_decoded_bytes: usize) -> Self {
+        Self {
+            source_remaining: max_source_bytes,
+            decoded_remaining: max_decoded_bytes,
+        }
+    }
+
+    pub(crate) fn source_remaining(&self) -> usize {
+        self.source_remaining
+    }
+
+    pub(crate) fn decoded_remaining(&self) -> usize {
+        self.decoded_remaining
+    }
+}
+
+const PICTURE_SOURCE_FILE_MAX: usize = 8 << 20;
+
+fn check_picture_cancelled(cancelled: &dyn Fn() -> bool) -> Result<()> {
+    ensure!(!cancelled(), "operation cancelled");
+    Ok(())
+}
+
+fn picture_budget_add(a: usize, b: usize) -> Result<usize> {
+    a.checked_add(b)
+        .context("Picture budget arithmetic overflow")
+}
+
+fn picture_budget_mul(a: usize, b: usize) -> Result<usize> {
+    a.checked_mul(b)
+        .context("Picture budget arithmetic overflow")
+}
+
+/// Full retained frames plus four working canvases, frame/ANMF descriptors,
+/// and a codec/metadata allowance. Include source snapshots separately in the
+/// pair total. This is conservative admission accounting, not an allocator hook.
+fn picture_decode_cost(header: PictureHeader, source_len: usize) -> Result<usize> {
+    ensure!(
+        header.width > 0 && header.height > 0 && header.frames > 0,
+        "Picture has an empty canvas or no frames"
+    );
+    let width = usize::try_from(header.width)?;
+    let height = usize::try_from(header.height)?;
+    let frames = usize::try_from(header.frames)?;
+    let canvas = picture_budget_mul(picture_budget_mul(width, height)?, 4)?;
+    let canvases = picture_budget_mul(canvas, picture_budget_add(frames, 4)?)?;
+    let descriptors = picture_budget_mul(frames, 64)?;
+    let codec = picture_budget_add(picture_budget_mul(source_len, 8)?, 1 << 20)?;
+    // Core checks retained storage after FrameStream::new. Do the same check
+    // here, BEFORE constructing its working canvases as well.
+    let retained = picture_budget_mul(
+        picture_budget_add(canvas, std::mem::size_of::<Vec<u8>>())?,
+        frames,
+    )?;
+    vera20k_core::assets::picture_file::check_picture_storage(u64::try_from(retained)?)?;
+    vera20k_core::assets::picture_file::check_picture_storage(u64::try_from(picture_budget_mul(
+        canvas, 3,
+    )?)?)?;
+    picture_budget_add(picture_budget_add(canvases, descriptors)?, codec)
+}
+
+use crate::picture_input as picture_png;
+
+struct PicturePairPreflight<'a> {
+    picture_bytes: std::borrow::Cow<'a, [u8]>,
+    mask_bytes: Option<std::borrow::Cow<'a, [u8]>>,
+    picture: PictureHeader,
+    mask: Option<PictureHeader>,
+    canvas: [u32; 2],
+    scale: u32,
+    source_bytes: usize,
+    decoded_bytes: usize,
+}
+
+impl<'a> PicturePairPreflight<'a> {
+    fn read(
+        bytes: &'a [u8],
+        mask_bytes: Option<&'a [u8]>,
+        size: Option<[i32; 2]>,
+        budget: &PictureBudget,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        check_picture_cancelled(cancelled)?;
+        ensure!(
+            bytes.len() <= PICTURE_SOURCE_FILE_MAX,
+            "Picture source exceeds 8 MiB"
+        );
+        let mask_len = mask_bytes.map_or(0, <[u8]>::len);
+        ensure!(
+            mask_len <= PICTURE_SOURCE_FILE_MAX,
+            "Picture mask source exceeds 8 MiB"
+        );
+        let source_bytes = picture_budget_add(bytes.len(), mask_len)?;
+        ensure!(
+            source_bytes <= budget.source_remaining,
+            "Picture source budget exceeded"
+        );
+        ensure!(
+            source_bytes <= budget.decoded_remaining,
+            "Picture decoded budget exceeded by sources"
+        );
+
+        // Neither header inspection nor pixel decoding may see compressed PNG
+        // metadata. Keep both sanitized streams alive for the complete decode,
+        // and admit their copies before allocating them. Original VFS sources
+        // are still charged, including every removed metadata byte.
+        let scratch_limit = budget.decoded_remaining - source_bytes;
+        let picture_bytes = picture_png::sanitize(bytes, scratch_limit, cancelled)
+            .context("Picture header preflight failed")?;
+        let picture_copy = picture_png::owned_bytes(&picture_bytes);
+        let mask_bytes = mask_bytes
+            .map(|bytes| {
+                picture_png::sanitize(bytes, scratch_limit - picture_copy, cancelled)
+                    .context("Picture mask header preflight failed")
+            })
+            .transpose()?;
+        let scratch_bytes = picture_budget_add(
+            picture_copy,
+            mask_bytes.as_ref().map_or(0, picture_png::owned_bytes),
+        )?;
+        // read_info itself may allocate from IHDR. Admit fixed PNG dimensions
+        // and acTL counts before invoking any engine/codec header reader.
+        let fixed_picture = picture_png::header(picture_bytes.as_ref(), cancelled)?;
+        let fixed_mask = mask_bytes
+            .as_deref()
+            .map(|bytes| picture_png::header(bytes, cancelled))
+            .transpose()?
+            .flatten();
+        let mut minimum = picture_budget_add(source_bytes, scratch_bytes)?;
+        if let Some(header) = fixed_picture {
+            minimum = picture_budget_add(minimum, picture_decode_cost(header, bytes.len())?)?;
+        }
+        if let Some(header) = fixed_mask {
+            minimum = picture_budget_add(minimum, picture_decode_cost(header, mask_len)?)?;
+        }
+        ensure!(
+            minimum <= budget.decoded_remaining,
+            "Picture decoded budget exceeded before PNG header decode"
+        );
+        check_picture_cancelled(cancelled)?;
+        let picture = PictureHeader::read(picture_bytes.as_ref())
+            .context("Picture header preflight failed")?;
+        ensure!(
+            fixed_picture.is_none_or(|header| header == picture),
+            "Picture PNG fixed header disagrees with decoder"
+        );
+        check_picture_cancelled(cancelled)?;
+        let mask = mask_bytes
+            .as_deref()
+            .map(|bytes| {
+                check_picture_cancelled(cancelled)?;
+                let header =
+                    PictureHeader::read(bytes).context("Picture mask header preflight failed")?;
+                check_picture_cancelled(cancelled)?;
+                Ok::<_, anyhow::Error>(header)
+            })
+            .transpose()?;
+        if let Some(mask) = mask {
+            ensure!(
+                fixed_mask.is_none_or(|header| header == mask),
+                "Picture mask PNG fixed header disagrees with decoder"
+            );
+            ensure!(
+                mask == picture,
+                "Picture mask dimensions or frame count do not match picture"
+            );
+        }
+        let canvas = size
+            .map(|size| {
+                [
+                    u32::try_from(size[0]).unwrap_or_default(),
+                    u32::try_from(size[1]).unwrap_or_default(),
+                ]
+            })
+            .unwrap_or([picture.width, picture.height]);
+        ensure!(canvas[0] > 0 && canvas[1] > 0, "PictureSize 不能为空");
+        let scale = picture.width / canvas[0];
+        ensure!(
+            scale > 0
+                && scale <= 8
+                && scale == picture.height / canvas[1]
+                && canvas[0].checked_mul(scale) == Some(picture.width)
+                && canvas[1].checked_mul(scale) == Some(picture.height),
+            "Picture 的尺寸 {}x{} 不是 PictureSize={}x{} 的整数倍",
+            picture.width,
+            picture.height,
+            canvas[0],
+            canvas[1]
+        );
+        let mut decoded_bytes = picture_budget_add(
+            picture_budget_add(source_bytes, scratch_bytes)?,
+            picture_decode_cost(picture, bytes.len())?,
+        )?;
+        if let Some(mask) = mask {
+            decoded_bytes =
+                picture_budget_add(decoded_bytes, picture_decode_cost(mask, mask_len)?)?;
+        }
+        ensure!(
+            decoded_bytes <= budget.decoded_remaining,
+            "Picture decoded budget exceeded"
+        );
+        check_picture_cancelled(cancelled)?;
+        Ok(Self {
+            picture_bytes,
+            mask_bytes,
+            picture,
+            mask,
+            canvas,
+            scale,
+            source_bytes,
+            decoded_bytes,
+        })
+    }
+}
+
 /// One transient decode per art source while building all of its poses. Keeping
 /// this local to the load avoids both quadratic APNG decoding and a stale or
 /// unbounded installation-wide cache of full-resolution animations.
@@ -159,12 +408,50 @@ impl PictureDecoder {
     ) -> Result<Self> {
         let (art_section, declaration) = picture_declaration(catalog, section, id)
             .with_context(|| format!("[{section}] {id} 没有 Picture= 美术声明"))?;
-        let (name, bytes) = catalog
-            .art
-            .find_picture(art_section, declaration, &install.theater_name, |file| {
-                install.manager.get_ref(file)
-            })
-            .with_context(|| format!("找不到 {id} 的 Picture={} 文件", declaration.file))?;
+        Self::read_declared(install, catalog, art_section, id, declaration)?
+            .with_context(|| format!("找不到 {id} 的 Picture={} 文件", declaration.file))
+    }
+
+    /// A missing named main image is optional; invalid parents, selected
+    /// unreadable images and invalid masks remain errors.
+    pub(crate) fn read_named(
+        install: &Install,
+        catalog: &Catalog,
+        section: &str,
+        id: &str,
+        named: &str,
+    ) -> Result<Option<Self>> {
+        let (art_section, parent) = picture_declaration(catalog, section, id)
+            .with_context(|| format!("[{section}] {id} has no parent Picture declaration"))?;
+        let declaration = vera20k_core::rules::art_data::PictureDecl {
+            file: format!("{named}.png"),
+            size: parent.size,
+        };
+        Self::read_declared(install, catalog, art_section, named, &declaration)
+    }
+
+    fn read_declared(
+        install: &Install,
+        catalog: &Catalog,
+        art_section: &str,
+        id: &str,
+        declaration: &vera20k_core::rules::art_data::PictureDecl,
+    ) -> Result<Option<Self>> {
+        // Resolve existence separately: an unreadable selected file is an
+        // error, not a missing optional bib or a reason to try a smaller twin.
+        let Some((name, ())) =
+            catalog
+                .art
+                .find_picture(art_section, declaration, &install.theater_name, |file| {
+                    install.manager.contains(file).then_some(())
+                })
+        else {
+            return Ok(None);
+        };
+        let bytes = install
+            .manager
+            .get_ref(&name)
+            .with_context(|| format!("读取 {id} 的 Picture {name} 失败"))?;
         let picture = PictureFrames::decode(bytes)
             .with_context(|| format!("解析 Picture 文件 {name} 失败"))?;
         let canvas = declaration
@@ -191,15 +478,18 @@ impl PictureDecoder {
             canvas[0],
             canvas[1]
         );
-        let mask_name = declaration
-            .file
+        let mask_name = name
             .rsplit_once('.')
-            .map_or(declaration.file.as_str(), |(stem, _)| stem);
+            .map_or(name.as_str(), |(stem, _)| stem);
         let mask_name = format!("{mask_name}.mask.png");
         let mask = vera20k_core::assets::picture_file::find_picture(&mask_name, |name| {
-            install.manager.get_ref(name)
+            install.manager.contains(name).then_some(())
         })
-        .map(|(name, bytes)| {
+        .map(|(name, ())| {
+            let bytes = install
+                .manager
+                .get_ref(&name)
+                .with_context(|| format!("读取 Picture 遮罩 {name} 失败"))?;
             let mask = PictureFrames::decode(bytes)
                 .with_context(|| format!("解析 Picture 遮罩 {name} 失败"))?;
             ensure!(
@@ -217,15 +507,197 @@ impl PictureDecoder {
             .manager
             .resolve_ref(&name)
             .map_or_else(String::new, |source| source.source_archive.into());
-        Ok(Self {
+        Ok(Some(Self {
             name,
             picture,
             mask,
             canvas,
             scale: scale_x,
             source,
-        })
+        }))
     }
+    /// Bounded opt-in reader; the legacy `read` path remains unchanged.
+    /// Resolve names without opening payloads, read each selected VFS winner
+    /// once, then admit the COMPLETE pair before either pixel decoder runs.
+    pub(crate) fn read_bounded(
+        install: &Install,
+        catalog: &Catalog,
+        section: &str,
+        id: &str,
+        budget: &mut PictureBudget,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        check_picture_cancelled(cancelled)?;
+        let (art_section, declaration) = picture_declaration(catalog, section, id)
+            .with_context(|| format!("[{section}] {id} 没有 Picture= 美术声明"))?;
+        Self::read_declared_bounded(
+            install,
+            catalog,
+            art_section,
+            id,
+            declaration,
+            budget,
+            cancelled,
+        )?
+        .with_context(|| format!("找不到 {id} 的 Picture={} 文件", declaration.file))
+    }
+
+    /// A Picture building's BibShape/Buildup names NAME.png beside its own
+    /// declaration, inheriting its PictureSize and theater section, not an
+    /// independently declared animation of the same name. Only a missing main
+    /// image returns None; cancellation, budget and decoding failures propagate.
+    pub(crate) fn read_named_bounded(
+        install: &Install,
+        catalog: &Catalog,
+        section: &str,
+        id: &str,
+        named: &str,
+        budget: &mut PictureBudget,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Self>> {
+        check_picture_cancelled(cancelled)?;
+        let (art_section, parent) = picture_declaration(catalog, section, id)
+            .with_context(|| format!("[{section}] {id} has no parent Picture declaration"))?;
+        let declaration = vera20k_core::rules::art_data::PictureDecl {
+            file: format!("{named}.png"),
+            size: parent.size,
+        };
+        Self::read_declared_bounded(
+            install,
+            catalog,
+            art_section,
+            named,
+            &declaration,
+            budget,
+            cancelled,
+        )
+    }
+
+    fn read_declared_bounded(
+        install: &Install,
+        catalog: &Catalog,
+        art_section: &str,
+        id: &str,
+        declaration: &vera20k_core::rules::art_data::PictureDecl,
+        budget: &mut PictureBudget,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Self>> {
+        check_picture_cancelled(cancelled)?;
+        let Some((name, ())) =
+            catalog
+                .art
+                .find_picture(art_section, declaration, &install.theater_name, |file| {
+                    install.manager.contains(file).then_some(())
+                })
+        else {
+            check_picture_cancelled(cancelled)?;
+            return Ok(None);
+        };
+        let mask_stem = name
+            .rsplit_once('.')
+            .map_or(name.as_str(), |(stem, _)| stem);
+        let mask_requested = format!("{mask_stem}.mask.png");
+        let mask_name = vera20k_core::assets::picture_file::find_picture(&mask_requested, |file| {
+            install.manager.contains(file).then_some(())
+        })
+        .map(|(name, ())| name.into_owned());
+        check_picture_cancelled(cancelled)?;
+
+        let read_limit = budget.source_remaining.min(budget.decoded_remaining);
+        let picture = install
+            .manager
+            .resolve_ref_bounded(&name, read_limit.min(PICTURE_SOURCE_FILE_MAX))
+            .with_context(|| format!("读取 {id} 的 Picture {name} 超过预算或失败"))?
+            .with_context(|| format!("Picture {name} 预检前不可用"))?;
+        check_picture_cancelled(cancelled)?;
+        let remaining = read_limit
+            .checked_sub(picture.bytes.len())
+            .context("Picture source budget exceeded")?;
+        let mask = mask_name
+            .as_ref()
+            .map(|name| {
+                check_picture_cancelled(cancelled)?;
+                let asset = install
+                    .manager
+                    .resolve_ref_bounded(name, remaining.min(PICTURE_SOURCE_FILE_MAX))
+                    .with_context(|| format!("读取 Picture 遮罩 {name} 超过预算或失败"))?
+                    .with_context(|| format!("Picture 遮罩 {name} 预检前不可用"))?;
+                check_picture_cancelled(cancelled)?;
+                Ok::<_, anyhow::Error>(asset)
+            })
+            .transpose()?;
+        let preflight = PicturePairPreflight::read(
+            picture.bytes,
+            mask.as_ref().map(|asset| asset.bytes),
+            declaration.size,
+            budget,
+            cancelled,
+        )
+        .with_context(|| format!("Picture {name} / mask {mask_name:?} preflight"))?;
+
+        let source_remaining = budget
+            .source_remaining
+            .checked_sub(preflight.source_bytes)
+            .context("Picture source budget exceeded")?;
+        let decoded_remaining = budget
+            .decoded_remaining
+            .checked_sub(preflight.decoded_bytes)
+            .context("Picture decoded budget exceeded")?;
+        check_picture_cancelled(cancelled)?;
+        let decoded = PictureFrames::decode(preflight.picture_bytes.as_ref())
+            .with_context(|| format!("解析 Picture 文件 {name} 失败"))?;
+        check_picture_cancelled(cancelled)?;
+        let decoded_mask = preflight
+            .mask_bytes
+            .as_deref()
+            .map(|bytes| {
+                check_picture_cancelled(cancelled)?;
+                let decoded = PictureFrames::decode(bytes)
+                    .with_context(|| format!("解析 Picture 遮罩 {mask_name:?} 失败"))?;
+                check_picture_cancelled(cancelled)?;
+                Ok::<_, anyhow::Error>(decoded)
+            })
+            .transpose()?;
+        let matches_header = |decoded: &PictureFrames, header: PictureHeader| {
+            decoded.width == header.width
+                && decoded.height == header.height
+                && decoded.frames.len() == header.frames as usize
+        };
+        ensure!(
+            matches_header(&decoded, preflight.picture),
+            "Picture changed after header preflight"
+        );
+        if let (Some(decoded), Some(header)) = (&decoded_mask, preflight.mask) {
+            ensure!(
+                matches_header(decoded, header),
+                "Picture mask changed after header preflight"
+            );
+        }
+        let result = Self {
+            name,
+            picture: decoded,
+            mask: decoded_mask,
+            canvas: preflight.canvas,
+            scale: preflight.scale,
+            source: picture.source_archive.to_owned(),
+        };
+        check_picture_cancelled(cancelled)?;
+        // One non-fallible commit after all reads, validation and both decodes.
+        budget.source_remaining = source_remaining;
+        budget.decoded_remaining = decoded_remaining;
+        Ok(Some(result))
+    }
+
+    pub(crate) fn frame_count(&self) -> usize {
+        self.picture.frames.len()
+    }
+
+    /// Uncropped output canvas in game pixels (PictureSize when declared),
+    /// not the high-resolution encoded dimensions. `frame` never exceeds it.
+    pub(crate) fn canvas_size(&self) -> [u32; 2] {
+        self.canvas
+    }
+
     pub(crate) fn frame(&self, frame: usize) -> Result<DecodedImage> {
         let Self {
             name,
@@ -293,6 +765,7 @@ impl PictureDecoder {
             })
             .collect();
         Ok(DecodedImage {
+            model_remap_gain: None,
             indices,
             info: AssetInfo {
                 name: name.clone(),
@@ -393,12 +866,14 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
                 image: Some(Arc::new(image)),
                 voxel: false,
                 empty_building_body: false,
+                building_shp: None,
             },
             Err(error) => SpritePreview {
                 image: None,
                 detail: format!("Picture 美术不可用：{error:#}"),
                 voxel: false,
                 empty_building_body: section == "Structures",
+                building_shp: None,
             },
         };
     }
@@ -414,12 +889,14 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
                 image: Some(image),
                 voxel: true,
                 empty_building_body: false,
+                building_shp: None,
             },
             Err(error) => SpritePreview {
                 image: None,
                 detail: format!("Model 美术不可用：{error:#}"),
                 voxel: true,
                 empty_building_body: section == "Structures",
+                building_shp: None,
             },
         };
     }
@@ -438,21 +915,21 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
                 &install.theater_name,
             )
         } else {
-            appearance
-                .loads
-                .iter()
-                .flat_map(|load| load.shp_names(install.theater.extension, &install.theater_name))
-                .collect()
+            crate::infantry_appearance::retained_shp_candidates(
+                &appearance.loads,
+                install.theater.extension,
+                &install.theater_name,
+            )
         }
     } else if section == "Infantry"
-        && let Some(appearance) = catalog.infantry_appearances.get(&id.to_ascii_uppercase())
+        && let Some(appearance) = catalog.infantry_appearance(id)
     {
         // Use the game's retained LoadSHP requests, including Arctic art.
-        appearance
-            .shp_loads
-            .iter()
-            .flat_map(|load| load.shp_names(install.theater.extension, &install.theater_name))
-            .collect()
+        crate::infantry_appearance::retained_shp_candidates(
+            &appearance.shp_loads,
+            install.theater.extension,
+            &install.theater_name,
+        )
     } else if matches!(section, "Terrain" | "Smudge") {
         // Terrain/Smudge InitTheater loads the environment shape first. A
         // same-named SHP may be legacy art with an entirely different palette.
@@ -554,6 +1031,11 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
                 }
             })
     };
+    let building_shp = if section == "Structures" && !voxel {
+        selected.cloned()
+    } else {
+        None
+    };
     match loaded {
         Ok(Some(image)) => SpritePreview {
             detail: format!(
@@ -566,28 +1048,30 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
             image: Some(Arc::new(image)),
             voxel,
             empty_building_body: false,
+            building_shp,
         },
         Ok(None) => SpritePreview {
             image: None,
             detail: format!("{} 没有可见帧", selected.map_or("SHP", String::as_str)),
             voxel,
             empty_building_body: section == "Structures",
+            building_shp,
         },
         Err(error) => SpritePreview {
             image: None,
             detail: format!("{error:#}"),
             voxel,
             empty_building_body: false,
+            building_shp,
         },
     }
 }
 pub(crate) fn techno_palette(install: &Install, catalog: &Catalog, image: &str) -> Option<Palette> {
-    let name = catalog.art.techno_palette(image)?;
-    let file = if name.to_ascii_lowercase().ends_with(".pal") {
-        name.to_owned()
-    } else {
-        format!("{name}{}.pal", install.theater.extension)
-    };
+    let file = crate::infantry_appearance::techno_palette_filename(
+        catalog,
+        image,
+        install.theater.extension,
+    )?;
     load_palette(install, &file)
 }
 
@@ -662,6 +1146,10 @@ fn decode_shp(install: &Install, name: &str, palette: &Palette) -> Result<Option
     let bytes = source.bytes;
     let count = usize::from(ShpFile::frame_count_from_bytes(bytes)?);
     for index in 0..count {
+        let [width, height] = shp_frame_dimensions(bytes, index)?;
+        if width == 0 || height == 0 {
+            continue;
+        }
         let indices = ShpFile::decode_frame(bytes, index)?;
         if !indices.iter().any(|&i| i != 0) {
             continue;
@@ -670,6 +1158,17 @@ fn decode_shp(install: &Install, name: &str, palette: &Palette) -> Result<Option
     }
     Ok(None)
 }
+pub(crate) fn shp_frame_dimensions(bytes: &[u8], index: usize) -> Result<[u32; 2]> {
+    let count = usize::from(ShpFile::frame_count_from_bytes(bytes)?);
+    ensure!(index < count, "SHP 帧越界");
+    let offset = 8 + index * 24 + 4;
+    let size = bytes.get(offset..offset + 4).context("SHP 帧头截断")?;
+    let width = u32::from(u16::from_le_bytes([size[0], size[1]]));
+    let height = u32::from(u16::from_le_bytes([size[2], size[3]]));
+    ensure!(width * height <= 4 * 1024 * 1024, "SHP 帧尺寸无效");
+    Ok([width, height])
+}
+
 pub(crate) fn decode_shp_frame(
     install: &Install,
     name: &str,
@@ -681,16 +1180,12 @@ pub(crate) fn decode_shp_frame(
         .resolve_ref(name)
         .context("图像资源不可读取")?;
     let bytes = source.bytes;
+    let [width, height] = shp_frame_dimensions(bytes, index)?;
+    ensure!(width > 0 && height > 0, "SHP 帧为空");
     let indices = ShpFile::decode_frame(bytes, index)?;
     let word = |offset| u16::from_le_bytes([bytes[offset], bytes[offset + 1]]);
     let count = usize::from(ShpFile::frame_count_from_bytes(bytes)?);
     let offset = 8 + index * 24;
-    let width = u32::from(word(offset + 4));
-    let height = u32::from(word(offset + 6));
-    ensure!(
-        width > 0 && height > 0 && width * height <= 4 * 1024 * 1024,
-        "SHP 帧尺寸无效"
-    );
     let rgba = indices
         .iter()
         .flat_map(|&i| {
@@ -699,6 +1194,7 @@ pub(crate) fn decode_shp_frame(
         })
         .collect();
     Ok(DecodedImage {
+        model_remap_gain: None,
         indices,
         info: AssetInfo {
             name: name.into(),
@@ -721,3 +1217,11 @@ fn voxel_image(install: &Install, image: &str, use_buffer: bool) -> Result<Decod
     crate::map_sprites::voxel_frames(install, image, false, false, [0; 3], use_buffer)
         .map(|frames| (*frames[0]).clone())
 }
+
+#[cfg(test)]
+#[path = "sprites_bounded_tests.rs"]
+mod bounded_tests;
+
+#[cfg(test)]
+#[path = "sprites_picture_regression_tests.rs"]
+mod picture_regression_tests;

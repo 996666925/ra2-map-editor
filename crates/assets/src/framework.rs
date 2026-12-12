@@ -128,6 +128,7 @@ impl Source {
                 let tmp = TmpFile::from_bytes(bytes).ok()?;
                 let cell = tmp.tiles.first()?.as_ref()?;
                 Some(DecodedImage {
+                    model_remap_gain: None,
                     indices: Vec::new(),
                     rgba: tmp.tile_to_rgba(0, &theater.iso_palette).ok()?,
                     info: crate::assets::AssetInfo {
@@ -225,6 +226,7 @@ pub(crate) fn height_tiles(mut native: Vec<DecodedImage>) -> Vec<DecodedImage> {
             }
         }
         native.push(DecodedImage {
+            model_remap_gain: None,
             indices: Vec::new(),
             rgba,
             info: crate::assets::AssetInfo {

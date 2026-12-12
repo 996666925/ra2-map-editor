@@ -67,6 +67,7 @@ pub(crate) struct MapSettingsUi {
     info_editing: bool,
 }
 impl MapSettingsUi {
+    #[cfg(any(test, feature = "smoke-test"))]
     pub(crate) fn smoke_preview(&mut self, doc: &MapDocument, profile: Profile) {
         self.load(doc);
         self.open = true;

@@ -103,3 +103,10 @@ pub fn static_foot_depth(
         unit_composite_split(context, too_big, false, lookup),
     )
 }
+
+pub mod preview_geometry;
+
+/// Building turret/barrel poses shared with the pinned engine renderer.
+pub mod building_guns;
+
+pub mod aircraft_shadow;

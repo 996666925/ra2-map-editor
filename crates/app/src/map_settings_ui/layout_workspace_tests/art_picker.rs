@@ -253,18 +253,49 @@ fn art_picker_draws_real_shp_and_pcx_thumbnails_and_keeps_selection_undoable() {
 fn art_picker_blocks_background_tree_shortcuts_after_search_loses_focus() {
     let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
     let mut harness = workspace(true);
-    select(&mut harness, "Card");
-    open_art_picker(&mut harness);
-    let before = bytes(&harness);
-    if let Some(focused) = harness.ctx.memory(|memory| memory.focused()) {
-        harness
-            .ctx
-            .memory_mut(|memory| memory.surrender_focus(focused));
+    // Thumbnails finish on a background worker and may request repaint at any
+    // frame. This test needs the modal/input state, not global repaint idleness.
+    // step() delivers every queued input event, including press and release.
+    harness.get_by_label("选择组件 Card").click();
+    harness.step();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "图像资源")
+        .scroll_to_me();
+    harness.step();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "图像资源")
+        .click();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        harness.step();
+        if harness.query_by_label("搜索图像资源").is_some() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "art picker search field never appeared"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::TextInput, "搜索图像资源")
+        .focus();
+    harness.step();
+    assert!(harness.ctx.text_edit_focused());
+    let before = bytes(&harness);
+    let focused = harness.ctx.memory(|memory| memory.focused()).unwrap();
+    harness
+        .ctx
+        .memory_mut(|memory| memory.surrender_focus(focused));
     harness.hover_at(egui::pos2(25., 250.));
-    harness.run();
+    harness.step();
+    assert!(!harness.ctx.text_edit_focused());
+    assert!(harness.query_by_label("搜索图像资源").is_some());
     harness.key_press(egui::Key::Delete);
-    harness.run();
+    harness.step();
+    // Observe any deferred edit on the next frame as well, without waiting for
+    // unrelated thumbnail repaint notifications to stop.
+    harness.step();
     assert_eq!(
         harness.state().form.ui_layout.as_ref().unwrap().parts.len(),
         8,

@@ -13,7 +13,7 @@ pub fn game_reads_ares() -> bool {
 
 #[derive(Clone)]
 pub struct SourceMap {
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
     pub name: String,
     pub origin: String,
     pub header: MapHeader,
@@ -35,9 +35,9 @@ impl SourceMap {
         let _dialect = vera20k_core::rules::ares_switch::read_ares_way(ares);
         ensure!(bytes.len() <= MAX_SOURCE_BYTES, "地图原文超过 32 MiB 上限");
         let map = map_file::load_from_bytes(bytes.clone()).context("地图解析失败")?;
-        let edit_base =
-            crate::document::Baseline::parse_with_ares(Arc::from(bytes.clone()), &map, ares)
-                .map_err(|error| format!("{error:#}"));
+        let bytes: Arc<[u8]> = bytes.into();
+        let edit_base = crate::document::Baseline::parse_with_ares(bytes.clone(), &map, ares)
+            .map_err(|error| format!("{error:#}"));
         // New editor-authored names are UTF-8; keep legacy byte names on the
         // core's existing path when the original value is not valid UTF-8.
         let title = edit_base
@@ -73,6 +73,9 @@ impl SourceMap {
     }
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+    pub fn shared_bytes(&self) -> Arc<[u8]> {
+        self.bytes.clone()
     }
     /// P1 has no mutations; preserve encoding, comments, unknown sections and wrappers.
     /// create_new prevents accidental overwrite; the original is never truncated.

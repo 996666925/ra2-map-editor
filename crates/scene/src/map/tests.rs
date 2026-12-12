@@ -516,6 +516,11 @@ fn equal_depth_last_pixel_wins_and_raw_height_is_signed() {
 #[test]
 fn native_fill_missing_tiles_and_missing_theater_keep_source() {
     let fixture = ra2_map_assets::test_support::Fixture::new();
+    std::fs::write(
+        fixture.0.join("artmd.ini"),
+        b"[TESTAIR]\nVoxel=yes\n[MAPAIR]\nVoxel=yes\n",
+    )
+    .unwrap();
     let mut install = fixture.install();
     let path = fixture.0.join("只读.map");
     std::fs::write(&path, source_bytes()).unwrap();
@@ -590,4 +595,48 @@ fn entirely_missing_tmp_keeps_header_bytes_and_actionable_diagnostics() {
             .iter()
             .any(|d| d.code == "NO_RENDERABLE_TERRAIN")
     );
+}
+
+#[test]
+fn published_catalog_uses_map_aircraft_rules_overrides() {
+    use ra2_map_assets::{
+        catalog::Catalog, mission_resources::AircraftModelSource, test_support::Fixture,
+    };
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.0.join("rulesmd.ini"),
+        b"[AircraftTypes]\n0=TESTAIR\n[TESTAIR]\nImage=TESTAIR\nVoxel=yes\nStrength=100\nSpeed=10\nLocomotor=Fly\nConsideredAircraft=yes\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.0.join("artmd.ini"),
+        b"[TESTAIR]\nVoxel=yes\n[MAPAIR]\nVoxel=yes\n",
+    )
+    .unwrap();
+    let mut install = fixture.install();
+    install.catalog = Catalog::load(&install.manager, &install.theater);
+    let mut bytes = source_bytes();
+    bytes.extend_from_slice(b"\r\n[TESTAIR]\r\nConsideredAircraft=no\r\nLocomotor=Rocket\r\n[AircraftTypes]\r\n1=MAPAIR\r\n[MAPAIR]\r\nImage=MAPAIR\r\nVoxel=yes\r\nStrength=100\r\nSpeed=10\r\nLocomotor=Fly\r\n");
+    let scene = load_scene_bytes(
+        &mut install,
+        "aircraft.map",
+        "fixture".into(),
+        bytes,
+        Instant::now(),
+    )
+    .unwrap();
+    let projected = scene.catalog.aircraft_appearance("TESTAIR").unwrap();
+    assert!(!projected.considered_aircraft);
+    assert_eq!(
+        projected.locomotor,
+        vera20k_core::rules::locomotor_type::LocomotorKind::Rocket
+    );
+    assert_eq!(projected.model_source, AircraftModelSource::Missing);
+    assert!(scene.catalog.aircraft_appearance("MAPAIR").is_some());
+    assert!(
+        scene.catalog.object_types["Aircraft"]
+            .iter()
+            .any(|id| id == "MAPAIR")
+    );
+    assert!(install.catalog.aircraft_appearance("MAPAIR").is_none());
 }

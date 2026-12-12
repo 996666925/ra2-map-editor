@@ -212,10 +212,7 @@ impl ResourceView {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_ascii_lowercase();
-            let map_file = path
-                .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("yrm"));
-            let supported = map_file || resource_file(&path);
+            let supported = mounted_resource_file(&path);
             let unsupported_mix = path
                 .extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("mix"))
@@ -329,7 +326,7 @@ impl ResourceView {
         // of seconds and duplicated every stock archive.
         let mut files = BTreeMap::new();
         for dir in self.paths.high.iter().chain(&self.paths.extra) {
-            collect_tree(
+            collect_mounted_tree(
                 dir,
                 Path::new(""),
                 &mut files,
@@ -424,7 +421,7 @@ impl ResourceView {
         }
         let mut low = BTreeMap::new();
         for dir in &self.paths.low {
-            collect_tree(
+            collect_mounted_tree(
                 dir,
                 Path::new(""),
                 &mut low,
@@ -649,9 +646,12 @@ pub fn resource_file(path: &Path) -> bool {
             // Picture=, WebP twin lookup and Model= can resolve it from a
             // mod directory just like SHP/VXL files.
             | "png"
+            | "apng"
             | "webp"
             | "glb"
             | "shp"
+            // SHP-encoded mouse cursors and building z-shapes use .sha.
+            | "sha"
             | "tmp"
             | "tem"
             | "sno"
@@ -666,6 +666,8 @@ pub fn resource_file(path: &Path) -> bool {
             | "wav"
             | "aud"
             | "bik"
+            // The engine probes .webm replacements before the original Bink.
+            | "webm"
             | "vqa"
             | "bag"
             | "idx"
@@ -679,6 +681,15 @@ pub fn resource_file(path: &Path) -> bool {
             | "txt"
     )
 }
+fn mounted_resource_file(path: &Path) -> bool {
+    resource_file(path)
+        || path.extension().is_some_and(|extension| {
+            ["map", "mpr", "yrm", "mmx", "yro"]
+                .iter()
+                .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+        })
+}
+
 /// Preserve install-relative subdirectories while detecting symlink loops.
 pub fn collect_tree(
     root: &Path,
@@ -687,6 +698,46 @@ pub fn collect_tree(
     mix: bool,
     ancestors: &mut Vec<PathBuf>,
     cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    collect_tree_with(
+        root,
+        relative,
+        files,
+        mix,
+        ancestors,
+        cancelled,
+        resource_file,
+    )
+}
+
+/// Include scenario files explicitly mounted by a map resource configuration.
+pub(crate) fn collect_mounted_tree(
+    root: &Path,
+    relative: &Path,
+    files: &mut BTreeMap<String, PathBuf>,
+    mix: bool,
+    ancestors: &mut Vec<PathBuf>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    collect_tree_with(
+        root,
+        relative,
+        files,
+        mix,
+        ancestors,
+        cancelled,
+        mounted_resource_file,
+    )
+}
+
+fn collect_tree_with(
+    root: &Path,
+    relative: &Path,
+    files: &mut BTreeMap<String, PathBuf>,
+    mix: bool,
+    ancestors: &mut Vec<PathBuf>,
+    cancelled: &dyn Fn() -> bool,
+    include: fn(&Path) -> bool,
 ) -> Result<()> {
     ensure!(!cancelled(), "resource load cancelled");
     let current = root.join(relative);
@@ -719,8 +770,8 @@ pub fn collect_tree(
             (kind.is_dir(), kind.is_file())
         };
         if directory {
-            collect_tree(root, &next, files, mix, ancestors, cancelled)?;
-        } else if file && resource_file(&path) {
+            collect_tree_with(root, &next, files, mix, ancestors, cancelled, include)?;
+        } else if file && include(&path) {
             if !mix && name.ends_with(".mix") && name != "ares.mix" {
                 continue;
             }

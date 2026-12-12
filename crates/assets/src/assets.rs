@@ -181,8 +181,39 @@ pub struct AssetInfo {
 pub struct DecodedImage {
     /// Original palette indices; retained for exact 16..31 house remap.
     pub indices: Vec<u8>,
+    /// Per-pixel encoded-color gain for GLB remap. GLB RGBA already has
+    /// this gain baked in. Apply it to the replacement ramp color too.
+    pub model_remap_gain: Option<Vec<f32>>,
     pub info: AssetInfo,
     pub rgba: Vec<u8>,
+}
+
+impl DecodedImage {
+    pub fn remapped_rgba(&self, ramp: &[vera20k_core::assets::pal_file::Color; 16]) -> Vec<u8> {
+        let mut rgba = self.rgba.clone();
+        for (pixel, (rgba, &index)) in rgba
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(&self.indices)
+            .enumerate()
+        {
+            if (16..32).contains(&index) {
+                let color = ramp[usize::from(index - 16)];
+                let gain = self
+                    .model_remap_gain
+                    .as_ref()
+                    .and_then(|values| values.get(pixel))
+                    .copied()
+                    .unwrap_or(1.);
+                rgba[..3].copy_from_slice(
+                    &[color.r, color.g, color.b]
+                        .map(|c| (f32::from(c) * gain).clamp(0., 255.).round() as u8),
+                );
+            }
+        }
+        rgba
+    }
 }
 
 pub struct PreviewAssets {
@@ -416,15 +447,28 @@ impl Install {
         &self,
         catalog: &std::sync::Arc<crate::catalog::Catalog>,
     ) -> std::sync::Arc<crate::sprites::SpritePalette> {
-        if std::sync::Arc::ptr_eq(catalog, &self.catalog) {
-            self.sprites
-                .get_or_init(|| {
-                    std::sync::Arc::new(crate::sprites::SpritePalette::load(self, catalog))
-                })
-                .clone()
-        } else {
-            std::sync::Arc::new(crate::sprites::SpritePalette::load(self, catalog))
+        self.sprite_palette_controlled(catalog, &|| false)
+            .expect("uncancelled sprite preparation")
+    }
+
+    pub fn sprite_palette_controlled(
+        &self,
+        catalog: &std::sync::Arc<crate::catalog::Catalog>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<std::sync::Arc<crate::sprites::SpritePalette>> {
+        ensure!(!cancelled(), "operation cancelled");
+        let can_cache = std::sync::Arc::ptr_eq(catalog, &self.catalog);
+        if can_cache && let Some(sprites) = self.sprites.get() {
+            return Ok(sprites.clone());
         }
+        let sprites = std::sync::Arc::new(crate::sprites::SpritePalette::load_controlled(
+            self, catalog, cancelled,
+        )?);
+        if can_cache {
+            let _ = self.sprites.set(sprites.clone());
+            return Ok(self.sprites.get().cloned().unwrap_or(sprites));
+        }
+        Ok(sprites)
     }
 
     fn decode(&self, selection: &AssetSelection) -> Result<PreviewAssets> {
@@ -474,6 +518,7 @@ impl Install {
         };
         Ok(PreviewAssets {
             tile: DecodedImage {
+                model_remap_gain: None,
                 indices: Vec::new(),
                 info: AssetInfo {
                     name: tmp_name.into(),
@@ -489,6 +534,7 @@ impl Install {
                 rgba: tile_rgba,
             },
             sprite: DecodedImage {
+                model_remap_gain: None,
                 indices: Vec::new(),
                 info: AssetInfo {
                     name: shp_name.into(),

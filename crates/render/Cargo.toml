@@ -6,9 +6,11 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ra2-map-voxel.workspace = true
 ra2-map-assets.workspace = true
 ra2-map-scene.workspace = true
 anyhow.workspace = true
+glam.workspace = true
 bytemuck.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true

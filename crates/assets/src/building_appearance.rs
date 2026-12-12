@@ -1,0 +1,136 @@
+//! Static appearance selection for a completed, closed and unoccupied map building.
+use std::{cmp::Ordering, collections::BTreeMap};
+use vera20k_core::{
+    rules::{object_type::ObjectCategory, ruleset::RuleSet},
+    sim::{
+        building_art::{BodyFrameInput, body_frame, requested_damage_state},
+        combat::Health,
+    },
+    util::native_x87::{NativeF64Bits, X87Chop53 as X87},
+};
+
+/// Effective rule and ART inputs from the production scenario Rules owner.
+#[derive(Clone, Copy, Debug)]
+pub struct BuildingAppearance {
+    strength: i32,
+    yellow: f64,
+    red: f64,
+    powered_special: bool,
+    body: BodyFrameInput,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuildingAppearanceSelection {
+    pub current_hp: i32,
+    /// Signed GetCurrentFrame result. Validate against the selected asset before indexing.
+    pub body_frame: i32,
+    /// Damage state for attached animation slots, independent of the body frame.
+    pub damaged: bool,
+}
+
+impl BuildingAppearance {
+    pub fn strength(&self) -> i32 {
+        self.strength
+    }
+
+    pub(crate) fn powered_special(&self) -> bool {
+        self.powered_special
+    }
+
+    pub fn can_be_occupied(&self) -> bool {
+        self.body.occupants.is_some()
+    }
+
+    /// Candidate asset keys for the completed body and its resting attachments.
+    pub(crate) fn sprite_keys(&self) -> impl Iterator<Item = (i32, bool)> {
+        let damaged_frame = body_frame(self.body, Health::new(0), 1, 0.5, 0.5);
+        let occupiable = self.body.occupants.is_some() && damaged_frame != 0;
+        let threshold_order = self.red.partial_cmp(&self.yellow);
+        [
+            Some((0, false)),
+            Some((damaged_frame, true)),
+            (occupiable
+                && self.body.tech_level <= 0
+                && matches!(threshold_order, Some(Ordering::Less) | None))
+            .then_some((0, true)),
+            (occupiable && matches!(threshold_order, Some(Ordering::Greater) | None))
+                .then_some((damaged_frame, false)),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    /// `authored_health` is the signed `[Structures]` field parsed with `crt_atoi`.
+    /// 256 denotes full Strength. The selection does not require a live simulation.
+    pub fn select(&self, authored_health: i32) -> BuildingAppearanceSelection {
+        let current_hp = authored_building_hp(authored_health, self.strength);
+        let health = Health::new(current_hp);
+        BuildingAppearanceSelection {
+            current_hp,
+            body_frame: body_frame(self.body, health, self.strength, self.yellow, self.red),
+            damaged: requested_damage_state(health, self.strength, self.yellow),
+        }
+    }
+}
+
+fn authored_building_hp(authored: i32, strength: i32) -> i32 {
+    // CCINIClass::ReadScenarioBuildings 0x0044FB67. The core's scenario-load
+    // adapter is private, but its x87 arithmetic is shared here.
+    let fraction = X87::load_f64(NativeF64Bits::from_bits(0x3f70_0000_0000_0000))
+        .expect("exact binary fraction 1/256");
+    let authored = X87::load_i32(authored.min(256));
+    let maximum = X87::load_i32(strength);
+    let current = X87::ftol_i32_low_masked(X87::mul(X87::mul(authored, fraction), maximum));
+    if current > strength.wrapping_sub(3) {
+        strength
+    } else {
+        current
+    }
+}
+
+pub(crate) fn project(rules: &RuleSet) -> BTreeMap<String, BuildingAppearance> {
+    rules
+        .all_objects()
+        .filter(|object| object.category == ObjectCategory::Building)
+        .map(|object| {
+            let art = rules
+                .art()
+                .resolve_metadata_entry(&object.id, &object.image);
+            let static_wall = if rules.ares_form() {
+                let ext = object.building_type_ext();
+                // Frame zero is the unpowered, unconnected Ares firewall pose.
+                ext.firestorm_wall || ext.is_trench.is_some()
+            } else {
+                object.firestorm_wall
+            };
+            let body = BodyFrameInput {
+                state: 1,
+                base_frame: 0,
+                laser_frame: object.laser_fence.then_some(0),
+                firestorm_frame: static_wall.then_some(0),
+                gate_stages: object
+                    .gate
+                    .then(|| art.map_or(9, |entry| entry.building_gate_stages)),
+                occupants: object.can_be_occupied.then_some(0),
+                tech_level: object.tech_level,
+                selling: false,
+                buildup: [0; 2],
+                ordinary: [[0, 1]; 4],
+            };
+            (
+                object.id.to_ascii_uppercase(),
+                BuildingAppearance {
+                    strength: object.strength,
+                    yellow: rules.general.condition_yellow,
+                    red: rules.general.condition_red,
+                    powered_special: object.powered_special,
+                    body,
+                },
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "building_appearance_tests.rs"]
+mod tests;

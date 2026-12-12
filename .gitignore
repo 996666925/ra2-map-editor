@@ -7,8 +7,6 @@
 /docs/*
 !/docs/user-guide.md
 !/docs/cli.md
-!/docs/development.md
-/ARCHITECTURE.md
 
 # Local editor settings
 /.idea/
@@ -37,3 +35,6 @@ Desktop.ini
 /crates/*/*.tgz
 
 /node_modules/
+
+__pycache__/
+*.py[cod]

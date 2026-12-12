@@ -6,3 +6,5 @@ pub mod terrain_gpu;
 
 mod visibility;
 mod world_gpu;
+
+pub mod asset_preview3d;

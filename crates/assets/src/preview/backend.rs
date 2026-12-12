@@ -1,0 +1,714 @@
+use super::*;
+use crate::resource_view::ResourceView;
+use anyhow::{Context, ensure};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+use vera20k_core::{
+    assets::{
+        asset_manager::{AssetManager, MediaArchiveMode},
+        pal_file::Palette,
+    },
+    rules::{
+        ini_parser::IniFile,
+        theater::{THEATER_DEFS, TheaterDef, theater_def},
+    },
+};
+
+#[path = "audio_backend.rs"]
+mod audio_backend;
+#[path = "decode.rs"]
+mod decode;
+#[path = "picture.rs"]
+pub(super) mod picture;
+#[path = "raster_backend.rs"]
+mod raster_backend;
+#[path = "scene3d_backend.rs"]
+mod scene3d_backend;
+#[path = "terrain.rs"]
+mod terrain;
+#[path = "video_backend.rs"]
+pub(super) mod video_backend;
+
+pub(super) struct Backend {
+    pub source: PreviewSource,
+    pub catalog: Arc<PreviewCatalog>,
+    // Own the lease for the entire lifetime of the manager's mapped resources.
+    _view: ResourceView,
+    root: PathBuf,
+    manager: AssetManager,
+    limits: PreviewLimits,
+    retained: BTreeMap<String, usize>,
+    pictures: BTreeMap<String, picture::PictureDecoder>,
+    picture_key: String,
+    picture_factory: Option<Arc<dyn super::picture_session::PictureSessionFactory>>,
+    isolated_picture: Option<Box<dyn super::picture_session::PictureSession>>,
+}
+
+impl Backend {
+    /// Reopening changes the immutable first-read source generation. Drop the
+    /// source accounting and every decoder/plan together; a same-name image in
+    /// the new manager must never reuse pixels from an older snapshot.
+    pub(super) fn reopen_sources(&mut self) -> Result<()> {
+        let manager = open_manager(&self.source, &self._view, &self.root)?;
+        self.release_picture_decoders();
+        self.retained.clear();
+        self.manager = manager;
+        Ok(())
+    }
+
+    pub fn open(
+        source: &PreviewSource,
+        limits: PreviewLimits,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        check(cancelled)?;
+        definition(source)?;
+        let view = ResourceView::open(&source.directory, source.resources.as_ref(), cancelled)?;
+        ensure!(
+            source.revision.is_empty() || view.revision.id() == source.revision,
+            "预览资源与当前已应用地图的资源版本不一致；请刷新地图资源后重试"
+        );
+        let root = view.materialize(&source.theater, cancelled)?;
+        check(cancelled)?;
+        let manager = open_manager(source, &view, &root)?;
+        check(cancelled)?;
+        let catalog = Arc::new(build_catalog(&manager, source, limits, cancelled)?);
+        // Catalog discovery reads only a few bounded INIs. Drop those engine
+        // first-read snapshots before starting the independently bounded viewer.
+        drop(manager);
+        check(cancelled)?;
+        let manager = open_manager(source, &view, &root)?;
+        Ok(Self {
+            source: source.clone(),
+            catalog,
+            _view: view,
+            root,
+            manager,
+            limits,
+            retained: BTreeMap::new(),
+            pictures: BTreeMap::new(),
+            picture_key: String::new(),
+            picture_factory: None,
+            isolated_picture: None,
+        })
+    }
+
+    pub(super) fn set_picture_factory(
+        &mut self,
+        factory: Arc<dyn super::picture_session::PictureSessionFactory>,
+    ) {
+        self.release_picture_decoders();
+        self.picture_factory = Some(factory);
+    }
+
+    pub(super) fn release_picture_decoders(&mut self) {
+        self.pictures.clear();
+        self.isolated_picture = None;
+        self.picture_key.clear();
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_picture_names(&self) -> Vec<&str> {
+        self.pictures.keys().map(String::as_str).collect()
+    }
+
+    pub fn decode_object_shp(
+        &mut self,
+        frame: &ObjectShpFrame,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Loaded> {
+        ensure!(
+            !frame.candidates.is_empty() && frame.candidates.len() <= 64,
+            "对象的 SHP 候选列表为空或超过预览限额"
+        );
+        for name in &frame.candidates {
+            check(cancelled)?;
+            validate_name(name)?;
+        }
+        let name = frame
+            .candidates
+            .iter()
+            .find(|name| self.manager.contains(name))
+            .context("已挂载资源中没有对象所需的 SHP")?;
+        let fallback = if frame.fallback_iso_palette {
+            PaletteSelection::Iso
+        } else {
+            PaletteSelection::Unit
+        };
+        self.decode_frame(
+            &PreviewSelection {
+                kind: AssetKind::Shp,
+                name: name.clone(),
+                index: frame.index,
+                palette: frame
+                    .palette
+                    .clone()
+                    .map_or_else(|| fallback.clone(), PaletteSelection::Named),
+                options: PreviewOptions::default(),
+            },
+            Some(fallback),
+            cancelled,
+        )
+    }
+
+    pub fn decode(
+        &mut self,
+        selection: &PreviewSelection,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Loaded> {
+        self.decode_frame(selection, None, cancelled)
+    }
+
+    fn decode_frame(
+        &mut self,
+        selection: &PreviewSelection,
+        fallback: Option<PaletteSelection>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Loaded> {
+        check(cancelled)?;
+        let name = selection.name.trim();
+        validate_name(name)?;
+        ensure!(
+            !matches!(
+                selection.kind,
+                AssetKind::Model | AssetKind::Audio | AssetKind::SoundBag | AssetKind::Video
+            ),
+            "This resource requires PreviewAction::Model3d or PreviewAction::Audio; Decode only accepts CPU images"
+        );
+        if matches!(selection.kind, AssetKind::Pcx | AssetKind::Picture) {
+            return self.decode_raster(selection, cancelled);
+        }
+        self.release_picture_decoders();
+        let def = definition(&self.source)?;
+        let palette_name = match &selection.palette {
+            PaletteSelection::Iso => def.iso_palette_name,
+            PaletteSelection::Unit => def.unit_palette_name,
+            PaletteSelection::Named(name) => name.trim(),
+        };
+        let fallback = fallback
+            .map(|fallback| match fallback {
+                PaletteSelection::Iso => def.iso_palette_name,
+                _ => def.unit_palette_name,
+            })
+            .filter(|fallback| !palette_name.eq_ignore_ascii_case(fallback));
+        let depth_only = selection.kind == AssetKind::Tmp && selection.options.tmp_depth;
+        if selection.kind != AssetKind::Palette && !depth_only {
+            validate_name(palette_name)?;
+        }
+        let mut wanted = BTreeMap::from([(name.to_ascii_lowercase(), self.limits.max_file_bytes)]);
+        if selection.kind != AssetKind::Palette && !depth_only {
+            wanted
+                .entry(palette_name.to_ascii_lowercase())
+                .and_modify(|v| *v = (*v).max(768))
+                .or_insert(768);
+        }
+        if let Some(fallback) = fallback {
+            wanted.entry(fallback.to_ascii_lowercase()).or_insert(768);
+        }
+        ensure!(
+            wanted.values().sum::<usize>() <= self.limits.max_cached_bytes,
+            "对象资源超过总预览缓存预算"
+        );
+        let additional = wanted
+            .iter()
+            .filter(|(name, _)| !self.retained.contains_key(*name))
+            .map(|(_, bytes)| *bytes)
+            .sum::<usize>();
+        let retained = self.retained.values().sum::<usize>();
+        if retained.saturating_add(additional) > self.limits.max_cached_bytes {
+            // AssetManager keeps first-read loose bytes. Reopen its mappings,
+            // not the verified ResourceView or directory catalog, to bound that
+            // hidden cache even after browsing thousands of distinct files.
+            self.reopen_sources()?;
+        }
+        self.retained.extend(wanted);
+        let asset = self
+            .manager
+            .resolve_ref_bounded(name, self.limits.max_file_bytes)?
+            .with_context(|| format!("找不到资源：{name}（可手动输入目录以外的已知名称）"))?;
+        check(cancelled)?;
+        let (palette, palette_name, palette_source) = if selection.kind == AssetKind::Palette {
+            (
+                Palette::from_bytes(asset.bytes)?,
+                name,
+                asset.source_archive.to_owned(),
+            )
+        } else if depth_only {
+            // Z-byte inspection is independent of any art palette.
+            (
+                Palette::from_bytes(&[0; 768])?,
+                "Z bytes (no palette)",
+                String::new(),
+            )
+        } else {
+            let read = |name: &str| -> Result<(Palette, String)> {
+                let resolved = self
+                    .manager
+                    .resolve_ref_bounded(name, 768)?
+                    .with_context(|| format!("找不到调色板：{name}"))?;
+                let palette = Palette::from_bytes(resolved.bytes)
+                    .with_context(|| format!("解析调色板 {name} 失败"))?;
+                Ok((palette, resolved.source_archive.into()))
+            };
+            match read(palette_name) {
+                Ok((colors, source)) => (colors, palette_name, source),
+                Err(error) => {
+                    let Some(fallback) = fallback else {
+                        return Err(error);
+                    };
+                    check(cancelled)?;
+                    let (colors, source) = read(fallback)?;
+                    (colors, fallback, source)
+                }
+            }
+        };
+        let mut loaded = if selection.kind == AssetKind::Tmp
+            && (selection.options.tmp_template || selection.options.tmp_depth)
+        {
+            let frame = terrain::decode(
+                asset.bytes,
+                selection.index,
+                &palette,
+                selection.options.tmp_template,
+                selection.options.tmp_depth,
+                self.limits,
+                cancelled,
+            )?;
+            let mut loaded = raster_backend::loaded_raster(
+                selection,
+                picture::RasterFrame {
+                    size: frame.size,
+                    rgba: frame.rgba,
+                    indices: frame.indices,
+                    count: frame.count,
+                    index: frame.index,
+                    delay_ms: None,
+                    embedded_palette: false,
+                },
+            );
+            loaded.metadata.offset = frame.offset;
+            loaded.metadata.available_indices = frame.available;
+            loaded.metadata.view_note = if selection.options.tmp_depth {
+                "TMP depth (grayscale; color is not terrain art)"
+            } else {
+                "TMP complete template"
+            }
+            .into();
+            loaded
+        } else {
+            decode::decode(asset.bytes, selection, &palette, self.limits, cancelled)
+                .with_context(|| format!("预览 {name} 失败"))?
+        };
+        loaded.metadata.name = name.into();
+        loaded.metadata.source = asset.source_archive.into();
+        loaded.metadata.palette = palette_name.into();
+        loaded.metadata.palette_source = palette_source.clone();
+        loaded.image.info = AssetInfo {
+            name: name.into(),
+            source: asset.source_archive.into(),
+            palette: palette_name.into(),
+            palette_source,
+            index: loaded.metadata.index,
+            count: loaded.metadata.count,
+            offset: if selection.kind == AssetKind::Tmp {
+                [0, 0]
+            } else {
+                loaded.metadata.offset
+            },
+            width: loaded.image.width,
+            height: loaded.image.height,
+        };
+        loaded.catalog = self.catalog.clone();
+        check(cancelled)?;
+        Ok(loaded)
+    }
+}
+
+fn definition(source: &PreviewSource) -> Result<&'static TheaterDef> {
+    theater_def(&source.theater).with_context(|| format!("未知资源环境：{}", source.theater))
+}
+
+fn open_manager(source: &PreviewSource, view: &ResourceView, root: &Path) -> Result<AssetManager> {
+    let overlay = (root != view.directory).then_some(root);
+    let mut manager = AssetManager::with_mod_and_ares(
+        &view.directory,
+        overlay,
+        MediaArchiveMode::STOCK_DIGITAL,
+        view.ares,
+        &Default::default(),
+    )
+    .context("无法打开预览资源归档")?;
+    if let Some(config) = &source.resources {
+        manager.set_npatch_setting(config.npatch.extension_setting());
+        manager.set_kratos_setting(config.kratos.extension_setting());
+        manager.set_phobos_setting(config.phobos.extension_setting());
+    }
+    manager = manager.with_selected_ini_roots(
+        view.ini_config()
+            .resolve(|_| true)
+            .map_err(anyhow::Error::msg)?,
+    );
+    let def = definition(source)?;
+    // Activate archive search only: do NOT require theater INI, ISO/UNIT
+    // palettes, a scene Catalog, or a valid TMP merely to preview one SHP.
+    manager.activate_theater_archives(&source.theater, def.mix_archives)?;
+    if source.bundled_ice {
+        ensure!(
+            source.theater.eq_ignore_ascii_case("SNOW"),
+            "VERA 冰面资源只能挂载到雪地环境"
+        );
+        vera20k_core::map::theater::load_theater_with_bundled_ice(
+            &mut manager,
+            &source.theater,
+            true,
+            false,
+        )?
+        .context("无法挂载地图使用的 VERA 冰面资源")?;
+    }
+    Ok(manager)
+}
+
+pub(super) fn check(cancelled: &dyn Fn() -> bool) -> Result<()> {
+    ensure!(!cancelled(), "资源预览请求已取消");
+    Ok(())
+}
+
+fn validate_name(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty() && name.len() <= 512,
+        "资源名为空或超过 512 字节"
+    );
+    ensure!(
+        !name.chars().any(char::is_control)
+            && !name.contains(':')
+            && !name.starts_with(['/', '\\'])
+            && !name.split(['/', '\\']).any(|part| part == ".."),
+        "无效资源名：{name}"
+    );
+    Ok(())
+}
+
+struct CatalogBuilder<'a> {
+    manager: &'a AssetManager,
+    entries: BTreeMap<String, AssetKind>,
+    limits: PreviewLimits,
+    scanned: usize,
+    truncated: bool,
+}
+impl CatalogBuilder<'_> {
+    fn step(&mut self) -> bool {
+        if self.scanned >= self.limits.max_scan_entries {
+            self.truncated = true;
+            false
+        } else {
+            self.scanned += 1;
+            true
+        }
+    }
+    fn add(&mut self, name: &str) {
+        let name = name.trim().replace('\\', "/").to_ascii_lowercase();
+        if validate_name(&name).is_err() {
+            return;
+        }
+        let Some(kind) = AssetKind::from_name(&name) else {
+            return;
+        };
+        // Presence probe, NOT resolve_ref: listing must not cache every SHP.
+        let present = if kind == AssetKind::Picture {
+            vera20k_core::assets::picture_file::find_picture(&name, |candidate| {
+                self.manager.contains(candidate).then_some(())
+            })
+            .is_some()
+        } else {
+            self.manager.contains(&name)
+        };
+        if !present {
+            return;
+        }
+        if self.entries.contains_key(&name) {
+            return;
+        }
+        if self.entries.len() >= self.limits.max_catalog_entries {
+            self.truncated = true;
+            return;
+        }
+        self.entries.insert(name, kind);
+    }
+}
+
+fn build_catalog(
+    manager: &AssetManager,
+    source: &PreviewSource,
+    limits: PreviewLimits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PreviewCatalog> {
+    let mut builder = CatalogBuilder {
+        manager,
+        entries: BTreeMap::new(),
+        limits,
+        scanned: 0,
+        truncated: false,
+    };
+    let mut notes =
+        vec!["仅列出可解析的已知名称，不是完整 MIX 归档枚举；可手动输入文件名。".into()];
+    // Nonrecursive, like the engine's loose-file catalog. Materialized overlays
+    // expose loadable relative names; original configured trees also recover
+    // known TMP names packed into generated terrain archives.
+    let mut roots: Vec<PathBuf> = std::iter::once(manager.ra2_dir())
+        .chain(manager.mod_dir())
+        .map(Path::to_owned)
+        .collect();
+    if let Some(config) = &source.resources {
+        roots.extend(
+            config
+                .paths(&source.directory)?
+                .directories()
+                .map(|(_, path)| path.clone()),
+        );
+    }
+    let mut seen_roots = BTreeSet::new();
+    for root in roots {
+        if !seen_roots.insert(root.clone()) {
+            continue;
+        }
+        let mut pending = vec![(root, String::new(), 0)];
+        while let Some((directory, prefix, depth)) = pending.pop() {
+            check(cancelled)?;
+            let entries = match std::fs::read_dir(&directory) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    notes.push(format!("无法枚举 {}：{error}", directory.display()));
+                    continue;
+                }
+            };
+            for entry in entries {
+                check(cancelled)?;
+                if !builder.step() {
+                    break;
+                }
+                let Ok(entry) = entry else {
+                    continue;
+                };
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+                if kind.is_dir()
+                    && depth < 16
+                    && manager.mod_dir() != Some(directory.as_path())
+                    && directory != manager.ra2_dir()
+                {
+                    pending.push((entry.path(), format!("{name}/"), depth + 1));
+                } else if kind.is_file() || kind.is_symlink() {
+                    builder.add(&name);
+                }
+            }
+            if builder.scanned >= limits.max_scan_entries {
+                break;
+            }
+        }
+    }
+    let def = definition(source)?;
+    for (_, def) in THEATER_DEFS {
+        for name in [
+            def.iso_palette_name,
+            def.unit_palette_name,
+            def.theater_palette_name,
+        ] {
+            builder.add(name);
+        }
+    }
+    for name in [
+        "cameo.pal",
+        "anim.pal",
+        "mousepal.pal",
+        "palette.pal",
+        "gi.shp",
+        "mouse.shp",
+        "mouse.sha",
+        "pips.shp",
+        "clock.shp",
+        "audio.bag",
+        "audio.idx",
+        "audiomd.bag",
+        "audiomd.idx",
+    ] {
+        builder.add(name);
+    }
+    if manager.ships_ares() {
+        for stem in
+            std::iter::once("ares".to_owned()).chain((1..100).map(|i| format!("audio{i:02}")))
+        {
+            check(cancelled)?;
+            for extension in ["bag", "idx"] {
+                builder.add(&format!("{stem}.{extension}"));
+            }
+        }
+    }
+    let theater_ini = manager.ini_roots().theater_ini(def.control_name);
+    // Bounds are checked before the engine parses any INI. A broken discovery
+    // source becomes a note, not a reason to disable manual-name decoding.
+    for name in [
+        theater_ini.as_str(),
+        manager.ini_roots().art(),
+        manager.ini_roots().rules(),
+        manager.ini_roots().sound(),
+        manager.ini_roots().eva(),
+        manager.ini_roots().theme(),
+        "theme.ini",
+    ] {
+        check(cancelled)?;
+        let bytes = match manager.resolve_ref_bounded(name, limits.max_file_bytes.min(2 << 20)) {
+            Ok(Some(asset)) => asset.bytes,
+            Ok(None) => {
+                notes.push(format!("缺少目录索引 {name}；仍可输入名称预览。"));
+                continue;
+            }
+            Err(error) => {
+                notes.push(format!("跳过目录索引 {name}：{error}"));
+                continue;
+            }
+        };
+        if name == theater_ini {
+            // The engine's standalone TilesetLookup parser is test-only.
+            // These are bounded filename hints, not a duplicate terrain registry:
+            // production IniFile typed readers still own INI/native string rules.
+            let _dialect = vera20k_core::rules::ares_switch::read_ares_way(manager.ships_ares());
+            match IniFile::from_bytes(bytes) {
+                Ok(mut ini) => {
+                    if source.bundled_ice {
+                        let (_, definitions) = vera20k_core::assets::ice_pack::load()
+                            .context("无法读取锁定版 VERA ICE tileset 名称")?;
+                        ini.merge(&IniFile::from_bytes(&definitions)?);
+                    }
+                    for ordinal in 0..limits.max_scan_entries {
+                        check(cancelled)?;
+                        if !builder.step() {
+                            break;
+                        }
+                        let section_name = format!("TileSet{ordinal:04}");
+                        let Some(section) = ini.section(&section_name) else {
+                            if source.bundled_ice {
+                                continue;
+                            }
+                            break;
+                        };
+                        let count = section.read_int("TilesInSet", -1);
+                        if count == -1 {
+                            if source.bundled_ice {
+                                continue;
+                            }
+                            break;
+                        }
+                        let stem = section.read_name("FileName", 0x40).unwrap_or("");
+                        if stem.is_empty() {
+                            continue;
+                        }
+                        for index in 1..=count.max(0) {
+                            if !builder.step() {
+                                break;
+                            }
+                            builder.add(&format!("{stem}{index:02}.{}", def.extension));
+                        }
+                    }
+                }
+                Err(error) => notes.push(format!("地形目录索引 {name} 无效：{error}")),
+            }
+        } else {
+            let _dialect = vera20k_core::rules::ares_switch::read_ares_way(manager.ships_ares());
+            match IniFile::from_bytes(bytes) {
+                Ok(ini) => {
+                    for section_name in ini.section_names() {
+                        check(cancelled)?;
+                        if !builder.step() {
+                            break;
+                        }
+                        builder.add(&format!("{section_name}.shp"));
+                        for suffix in ["", "tur", "barl"] {
+                            builder.add(&format!("{section_name}{suffix}.vxl"));
+                        }
+                        if let Some(section) = ini.section(section_name) {
+                            for (key, value) in section.raw_entries() {
+                                if !builder.step() {
+                                    break;
+                                }
+                                if ["Sound", "Sounds"]
+                                    .iter()
+                                    .any(|candidate| key.eq_ignore_ascii_case(candidate))
+                                {
+                                    // Filename hints only. Playback selection and sample
+                                    // admission continue to belong to the core registry.
+                                    for token in
+                                        value.split(|c: char| c == ',' || c.is_ascii_whitespace())
+                                    {
+                                        if !builder.step() {
+                                            break;
+                                        }
+                                        let token = token.trim().trim_start_matches(['$', '#']);
+                                        if token.is_empty() {
+                                            continue;
+                                        }
+                                        builder.add(token);
+                                        for extension in ["wav", "aud", "opus"] {
+                                            builder.add(&format!("{token}.{extension}"));
+                                        }
+                                    }
+                                }
+                                for token in value.split(',') {
+                                    if !builder.step() {
+                                        break;
+                                    }
+                                    builder.add(token);
+                                    if ["Image", "Cameo", "AltCameo"]
+                                        .iter()
+                                        .any(|candidate| key.eq_ignore_ascii_case(candidate))
+                                        && !token.contains('.')
+                                    {
+                                        builder.add(&format!("{}.shp", token.trim()));
+                                        for suffix in ["", "tur", "barl"] {
+                                            builder.add(&format!("{}{suffix}.vxl", token.trim()));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(error) => notes.push(format!("对象目录索引 {name} 无效：{error}")),
+            }
+        }
+    }
+    // Embedded XCC local databases are name hints only, never an alternate VFS.
+    for (_, archive) in manager.registered_archives() {
+        check(cancelled)?;
+        if let Some(bytes) = archive.get_by_name("local mix database.dat") {
+            if bytes.len() > limits.max_file_bytes {
+                notes.push("跳过过大的 MIX 本地名称表。".into());
+                continue;
+            }
+            for token in bytes.split(|b| *b == 0) {
+                check(cancelled)?;
+                if !builder.step() {
+                    break;
+                }
+                if let Ok(name) = std::str::from_utf8(token) {
+                    builder.add(name);
+                }
+            }
+        }
+    }
+    if builder.truncated {
+        notes.push("目录达到扫描或条目上限，仍可手动输入名称。".into());
+    }
+    Ok(PreviewCatalog {
+        entries: builder
+            .entries
+            .into_iter()
+            .map(|(name, kind)| CatalogEntry { name, kind })
+            .collect(),
+        truncated: builder.truncated,
+        notes,
+    })
+}

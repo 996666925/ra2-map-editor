@@ -1,0 +1,464 @@
+//! Audio metadata, indexed sound banks and callback-owned transport.
+use super::*;
+use std::num::NonZero;
+
+#[path = "smoke_support/smoke_audio.rs"]
+#[cfg(feature = "smoke-test")]
+mod smoke_audio;
+
+pub(super) struct AudioView {
+    resource: preview::AudioResource,
+    query: String,
+    filtered: Vec<usize>,
+    volume: f32,
+}
+
+impl Browser {
+    pub(super) fn clear_audio(&mut self) {
+        self.audio_view = None;
+        if let Some(playback) = &self.audio_playback {
+            playback.clear();
+        }
+    }
+
+    pub(super) fn accept_audio(&mut self, resource: preview::AudioResource, ctx: &egui::Context) {
+        let old = self.audio_view.take();
+        let query = old
+            .as_ref()
+            .map_or_else(String::new, |view| view.query.clone());
+        let volume = old.as_ref().map_or(0.8, |view| view.volume);
+        let filtered = filter_entries(&resource, &query);
+        self.audio_view = Some(AudioView {
+            resource,
+            query,
+            filtered,
+            volume,
+        });
+        if self
+            .audio_view
+            .as_ref()
+            .is_some_and(|view| view.resource.clip.is_some())
+            && let Err(error) = self.load_audio_output(ctx)
+        {
+            self.error = Some(format!("{error:#}"));
+        }
+    }
+
+    fn load_audio_output(&mut self, ctx: &egui::Context) -> Result<()> {
+        let view = self.audio_view.as_ref().context("No decoded audio")?;
+        let clip = view
+            .resource
+            .clip
+            .as_ref()
+            .context("Select a sound entry")?;
+        let pcm = Arc::new(audio_output::Pcm {
+            samples: clip.samples.clone(),
+            rate: NonZero::new(clip.sample_rate).context("Invalid sample rate")?,
+            channels: NonZero::new(clip.channels).context("Invalid channel count")?,
+        });
+        if self.audio_playback.is_none() {
+            self.audio_playback = Some(audio_output::Playback::new(ctx.clone())?);
+        }
+        let playback = self
+            .audio_playback
+            .as_ref()
+            .context("Audio output unavailable")?;
+        playback.load(pcm)?;
+        playback.volume(view.volume);
+        Ok(())
+    }
+
+    fn request_audio_entry(&mut self, entry: Option<usize>) {
+        let Some(view) = &mut self.audio_view else {
+            return;
+        };
+        let request = preview::AudioRequest {
+            name: view.resource.name.clone(),
+            entry,
+            bag_layout: self.audio_layout,
+        };
+        view.resource.clip = None;
+        view.resource.waveform.clear();
+        if let Some(playback) = &self.audio_playback {
+            playback.clear();
+        }
+        self.submit(PreviewAction::Audio(request), false, true);
+    }
+
+    pub(super) fn preview_audio(&mut self, ui: &mut egui::Ui) {
+        self.canvas_rect = None;
+        let mut panes = layout::preview_panes(ui, "audio");
+        if let Some(settings) = panes.settings.as_mut() {
+            egui::ScrollArea::vertical()
+                .id_salt("audio-format-settings")
+                .max_height(100.)
+                .show(settings, |ui| {
+                    if self
+                        .selection
+                        .as_ref()
+                        .is_some_and(|s| s.kind == AssetKind::SoundBag)
+                    {
+                        let old = self.audio_layout;
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(tr!("IDX 布局"));
+                            ui.selectable_value(&mut self.audio_layout, None, tr!("自动"));
+                            ui.selectable_value(
+                                &mut self.audio_layout,
+                                Some(preview::audio::BagLayout::Stock),
+                                "Stock",
+                            );
+                            ui.selectable_value(
+                                &mut self.audio_layout,
+                                Some(preview::audio::BagLayout::Ares),
+                                "Ares",
+                            );
+                        });
+                        if old != self.audio_layout
+                            && let Some(selection) = self.selection.clone()
+                        {
+                            self.submit_selection(selection, false);
+                        }
+                    }
+                    if let Some(error) = &self.error {
+                        egui::ScrollArea::vertical()
+                            .id_salt("preview-transport-error")
+                            .max_height((ui.available_height() * 0.2).clamp(24., 80.))
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(error).color(egui::Color32::LIGHT_RED),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                    }
+                });
+        }
+        let pending = self.request_id.is_some();
+        let Some(view) = &mut self.audio_view else {
+            ui.label(if pending {
+                tr!("正在读取资源…")
+            } else {
+                tr!("音频尚未加载。")
+            });
+            if !pending
+                && ui.button(tr!("重试")).clicked()
+                && let Some(selection) = self.selection.clone()
+            {
+                self.submit_selection(selection, false);
+            }
+            return;
+        };
+        let status = self
+            .audio_playback
+            .as_ref()
+            .map(|playback| playback.status());
+        let duration = view
+            .resource
+            .clip
+            .as_ref()
+            .map_or(0., |clip| clip.metadata.duration_seconds);
+        let mut seconds = status
+            .as_ref()
+            .map_or(0., |status| status.seconds)
+            .clamp(0., duration);
+        let playing = status.as_ref().is_some_and(|status| status.playing);
+        let mut toggle = false;
+        let mut stop = false;
+        let mut seek = None;
+        let mut entry = None;
+        if let Some(settings) = panes.settings.as_mut() {
+            egui::ScrollArea::vertical()
+                .id_salt("audio-settings")
+                .auto_shrink([false, false])
+                .show(settings, |ui| {
+                    ui.strong(&view.resource.name);
+                    ui.label(tr!("来源：{source}", source = &view.resource.source));
+                    if let Some(source) = &view.resource.index_source {
+                        ui.label(tr!("索引来源：{source}", source = source));
+                    }
+                    if let Some(clip) = &view.resource.clip {
+                        ui.label(tr!(
+                            "{rate} Hz · {channels} 声道 · {codec}",
+                            rate = clip.sample_rate,
+                            channels = clip.channels,
+                            codec = format!("{:?}", clip.metadata.codec)
+                        ));
+                    }
+                    if let Some(error) = status.as_ref().and_then(|status| status.error.as_ref()) {
+                        ui.colored_label(egui::Color32::LIGHT_RED, error);
+                    }
+
+                    if let Some(directory) = &view.resource.directory {
+                        ui.horizontal_wrapped(|ui| {
+                            let label = ui.label(tr!("搜索声音条目"));
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut view.query)
+                                        .desired_width(ui.available_width().max(60.))
+                                        .hint_text(tr!("搜索声音条目")),
+                                )
+                                .labelled_by(label.id)
+                                .changed()
+                            {
+                                view.filtered = filter_entries(&view.resource, &view.query);
+                            }
+                        });
+                        let rows_height = (ui.available_height() * 0.38).clamp(32., 220.);
+                        let row_height = ui.text_style_height(&egui::TextStyle::Body).max(22.);
+                        egui::ScrollArea::vertical()
+                            .id_salt("audio-bank-entries")
+                            .max_height(rows_height)
+                            .show_rows(ui, row_height, view.filtered.len(), |ui, range| {
+                                for row in range {
+                                    let index = view.filtered[row];
+                                    let sound = &directory.entries()[index];
+                                    if ui
+                                        .add_enabled(
+                                            !pending,
+                                            egui::Button::new(&sound.name)
+                                                .selected(view.resource.entry == Some(index)),
+                                        )
+                                        .clicked()
+                                    {
+                                        entry = Some(index);
+                                    }
+                                }
+                            });
+                    }
+                    ui.add_enabled_ui(!pending && view.resource.clip.is_some(), |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            toggle = ui
+                                .button(if playing {
+                                    tr!("暂停")
+                                } else {
+                                    tr!("播放")
+                                })
+                                .clicked();
+                            stop = ui.button(tr!("停止")).clicked();
+                            ui.label(format!("{} / {}", time_text(seconds), time_text(duration)));
+                            if playing && status.as_ref().is_some_and(|status| !status.ready) {
+                                ui.spinner();
+                            }
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut view.volume, 0.0..=1.0)
+                                        .text(tr!("音量")),
+                                )
+                                .changed()
+                                && let Some(playback) = &self.audio_playback
+                            {
+                                playback.volume(view.volume);
+                            }
+                        });
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut seconds, 0.0..=duration.max(0.001))
+                                    .text(tr!("播放位置"))
+                                    .show_value(false),
+                            )
+                            .changed()
+                        {
+                            seek = Some(seconds);
+                        }
+                    });
+                });
+        }
+        let ui = &mut panes.canvas;
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width().max(1.), ui.available_height().max(1.)),
+            egui::Sense::click(),
+        );
+        self.canvas_rect = Some(rect);
+        ui.painter()
+            .rect_filled(rect, 3., egui::Color32::from_rgb(11, 15, 20));
+        let mid = rect.center().y;
+        ui.painter().hline(
+            rect.x_range(),
+            mid,
+            egui::Stroke::new(1., egui::Color32::DARK_GRAY),
+        );
+        let bins = &view.resource.waveform;
+        for (index, range) in bins.iter().enumerate() {
+            let x = rect.left() + (index as f32 + 0.5) / bins.len().max(1) as f32 * rect.width();
+            ui.painter().line_segment(
+                [
+                    egui::pos2(x, mid - range[1] * rect.height() * 0.45),
+                    egui::pos2(x, mid - range[0] * rect.height() * 0.45),
+                ],
+                egui::Stroke::new(1., egui::Color32::from_rgb(95, 187, 206)),
+            );
+        }
+        if duration > 0. {
+            let x = rect.left() + (seconds / duration) as f32 * rect.width();
+            ui.painter().vline(
+                x,
+                rect.y_range(),
+                egui::Stroke::new(1.5, egui::Color32::WHITE),
+            );
+            if response.clicked()
+                && !pending
+                && let Some(pos) = response.interact_pointer_pos()
+            {
+                seek = Some(
+                    f64::from(((pos.x - rect.left()) / rect.width()).clamp(0., 1.)) * duration,
+                );
+            }
+        }
+        if pending || playing {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
+        }
+        if let Some(index) = entry {
+            self.request_audio_entry(Some(index));
+        } else {
+            let transport_allowed = {
+                #[cfg(feature = "smoke-test")]
+                {
+                    Self::smoke_audio_transport_allowed(ui.ctx(), playing)
+                }
+                #[cfg(not(feature = "smoke-test"))]
+                {
+                    true
+                }
+            };
+            if toggle && transport_allowed {
+                if self.audio_playback.is_none()
+                    && let Err(error) = self.load_audio_output(ui.ctx())
+                {
+                    self.error = Some(format!("{error:#}"));
+                }
+                if let Some(playback) = &self.audio_playback {
+                    playback.play(!playing);
+                }
+            }
+            if let Some(playback) = &self.audio_playback {
+                if stop {
+                    playback.play(false);
+                    playback.seek(0.);
+                }
+                if let Some(seconds) = seek {
+                    playback.seek(seconds);
+                }
+            }
+        }
+    }
+}
+
+fn filter_entries(resource: &preview::AudioResource, query: &str) -> Vec<usize> {
+    let query = query.trim().to_ascii_uppercase();
+    resource
+        .directory
+        .as_ref()
+        .map_or_else(Vec::new, |directory| {
+            directory
+                .entries()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, entry)| entry.name.contains(&query).then_some(index))
+                .collect()
+        })
+}
+
+fn time_text(seconds: f64) -> String {
+    let seconds = seconds.max(0.) as u64;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable as _};
+
+    fn resource() -> preview::AudioResource {
+        preview::AudioResource {
+            bag_layout: None,
+            name: "tone.wav".into(),
+            source: "test.mix".into(),
+            index_name: None,
+            index_source: None,
+            directory: None,
+            entry: None,
+            clip: Some(preview::audio::AudioClip {
+                samples: Arc::from(vec![0.25; 1000]),
+                sample_rate: 1000,
+                channels: 1,
+                metadata: preview::audio::AudioMetadata {
+                    codec: preview::audio::AudioCodec::Pcm16,
+                    input_bytes: 2000,
+                    decoded_frames: 1000,
+                    duration_seconds: 1.,
+                },
+            }),
+            waveform: vec![[0., 0.25]; 64],
+        }
+    }
+
+    #[test]
+    fn audio_transport_and_waveform_fit_compact_hidpi_in_both_languages() {
+        for language in [
+            crate::i18n::Language::Chinese,
+            crate::i18n::Language::English,
+        ] {
+            let _language = crate::i18n::enter(language);
+            let mut harness = Harness::builder()
+                .with_size([640., 480.])
+                .with_pixels_per_point(2.)
+                .with_accessibility_check(false)
+                .with_context_setup(|ctx| {
+                    theme::install(ctx);
+                    ctx.add_font_provider(Arc::new(
+                        egui_system_font_provider::SystemFontProvider::new(),
+                    ));
+                })
+                .build_ui_state(
+                    |ui, browser| browser.preview_audio(ui),
+                    Browser::new(egui::Context::default(), None, &AssetSelection::default())
+                        .unwrap(),
+                );
+            let ctx = harness.ctx.clone();
+            harness.state_mut().accept_audio(resource(), &ctx);
+            harness.run();
+            let canvas = harness.state().canvas_rect.unwrap();
+            assert!(
+                canvas.width() >= 300. && canvas.height() >= 350.,
+                "{canvas:?}"
+            );
+            let bounds = harness.ctx.content_rect();
+            assert!(bounds.contains_rect(canvas));
+            for label in [tr!("播放"), tr!("停止")] {
+                assert!(bounds.contains_rect(harness.get_by_label(label).rect()));
+            }
+            let playback = harness.state().audio_playback.as_ref().unwrap();
+            playback.seek(0.5);
+            assert_eq!(playback.status().seconds, 0.5);
+            harness.state_mut().pause();
+            assert!(
+                !harness
+                    .state()
+                    .audio_playback
+                    .as_ref()
+                    .unwrap()
+                    .status()
+                    .playing
+            );
+        }
+    }
+
+    #[test]
+    fn switching_to_an_unsupported_resource_revokes_decoded_pcm() {
+        let ctx = egui::Context::default();
+        let mut browser = Browser::new(ctx.clone(), None, &AssetSelection::default()).unwrap();
+        let resource = resource();
+        let weak = Arc::downgrade(&resource.clip.as_ref().unwrap().samples);
+        browser.accept_audio(resource, &ctx);
+        browser.open_name("unavailable.xyz".into(), 0);
+        assert!(browser.audio_view.is_none());
+        assert!(!browser.audio_playback.as_ref().unwrap().status().playing);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while weak.upgrade().is_some() {
+            assert!(Instant::now() < deadline, "Revoked audio PCM retained");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}

@@ -86,6 +86,175 @@ fn dir(parent: &Path, name: &str) -> PathBuf {
     p
 }
 #[test]
+fn resource_file_whitelist_is_case_insensitive_and_preserves_existing_policy() {
+    for extension in [
+        "mix", "ini", "pal", "png", "apng", "webp", "glb", "shp", "sha", "tmp", "tem", "sno",
+        "urb", "ubn", "des", "lun", "vxl", "hva", "vpl", "csf", "wav", "aud", "bik", "webm", "vqa",
+        "bag", "idx", "pcx", "fnt", "pkt", "wma", "ogg", "opus", "txt",
+    ] {
+        for extension in [extension.to_owned(), extension.to_ascii_uppercase()] {
+            let name = format!("nested/asset.{extension}");
+            assert!(resource_file(Path::new(&name)), "{name}");
+        }
+    }
+    for name in ["Mouse.ShA", "Movies/Intro.WeBm", "BUILDNGZ.SHA"] {
+        assert!(resource_file(Path::new(name)), "{name}");
+    }
+    for name in [
+        "spawn.ini",
+        "SpawnMap.INI",
+        "RA2.ini",
+        "ra2MD.INI",
+        "DDRAW.INI",
+        "Vera.Ini",
+        "nested/SPAWN.INI",
+        "font.ttf",
+        "FONT.TTF",
+        "rules.wasm",
+        "UI.WASM",
+        "notes.md",
+        "launcher.exe",
+        "plugin.dll",
+        "asset",
+        "movie.webm.bak",
+        "mouse.sha.exe",
+    ] {
+        assert!(!resource_file(Path::new(name)), "{name}");
+    }
+}
+
+#[test]
+fn sha_and_webm_files_mount_directly_and_survive_flat_materialization() {
+    let f = game();
+    let extra = dir(&f.0, "cursor-movies");
+    let shp = fs::read(f.0.join("gi.shp")).unwrap();
+    // This regression checks transport, not movie decoding.
+    let files = [
+        ("Mouse.ShA", shp.as_slice()),
+        ("BUILDNGZ.SHA", shp.as_slice()),
+        ("Intro.WeBm", b"webm payload".as_slice()),
+    ];
+    for (name, bytes) in files {
+        fs::write(extra.join(name), bytes).unwrap();
+    }
+    let config = MapResources {
+        directories: vec![ResourcePath::map(&extra)],
+        ..Default::default()
+    };
+    let view = ResourceView::open(&f.0, Some(&config), &|| false).unwrap();
+    assert_eq!(
+        view.direct_mod_directory().unwrap(),
+        Some(extra.canonicalize().unwrap())
+    );
+    let manager = view.manager().unwrap();
+    let root = view.materialize("TEMPERATE", &|| false).unwrap();
+    assert_ne!(root, extra.canonicalize().unwrap());
+    assert_ne!(root, f.0.canonicalize().unwrap());
+    assert!(root.join(".complete").is_file());
+    for (name, bytes) in files {
+        assert_eq!(manager.get_ref(&name.to_ascii_uppercase()), Some(bytes));
+        assert_eq!(
+            fs::read(root.join(name.to_ascii_lowercase())).unwrap(),
+            bytes
+        );
+        assert_eq!(fs::read(extra.join(name)).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn mixed_resource_directories_preserve_sha_webm_and_existing_files_recursively() {
+    for priority in ["high", "extra", "low"] {
+        let f = game();
+        let extra = dir(&f.0, "mixed-resources");
+        let nested = dir(&extra, "Media");
+        dir(&nested, "Cursors");
+        let files = [
+            ("Mouse.ShA", b"cursor override".as_slice()),
+            ("BUILDNGZ.SHA", b"building z-shape".as_slice()),
+            ("Intro.WeBm", b"movie override".as_slice()),
+            ("Media/Cursors/Mouse.SHA", b"nested cursor".as_slice()),
+            ("Media/Outro.WEBM", b"nested movie".as_slice()),
+            ("custom.shp", b"old sprite".as_slice()),
+            ("old.bik", b"old movie".as_slice()),
+            ("unit.webp", b"webp bytes".as_slice()),
+            ("unit.png", b"png bytes".as_slice()),
+            ("unit.glb", b"glb bytes".as_slice()),
+            ("custom.opus", b"opus bytes".as_slice()),
+            ("Media/old.wav", b"nested sound".as_slice()),
+        ];
+        let excluded = [
+            "notes.md",
+            "font.ttf",
+            "rules.wasm",
+            "SPAWN.INI",
+            "Media/ui.wasm",
+        ];
+        for (name, bytes) in files {
+            fs::write(extra.join(name), bytes).unwrap();
+        }
+        for name in excluded {
+            fs::write(extra.join(name), b"not mounted").unwrap();
+        }
+        let path = ResourcePath::map(&extra);
+        let config = match priority {
+            "high" => MapResources {
+                high_priority: vec![path],
+                ..Default::default()
+            },
+            "extra" => MapResources {
+                directories: vec![path],
+                ..Default::default()
+            },
+            "low" => MapResources {
+                low_priority: vec![path],
+                ..Default::default()
+            },
+            _ => unreachable!(),
+        };
+        let view = ResourceView::open(&f.0, Some(&config), &|| false).unwrap();
+        assert!(view.direct_mod_directory().unwrap().is_none());
+        let root = view.materialize("TEMPERATE", &|| false).unwrap();
+        assert_ne!(root, extra.canonicalize().unwrap());
+        assert_ne!(root, f.0.canonicalize().unwrap());
+        assert!(root.join(".complete").is_file());
+        let manager = view.manager().unwrap();
+        for (name, bytes) in files {
+            assert_eq!(
+                fs::read(root.join(name.to_ascii_lowercase())).unwrap(),
+                bytes,
+                "{priority}: materialized {name}"
+            );
+            if name.contains('/') {
+                assert_eq!(
+                    manager
+                        .read_install_file(&name.to_ascii_uppercase())
+                        .unwrap(),
+                    bytes
+                );
+            } else {
+                assert_eq!(manager.get_ref(&name.to_ascii_uppercase()), Some(bytes));
+            }
+            assert_eq!(fs::read(extra.join(name)).unwrap(), bytes);
+        }
+        for name in excluded {
+            assert!(
+                !root.join(name.to_ascii_lowercase()).exists(),
+                "{priority}: {name}"
+            );
+            assert!(
+                manager.read_install_file(name).is_none(),
+                "{priority}: {name}"
+            );
+            assert_eq!(fs::read(extra.join(name)).unwrap(), b"not mounted");
+        }
+        assert_eq!(
+            manager.get_ref("gi.shp"),
+            Some(fs::read(f.0.join("gi.shp")).unwrap().as_slice())
+        );
+    }
+}
+
+#[test]
 fn resource_directory_order_high_priority_base_archives_and_low_fallback() {
     let f = game();
     let high = dir(&f.0, "high");
@@ -360,6 +529,37 @@ fn a_single_flat_resource_directory_is_mounted_directly_but_unknown_files_fall_b
         Some(b"custom asset".as_slice())
     );
     assert!(manager.get_ref("notes.md").is_none());
+}
+
+#[test]
+fn mounted_scenario_files_are_staged_and_invalidate_only_the_configured_revision() {
+    let f = game();
+    let extra = dir(&f.0, "scenario-resources");
+    fs::write(extra.join("readme.md"), b"force a materialized view").unwrap();
+    let config = MapResources {
+        high_priority: vec![ResourcePath::map(&extra)],
+        ..Default::default()
+    };
+    let existing = ResourceView::open(&f.0, Some(&config), &|| false).unwrap();
+    let old_root = existing.materialize("TEMPERATE", &|| false).unwrap();
+    let scenario = b"[Map]\nSize=0,0,64,64\n";
+    for extension in ["MAP", "MPR", "YRM", "MMX", "YRO"] {
+        fs::write(extra.join(format!("Scenario.{extension}")), scenario).unwrap();
+    }
+    let updated = ResourceView::open(&f.0, Some(&config), &|| false).unwrap();
+    assert_eq!(existing.base_revision, updated.base_revision);
+    assert_ne!(existing.revision, updated.revision);
+    assert_ne!(
+        old_root,
+        updated.materialize("TEMPERATE", &|| false).unwrap()
+    );
+    let manager = updated.manager().unwrap();
+    for extension in ["map", "mpr", "yrm", "mmx", "yro"] {
+        assert_eq!(
+            manager.get_ref(&format!("scenario.{extension}")),
+            Some(scenario.as_slice())
+        );
+    }
 }
 
 #[test]

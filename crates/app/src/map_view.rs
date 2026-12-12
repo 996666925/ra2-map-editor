@@ -4,26 +4,36 @@ use crate::{
     map_loader::{LoadTimings, MapCreation, MapLoader},
     terrain_gpu::{Target, TerrainGpu, TerrainPreviewGpu},
 };
-use anyhow::{Context, Result, ensure};
+#[cfg(feature = "smoke-test")]
+use anyhow::ensure;
+use anyhow::{Context, Result};
 use eframe::{egui, egui_wgpu};
+#[cfg(feature = "smoke-test")]
+use std::sync::atomic::Ordering;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
     time::{Duration, Instant},
 };
 #[cfg(test)]
 mod layout_tests;
 mod map_management;
+#[cfg(feature = "smoke-test")]
 mod p2_smoke;
+#[cfg(feature = "smoke-test")]
 mod p3_smoke;
 mod random_map_ui;
+#[cfg(feature = "smoke-test")]
 mod ui_smoke;
 mod workbench;
 
 pub struct MapView {
     workbench: workbench::Workbench,
+    #[cfg(feature = "smoke-test")]
     p2: p2_smoke::P2Smoke,
+    #[cfg(feature = "smoke-test")]
     ui_smoke: ui_smoke::UiSmoke,
+    #[cfg(feature = "smoke-test")]
     pub p2_playtest: bool,
     pub editor: crate::editing::Editor,
     pending: Option<Leave>,
@@ -36,6 +46,8 @@ pub struct MapView {
     pub error: Option<String>,
     pub name: String,
     pub scene: Option<MapScene>,
+    preview_directory: PathBuf,
+    preview_resources: Option<ra2_map_assets::map_resources::MapResources>,
     gpu: Option<Arc<TerrainGpu>>,
     target: Option<Arc<Target>>,
     cut_preview: Option<CutPreview>,
@@ -45,8 +57,11 @@ pub struct MapView {
     selected: Option<usize>,
     hover: Option<usize>,
     status: String,
+    #[cfg(feature = "smoke-test")]
     verified: bool,
+    #[cfg(feature = "smoke-test")]
     screenshot_requested: bool,
+    #[cfg(feature = "smoke-test")]
     started: Instant,
     stage: &'static str,
     timings: LoadTimings,
@@ -56,6 +71,7 @@ pub struct MapView {
     max_poll_ms: f64,
     loading_ui_frames: usize,
     directory: PathBuf,
+    #[cfg(feature = "smoke-test")]
     smoke_loads: Vec<serde_json::Value>,
     create_save_path: Option<PathBuf>,
 }
@@ -72,6 +88,20 @@ enum Leave {
     Restore(PathBuf),
 }
 impl MapView {
+    /// Only expose the resource configuration belonging to the published scene.
+    /// Settings drafts and failed/in-flight reloads must not relabel old pixels.
+    pub(crate) fn asset_preview_source(&self) -> Option<ra2_map_assets::preview::PreviewSource> {
+        let scene = self.scene.as_ref()?;
+        Some(ra2_map_assets::preview::PreviewSource {
+            directory: self.preview_directory.clone(),
+            resources: self.preview_resources.clone(),
+            theater: scene.source.header.theater.clone(),
+            bundled_ice: scene.source.bundled_ice,
+            revision: scene.revision.id(),
+        })
+    }
+
+    #[cfg(feature = "smoke-test")]
     pub fn close_smoke(&mut self, ctx: &egui::Context) {
         self.allow_close = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -83,8 +113,11 @@ impl MapView {
     ) -> Result<Self> {
         Ok(Self {
             workbench: Default::default(),
+            #[cfg(feature = "smoke-test")]
             p2: Default::default(),
+            #[cfg(feature = "smoke-test")]
             ui_smoke: Default::default(),
+            #[cfg(feature = "smoke-test")]
             p2_playtest: false,
             editor: crate::editing::Editor::new(ctx.clone(), data_root)?,
             pending: None,
@@ -97,6 +130,8 @@ impl MapView {
             error: None,
             name: String::new(),
             scene: None,
+            preview_directory: PathBuf::new(),
+            preview_resources: None,
             gpu: None,
             target: None,
             cut_preview: None,
@@ -106,8 +141,11 @@ impl MapView {
             selected: None,
             hover: None,
             status: String::new(),
+            #[cfg(feature = "smoke-test")]
             verified: false,
+            #[cfg(feature = "smoke-test")]
             screenshot_requested: false,
+            #[cfg(feature = "smoke-test")]
             started: Instant::now(),
             stage: "",
             timings: Default::default(),
@@ -117,6 +155,7 @@ impl MapView {
             max_poll_ms: 0.,
             loading_ui_frames: 0,
             directory: PathBuf::new(),
+            #[cfg(feature = "smoke-test")]
             smoke_loads: Vec::new(),
             create_save_path: None,
         })
@@ -252,9 +291,12 @@ impl MapView {
         self.hover = None;
         self.status.clear();
         self.name = name;
-        self.verified = false;
-        self.screenshot_requested = false;
-        self.started = Instant::now();
+        #[cfg(feature = "smoke-test")]
+        {
+            self.verified = false;
+            self.screenshot_requested = false;
+            self.started = Instant::now();
+        }
         self.stage = tr!("等待读取地图…");
         self.timings = Default::default();
         self.loading_ticks = 0;
@@ -263,6 +305,7 @@ impl MapView {
         self.max_poll_ms = 0.;
         self.loading_ui_frames = 0;
         self.directory = directory.clone();
+        #[cfg(feature = "smoke-test")]
         self.smoke_loads.clear();
         let request = if let Some(options) = new_map {
             self.loader
@@ -523,6 +566,8 @@ impl MapView {
                     self.workbench.management.published_shift = [0, 0];
                     self.workbench
                         .overview_scene_changed(self.scene.as_ref(), &scene);
+                    self.preview_directory = message.directory;
+                    self.preview_resources = message.resources;
                     self.scene = Some(scene);
                 }
                 Err(e) => {
@@ -1493,6 +1538,7 @@ impl MapView {
             _ => {}
         }
     }
+    #[cfg(feature = "smoke-test")]
     pub fn smoke(
         &mut self,
         ctx: &egui::Context,
@@ -1604,6 +1650,7 @@ impl MapView {
         ctx.request_repaint_after(Duration::from_millis(16));
         None
     }
+    #[cfg(feature = "smoke-test")]
     fn load_sample(&self) -> serde_json::Value {
         serde_json::json!({"generation":self.generation,"timings":self.timings,"ui_logic_ticks_while_loading":self.loading_ticks,"ui_frames_while_loading":self.loading_ui_frames,"max_ui_tick_gap_ms":self.max_loading_gap_ms,"max_ui_poll_ms":self.max_poll_ms})
     }

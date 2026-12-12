@@ -12,6 +12,7 @@ ra2-map-assets.workspace = true
 vera20k-wasm-ext.workspace = true
 image.workspace = true
 anyhow.workspace = true
+log.workspace = true
 egui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -24,3 +25,9 @@ tempfile = "3"
 vera20k-core = { workspace = true, features = ["test-support"] }
 ra2-map-document = { workspace = true, features = ["test-support"] }
 ra2-map-assets = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(windows)'.dependencies]
+# Keep the host-only Job bindings on the already-locked 0.59 line. Unifying
+# these extra features into the engine's 0.61 graph needlessly rebuilds its
+# large native parser/simulation stack for a host-only implementation detail.
+windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

@@ -122,6 +122,11 @@ pub struct Catalog {
     pub radar: Arc<crate::radar::Palette>,
     /// Per-InfantryType retained banks projected by the production Rules owner.
     pub infantry_appearances: BTreeMap<String, crate::mission_resources::InfantryAppearance>,
+    /// Rules-derived aircraft model and shadow inputs keyed by uppercase ID.
+    pub vehicle_appearances: BTreeMap<String, crate::vehicle_appearance::VehicleAppearance>,
+    pub aircraft_appearances: BTreeMap<String, crate::mission_resources::AircraftAppearance>,
+    /// Completed-building appearance rules keyed by uppercase BuildingType ID.
+    pub building_appearances: BTreeMap<String, crate::building_appearance::BuildingAppearance>,
     pub shp_vehicle_turrets:
         BTreeMap<String, vera20k_core::rules::animation_sequence::ShpVehicleTurret>,
     pub shp_vehicle_body_frames: BTreeMap<String, [Option<u16>; 256]>,
@@ -161,6 +166,9 @@ impl Default for Catalog {
             wall_buildings: Default::default(),
             radar: Default::default(),
             infantry_appearances: BTreeMap::new(),
+            aircraft_appearances: BTreeMap::new(),
+            vehicle_appearances: BTreeMap::new(),
+            building_appearances: BTreeMap::new(),
             shp_vehicle_turrets: BTreeMap::new(),
             shp_vehicle_body_frames: BTreeMap::new(),
             alternate_theater_shps: BTreeMap::new(),
@@ -210,24 +218,44 @@ impl Catalog {
             .get(&(section, id.to_ascii_uppercase()))
     }
 
+    pub fn vehicle_appearance(
+        &self,
+        id: &str,
+    ) -> Option<&crate::vehicle_appearance::VehicleAppearance> {
+        self.vehicle_appearances.get(&id.to_ascii_uppercase())
+    }
+
+    pub fn aircraft_appearance(
+        &self,
+        id: &str,
+    ) -> Option<&crate::mission_resources::AircraftAppearance> {
+        self.aircraft_appearances.get(&id.to_ascii_uppercase())
+    }
+
+    pub fn building_appearance(
+        &self,
+        id: &str,
+    ) -> Option<&crate::building_appearance::BuildingAppearance> {
+        self.building_appearances.get(&id.to_ascii_uppercase())
+    }
+
+    pub(crate) fn infantry_appearance(
+        &self,
+        id: &str,
+    ) -> Option<&crate::mission_resources::InfantryAppearance> {
+        self.infantry_appearances.get(&id.to_ascii_uppercase())
+    }
+
     pub fn infantry_image(&self, id: &str) -> Option<&str> {
-        self.infantry_appearances
-            .get(&id.to_ascii_uppercase())
+        self.infantry_appearance(id)
             .map(|appearance| appearance.image.as_str())
     }
 
     /// First Ready image, resolved with the same signed native record and facing
     /// conversion as the game. Rules owns INI rereads; the editor only projects it.
     pub fn infantry_frame(&self, id: &str, facing: u8) -> Option<usize> {
-        let record = self
-            .infantry_appearances
-            .get(&id.to_ascii_uppercase())?
-            .sequences
-            .infantry_action(0)?;
-        usize::try_from(vera20k_core::sim::animation::resolve_shp_frame(
-            record, facing, 0,
-        ))
-        .ok()
+        let record = self.infantry_appearance(id)?.sequences.infantry_action(0)?;
+        crate::infantry_appearance::physical_shp_frame(record, facing, 0)
     }
 
     /// Display names never replace the type IDs used by authoring operations.
@@ -449,6 +477,7 @@ impl Catalog {
                     palette.images.insert(
                         key,
                         crate::assets::DecodedImage {
+                            model_remap_gain: None,
                             indices: Vec::new(),
                             info: crate::assets::AssetInfo {
                                 name: name.into(),
@@ -558,6 +587,9 @@ impl Catalog {
             manager, &map, false, None, extra_art,
         ) {
             catalog.infantry_appearances = registries.infantry_appearances;
+            catalog.aircraft_appearances = registries.aircraft_appearances;
+            catalog.vehicle_appearances = registries.vehicle_appearances;
+            catalog.building_appearances = registries.building_appearances;
             catalog.shp_vehicle_turrets = registries.shp_vehicle_turrets;
             catalog.shp_vehicle_body_frames = registries.shp_vehicle_body_frames;
             catalog.alternate_theater_shps = registries.alternate_theater_shps;

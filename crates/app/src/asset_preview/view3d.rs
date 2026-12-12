@@ -1,0 +1,1017 @@
+//! Live geometry viewport; orbit/pose changes never reparse or remount resources.
+use super::*;
+use ra2_map_assets::preview::scene3d::{Scene3d, Selection3d};
+use ra2_map_render::asset_preview3d::{Frame3d, Renderer3d, Style3d, part_matrix, role_matrix};
+use ra2_map_scene::preview_camera::{Bounds3, OrbitCamera, Preset, Projection};
+
+pub(super) fn aircraft_game_active(view: Option<&View3d>) -> bool {
+    view.is_some_and(|view| view.style == Style3d::Game && view.active_game().is_some())
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy)]
+struct LayoutRects3d {
+    preview: egui::Rect,
+    inspector: egui::Rect,
+}
+
+#[cfg(test)]
+#[path = "view3d_layout_tests.rs"]
+mod layout_tests;
+
+pub(super) struct Options3d {
+    pub companions: bool,
+    pub hva: String,
+    pub vpl: String,
+    pub model_sidecars: bool,
+    pub art_section: String,
+}
+impl Default for Options3d {
+    fn default() -> Self {
+        Self {
+            companions: true,
+            hva: String::new(),
+            vpl: String::new(),
+            model_sidecars: true,
+            art_section: String::new(),
+        }
+    }
+}
+
+pub(super) struct View3d {
+    pub scene: Arc<Scene3d>,
+    pub camera: OrbitCamera,
+    pub frame: usize,
+    pub model_clip: Option<usize>,
+    pub model_seconds: f32,
+    pub model_speed: f32,
+    pub visible: Vec<bool>,
+    pub game: Option<super::game_model3d::GameView3d>,
+    pub style: Style3d,
+    pub turret_yaw: f32,
+    pub barrel_pitch: f32,
+    pub grid: bool,
+    pub axes: bool,
+    pub background: [f32; 4],
+    pub remap_enabled: bool,
+    pub remap: [u8; 3],
+    pub light_angle: f32,
+    pub light_intensity: f32,
+    pub ambient: f32,
+    pub auto_fit: bool,
+    fit_dirty: bool,
+    last_aspect: f32,
+    last_fit_bounds: Option<Bounds3>,
+}
+impl View3d {
+    pub fn new(scene: Arc<Scene3d>) -> Self {
+        let visible = vec![true; scene.parts.len()];
+        Self {
+            scene,
+            camera: OrbitCamera::default(),
+            frame: 0,
+            model_clip: None,
+            model_seconds: 0.,
+            model_speed: 1.,
+            visible,
+            game: None,
+            style: Style3d::Studio,
+            turret_yaw: 0.,
+            barrel_pitch: 0.,
+            grid: true,
+            axes: true,
+            background: [0.055, 0.065, 0.08, 1.],
+            remap_enabled: false,
+            remap: [0, 255, 230],
+            light_angle: -55.,
+            light_intensity: 1.,
+            ambient: 0.25,
+            auto_fit: true,
+            fit_dirty: true,
+            last_aspect: 0.,
+            last_fit_bounds: None,
+        }
+    }
+
+    /// Aircraft matrices are relative to the complete default native draw
+    /// basis, which includes default facing. The generic raw-voxel camera only
+    /// follows the camera factor and would view this shadow plane obliquely.
+    pub(super) fn aircraft_game_camera(&mut self) {
+        let basis = ra2_map_voxel::vxl_raster::body_draw_matrix(&Default::default());
+        let back = glam::Vec3::new(basis.x_axis.z, basis.y_axis.z, basis.z_axis.z).normalize();
+        self.camera.yaw = back.y.atan2(back.x);
+        self.camera.pitch = back.z.asin();
+        self.reset_model_fit();
+    }
+
+    pub(super) fn reset_model_fit(&mut self) {
+        self.auto_fit = true;
+        self.fit_dirty = true;
+        self.last_fit_bounds = None;
+    }
+
+    pub(super) fn animation_bounds(
+        &self,
+        aircraft: Option<preview::model3d::ModelAircraftPose3d>,
+        model_shadows: bool,
+    ) -> Option<Bounds3> {
+        if self.active_game().is_some() {
+            let body = self.game_fit_envelope_with_aircraft(aircraft)?;
+            return self.with_aircraft_shadow_bounds(Some(body), aircraft, model_shadows);
+        }
+        if self.scene.model.is_some() {
+            if self.model_clip.is_none() {
+                return self.bounds();
+            }
+            return self.model_animation_bounds();
+        }
+        let mut combined: Option<Bounds3> = None;
+        for (index, part) in self.scene.parts.iter().enumerate() {
+            if !self.visible.get(index).copied().unwrap_or(false) {
+                continue;
+            }
+            let Some((lo, hi)) = part.animation_bounds else {
+                continue;
+            };
+            let matrix = role_matrix(
+                part.role,
+                self.turret_yaw.to_radians(),
+                self.barrel_pitch.to_radians(),
+            );
+            let bounds = Bounds3::new(lo, hi)?.transformed(matrix)?;
+            combined = Some(if let Some(old) = combined {
+                old.union(bounds)?
+            } else {
+                bounds
+            });
+        }
+        combined
+    }
+
+    fn with_aircraft_shadow_bounds(
+        &self,
+        body: Option<Bounds3>,
+        aircraft: Option<preview::model3d::ModelAircraftPose3d>,
+        model_shadows: bool,
+    ) -> Option<Bounds3> {
+        if self.style == Style3d::Game
+            && model_shadows
+            && let Some(aircraft) = aircraft
+            && let Some(shadow) = self.game_aircraft_shadow_bounds(aircraft).ok()?
+        {
+            return body.map_or(Some(shadow), |body| body.union(shadow));
+        }
+        body
+    }
+
+    pub(super) fn frame_bounds_with_aircraft(
+        &self,
+        aircraft: Option<preview::model3d::ModelAircraftPose3d>,
+        model_shadows: bool,
+    ) -> Option<Bounds3> {
+        self.with_aircraft_shadow_bounds(
+            self.bounds_with_aircraft(aircraft),
+            aircraft,
+            model_shadows,
+        )
+    }
+
+    // Non-Aircraft callers (raw geometry, generic ART and availability checks)
+    // keep their existing no-context query. The actual viewport resolves the
+    // current Browser context once and shares it with fit, clipping and draw.
+    pub(super) fn bounds(&self) -> Option<Bounds3> {
+        if self.active_game().is_some() {
+            return self.game_bounds();
+        }
+        self.bounds_with_aircraft(None)
+    }
+
+    pub(super) fn bounds_with_aircraft(
+        &self,
+        aircraft: Option<preview::model3d::ModelAircraftPose3d>,
+    ) -> Option<Bounds3> {
+        if self.active_game().is_some() {
+            return self.game_bounds_with_aircraft(aircraft);
+        }
+        if self.scene.model.is_some() {
+            return self.model_bounds();
+        }
+        let mut combined: Option<Bounds3> = None;
+        for (index, part) in self.scene.parts.iter().enumerate() {
+            if !self.visible.get(index).copied().unwrap_or(false) {
+                continue;
+            }
+            let Some((lo, hi)) = part.bounds else {
+                continue;
+            };
+            let matrix = part_matrix(
+                part,
+                self.frame,
+                self.turret_yaw.to_radians(),
+                self.barrel_pitch.to_radians(),
+            );
+            let bounds = Bounds3::new(lo, hi)?.transformed(matrix)?;
+            combined = Some(if let Some(old) = combined {
+                old.union(bounds)?
+            } else {
+                bounds
+            });
+        }
+        combined
+    }
+}
+
+impl Browser {
+    pub(crate) fn with_renderer3d(
+        mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> Self {
+        match Renderer3d::try_new(device, format) {
+            Ok(renderer) => {
+                self.renderer3d = Some(Arc::new(renderer));
+                self.device3d = Some(device.clone());
+                self.renderer3d_error = None;
+            }
+            Err(error) => self.renderer3d_error = Some(error),
+        }
+        self
+    }
+
+    pub(super) fn submit_selection(&mut self, selection: PreviewSelection, preserve: bool) {
+        let action = if selection.kind == AssetKind::Video {
+            PreviewAction::Video(selection.name.clone())
+        } else if matches!(selection.kind, AssetKind::Audio | AssetKind::SoundBag) {
+            PreviewAction::Audio(preview::AudioRequest {
+                name: selection.name.clone(),
+                entry: None,
+                bag_layout: self.audio_layout,
+            })
+        } else if selection.kind == AssetKind::Vxl {
+            PreviewAction::Scene3d(Selection3d {
+                name: selection.name.clone(),
+                palette: selection.palette.clone(),
+                attach_companions: self.options3d.companions,
+                bound_voxels: self.aircraft_view.as_ref().and_then(|view| {
+                    self.current_objects()?
+                        .catalog
+                        .aircraft_appearance(&view.id)?
+                        .bound_voxels
+                        .clone()
+                }),
+                hva: (!self.options3d.hva.trim().is_empty())
+                    .then(|| self.options3d.hva.trim().to_owned()),
+                vpl: (!self.options3d.vpl.trim().is_empty())
+                    .then(|| self.options3d.vpl.trim().to_owned()),
+            })
+        } else if selection.kind == AssetKind::Model {
+            PreviewAction::Model3d(preview::model3d::ModelSelection3d {
+                name: selection.name.clone(),
+                load_sidecars: self.options3d.model_sidecars,
+            })
+        } else {
+            PreviewAction::Decode(selection)
+        };
+        self.submit(action, false, preserve);
+    }
+
+    pub(super) fn preview3d(&mut self, ui: &mut egui::Ui) {
+        // Workbench-local density: the application theme's 28pt controls and
+        // 12pt vertical button padding otherwise wrap into most of a compact
+        // Browser's remaining height. Do not change the enclosing Browser UI.
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6., 3.);
+            ui.spacing_mut().button_padding = egui::vec2(6., 2.);
+            ui.spacing_mut().interact_size.y = 22.;
+            self.preview3d_content(ui);
+        });
+    }
+
+    fn preview3d_content(&mut self, ui: &mut egui::Ui) {
+        self.native_context_modes(ui);
+        if self.native_context.enabled {
+            self.native_context_ui(ui);
+            return;
+        }
+        #[cfg(test)]
+        let preview_rect = ui.available_rect_before_wrap();
+        let is_model = self
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.kind == AssetKind::Model);
+        let aircraft_context = self.aircraft_inspector_context().is_some();
+        // Aircraft owns a mutually exclusive mount. Do not leave a hidden
+        // ground transform active when Studio/raw mode removes flight pose.
+        if aircraft_context
+            && let Some(view) = self.view3d.as_mut()
+            && let Some(game) = view.game.as_mut()
+            && game.ground_enabled
+        {
+            game.ground_enabled = false;
+            view.fit_dirty = true;
+        }
+        let native = self.native3d.enabled;
+        let mut selected = native;
+        if !is_model {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut selected, false, tr!("自由三维"));
+                ui.add_enabled_ui(self.selection3d.is_some(), |ui| {
+                    ui.selectable_value(&mut selected, true, tr!("固定游戏栅格"));
+                });
+            });
+        }
+        if selected != native {
+            self.switch_native3d(selected);
+        }
+        if selected {
+            self.native3d(ui);
+            return;
+        }
+        let mut reload = false;
+        let mut request_game = false;
+        let mut model_mode = None;
+        let game_active = self.view3d.as_ref().and_then(View3d::active_game).is_some();
+        let mut target_frame = None;
+        let mut export = false;
+        let mut panes = layout::preview_panes(ui, "model3d");
+        #[cfg(test)]
+        let inspector_rect = panes
+            .settings
+            .as_ref()
+            .map_or(egui::Rect::NOTHING, |ui| ui.max_rect());
+        if let Some(settings) = panes.settings.as_mut() {
+            egui::ScrollArea::vertical().id_salt("model-inspector")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                .auto_shrink([false, false]).show(settings, |ui| {
+        // Common tools and transport never belong to the metadata scroller.
+        if let Some(view) = &mut self.view3d {
+            let game_style_available = if is_model {
+                game_active
+            } else {
+                !view.scene.vpl.is_empty()
+            };
+            if view.style == Style3d::Game && is_model && !game_style_available {
+                view.style = Style3d::Studio;
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(game_style_available, |ui| {
+                    let response = ui.selectable_value(&mut view.style, Style3d::Game, if is_model {
+                        tr!("游戏光照")
+                    } else {
+                        tr!("游戏色表")
+                    });
+                    if is_model {
+                        response.on_hover_text(if aircraft_context {
+                            tr!("使用引擎的模型光照；飞机姿态由专属面板控制，不叠加地面单位姿态。")
+                        } else {
+                            tr!("使用引擎的地面单位光照。开启单位姿态时，光照随车体、炮塔与炮管的实际姿态变化。")
+                        });
+                    }
+                });
+                for (style, label) in [
+                    (Style3d::Studio, tr!("工作室")),
+                    (Style3d::Unlit, tr!("无光照")),
+                    (Style3d::Normals, tr!("几何法线")),
+                ] {
+                    ui.selectable_value(&mut view.style, style, label);
+                }
+                let mut projection = view.camera.projection();
+                ui.selectable_value(&mut projection, Projection::Perspective, tr!("透视"));
+                ui.selectable_value(&mut projection, Projection::Orthographic, tr!("正交"));
+                view.camera.set_projection(projection);
+            })
+            .response
+            .on_hover_text(tr!("渲染视图"));
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr!("适应视图")).clicked() {
+                    view.auto_fit = true;
+                    view.fit_dirty = true;
+                }
+                // Explicit camera actions use Aircraft coordinates whenever
+                // ART is active, including Studio; they do not enable its pose.
+                // Merely changing the lighting style preserves the user's orbit.
+                if ui.button(tr!("重置镜头")).clicked() {
+                    view.camera = OrbitCamera::default();
+                    if aircraft_context && game_active {
+                        view.aircraft_game_camera();
+                    }
+                    view.auto_fit = true;
+                    view.fit_dirty = true;
+                }
+                for (preset, label) in [
+                    (Preset::Game, tr!("游戏视角")),
+                    (Preset::Isometric, tr!("等距")),
+                ] {
+                    if ui.button(label).clicked() {
+                        view.camera.preset(preset);
+                        if preset == Preset::Game && aircraft_context && game_active {
+                            view.aircraft_game_camera();
+                        }
+                        view.auto_fit = true;
+                        view.fit_dirty = true;
+                    }
+                }
+                export = ui
+                    .add_enabled(
+                        !self.exporter.busy()
+                            && self.renderer3d.is_some()
+                            && !self.game_model_pending
+                            && view.bounds().is_some(),
+                        egui::Button::new(tr!("导出三维视图 PNG…")),
+                    )
+                    .on_hover_text(tr!("导出当前视口，包含所选背景、网格和坐标轴。"))
+                    .clicked();
+            })
+            .response
+            .on_hover_text(tr!(
+                "左拖旋转 · 右拖或 Shift+左拖平移 · 滚轮缩放 · 双击取景"
+            ));
+        }
+        let status = if self.exporter.busy() {
+            tr!("正在导出…").into()
+        } else {
+            self.export_status.clone().unwrap_or_default()
+        };
+        layout::status_line(ui, &status);
+        if let Some(view) = &mut self.view3d {
+            if game_active {
+                view.game_timeline(
+                    ui,
+                    &mut self.playing,
+                    &mut self.preferences.fps,
+                    &mut self.presented_at,
+                );
+            } else if is_model {
+                ui.scope(|ui| {
+                    ui.spacing_mut().slider_width = (ui.available_width() * 0.18).clamp(48., 100.);
+                    view.model_timeline(ui, &mut self.playing, &mut self.presented_at);
+                });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().slider_width = (ui.available_width() * 0.18).clamp(48., 100.);
+                    ui.label("HVA")
+                        .on_hover_text(tr!("HVA 未编码播放速率，使用检查帧率。"));
+                    let max = view.scene.frame_count.saturating_sub(1);
+                    if ui
+                        .add_enabled(view.frame > 0, egui::Button::new(tr!("上一帧")))
+                        .clicked()
+                    {
+                        target_frame = Some(view.frame - 1);
+                        self.playing = false;
+                    }
+                    let mut frame = view.frame;
+                    if ui
+                        .add(egui::Slider::new(&mut frame, 0..=max).text(tr!("帧")))
+                        .changed()
+                    {
+                        target_frame = Some(frame);
+                        self.playing = false;
+                    }
+                    if ui
+                        .add_enabled(view.frame < max, egui::Button::new(tr!("下一帧")))
+                        .clicked()
+                    {
+                        target_frame = Some(view.frame + 1);
+                        self.playing = false;
+                    }
+                    if ui
+                        .add_enabled(
+                            max > 0,
+                            egui::Button::new(if self.playing {
+                                tr!("暂停")
+                            } else {
+                                tr!("播放")
+                            }),
+                        )
+                        .clicked()
+                    {
+                        self.playing = !self.playing;
+                        self.presented_at = Instant::now();
+                    }
+                    ui.add(
+                        egui::DragValue::new(&mut self.preferences.fps)
+                            .range(1. ..=30.)
+                            .suffix(" fps"),
+                    );
+                });
+            }
+        }
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                self.aircraft_inspector(ui);
+                ui.spacing_mut().slider_width = (ui.available_width() * 0.22).clamp(48., 100.);
+                ui.collapsing(tr!("模型依赖"), |ui| {
+                    if is_model {
+                        ui.checkbox(&mut self.options3d.model_sidecars, tr!("加载同名模型纹理"));
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.selectable_label(!game_active, tr!("原始 GLB")).clicked() {
+                                model_mode = Some(false);
+                            }
+                            let loaded_game =
+                                self.view3d.as_ref().is_some_and(|view| view.game.is_some());
+                            if ui
+                                .add_enabled(
+                                    loaded_game,
+                                    egui::Button::new(tr!("ART 声明检查")).selected(game_active),
+                                )
+                                .clicked()
+                            {
+                                model_mode = Some(true);
+                            }
+                        });
+                        if !game_active {
+                            ui.small(tr!("原始 GLB 节点与单位；未应用 ART 的 ModelSize 或挂点。"));
+                        }
+                        let label = ui.label(tr!("ART 段名"));
+                        let width = ui.available_width().min(240.);
+                        ui.add_enabled(
+                            !aircraft_context && self.vehicle_view.is_none(),
+                            egui::TextEdit::singleline(&mut self.options3d.art_section)
+                                .desired_width(width),
+                        )
+                        .labelled_by(label.id);
+                        if aircraft_context || self.vehicle_view.is_some() {
+                            ui.small(tr!("ART 声明由当前 Rules 类型绑定；自由检查请返回资源文件模式。"));
+                        }
+                        request_game |= ui
+                            .add_enabled(
+                                !self.game_model_pending
+                                    && !self.options3d.art_section.trim().is_empty(),
+                                egui::Button::new(tr!("检查 ART 声明")),
+                            )
+                            .clicked();
+                        layout::status_line(ui, if self.game_model_pending {
+                            tr!("正在读取 ART 声明…")
+                        } else {
+                            ""
+                        });
+                        if ui
+                            .add_enabled(
+                                !self.game_model_pending,
+                                egui::Button::new(tr!("重新加载模型")),
+                            )
+                            .clicked()
+                        {
+                            if game_active {
+                                if let Some(game) = self
+                                    .view3d
+                                    .as_ref()
+                                    .and_then(|view| view.scene.model.as_ref())
+                                    .and_then(|model| model.game.as_ref())
+                                {
+                                    self.options3d.art_section.clone_from(&game.art_section);
+                                    request_game = true;
+                                }
+                            } else {
+                                reload = true;
+                            }
+                        }
+                        return;
+                    }
+                    if self.aircraft_view.is_some() {
+                        ui.small(tr!("VXL / HVA 使用 Rules 实际绑定；部件仍按原点检视，尚未应用运行时挂点。"));
+                    } else {
+                        reload |= ui
+                            .checkbox(&mut self.options3d.companions, tr!("关联同名炮塔与炮管"))
+                            .changed();
+                        ui.small(tr!("同名部件按原点组合，未应用 ART 挂点；逻辑对象模式后续接入。"));
+                        ui.horizontal(|ui| {
+                            ui.label("HVA");
+                            let width = ui.available_width().min(240.);
+                            ui.add(egui::TextEdit::singleline(&mut self.options3d.hva)
+                                .hint_text(tr!("留空自动匹配 HVA")).desired_width(width));
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("VPL");
+                        let width = ui.available_width().min(240.);
+                        ui.add(egui::TextEdit::singleline(&mut self.options3d.vpl)
+                            .hint_text("voxels.vpl").desired_width(width));
+                    });
+                    reload |= ui.button(tr!("重新加载模型")).clicked();
+                });
+                if let Some(error) = &self.error {
+                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                }
+                let Some(view) = &mut self.view3d else {
+                    ui.label(if self.request_id.is_some() {
+                        tr!("正在准备真实三维几何…")
+                    } else {
+                        tr!("模型未就绪，可调整依赖后重新加载。")
+                    });
+                    return;
+                };
+                if game_active && !aircraft_context && view.game_ground_ui(ui) {
+                    view.fit_dirty = true;
+                }
+                ui.collapsing(tr!("相机预设与背景"), |ui| {
+                    // Secondary overlays belong with the background, not in
+                    // the always-visible camera row: English compact layouts
+                    // otherwise spend another whole row on these two toggles.
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut view.grid, tr!("地面网格"));
+                        ui.checkbox(&mut view.axes, tr!("坐标轴"));
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        for (preset, label) in [
+                            (Preset::Front, tr!("前视")),
+                            (Preset::Back, tr!("后视")),
+                            (Preset::Left, tr!("左视")),
+                            (Preset::Right, tr!("右视")),
+                            (Preset::Top, tr!("顶视")),
+                        ] {
+                            if ui.button(label).clicked() {
+                                view.camera.preset(preset);
+                                view.auto_fit = true;
+                                view.fit_dirty = true;
+                            }
+                        }
+                        ui.label(tr!("背景"));
+                        ui.selectable_value(
+                            &mut view.background,
+                            [0.055, 0.065, 0.08, 1.],
+                            tr!("深色"),
+                        );
+                        ui.selectable_value(
+                            &mut view.background,
+                            [0.85, 0.87, 0.9, 1.],
+                            tr!("浅色"),
+                        );
+                        ui.selectable_value(&mut view.background, [0.; 4], tr!("透明"));
+                    });
+                });
+                ui.collapsing(tr!("部件与检查光照"), |ui| {
+                    // Slider is itself a non-wrapping horizontal child Ui
+                    // (rail + DragValue + label). Putting several in an outer
+                    // horizontal_wrapped row lets the last child grow beyond
+                    // its remaining width before that row can wrap it. Give
+                    // each composite its own row inside the bounded inspector.
+                    if !is_model {
+                        ui.add(
+                            egui::Slider::new(&mut view.turret_yaw, -180. ..=180.)
+                                .text(tr!("炮塔角度")),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut view.barrel_pitch, -45. ..=75.)
+                                .text(tr!("炮管俯仰")),
+                        );
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut view.remap_enabled, tr!("阵营色检查"));
+                    });
+                    ui.add_enabled_ui(view.remap_enabled, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for (value, label) in view.remap.iter_mut().zip(["H", "S", "V"]) {
+                                ui.add(egui::DragValue::new(value).range(0..=255).prefix(label));
+                            }
+                        });
+                    });
+                    ui.add_enabled_ui(view.style == Style3d::Studio, |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut view.light_angle, -180. ..=180.)
+                                .text(tr!("灯光方向")),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut view.light_intensity, 0. ..=2.)
+                                .text(tr!("主光强度")),
+                        );
+                        ui.add(egui::Slider::new(&mut view.ambient, 0. ..=1.).text(tr!("环境光")));
+                    });
+                    if game_active {
+                        if view.game_parts_ui(ui) {
+                            self.playing = false;
+                            self.presented_at = Instant::now();
+                        }
+                        return;
+                    }
+                    for (index, part) in view.scene.parts.iter().enumerate() {
+                        let details = if let Some(model) = &view.scene.model {
+                            let instance = &model.instances[index];
+                            let mesh = &model.model.meshes[instance.mesh].primitives[instance.primitive];
+                            format!("{} vertices / {} triangles", mesh.positions.len(), mesh.indices.len() / 3)
+                        } else {
+                            format!("{} vertices / {} triangles", part.vertices.len(), part.indices.len() / 3)
+                        };
+                        ui.checkbox(&mut view.visible[index], &part.name).on_hover_text(details);
+                    }
+                });
+                ui.collapsing(tr!("模型来源与诊断"), |ui| {
+                    ui.label(&view.scene.name);
+                    ui.small(if game_active {
+                        tr!("检查 ART 声明和命名部件；不代表完整 Rules 对象或运行时姿态。Game 视图单独绘制底面阴影，不包含地图 atlas 合成和 terrain 深度排序。")
+                    } else if is_model {
+                        tr!("GLB 材质与节点检查")
+                    } else {
+                        tr!("实时几何检查，不是原作体素栅格的像素级复刻。")
+                    });
+                    ui.label(&view.scene.source);
+                    if let Some(model) = &view.scene.model {
+                        if game_active && let Some(game) = &model.game {
+                            ui.label(format!("{} [{}]", game.art_root, game.art_section));
+                            ui.label(format!(
+                                "Model={} · ModelSize={} leptons",
+                                game.declaration.file, game.declaration.size
+                            ));
+                            if let Some([x, y]) = game.declaration.voxels {
+                                ui.label(format!("ModelVoxels={x},{y}"));
+                            }
+                            ui.small(tr!("按 body 静止姿态的前向长度应用 ModelSize，保留原点。"));
+                        }
+                        ui.label(format!(
+                            "{} instances · {} meshes · {} materials · {} images · {} clips",
+                            if game_active {
+                                model.game.as_ref().map_or(0, |game| game.instances.len())
+                            } else {
+                                model.instances.len()
+                            },
+                            model.model.meshes.len(),
+                            model.model.materials.len(),
+                            model.model.images.len(),
+                            model.clips.len()
+                        ));
+                        ui.label(format!(
+                            "{} geometry bytes · {} request-budget bytes",
+                            view.scene.geometry_bytes, model.memory_bytes
+                        ));
+                        for (channel, texture) in [
+                            ("base sRGB", &model.sidecars.base_color),
+                            ("normal linear", &model.sidecars.normals),
+                            ("mask linear", &model.sidecars.mask),
+                        ] {
+                            if let Some(texture) = texture {
+                                ui.label(format!(
+                                    "{channel} · {} · {}×{} · {}",
+                                    texture.name,
+                                    texture.image.width,
+                                    texture.image.height,
+                                    texture.source
+                                ));
+                            }
+                        }
+                    } else {
+                        ui.label(format!(
+                            "{} parts · {} voxels · {} bytes",
+                            view.scene.parts.len(),
+                            view.scene.voxel_count,
+                            view.scene.geometry_bytes
+                        ));
+                    }
+                    for dependency in &view.scene.dependencies {
+                        ui.label(format!(
+                            "{} · {} · {} bytes",
+                            dependency.name, dependency.source, dependency.bytes
+                        ));
+                    }
+                    for warning in &view.scene.warnings {
+                        ui.colored_label(theme::ACCENT, warning);
+                    }
+                });
+                // Preserve a small scroll tail so fractional line/layout
+                // rounding cannot clip the last diagnostic above the canvas.
+                ui.add_space(4.);
+
+            });
+        }
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique("asset-preview-3d-layout-rects"),
+                LayoutRects3d {
+                    preview: preview_rect,
+                    inspector: inspector_rect,
+                },
+            )
+        });
+        let ui = &mut panes.canvas;
+        if let Some(active) = model_mode {
+            self.set_game_model_mode(active);
+        }
+        if request_game {
+            self.request_game_model();
+        }
+        if reload && let Some(selection) = self.selection.clone() {
+            self.submit_selection(selection, false);
+        }
+        if let Some(frame) = target_frame {
+            self.frame(frame);
+        }
+        let placement_error = self.active_aircraft_placement_error();
+        let (aircraft_pose, model_shadows) = self.aircraft_frame_state();
+        let Some(view) = &mut self.view3d else {
+            self.canvas_rect = None;
+            return;
+        };
+        let size = ui.available_size().max(egui::vec2(1., 1.));
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        self.canvas_rect = Some(rect);
+        ui.painter()
+            .rect_filled(rect, 0., egui::Color32::from_rgb(20, 24, 30));
+        if view.background[3] == 0. && self.preferences.checkerboard {
+            let painter = ui.painter_at(rect);
+            let step = 24.;
+            for y in 0..(rect.height() / step).ceil() as usize {
+                for x in 0..(rect.width() / step).ceil() as usize {
+                    if (x + y) % 2 == 0 {
+                        painter.rect_filled(
+                            egui::Rect::from_min_size(
+                                rect.min + egui::vec2(x as f32 * step, y as f32 * step),
+                                egui::vec2(step, step),
+                            )
+                            .intersect(rect),
+                            0.,
+                            theme::BACKGROUND,
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(error) = placement_error {
+            if self.pending_export3d.take().is_some() {
+                self.export_status = Some(error.clone());
+            }
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                error,
+                egui::FontId::proportional(14.),
+                egui::Color32::LIGHT_RED,
+            );
+            return;
+        }
+        let Some(current_bounds) = view.frame_bounds_with_aircraft(aircraft_pose, model_shadows)
+        else {
+            if self.pending_export3d.take().is_some() {
+                self.export_status = Some(tr!("没有可见几何，无法导出三维视图。").into());
+            }
+            let mut empty_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("preview3d-empty-state")
+                    .max_rect(rect)
+                    .layout(egui::Layout::centered_and_justified(
+                        egui::Direction::TopDown,
+                    )),
+            );
+            empty_ui.label(
+                egui::RichText::new(tr!("没有可见的几何部件"))
+                    .size(16.)
+                    .color(egui::Color32::GRAY),
+            );
+            return;
+        };
+        let swept_bounds = view.animation_bounds(aircraft_pose, model_shadows);
+        let bounds = swept_bounds.unwrap_or(current_bounds);
+        let aspect = (rect.width() / rect.height().max(1.)).clamp(0.01, 100.);
+        if view.auto_fit
+            && (view.fit_dirty
+                || (view.last_aspect - aspect).abs() > 0.0001
+                || view.last_fit_bounds != Some(bounds))
+        {
+            view.camera.fit(bounds, aspect);
+            view.fit_dirty = false;
+            view.last_aspect = aspect;
+            view.last_fit_bounds = Some(bounds);
+        }
+        if response.hovered() || response.dragged() {
+            let delta = ui.input(|i| i.pointer.delta());
+            let shift = ui.input(|i| i.modifiers.shift);
+            if response.dragged_by(egui::PointerButton::Secondary)
+                || (response.dragged_by(egui::PointerButton::Primary) && shift)
+            {
+                view.camera.pan([delta.x, delta.y], rect.height());
+                view.auto_fit = false;
+            } else if response.dragged_by(egui::PointerButton::Primary) {
+                // Orbit moves the camera around the model; invert horizontal
+                // input so the visible model surface follows the pointer.
+                view.camera.orbit([-delta.x * 0.008, delta.y * 0.008]);
+                view.auto_fit = false;
+            }
+            let scroll = if response.hovered() {
+                ui.input_mut(|i| {
+                    let y = i.smooth_scroll_delta.y;
+                    i.smooth_scroll_delta.y = 0.;
+                    y
+                })
+            } else {
+                0.
+            };
+            if scroll != 0. {
+                // egui reports point deltas; camera consumes normalized wheel units.
+                view.camera.zoom(scroll * 0.03);
+                view.auto_fit = false;
+            }
+            if response.double_clicked() {
+                view.auto_fit = true;
+                view.fit_dirty = true;
+                view.camera.fit(bounds, aspect);
+            }
+            if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::F)) {
+                view.auto_fit = true;
+                view.fit_dirty = true;
+                view.camera.fit(bounds, aspect);
+            }
+        }
+        // A fit command during an unbounded GLB animation frames this pose
+        // once. Persistently fitting changing pose bounds would chase motion.
+        if self.playing && view.scene.model.is_some() && swept_bounds.is_none() {
+            view.auto_fit = false;
+        }
+        let Some(renderer) = &self.renderer3d else {
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                self.renderer3d_error
+                    .as_deref()
+                    .unwrap_or_else(|| tr!("三维视口尚未连接 GPU")),
+                egui::FontId::proportional(16.),
+                egui::Color32::GRAY,
+            );
+            return;
+        };
+        let ppp = ui.ctx().pixels_per_point();
+        let angle = view.light_angle.to_radians();
+        let frame = Frame3d {
+            scene: view.scene.clone(),
+            view_projection: view.camera.matrix(aspect, bounds),
+            eye: view.camera.position(),
+            frame_index: view.frame,
+            model_clip: view.model_clip,
+            model_seconds: view.model_seconds,
+            model_shadows,
+            model_game_frames: view.active_game().map(|game| game.frames.clone()),
+            model_ground_pose: view
+                .active_game()
+                .and_then(|game| game.ground_enabled.then_some(game.ground_pose)),
+            model_aircraft_pose: aircraft_pose,
+            visible: view
+                .active_game()
+                .map_or_else(|| view.visible.clone(), |game| game.visible.clone()),
+            style: view.style,
+            remap: view.remap_enabled.then_some(view.remap),
+            grid: view.grid,
+            axes: view.axes,
+            background: view.background,
+            size: [
+                (rect.width() * ppp).round().max(1.) as u32,
+                (rect.height() * ppp).round().max(1.) as u32,
+            ],
+            turret_yaw: view.turret_yaw.to_radians(),
+            barrel_pitch: view.barrel_pitch.to_radians(),
+            light_direction: [angle.cos() * 0.75, angle.sin() * 0.75, 0.65],
+            light_intensity: view.light_intensity,
+            ambient: view.ambient,
+        };
+        let frame = Arc::new(frame);
+
+        let automated_export = self
+            .pending_export3d
+            .take()
+            .filter(|_| !self.game_model_pending);
+        if export || automated_export.is_some() {
+            self.playing = false;
+            let stem = view
+                .scene
+                .name
+                .rsplit_once('.')
+                .map_or(view.scene.name.as_str(), |(stem, _)| stem);
+            if let Some(path) = automated_export.or_else(|| {
+                rfd::FileDialog::new()
+                    .add_filter("PNG", &["png"])
+                    .set_file_name(format!("{stem}-view.png"))
+                    .save_file()
+            }) {
+                let result = (|| -> Result<()> {
+                    let device = self.device3d.clone().context("3D GPU 未连接")?;
+                    let (draw, ticket) = renderer
+                        .callback_with_readback(rect, frame.clone())
+                        .map_err(anyhow::Error::msg)?;
+                    self.exporter.start3d(ui.ctx(), device, ticket, path)?;
+                    self.export_draw3d = Some((ui.ctx().cumulative_frame_nr(), draw));
+                    Ok(())
+                })();
+                if let Err(error) = result {
+                    self.export_status = Some(tr!("导出失败：{error}", error = error));
+                }
+            }
+        }
+        ui.painter().add(egui::Shape::Callback(
+            self.export_draw3d
+                .as_ref()
+                .map(|(_, callback)| {
+                    // Freeze capture pixels, but place the composite in the final
+                    // layout's viewport when egui repeats this frame's pass.
+                    let mut draw = callback.clone();
+                    draw.rect = rect;
+                    draw
+                })
+                .unwrap_or_else(|| renderer.callback(rect, frame)),
+        ));
+        if let Some(error) = renderer.last_error() {
+            ui.painter().text(
+                rect.center_top() + egui::vec2(0., 12.),
+                egui::Align2::CENTER_TOP,
+                error,
+                egui::FontId::proportional(14.),
+                egui::Color32::LIGHT_RED,
+            );
+        }
+    }
+}

@@ -108,7 +108,11 @@ fn fixture() -> VisualScene {
 }
 
 mod blending;
+mod building_health;
 mod depth;
 mod framework;
 mod lighting;
 mod turrets;
+
+mod aircraft_context;
+mod object_preview;

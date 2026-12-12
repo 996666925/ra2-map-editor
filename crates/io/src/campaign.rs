@@ -91,6 +91,30 @@ fn first_valid_audio_file(
         .find(|candidate| valid(candidate))
 }
 
+const MOVIE_PRESENCE_WARNING: &str = "Movie 依赖仅检查目录存在性，未验证视频可解码或可播放；WebM 解码失败时引擎需要 BIK 回退，已存在的 BIK 会一并保留。";
+
+/// Match `movie_media::movie_installed`: native builds admit a same-stem
+/// WebM, wasm only BIK. Use catalog presence, never `open_movie` or a payload
+/// read: static dependency checks cannot establish whether a movie decodes.
+/// Keep every installed candidate so a clean install retains the BIK fallback
+/// used by `open_movie` when a replacement fails to parse/decode its first frame.
+fn movie_dependency_files(file: &str, mut contains: impl FnMut(&str) -> bool) -> Vec<String> {
+    let mut files = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let replacement = vera20k_core::assets::webm_file::replacement_name(file);
+        if contains(&replacement) {
+            files.push(replacement);
+        }
+    }
+    if contains(file) || files.is_empty() {
+        // With neither candidate installed, retain the requested BIK as the
+        // missing dependency. An absent fallback alone must not reject WebM.
+        files.push(file.to_owned());
+    }
+    files
+}
+
 fn audio_dependency_resolved(
     audio_bag_sample: bool,
     has_audio_index: bool,
@@ -442,6 +466,9 @@ pub fn audit_resources(
             .map(Vec::as_slice)
             .or_else(|| install.manager.get_ref(name))
     };
+    let contains = |name: &str| {
+        payload.contains_key(&name.to_ascii_lowercase()) || install.manager.contains(name)
+    };
     let table = CsfFile::load_active(install.manager.ships_ares(), lookup)?.0;
     let sounds = SoundRegistry::from_ini(&IniFile::from_bytes(
         lookup(install.manager.ini_roots().sound()).unwrap_or_default(),
@@ -696,7 +723,17 @@ pub fn audit_resources(
                 "Movie" => {
                     let movie = movies.iter().find(|m| m.eq_ignore_ascii_case(&name));
                     if let Some(movie) = movie {
-                        files.push((format!("{movie}.bik"), false));
+                        files.extend(
+                            movie_dependency_files(&format!("{movie}.bik"), contains)
+                                .into_iter()
+                                .map(|file| (file, false)),
+                        );
+                        if !warnings
+                            .iter()
+                            .any(|warning| warning == MOVIE_PRESENCE_WARNING)
+                        {
+                            warnings.push(MOVIE_PRESENCE_WARNING.into());
+                        }
                     }
                     movie.is_some()
                 }
@@ -722,6 +759,8 @@ pub fn audit_resources(
                         lookup(candidate)
                             .is_some_and(|bytes| valid_audio_dependency(candidate, bytes))
                     })
+                } else if kind == "Movie" {
+                    contains(&file).then(|| file.clone())
                 } else {
                     lookup(&file).is_some().then(|| file.clone())
                 };
@@ -731,6 +770,9 @@ pub fn audit_resources(
                     .map(|s| {
                         if payload.contains_key(&s.to_ascii_lowercase()) {
                             format!("package:{s}")
+                        } else if kind == "Movie" {
+                            // Source byte lookup would load the whole video.
+                            "base installation (catalog presence)".into()
                         } else {
                             install
                                 .manager

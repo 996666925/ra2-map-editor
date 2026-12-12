@@ -1,6 +1,11 @@
 //! Immutable static scene shared by GPU preview, pixel picking and publication.
+mod aircraft_context;
+mod object_preview;
 use crate::map::MapScene;
+pub use aircraft_context::{AircraftContextCommand, AircraftContextSnapshot, ContextSprite};
 use anyhow::{Result, ensure};
+use object_preview::{BuildingActivityDraws, HouseBlackoutDraws};
+pub use object_preview::{ObjectPreviewImage, ObjectPreviewScene};
 use ra2_map_assets::assets::{DecodedImage, Install};
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
 use ra2_map_voxel::native_z::{self, ZGradient};
@@ -148,6 +153,8 @@ pub struct VisualScene {
     // Body and turret own separate pass ranges so other records can sort
     // between them without invalidating incremental reuse.
     records: HashMap<(u64, bool), CachedRecord>,
+    house_blackouts: HashMap<u64, HouseBlackoutDraws>,
+    building_activities: HashMap<u64, BuildingActivityDraws>,
     pub dirty_chunks: usize,
     pub reused_surfaces: usize,
 }
@@ -371,7 +378,8 @@ impl VisualScene {
         let shape = install
             .manager
             .get_ref("buildngz.sha")
-            .and_then(|b| ShpFile::from_bytes(b).ok());
+            .and_then(|b| ShpFile::from_bytes(b).ok())
+            .map(Arc::new);
         let records = doc.records();
         out.owners = records
             .iter()
@@ -380,34 +388,37 @@ impl VisualScene {
         let mut objects: Vec<_> = records
             .iter()
             .filter(|(_, r)| r.section != "Waypoints")
-            .flat_map(|(&id, r)| {
-                let turret = scene
-                    .sprites
-                    .objects
-                    .get(&(r.section.clone(), r.type_id()))
-                    .is_some_and(|sprite| sprite.shp_turret.is_some());
-                std::iter::once((id, r, false)).chain(turret.then_some((id, r, true)))
+            .filter_map(|(&id, r)| {
+                let at = r.cell()?;
+                let appearance = scene.object_sprite_for_record_at(r, at)?;
+                Some((id, r, at, appearance))
+            })
+            .flat_map(|(id, r, at, appearance)| {
+                std::iter::once((id, r, at, appearance, false)).chain(
+                    appearance
+                        .shp_turret
+                        .as_ref()
+                        .map(|_| (id, r, at, appearance, true)),
+                )
             })
             .collect();
-        objects.sort_by_cached_key(|(id, r, turret)| {
-            let key = object_sort_key(r, &scene.catalog.rules);
+        objects.sort_by_cached_key(|(id, r, at, appearance, turret)| {
             let key = if *turret {
-                let sprite = &scene.sprites.objects[&(r.section.clone(), r.type_id())];
-                let turret = sprite.shp_turret.as_ref().unwrap();
-                let at = r.cell().unwrap();
+                let turret = appearance.shp_turret.as_ref().unwrap();
                 (i32::from(at[0]) + i32::from(at[1]))
                     .wrapping_mul(256)
                     .wrapping_add(turret.world_offset[0])
                     .wrapping_add(turret.world_offset[1])
                     .wrapping_add(turret.y_sort)
             } else {
-                key
+                object_sort_key(r, &scene.catalog.rules)
             };
             (r.section != "Smudge", key, *id, *turret)
         });
         // Flat smudges, shadows, then opaque bodies, all sharing terrain Z.
         for pass in 0..3 {
-            for (object_index, &(id, r, turret_part)) in objects.iter().enumerate() {
+            for (object_index, &(id, r, at, appearance, turret_part)) in objects.iter().enumerate()
+            {
                 if object_index % 128 == 0 {
                     crate::work::checkpoint(cancelled)?;
                 }
@@ -418,17 +429,20 @@ impl VisualScene {
                     .and_then(|old| old.records.get(&cache_id))
                     .filter(|cached| &cached.record == r)
                 {
+                    let old = previous.unwrap();
                     out.draws
-                        .extend_from_slice(&previous.unwrap().draws[cached.passes[pass].clone()]);
+                        .extend_from_slice(&old.draws[cached.passes[pass].clone()]);
+                    if !turret_part && pass == 2 {
+                        if let Some(pose) = old.house_blackouts.get(&id) {
+                            out.house_blackouts.insert(id, pose.clone());
+                        }
+                        if let Some(template) = old.building_activities.get(&id) {
+                            out.building_activities.insert(id, template.clone());
+                        }
+                    }
                 } else {
                     (|| {
-                        let Some(at) = r.cell() else { return };
                         let Some(cell) = cell_map.get(&at) else {
-                            return;
-                        };
-                        let Some(appearance) =
-                            scene.object_sprite(&r.section, &r.type_id(), at, object_on_bridge(r))
-                        else {
                             return;
                         };
                         if (pass == 0) != (r.section == "Smudge") && pass != 1 {
@@ -552,7 +566,7 @@ impl VisualScene {
                                     )
                                     .dimensions();
                                 DepthStyle::Building {
-                                    shape: shape.as_ref(),
+                                    shape: shape.as_deref(),
                                     foundation,
                                     move_point: art.map_or((0, 0), |a| a.z_shape_point_move),
                                     adjust: art.map_or(0, |a| a.normal_z_adjust),
@@ -605,22 +619,56 @@ impl VisualScene {
                         } else {
                             light.building_body_tint_at((at[0], at[1]))
                         };
-                        out.add_sprite(
-                            &mut cache,
-                            image,
-                            point,
-                            at,
-                            level,
-                            2,
-                            Some(id),
-                            tint,
-                            if turret_part && !appearance.shp_turret.as_ref().unwrap().remap {
-                                None
-                            } else {
-                                ramp.as_ref()
-                            },
-                            style,
-                        );
+                        if !turret_part
+                            && appearance.draw_body
+                            && let DepthStyle::Building {
+                                foundation,
+                                move_point,
+                                adjust,
+                                ..
+                            } = style
+                        {
+                            let template = BuildingActivityDraws {
+                                point,
+                                at,
+                                level,
+                                tint,
+                                ramp,
+                                shape: shape.clone(),
+                                foundation,
+                                move_point,
+                                adjust,
+                            };
+                            if let Some(pose) = &appearance.house_blackout {
+                                out.house_blackouts.insert(
+                                    id,
+                                    HouseBlackoutDraws {
+                                        body: Arc::clone(&pose.body),
+                                        shadow: pose.shadow.clone(),
+                                        template: template.clone(),
+                                    },
+                                );
+                            }
+                            out.building_activities.insert(id, template);
+                        }
+                        if turret_part || appearance.draw_body {
+                            out.add_sprite(
+                                &mut cache,
+                                image,
+                                point,
+                                at,
+                                level,
+                                2,
+                                Some(id),
+                                tint,
+                                if turret_part && !appearance.shp_turret.as_ref().unwrap().remap {
+                                    None
+                                } else {
+                                    ramp.as_ref()
+                                },
+                                style,
+                            );
+                        }
                         if !turret_part && let Some(turret) = &appearance.voxel_turret {
                             let lift =
                                 vera20k_core::util::native_x87::adjust_for_z_standard(world_z);
@@ -728,15 +776,7 @@ impl VisualScene {
             [point[0] - position[0], point[1] - position[1]]
         );
         let surface = *cache.entry(key).or_insert_with(|| {
-            let mut rgba = image.rgba.clone();
-            if let Some(ramp) = ramp {
-                for (p, &index) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(&image.indices) {
-                    if (16..32).contains(&index) {
-                        let c = ramp[usize::from(index - 16)];
-                        p[..3].copy_from_slice(&[c.r, c.g, c.b]);
-                    }
-                }
-            }
+            let rgba = ramp.map_or_else(|| image.rgba.clone(), |ramp| image.remapped_rgba(ramp));
             let height = image.info.height as i32;
             let mut depth = Vec::with_capacity((image.info.width * image.info.height) as usize);
             let gradient = if matches!(
@@ -1264,3 +1304,7 @@ pub fn resolve_house_color(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "visual/tests/building_activity.rs"]
+mod building_activity_tests;

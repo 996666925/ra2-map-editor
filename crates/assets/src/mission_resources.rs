@@ -103,6 +103,52 @@ pub struct InfantryAppearance {
     pub sequences: vera20k_core::rules::animation_sequence::SequenceSet,
 }
 
+/// Rules-derived identity and shadow inputs for one selectable AircraftType.
+/// This is metadata only; a preview worker must still load the model through
+/// the published resource source before displaying it.
+#[derive(Clone)]
+pub struct AircraftAppearance {
+    pub image: String,
+    pub locomotor: vera20k_core::rules::locomotor_type::LocomotorKind,
+    pub considered_aircraft: bool,
+    pub is_dropship: bool,
+    pub shadow_index: i32,
+    pub no_shadow: bool,
+    pub use_buffer: bool,
+    pub model_file: Option<String>,
+    pub art_section: Option<String>,
+    pub model_source: AircraftModelSource,
+    /// Exact Rules-resolved VXL parts and independent HVA identities.
+    /// None for GLB or a missing model; never infer companions from image.
+    pub bound_voxels: Option<crate::preview::scene3d::BoundVoxels3d>,
+}
+
+fn bound_voxel_part(
+    part: &vera20k_core::rules::voxel_asset_catalog::VoxelPart,
+) -> crate::preview::scene3d::BoundVoxelPart3d {
+    fn filename(identity: &str, suffix: &str) -> String {
+        if identity.to_ascii_lowercase().ends_with(suffix) {
+            identity.to_owned()
+        } else {
+            format!("{identity}{suffix}")
+        }
+    }
+    // HVA identity is independent of VXL identity in the retained engine plan.
+    let (vxl, hva) = part.identity();
+    crate::preview::scene3d::BoundVoxelPart3d {
+        vxl: filename(vxl, ".vxl"),
+        hva: hva.map(|name| filename(name, ".hva")),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AircraftModelSource {
+    Voxel,
+    Glb,
+    Sprite,
+    Missing,
+}
+
 /// Resolved water geometry and the actual UnitType's native drawer style.
 #[derive(Clone)]
 pub struct WaterAppearance {
@@ -146,6 +192,9 @@ pub struct NativeRegistries {
     pub wall_buildings: vera20k_core::rules::ruleset::GeneralBuildingTypes,
     pub radar: std::sync::Arc<crate::radar::Palette>,
     pub infantry_appearances: BTreeMap<String, InfantryAppearance>,
+    pub vehicle_appearances: BTreeMap<String, crate::vehicle_appearance::VehicleAppearance>,
+    pub aircraft_appearances: BTreeMap<String, AircraftAppearance>,
+    pub building_appearances: BTreeMap<String, crate::building_appearance::BuildingAppearance>,
     pub shp_vehicle_turrets:
         BTreeMap<String, vera20k_core::rules::animation_sequence::ShpVehicleTurret>,
     pub shp_vehicle_body_frames: BTreeMap<String, [Option<u16>; 256]>,
@@ -314,7 +363,22 @@ pub fn scenario_registries_with_art(
     let radar = Arc::new(crate::radar::Palette::load(
         &rules, manager, theater, extension,
     ));
+    // Scenario processing retains native model slots but does not bind their
+    // libraries. The public API binds ALL effects/voxels, not only aircraft.
+    // Bind once per registry projection on the resource worker, never per row.
+    if !rules.aircraft_ids.is_empty() || !rules.vehicle_ids.is_empty() {
+        let started = std::time::Instant::now();
+        rules.bind_effect_assets(manager, extension, theater);
+        log::debug!(
+            "Model registry projection: full effects/voxel bind took {:?} for {} AircraftTypes and {} VehicleTypes ({theater})",
+            started.elapsed(),
+            rules.aircraft_ids.len(),
+            rules.vehicle_ids.len(),
+        );
+    }
     Ok(NativeRegistries {
+        vehicle_appearances: crate::vehicle_appearance::project(&rules),
+        building_appearances: crate::building_appearance::project(&rules),
         phobos: rules.phobos(),
         wall_buildings: rules.general.building_types.clone(),
         production_inventory: Arc::new(ra2_map_document::production_settings::inventory(&rules)),
@@ -430,6 +494,68 @@ pub fn scenario_registries_with_art(
                             },
                         )
                     })
+            })
+            .collect(),
+        aircraft_appearances: rules
+            .all_objects()
+            .filter(|object| {
+                object.category == vera20k_core::rules::object_type::ObjectCategory::Aircraft
+            })
+            .map(|object| {
+                let image = vera20k_core::rules::voxel_frame_catalog::voxel_image_id(
+                    &object.id,
+                    Some(&rules),
+                );
+                let requested_3d = object.voxel_image_load().is_some()
+                    || rules
+                        .art()
+                        .resolve_declared_model(&object.id, &image)
+                        .is_some();
+                let loaded = rules.loaded_voxel_model(&object.id);
+                let (model_source, model_file, art_section, bound_voxels) = match loaded {
+                    Some(model) if let Some(declared) = model.declared_model() => (
+                        AircraftModelSource::Glb,
+                        Some(declared.decl.file.clone()),
+                        Some(declared.section.clone()),
+                        None,
+                    ),
+                    Some(model) if let Some(main) = model.main() => {
+                        let main = bound_voxel_part(main);
+                        let filename = main.vxl.clone();
+                        let bound = crate::preview::scene3d::BoundVoxels3d {
+                            main,
+                            auxiliary: model.auxiliary().map(bound_voxel_part),
+                            barrel: model.barrel().map(bound_voxel_part),
+                        };
+                        (
+                            AircraftModelSource::Voxel,
+                            Some(filename),
+                            None,
+                            Some(bound),
+                        )
+                    }
+                    _ if !requested_3d => (AircraftModelSource::Sprite, None, None, None),
+                    _ => (AircraftModelSource::Missing, None, None, None),
+                };
+                (
+                    object.id.to_ascii_uppercase(),
+                    AircraftAppearance {
+                        image: vera20k_core::rules::voxel_frame_catalog::voxel_image_id(
+                            &object.id,
+                            Some(&rules),
+                        ),
+                        locomotor: object.locomotor,
+                        considered_aircraft: object.considered_aircraft,
+                        is_dropship: object.is_dropship,
+                        shadow_index: object.voxel_shadow_index(),
+                        no_shadow: object.no_shadow,
+                        use_buffer: rules.art().use_buffer(&object.id),
+                        model_file,
+                        art_section,
+                        model_source,
+                        bound_voxels,
+                    },
+                )
             })
             .collect(),
         vehicle_templates: rules
@@ -650,3 +776,7 @@ mod tests {
         assert_eq!(movie_names(&art), ["A".repeat(31), "Next".into()]);
     }
 }
+
+#[cfg(test)]
+#[path = "aircraft_appearance_tests.rs"]
+mod aircraft_appearance_tests;

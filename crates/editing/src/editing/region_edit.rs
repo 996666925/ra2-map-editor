@@ -923,13 +923,9 @@ impl Editor {
         for ghost in &preview.records {
             let r = &ghost.record;
             let at = ghost.at;
-            let Some(appearance) = scene.object_sprite_for_terrain(
-                &r.section,
-                &r.type_id(),
-                ghost.ground,
-                ghost.overlay,
-                ra2_map_scene::visual::object_on_bridge(r),
-            ) else {
+            let Some(appearance) =
+                scene.object_sprite_for_record_terrain(r, ghost.ground, ghost.overlay)
+            else {
                 continue;
             };
             let facing = r

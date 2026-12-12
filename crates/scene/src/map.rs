@@ -66,6 +66,62 @@ impl MapScene {
         self.object_sprite_on_water(section, id, water, on_bridge)
     }
 
+    /// Use the published building rules and the authored health of this record.
+    pub fn object_sprite_for_record(
+        &self,
+        record: &ra2_map_document::document::Record,
+    ) -> Option<&ra2_map_assets::map_sprites::ObjectSprite> {
+        self.object_sprite_for_record_at(record, record.cell()?)
+    }
+
+    pub(crate) fn object_sprite_for_record_at(
+        &self,
+        record: &ra2_map_document::document::Record,
+        at: [u16; 2],
+    ) -> Option<&ra2_map_assets::map_sprites::ObjectSprite> {
+        let id = record.type_id();
+        let base = self.object_sprite(
+            &record.section,
+            &id,
+            at,
+            crate::visual::object_on_bridge(record),
+        )?;
+        self.select_record_appearance(record, &id, base)
+    }
+
+    pub fn object_sprite_for_record_terrain(
+        &self,
+        record: &ra2_map_document::document::Record,
+        terrain: ra2_map_document::document::TerrainValue,
+        overlay: u8,
+    ) -> Option<&ra2_map_assets::map_sprites::ObjectSprite> {
+        let id = record.type_id();
+        let base = self.object_sprite_for_terrain(
+            &record.section,
+            &id,
+            terrain,
+            overlay,
+            crate::visual::object_on_bridge(record),
+        )?;
+        self.select_record_appearance(record, &id, base)
+    }
+
+    fn select_record_appearance<'a>(
+        &self,
+        record: &ra2_map_document::document::Record,
+        id: &str,
+        base: &'a ra2_map_assets::map_sprites::ObjectSprite,
+    ) -> Option<&'a ra2_map_assets::map_sprites::ObjectSprite> {
+        if record.section == "Structures"
+            && let Some(rules) = self.catalog.building_appearance(id)
+            && let Some(health) = record.fields().get(2)
+        {
+            let authored = vera20k_core::rules::ini_value::crt_atoi(health);
+            return base.for_building_state(rules.select(authored));
+        }
+        Some(base)
+    }
+
     /// Placement and paste operate on provisional terrain and overlays. Use
     /// cached TMP geometry and the same processed overlay registry as the map.
     pub fn object_sprite_for_terrain(
@@ -121,6 +177,12 @@ impl MapScene {
     }
 
     /// Legacy terrain GPU buffers can only be retained with unchanged geometry.
+    /// Read-only terrain published with this scene, including corrected bridge
+    /// decks. Consumers must retain the matching scene/resource identity.
+    pub fn resolved_terrain(&self) -> Option<&Arc<ResolvedTerrainGrid>> {
+        self.resolved.as_ref()
+    }
+
     pub fn resolved_terrain_is_shared(&self, other: &Self) -> bool {
         self.resolved
             .as_ref()
@@ -416,6 +478,9 @@ pub fn load_scene_bytes_controlled(
                 }
             };
             catalog.infantry_appearances = registries.infantry_appearances;
+            catalog.aircraft_appearances = registries.aircraft_appearances;
+            catalog.vehicle_appearances = registries.vehicle_appearances;
+            catalog.building_appearances = registries.building_appearances;
             catalog.shp_vehicle_turrets = registries.shp_vehicle_turrets;
             catalog.shp_vehicle_body_frames = registries.shp_vehicle_body_frames;
             catalog.alternate_theater_shps = registries.alternate_theater_shps;
@@ -431,6 +496,9 @@ pub fn load_scene_bytes_controlled(
             let catalog = Arc::make_mut(&mut catalog);
             catalog.production_inventory = None;
             catalog.infantry_appearances.clear();
+            catalog.aircraft_appearances.clear();
+            catalog.vehicle_appearances.clear();
+            catalog.building_appearances.clear();
             catalog.shp_vehicle_turrets.clear();
             catalog.shp_vehicle_body_frames.clear();
             catalog.alternate_theater_shps.clear();
@@ -446,7 +514,15 @@ pub fn load_scene_bytes_controlled(
             });
         }
     }
-    let sprites = install.sprite_palette(&catalog);
+    let sprites = install.sprite_palette_controlled(&catalog, cancelled)?;
+    if sprites.building_variants_limited {
+        diagnostics.push(Diagnostic {
+            code: "BUILDING_APPEARANCE_BUDGET",
+            message: "Building appearance budget exceeded. Some buildings use their base preview."
+                .into(),
+            cell: None,
+        });
+    }
     let palette = install.terrain_palette();
     let mut scene = MapScene {
         resolved: None,

@@ -343,3 +343,156 @@ fn map_building_attached_art_uses_parent_palette_and_tree_uses_theater_palette()
     let tree = &sprites.objects[&("Terrain".into(), "TREE".into())];
     assert_eq!(&tree.image(0).rgba[..4], &[4, 8, 120, 255]);
 }
+
+#[test]
+fn building_health_samples_body_bib_attached_start_and_matching_shadows() {
+    let fixture = Fixture::with_startup_archives();
+    std::fs::write(
+        fixture.0.join("rulesmd.ini"),
+        b"[BuildingTypes]\n0=GI\n[GI]\nStrength=256\n\
+          [Animations]\n0=IDLE\n1=IDLEDMG\n[AudioVisual]\nConditionYellow=50%\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.0.join("artmd.ini"),
+        b"[GI]\nBibShape=BIB\nIdleAnim=IDLE\nIdleAnimDamaged=IDLEDMG\nIdleAnimX=4\n\
+          [IDLE]\nStart=0\n[IDLEDMG]\nStart=1\nShadow=yes\nXDrawOffset=1\nYDrawOffset=2\n",
+    )
+    .unwrap();
+    write_shp_frames(
+        &fixture,
+        "gi.shp",
+        &[
+            ([2, 2], [1, 0]),
+            ([2, 2], [2, 0]),
+            ([2, 4], [1, 0]),
+            ([3, 4], [1, 0]),
+        ],
+    );
+    write_shp_frames(
+        &fixture,
+        "bib.shp",
+        &[
+            ([2, 3], [3, 0]),
+            ([2, 3], [4, 0]),
+            ([2, 4], [1, 0]),
+            ([3, 4], [1, 0]),
+        ],
+    );
+    write_shp_frames(&fixture, "idle.shp", &[([2, 2], [5, 0])]);
+    write_shp_frames(
+        &fixture,
+        "idledmg.shp",
+        &[
+            ([2, 2], [6, 0]),
+            ([2, 2], [7, 0]),
+            ([2, 2], [0, 0]),
+            ([2, 2], [1, 0]),
+        ],
+    );
+    let install = fixture.install();
+    let catalog = crate::catalog::Catalog::load(&install.manager, &install.theater);
+    let sprites = crate::sprites::SpritePalette::load(&install, &catalog);
+    let base = &sprites.objects[&("Structures".into(), "GI".into())];
+    let rules = catalog.building_appearance("GI").unwrap();
+    let normal = base.for_building_state(rules.select(129)).unwrap();
+    let damaged = base.for_building_state(rules.select(128)).unwrap();
+    assert!(std::ptr::eq(normal, base));
+    assert!(std::ptr::eq(
+        damaged,
+        base.for_building_state(rules.select(64)).unwrap()
+    ));
+    let index_at = |image: &DecodedImage, x: i32, y: i32| {
+        let x = (x - image.info.offset[0]) as usize;
+        let y = (y - image.info.offset[1]) as usize;
+        image.indices[y * image.info.width as usize + x]
+    };
+    assert_eq!(index_at(normal.image(0), 0, 0), 1);
+    assert_eq!(index_at(normal.image(0), 0, 1), 3);
+    assert_eq!(index_at(normal.image(0), 4, 0), 5);
+    assert_eq!(index_at(damaged.image(0), 0, 0), 2);
+    assert_eq!(index_at(damaged.image(0), 0, 1), 4);
+    assert_eq!(index_at(damaged.image(0), 5, 2), 7);
+    assert_eq!(normal.shadow.as_ref().unwrap().info.offset, [0, 2]);
+    let shadow = damaged.shadow.as_ref().unwrap();
+    assert_eq!(shadow.info.offset, [1, 0]);
+    let alpha = |x: usize, y: usize| shadow.rgba[(y * shadow.info.width as usize + x - 1) * 4 + 3];
+    assert_eq!(
+        alpha(1, 2),
+        128,
+        "overlapping body and bib masks darken once"
+    );
+    assert_eq!(
+        alpha(5, 0),
+        128,
+        "the animation shadow excludes visual YDrawOffset"
+    );
+}
+
+#[test]
+fn building_house_blackout_keeps_authored_body_and_swaps_only_powered_special_attachment() {
+    let fixture = Fixture::with_startup_archives();
+    std::fs::write(
+        fixture.0.join("rulesmd.ini"),
+        b"[BuildingTypes]\n0=GI\n1=ORDINARY\n[GI]\nStrength=256\nPoweredSpecial=yes\n\
+          [ORDINARY]\nImage=GI\nStrength=256\nPowered=yes\n\
+          [Animations]\n0=LIT\n1=LITDMG\n2=IDLE\n3=DARK\n4=DARKDMG\n\
+          [AudioVisual]\nConditionYellow=50%\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.0.join("artmd.ini"),
+        b"[GI]\nActiveAnim=LIT\nActiveAnimDamaged=LITDMG\nActiveAnimX=4\n\
+          ActiveAnimPowered=no\nActiveAnimPoweredSpecial=yes\nIdleAnim=IDLE\nIdleAnimX=8\n\
+          LowPower=DARK\nLowPowerDamaged=DARKDMG\nLowPowerX=4\n\
+          [LIT]\nStart=0\n[LITDMG]\nStart=0\n[IDLE]\nStart=0\n[DARK]\nStart=0\n[DARKDMG]\nStart=0\n",
+    )
+    .unwrap();
+    write_shp_frames(
+        &fixture,
+        "gi.shp",
+        &[
+            ([2, 2], [1, 0]),
+            ([2, 2], [2, 0]),
+            ([2, 3], [1, 0]),
+            ([2, 3], [1, 0]),
+        ],
+    );
+    for (name, index) in [
+        ("lit", 3),
+        ("litdmg", 4),
+        ("idle", 5),
+        ("dark", 6),
+        ("darkdmg", 7),
+    ] {
+        write_shp_frames(&fixture, &format!("{name}.shp"), &[([2, 2], [index, 0])]);
+    }
+    let install = fixture.install();
+    let catalog = crate::catalog::Catalog::load(&install.manager, &install.theater);
+    let sprites = crate::sprites::SpritePalette::load(&install, &catalog);
+    let rules = catalog.building_appearance("GI").unwrap();
+    let base = &sprites.objects[&("Structures".into(), "GI".into())];
+    for (health, body, lit, dark) in [(256, 1, 3, 6), (128, 2, 4, 7)] {
+        let selected = base.for_building_state(rules.select(health)).unwrap();
+        let normal = selected.image(0);
+        let blackout = selected.house_blackout.as_ref().unwrap();
+        assert_eq!(blackout.body.info.index, normal.info.index);
+        assert_eq!(blackout.body.info.offset, normal.info.offset);
+        assert_eq!(blackout.body.info.source, normal.info.source);
+        assert_eq!(normal.indices[0], body);
+        assert_eq!(blackout.body.indices[0], body);
+        assert_eq!(normal.indices[4], lit);
+        assert_eq!(blackout.body.indices[4], dark);
+        assert_eq!(normal.indices[8], 5);
+        assert_eq!(blackout.body.indices[8], 5);
+        assert_eq!(
+            blackout.shadow.as_ref().unwrap().rgba,
+            selected.shadow.as_ref().unwrap().rgba
+        );
+    }
+    let ordinary = &sprites.objects[&("Structures".into(), "ORDINARY".into())];
+    assert!(
+        ordinary.house_blackout.is_none(),
+        "ART flag alone cannot qualify the building"
+    );
+}

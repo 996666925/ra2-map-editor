@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 mod ai_forms;
+#[cfg(feature = "smoke-test")]
 mod authoring_smoke;
 pub(crate) mod choices;
 mod forms;
@@ -172,6 +173,7 @@ impl MissionUi {
         self.load(editor);
     }
 
+    #[cfg(feature = "smoke-test")]
     pub(crate) fn select_trigger(&mut self, editor: &Editor, id: String) {
         self.navigate(editor, Kind::Trigger, id);
     }

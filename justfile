@@ -12,6 +12,10 @@ build:
 run *args:
     cargo run --locked --bin ra2-map-editor -- {{args}}
 
+# Run the editor with opt-in native-window smoke instrumentation.
+smoke *args:
+    cargo run --locked --features smoke-test --bin ra2-map-editor -- {{args}}
+
 # Format all editor workspace packages.
 fmt:
     cargo fmt --all
@@ -43,6 +47,10 @@ check-i18n:
 # Test the C# verification helpers without launching a game client.
 test-tools:
     dotnet run tools/tests/verification_tests.cs
+
+# Local manual check only (not CI): test preview tools and enforce the C#-only inventory.
+test-preview-tools:
+    dotnet run tools/tests/preview_tools_tests.cs
 
 # Run formatting, translation, strict Clippy, and Rust tests in order.
 check: fmt-check check-i18n clippy test

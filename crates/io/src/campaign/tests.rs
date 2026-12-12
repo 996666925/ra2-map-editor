@@ -232,3 +232,328 @@ fn exported_manifest_describes_git_engine_and_hashes_payload() {
     );
     assert_eq!(fs::read(output.join("test.map")).unwrap(), bytes);
 }
+
+fn movie_audit_input(
+    extra_ini: &str,
+) -> (
+    Project,
+    vera20k_core::map::map_file::MapFile,
+    BTreeMap<String, Vec<u8>>,
+) {
+    let mut bytes = ra2_map_document::test_support::fixture();
+    bytes.extend_from_slice(b"\n");
+    bytes.extend_from_slice(extra_ini.as_bytes());
+    let map = crate::editor_io::validate(&bytes).unwrap();
+    let project = Project {
+        entry: "test.map".into(),
+        missions: vec![ra2_map_document::campaign::Mission {
+            file: "test.map".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let empty_csf: Vec<u8> = [0x43534620u32, 3, 0, 0, 0, 9]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let csf = merge_csf(
+        &empty_csf,
+        &BTreeMap::from([("BASE".into(), "Base".into())]),
+    )
+    .unwrap();
+    let payload = BTreeMap::from([
+        ("test.map".into(), bytes),
+        ("ra2md.csf".into(), csf),
+        ("artmd.ini".into(), b"[Movies]\n0=TeSt\n".to_vec()),
+    ]);
+    (project, map, payload)
+}
+
+fn movie_file_dependencies(report: &Report) -> Vec<(&str, &str, bool)> {
+    report
+        .dependencies
+        .iter()
+        .filter(|dep| dep.kind == "File")
+        .map(|dep| (dep.name.as_str(), dep.source.as_str(), dep.resolved))
+        .collect()
+}
+
+#[test]
+fn movie_presence_candidates_keep_bik_fallback_and_engine_replacement_spelling() {
+    assert_eq!(
+        movie_dependency_files("TeSt.BIK", |name| name.eq_ignore_ascii_case("test.bik")),
+        ["TeSt.BIK"]
+    );
+    assert_eq!(movie_dependency_files("TeSt.BIK", |_| false), ["TeSt.BIK"]);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        assert_eq!(
+            movie_dependency_files("TeSt.BIK", |_| true),
+            ["TeSt.webm", "TeSt.BIK"]
+        );
+        assert_eq!(
+            movie_dependency_files("TeSt.BIK", |name| name.eq_ignore_ascii_case("test.webm")),
+            ["TeSt.webm"]
+        );
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn movie_audit_matches_engine_catalog_presence_not_decode_validation() {
+    let webm = vera20k_core::test_fixture::bytes("tests/fixtures/webm/solid_sine.webm");
+    for (replacement, has_bik) in [
+        (None, false),
+        (None, true),
+        (Some(webm), false),
+        (Some(webm), true),
+        (Some(b"not a WebM".as_slice()), false),
+        (Some(b"not a WebM".as_slice()), true),
+    ] {
+        let fixture = ra2_map_assets::test_support::Fixture::new();
+        if let Some(bytes) = replacement {
+            fs::write(fixture.0.join("TEST.WeBm"), bytes).unwrap();
+        }
+        if has_bik {
+            // BIK bytes are deliberately not decoded by a presence audit either.
+            fs::write(fixture.0.join("TEST.BiK"), b"BIK presence only").unwrap();
+        }
+        let install = fixture.install();
+        let (project, map, payload) = movie_audit_input("[Basic]\nIntro=tEsT\n");
+        let report = audit_resources(&project, &[map], &payload, &install).unwrap();
+        assert_eq!(
+            report.passed,
+            vera20k_core::assets::movie_media::movie_installed(&install.manager, "test.BIK")
+        );
+        let files = movie_file_dependencies(&report);
+        let expected = match (replacement.is_some(), has_bik) {
+            (true, true) => vec![
+                ("TeSt.webm", "base installation (catalog presence)", true),
+                ("TeSt.bik", "base installation (catalog presence)", true),
+            ],
+            (true, false) => vec![("TeSt.webm", "base installation (catalog presence)", true)],
+            (false, true) => vec![("TeSt.bik", "base installation (catalog presence)", true)],
+            (false, false) => vec![("TeSt.bik", "missing", false)],
+        };
+        assert_eq!(files, expected);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning == MOVIE_PRESENCE_WARNING)
+        );
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn movie_audit_package_webm_overrides_base_case_insensitively_and_keeps_bik() {
+    let fixture = ra2_map_assets::test_support::Fixture::new();
+    fs::write(fixture.0.join("TEST.WEBM"), b"base WebM").unwrap();
+    fs::write(fixture.0.join("TEST.BIK"), b"base BIK").unwrap();
+    let install = fixture.install();
+    let (project, map, mut payload) = movie_audit_input("[Basic]\nIntro=tEsT\nWin=TEST\n");
+    payload.insert("test.webm".into(), b"declared WebM (not decoded)".to_vec());
+    let report = audit_resources(&project, &[map], &payload, &install).unwrap();
+    assert!(report.passed, "{report:?}");
+    for dep in report
+        .dependencies
+        .iter()
+        .filter(|dep| dep.name.ends_with(".webm"))
+    {
+        assert_eq!(dep.source, "package:TeSt.webm");
+        assert!(dep.resolved);
+    }
+    assert!(movie_file_dependencies(&report).contains(&(
+        "TeSt.bik",
+        "base installation (catalog presence)",
+        true
+    )));
+    assert!(report.files.iter().any(|name| name == "test.webm"));
+    assert_eq!(
+        report
+            .warnings
+            .iter()
+            .filter(|warning| warning.as_str() == MOVIE_PRESENCE_WARNING)
+            .count(),
+        1
+    );
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn movie_audit_catalog_check_does_not_read_video_payloads() {
+    let fixture = ra2_map_assets::test_support::Fixture::new();
+    let path = fixture.0.join("TEST.WEBM");
+    fs::write(&path, b"catalog entry only").unwrap();
+    let install = fixture.install();
+    fs::remove_file(path).unwrap();
+    assert!(install.manager.contains("test.webm"));
+    // This cannot be read or decoded, but the installed catalog still contains
+    // it, exactly like movie_installed. No source lookup should load the video.
+    assert!(install.manager.get_ref("test.webm").is_none());
+    let (project, map, payload) = movie_audit_input("[Basic]\nIntro=TEST\n");
+    let report = audit_resources(&project, &[map], &payload, &install).unwrap();
+    assert!(report.passed, "{report:?}");
+    assert_eq!(
+        movie_file_dependencies(&report),
+        [("TeSt.webm", "base installation (catalog presence)", true)]
+    );
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn movie_script_ordinal_resolves_webm_and_unknown_movie_still_fails() {
+    let fixture = ra2_map_assets::test_support::Fixture::new();
+    let install = fixture.install();
+    let (project, map, mut payload) =
+        movie_audit_input("[ScriptTypes]\n0=MovieTest\n[MovieTest]\nName=MovieTest\n0=26,0\n");
+    payload.insert("test.webm".into(), b"presence only".to_vec());
+    let report = audit_resources(&project, &[map], &payload, &install).unwrap();
+    assert!(report.passed, "{report:?}");
+    assert_eq!(
+        movie_file_dependencies(&report),
+        [("TeSt.webm", "package:TeSt.webm", true)]
+    );
+
+    let (project, map, mut payload) = movie_audit_input("[Basic]\nIntro=Unknown\n");
+    payload.insert("unknown.webm".into(), b"not registered in Movies".to_vec());
+    let report = audit_resources(&project, &[map], &payload, &install).unwrap();
+    assert!(!report.passed);
+    assert!(
+        report
+            .dependencies
+            .iter()
+            .any(|dep| dep.kind == "Movie" && dep.name == "Unknown" && !dep.resolved)
+    );
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn movie_export_and_clean_install_carry_webm_and_available_bik_fallback() {
+    let webm = vera20k_core::test_fixture::bytes("tests/fixtures/webm/solid_sine.webm");
+    for declared in [false, true] {
+        for bik in [false, true] {
+            let fixture = ra2_map_assets::test_support::Fixture::new();
+            // The package variant is deliberately broken: static publication
+            // must not claim it can play or drop an available BIK fallback.
+            let replacement = if declared {
+                b"broken replacement".as_slice()
+            } else {
+                webm
+            };
+            fs::write(fixture.0.join("TEST.WeBm"), webm).unwrap();
+            if bik {
+                fs::write(fixture.0.join("TEST.BiK"), b"fallback bytes").unwrap();
+            }
+            let install = fixture.install();
+            let (project, map, mut payload) = movie_audit_input("[Basic]\nIntro=TEST\n");
+            if declared {
+                payload.insert("test.webm".into(), replacement.to_vec());
+            }
+            let report = audit_resources(&project, &[map], &payload, &install).unwrap();
+            assert!(report.passed, "{report:?}");
+            let root = tempfile::tempdir().unwrap();
+            let package = root.path().join("package");
+            export(Prepared { payload, report }, &package).unwrap();
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(package.join("manifest.json")).unwrap()).unwrap();
+            if declared {
+                assert_eq!(fs::read(package.join("test.webm")).unwrap(), replacement);
+                assert_eq!(
+                    manifest["files_sha256"]["test.webm"],
+                    vera20k_core::util::sha256::sha256_hex(replacement)
+                );
+            } else {
+                assert!(
+                    !package.join("test.webm").exists(),
+                    "base assets are dependencies, not automatically bundled"
+                );
+            }
+            let clean = root.path().join("clean");
+            install_clean(&package, &fixture.0, &clean).unwrap();
+            assert_eq!(fs::read(clean.join("test.webm")).unwrap(), replacement);
+            assert_eq!(clean.join("test.bik").exists(), bik);
+            if bik {
+                assert_eq!(fs::read(clean.join("test.bik")).unwrap(), b"fallback bytes");
+            }
+        }
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn movie_audit_uses_mounted_mix_presence_for_webm() {
+    let fixture = ra2_map_assets::test_support::Fixture::new();
+    let webm = vera20k_core::test_fixture::bytes("tests/fixtures/webm/solid_sine.webm");
+    let mut mix = 0u32.to_le_bytes().to_vec(); // Unencrypted new-format MIX.
+    mix.extend(1u16.to_le_bytes());
+    mix.extend((webm.len() as u32).to_le_bytes());
+    mix.extend(vera20k_core::assets::mix_hash::mix_hash("TEST.WEBM").to_le_bytes());
+    mix.extend(0u32.to_le_bytes());
+    mix.extend((webm.len() as u32).to_le_bytes());
+    mix.extend(webm);
+    fs::write(fixture.0.join("expandmd99.mix"), mix).unwrap();
+    let mut install = fixture.install();
+    install.manager.load_all_disk_mixes().unwrap();
+    assert!(vera20k_core::assets::movie_media::movie_installed(
+        &install.manager,
+        "TEST.BIK"
+    ));
+    let (project, map, payload) = movie_audit_input("[Basic]\nIntro=TEST\n");
+    let report = audit_resources(&project, &[map], &payload, &install).unwrap();
+    assert!(report.passed, "{report:?}");
+    assert_eq!(
+        movie_file_dependencies(&report),
+        [("TeSt.webm", "base installation (catalog presence)", true)]
+    );
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn movie_clean_install_keeps_engine_bik_fallback_for_undecodable_webm_first_frame() {
+    use std::sync::Arc;
+    use vera20k_core::assets::{
+        asset_manager::AssetManager,
+        movie_media::{MovieMedia, open_movie},
+        webm_file::WebmMovie,
+    };
+
+    // This container parses, but its first AV1 picture is deliberately damaged.
+    // Exercise the production decoder only in this focused regression, never
+    // in the static campaign dependency audit itself.
+    let webm = vera20k_core::test_fixture::bytes("tests/fixtures/webm/solid_sine.webm");
+    let movie = WebmMovie::parse(Arc::from(webm)).unwrap();
+    let packet = movie.video_packet(0).unwrap();
+    let start = webm
+        .windows(packet.len())
+        .position(|bytes| bytes == packet)
+        .unwrap();
+    let mut damaged = webm.to_vec();
+    damaged[start..start + packet.len()].fill(0xff);
+    assert!(WebmMovie::parse(Arc::from(damaged.clone())).is_ok());
+    let corpus = vera20k_core::test_fixture::json("tools/bink_audio_oracle.json");
+    let bik =
+        vera20k_core::test_fixture::unhex(corpus["synthetic"][0]["bik_hex"].as_str().unwrap());
+
+    let fixture = ra2_map_assets::test_support::Fixture::new();
+    fs::write(fixture.0.join("TEST.BIK"), &bik).unwrap();
+    let install = fixture.install();
+    let (project, map, mut payload) = movie_audit_input("[Basic]\nIntro=TEST\n");
+    payload.insert("test.webm".into(), damaged.clone());
+    let report = audit_resources(&project, &[map], &payload, &install).unwrap();
+    assert!(report.passed, "{report:?}");
+    let root = tempfile::tempdir().unwrap();
+    let package = root.path().join("package");
+    export(Prepared { payload, report }, &package).unwrap();
+    let clean = root.path().join("clean");
+    install_clean(&package, &fixture.0, &clean).unwrap();
+    assert_eq!(fs::read(clean.join("test.webm")).unwrap(), damaged);
+    assert_eq!(fs::read(clean.join("test.bik")).unwrap(), bik);
+    let assets = AssetManager::from_ini_probe_root(&clean).unwrap();
+    let (media, _) = open_movie(&assets, "TEST.BIK").unwrap().unwrap();
+    assert!(
+        matches!(media, MovieMedia::Bink(_)),
+        "the real loader falls back to the preserved BIK"
+    );
+}

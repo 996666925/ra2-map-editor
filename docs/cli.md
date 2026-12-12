@@ -28,11 +28,33 @@ cargo run --locked -- --game-dir 'D:/Games/YR' --playtest-exe 'D:/Games/YR/vera2
 | `--playtest-exe PATH` | 用于独立试玩的 VERA20k 可执行文件 |
 | `--font PATH` | 优先使用指定字体 |
 
-查看完整参数（包含资源调试和窗口烟测参数）：
+## 窗口烟测
+
+窗口烟测脚本通过独立 Cargo feature 编译。默认构建不包含烟测编排和资源预览探针；执行时显式启用 feature：
+
+```powershell
+# 编辑器地图流程烟测
+cargo run --locked --features smoke-test -- --p2-smoke-test --game-dir 'D:/Games/YR' --new-map 80x80 --smoke-output target/p2-smoke
+
+# 资源工作台烟测
+cargo run --locked --features smoke-test -- --smoke-test --game-dir 'D:/Games/YR' --smoke-output target/preview-smoke
+```
+
+结果报告和截图写入 `--smoke-output` 指定的本地目录。烟测需要原生窗口和 GPU；涉及游戏资源的场景还需要可读取的游戏安装目录。
+
+查看默认构建中的参数：
 
 ```powershell
 cargo run --locked -- --help
 ```
+
+窗口烟测参数需要启用 smoke-test feature；查看烟测帮助：
+
+```powershell
+cargo run --locked --features smoke-test -- --help
+```
+
+编辑器使用 eframe/wgpu 默认的图形后端发现与选择；测试特定后端时可显式设置 `WGPU_BACKEND`，例如将其设为 `vulkan`。
 
 ## Mod 资源配置
 

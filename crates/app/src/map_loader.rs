@@ -39,6 +39,8 @@ impl MapCreation {
 }
 
 pub struct MapResult {
+    pub directory: PathBuf,
+    pub resources: Option<MapResources>,
     pub generation: u64,
     pub result: Result<MapScene>,
     pub gpu: Option<Result<Arc<TerrainGpu>>>,
@@ -118,6 +120,7 @@ impl MapLoader {
                         ctx.request_repaint();
                     };
                     stage("读取游戏资源…");
+                    let mut applied_resources = None;
                     let result = (|| {
                         let invalidation = refresh_worker.swap(0, Ordering::AcqRel);
                         if invalidation == 2 { cached = None; previous=None; previous_gpu=None; }
@@ -126,6 +129,7 @@ impl MapLoader {
                         } else {
                             MapResources::read(std::path::Path::new(&name))?
                         };
+                        applied_resources = resources.clone();
                         if cached.as_ref().is_none_or(|(path, _)| path != &directory) {
                             cached = None; previous=None; previous_gpu=None;
                             let install = Install::open_with_resources(&directory, resources, &cancelled)?;
@@ -207,7 +211,7 @@ impl MapLoader {
                         let snapshot=saved_snapshot.or_else(||scene.source.edit_base.as_ref().ok().map(|base|crate::document::MapDocument::new(base.clone()).snapshot()));
                         previous=snapshot.map(|snapshot|(scene.clone(),snapshot,profile));
                     }
-                    if tx.send(MapResult { generation, result, gpu: prepared, timings, preview, created }).is_err() {
+                    if tx.send(MapResult { generation, directory, resources: applied_resources, result, gpu: prepared, timings, preview, created }).is_err() {
                         break;
                     }
                     ctx.request_repaint();

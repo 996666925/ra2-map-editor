@@ -60,6 +60,7 @@ fn campaign_map_name(path: &Path) -> String {
 }
 
 impl CampaignUi {
+    #[cfg(feature = "smoke-test")]
     pub(crate) fn smoke_open(&mut self, path: &Path) {
         let file = path
             .file_name()

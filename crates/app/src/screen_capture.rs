@@ -18,6 +18,9 @@ pub fn request(ctx: &egui::Context) {
         *pending.lock().expect("screen capture") = Some(image);
         repaint.request_repaint();
     });
+    // A screenshot command is not itself a repaint on an otherwise idle native
+    // viewport. Schedule a frame so static previews cannot wait indefinitely.
+    ctx.request_repaint();
 }
 
 pub fn take(ctx: &egui::Context) -> Option<Arc<egui::ColorImage>> {

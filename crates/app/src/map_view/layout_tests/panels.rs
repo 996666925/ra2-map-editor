@@ -768,6 +768,7 @@ fn unsaved_map_actions_stay_visible_after_resizing() {
 }
 
 #[test]
+#[cfg(feature = "smoke-test")]
 fn all_workbench_panel_layouts_fit_desktop_and_compact_viewports() {
     use super::super::ui_smoke::{Panel, panels};
     use crate::editing::Tool;

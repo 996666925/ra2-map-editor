@@ -202,6 +202,7 @@ impl MapView {
             || self.workbench.map_settings.open
             || self.editor.structural_refresh_pending()
     }
+    #[cfg(feature = "smoke-test")]
     pub(super) fn overview_texture_id(&self) -> Option<egui::TextureId> {
         self.workbench.overview.as_ref().map(|texture| texture.id())
     }

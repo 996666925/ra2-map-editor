@@ -25,3 +25,5 @@ mod scene_changes;
 mod tests;
 
 pub mod work;
+
+pub mod preview_camera;

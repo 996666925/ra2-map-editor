@@ -230,9 +230,16 @@ impl Revision {
             &mut Vec::new(),
             cancelled,
         )?;
+        Self::from_files(&files, cancelled)
+    }
+
+    fn from_files(
+        files: &std::collections::BTreeMap<String, PathBuf>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
         let mut manifest = Vec::new();
         let mut bytes = 0;
-        for (name, path) in &files {
+        for (name, path) in files {
             let (stamp, digest) = file_hash_with_stamp_controlled(path, cancelled)?;
             bytes += stamp.size;
             manifest.extend_from_slice(name.as_bytes());
@@ -300,7 +307,16 @@ impl Revision {
                 manifest.extend(serde_json::to_vec(&resources.extension_modes())?);
             }
             for (role, path) in paths.directories() {
-                let extra = Self::scan_controlled(path, cancelled)?;
+                let mut files = std::collections::BTreeMap::new();
+                crate::resource_view::collect_mounted_tree(
+                    path,
+                    Path::new(""),
+                    &mut files,
+                    true,
+                    &mut Vec::new(),
+                    cancelled,
+                )?;
+                let extra = Self::from_files(&files, cancelled)?;
                 manifest.extend_from_slice(format!("{role}:{};", extra.resources).as_bytes());
                 revision.files += extra.files;
                 revision.bytes += extra.bytes;

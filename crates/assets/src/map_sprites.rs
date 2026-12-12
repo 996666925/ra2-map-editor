@@ -1,20 +1,34 @@
 //! Map-sized idle appearances, prepared on the resource worker, never in the UI.
+pub(crate) mod building;
+mod model_material;
+#[cfg(test)]
+mod model_uv_tests;
+
 use crate::{
     assets::{AssetInfo, DecodedImage, Install},
     catalog::Catalog,
     sprites::{SpritePalette, building_palette, decode_shp_frame, techno_palette},
 };
 use anyhow::{Context, Result, ensure};
-use ra2_map_voxel::vxl_raster::{self, VxlRenderParams, VxlSprite};
+use glam::{Mat3, Mat4, Vec3, Vec4};
+use ra2_map_voxel::{
+    vxl_normals,
+    vxl_raster::{self, VxlRenderParams, VxlSprite},
+};
 use std::{collections::HashMap, sync::Arc};
 use vera20k_core::{
     assets::{hva_file::HvaFile, pal_file::Palette, vpl_file::VplFile, vxl_file::VxlFile},
-    rules::{
-        animation_sequence::ShpVehicleTurret,
-        art_data::{self, BuildingAnimKind},
-        ruleset::RuleSet,
-    },
+    rules::{animation_sequence::ShpVehicleTurret, art_data, ruleset::RuleSet},
 };
+
+type BuildingSpriteState = ((i32, bool), Option<Box<ObjectSprite>>);
+pub(crate) type ObjectSprites = HashMap<(String, String), ObjectSprite>;
+
+/// Alternate body and ground shadow for the same completed pose and authored HP.
+pub struct HouseBlackoutSprite {
+    pub body: Arc<DecodedImage>,
+    pub shadow: Option<Arc<DecodedImage>>,
+}
 
 pub struct ObjectSprite {
     /// One image per heading for Ares SHP vehicles, or per 32-step facing for VXL and stock SHP.
@@ -29,7 +43,12 @@ pub struct ObjectSprite {
     /// `facings` stays composited for thumbnails, bounds and placement ghosts.
     pub shp_turret: Option<ShpTurretSprite>,
     pub voxel_turret: Option<VoxelTurretSprite>,
+    building_states: Vec<BuildingSpriteState>,
+    pub house_blackout: Option<Box<HouseBlackoutSprite>>,
+    /// An empty body can still have a separately drawn turret or ground mask.
+    pub draw_body: bool,
 }
+#[derive(Clone)]
 pub struct VoxelTurretSprite {
     pub body: Arc<DecodedImage>,
     pub facings: Vec<Arc<DecodedImage>>,
@@ -41,6 +60,7 @@ struct GunFrames {
     facings: Vec<Arc<DecodedImage>>,
     parts: Vec<Vec<Arc<DecodedImage>>>,
 }
+#[derive(Clone)]
 pub struct ShpTurretSprite {
     pub body: Arc<DecodedImage>,
     pub facings: Vec<Arc<DecodedImage>>,
@@ -66,6 +86,17 @@ impl ShpTurretSprite {
     }
 }
 impl ObjectSprite {
+    pub fn for_building_state(
+        &self,
+        state: crate::building_appearance::BuildingAppearanceSelection,
+    ) -> Option<&Self> {
+        let key = (state.body_frame, state.damaged);
+        self.building_states
+            .iter()
+            .find(|(candidate, _)| *candidate == key)
+            .map_or(Some(self), |(_, sprite)| sprite.as_deref())
+    }
+
     pub fn image(&self, facing: u8) -> &Arc<DecodedImage> {
         if self.facings.len() == 256 {
             return &self.facings[usize::from(facing)];
@@ -73,7 +104,11 @@ impl ObjectSprite {
         &self.facings[usize::from(vxl_raster::voxel_facing_step(facing)) % self.facings.len()]
     }
     pub fn image_at(&self, facing: u8, at: [u16; 2]) -> &Arc<DecodedImage> {
-        let Some(turret) = &self.shp_turret else {
+        let Some(turret) = self
+            .shp_turret
+            .as_ref()
+            .filter(|turret| turret.previews.len() == 4)
+        else {
             return self.image(facing);
         };
         let world_x = i32::from(at[0]) * 256;
@@ -96,8 +131,11 @@ pub(crate) fn load(
     install: &Install,
     catalog: &Catalog,
     library: &SpritePalette,
-) -> HashMap<(String, String), ObjectSprite> {
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(ObjectSprites, bool)> {
     let mut result = HashMap::new();
+    let mut budget = building::Budget::new();
+    let mut blackout_budget = building::Budget::blackout();
     let building_rules = catalog.object_types.get("Structures").and_then(|ids| {
         ids.iter()
             .any(|id| {
@@ -124,6 +162,7 @@ pub(crate) fn load(
             continue;
         }
         for id in types {
+            ensure!(!cancelled(), "operation cancelled");
             let Some(preview) = library.get(section, id) else {
                 continue;
             };
@@ -308,9 +347,6 @@ pub(crate) fn load(
                 composite_shp_turret(install, &palette, &mut facings, turret);
             }
             let mut anchor = [0., 0.];
-            let mut shadow = None;
-            let mut shp_turret = None;
-            let mut voxel_turret = None;
             if section == "Smudge" {
                 anchor[1] = -15.;
             }
@@ -323,189 +359,25 @@ pub(crate) fn load(
                 anchor[1] = -16.;
             }
             if section == "Structures" {
-                let palette = building_palette(
+                let building = building::prepare(
                     install,
                     catalog,
+                    id,
+                    &image_id,
                     metadata_image,
-                    preview
-                        .image
-                        .as_ref()
-                        .map(|image| (image.info.name.as_str(), image.info.source.as_str())),
-                );
-                let casts_shadow = !catalog
-                    .rules
-                    .section_or_empty(id)
-                    .read_bool("NoShadow", false);
-                let mut shadows = Vec::new();
-                if casts_shadow
-                    && let Some(body) = facings.first()
-                    && let Some(mask) = embedded_shadow(install, body, &palette)
-                {
-                    shadows.push((Arc::new(mask), [0, 0]));
+                    art,
+                    preview,
+                    facings,
+                    building_rules.as_ref(),
+                    picture.is_none() && model.is_none(),
+                    &mut budget,
+                    &mut blackout_budget,
+                    cancelled,
+                )?;
+                if let Some(building) = building {
+                    result.insert((section.clone(), id.clone()), building);
                 }
-                // BuildingClass render coordinates subtract 128 leptons on both
-                // axes from Location: exactly 15 pixels up from the NW cell
-                // centre. GetCoords' foundation centre is for selection/targets,
-                // never for centring the SHP canvas (body, bib or shadow).
-                anchor[1] = -15.;
-                if let Some(art) = art {
-                    // Static map art uses the uncharged SuperAnim slot. The
-                    // other super slots are mutually exclusive gameplay phases.
-                    let mut layers = Vec::new();
-                    if let Some(bib) = &art.bib_shape {
-                        let image_id = catalog.art.resolve_anim_image_id(bib);
-                        let candidates = vera20k_core::rules::art_data::object_shp_candidates(
-                            Some(&catalog.art),
-                            &image_id,
-                            install.theater.extension,
-                            &install.theater_name,
-                        );
-                        if let Some(bib) = candidates
-                            .iter()
-                            .find_map(|name| decode_shp_frame(install, name, &palette, 0).ok())
-                        {
-                            if casts_shadow
-                                && let Some(mask) = embedded_shadow(install, &bib, &palette)
-                            {
-                                shadows.push((Arc::new(mask), [0, 0]));
-                            }
-                            layers.push((Arc::new(bib), [0, 0]));
-                        }
-                    }
-                    if let Some(body) = facings.first() {
-                        layers.push((body.clone(), [0, 0]));
-                    }
-                    for anim in &art.building_anims {
-                        let visible_at_rest = match anim.kind {
-                            BuildingAnimKind::Active | BuildingAnimKind::Idle => true,
-                            BuildingAnimKind::Super => anim.is_primary,
-                            _ => false,
-                        };
-                        if visible_at_rest
-                            && let Some(image) = library
-                                .get("Animations", &anim.anim_type)
-                                .and_then(|p| p.image.as_ref())
-                        {
-                            // Attached building art uses the parent's palette; ANIM.PAL
-                            // produces wrong colours for power plants, radars and flags.
-                            let decoded = if crate::sprites::picture_declaration(
-                                catalog,
-                                "Animations",
-                                &anim.anim_type,
-                            )
-                            .is_some()
-                            {
-                                crate::sprites::decode_picture_frame(
-                                    install,
-                                    catalog,
-                                    "Animations",
-                                    &anim.anim_type,
-                                    image.info.index,
-                                )
-                            } else {
-                                decode_shp_frame(
-                                    install,
-                                    &image.info.name,
-                                    &palette,
-                                    image.info.index,
-                                )
-                            };
-                            if let Ok(mut decoded) = decoded {
-                                let offsets = catalog.art.draw_offsets(&anim.anim_type);
-                                // AnimClass shadows are explicitly opted in by Shadow=yes;
-                                // Flat animations return before the shadow draw. Unlike the
-                                // body, the native shadow does not add YDrawOffset.
-                                if catalog
-                                    .art
-                                    .anim_runtime_config(&anim.anim_type)
-                                    .is_some_and(|config| config.shadow && !config.flat)
-                                    && let Some(mut mask) =
-                                        embedded_shadow(install, &decoded, &palette)
-                                {
-                                    mask.info.offset[0] += offsets.0;
-                                    shadows.push((Arc::new(mask), [anim.x, anim.y]));
-                                }
-                                decoded.info.offset[0] += offsets.0;
-                                decoded.info.offset[1] += offsets.1;
-                                layers.push((Arc::new(decoded), [anim.x, anim.y]));
-                            }
-                        }
-                    }
-                    if (facings.is_empty() || layers.len() > 1)
-                        && let Some(image) = composite(&layers)
-                        && image.indices.iter().any(|&pixel| pixel != 0)
-                    {
-                        facings = vec![Arc::new(image)];
-                    }
-                }
-                if facings.is_empty() {
-                    continue;
-                }
-                if picture.is_none()
-                    && model.is_none()
-                    && let Some(guns) = building_rules.as_ref().and_then(|rules| {
-                        building_gun_frames(install, catalog, rules, id, &image_id)
-                            .map(|guns| {
-                                voxel_turret = Some(VoxelTurretSprite {
-                                    body: facings[0].clone(),
-                                    facings: guns.facings.clone(),
-                                    z_adjust: rules.object(id).unwrap().turret_anim_z_adjust,
-                                    parts: guns.parts,
-                                });
-                                guns.facings
-                            })
-                            .or_else(|| {
-                                shp_turret = building_shp_turret(
-                                    install,
-                                    catalog,
-                                    rules,
-                                    id,
-                                    &palette,
-                                    facings[0].clone(),
-                                );
-                                shp_turret.as_ref().map(|turret| turret.facings.clone())
-                            })
-                    })
-                {
-                    let body = facings[0].clone();
-                    let offset = if shp_turret.is_some() {
-                        art.map_or([0, 0], |art| [-art.x_draw_offset, -art.y_draw_offset])
-                    } else {
-                        [0, 0]
-                    };
-                    facings = guns
-                        .into_iter()
-                        .map(|gun| {
-                            composite(&[(body.clone(), [0, 0]), (gun, offset)])
-                                .map(Arc::new)
-                                .unwrap_or_else(|| body.clone())
-                        })
-                        .collect();
-                    if let Some(turret) = &mut shp_turret {
-                        let offset =
-                            art.map_or([0, 0], |art| [-art.x_draw_offset, -art.y_draw_offset]);
-                        turret.previews = (0..4)
-                            .map(|phase| {
-                                turret
-                                    .facings
-                                    .iter()
-                                    .map(|gun| {
-                                        let shift = [
-                                            offset[0] + (phase & 1),
-                                            offset[1] + ((phase >> 1) & 1),
-                                        ];
-                                        composite(&[(body.clone(), [0, 0]), (gun.clone(), shift)])
-                                            .map(Arc::new)
-                                            .unwrap_or_else(|| body.clone())
-                                    })
-                                    .collect()
-                            })
-                            .collect();
-                    }
-                }
-                // Union masks so overlapping body/bib/idle layers do not create
-                // seams or darken a single building's shadow multiple times.
-                shadow = composite(&shadows).map(Arc::new);
+                continue;
             }
             if let Some(art) = art {
                 anchor[0] += art.x_draw_offset as f32;
@@ -516,14 +388,17 @@ pub(crate) fn load(
                 ObjectSprite {
                     facings,
                     anchor,
-                    shadow,
-                    shp_turret,
-                    voxel_turret,
+                    shadow: None,
+                    shp_turret: None,
+                    voxel_turret: None,
+                    building_states: Vec::new(),
+                    house_blackout: None,
+                    draw_body: true,
                 },
             );
         }
     }
-    result
+    Ok((result, budget.exhausted()))
 }
 
 fn load_shp_facings(
@@ -655,6 +530,9 @@ pub(crate) fn load_water(
                         shadow: None,
                         shp_turret: None,
                         voxel_turret: None,
+                        building_states: Vec::new(),
+                        house_blackout: None,
+                        draw_body: true,
                     },
                 ));
             }
@@ -677,6 +555,9 @@ pub(crate) fn load_water(
                     shadow: None,
                     shp_turret: None,
                     voxel_turret: None,
+                    building_states: Vec::new(),
+                    house_blackout: None,
+                    draw_body: true,
                 },
             ))
         })
@@ -854,6 +735,7 @@ fn building_gun_frames(
                 })
                 .collect();
             frames.push(Arc::new(DecodedImage {
+                model_remap_gain: None,
                 info: AssetInfo {
                     index: frames.len(),
                     offset: [sprite.offset_x as i32, sprite.offset_y as i32],
@@ -884,6 +766,7 @@ fn building_gun_frames(
                     })
                     .collect();
                 Arc::new(DecodedImage {
+                    model_remap_gain: None,
                     info: AssetInfo {
                         index: step,
                         offset: [sprite.offset_x as i32, sprite.offset_y as i32],
@@ -977,19 +860,6 @@ pub(crate) fn model_frames(
         .with_context(|| format!("找不到模型 {}", declaration.file))?;
     let model = vera20k_core::assets::model_file::Model::from_glb(source.bytes)
         .with_context(|| format!("解析模型 {} 失败", declaration.file))?;
-    let mask_name = declaration
-        .file
-        .rsplit_once('.')
-        .map_or(declaration.file.as_str(), |(stem, _)| stem);
-    let mask_name = format!("{mask_name}.mask.png");
-    let mask = vera20k_core::assets::picture_file::find_picture(&mask_name, |name| {
-        install.manager.get_ref(name)
-    })
-    .map(|(name, bytes)| {
-        vera20k_core::assets::picture_file::PictureFrames::decode(bytes)
-            .with_context(|| format!("解析模型遮罩 {name} 失败"))
-    })
-    .transpose()?;
     let body = model
         .part(vera20k_core::assets::model_file::ModelPart::Body)
         .with_context(|| format!("模型 {} 缺少 body 节点", declaration.file))?;
@@ -1010,6 +880,18 @@ pub(crate) fn model_frames(
         "模型 {} 的 body 没有网格",
         declaration.file
     );
+    let materials = model_material::Materials::new(install, &model, &declaration.file);
+    let vpl = install
+        .manager
+        .get_ref("VOXELS.VPL")
+        .and_then(|bytes| VplFile::from_bytes(bytes).ok());
+    let palette = install
+        .manager
+        .get_ref("unittem.pal")
+        .and_then(|bytes| Palette::from_bytes(bytes).ok());
+    let pages = crate::preview::model3d_game_light::page_brightness(vpl.as_ref(), palette.as_ref());
+    let mut remaining_pixels = 16 * 1024 * 1024;
+    let mut remaining_samples = 128 * 1024 * 1024;
     (0..32)
         .map(|step| {
             render_model_frame(
@@ -1017,9 +899,9 @@ pub(crate) fn model_frames(
                 &nodes,
                 scale,
                 step,
-                &source,
-                &declaration.file,
-                mask.as_ref(),
+                (&declaration.file, source.source_archive),
+                (&materials, &pages),
+                (&mut remaining_pixels, &mut remaining_samples),
             )
             .map(Arc::new)
         })
@@ -1055,10 +937,30 @@ fn model_body_nodes(model: &vera20k_core::assets::model_file::Model, body: usize
     nodes
 }
 
+/// Native static Body projection rows for a 32-step model facing.
+/// Camera Y points up, so screen row Y is negated. Greater Z is nearer.
+pub fn model_facing_rows(facing: u8) -> [[f32; 3]; 3] {
+    let basis = model_facing_basis(facing);
+    std::array::from_fn(|row| {
+        std::array::from_fn(|col| {
+            let value = basis.col(col)[row];
+            if row == 1 { -value } else { value }
+        })
+    })
+}
+
+fn model_facing_basis(facing: u8) -> Mat4 {
+    vxl_raster::body_draw_matrix(&VxlRenderParams {
+        facing,
+        ..Default::default()
+    })
+}
+
 #[derive(Clone, Copy)]
 struct ModelVertex {
     screen: [f32; 2],
-    depth: f32,
+    camera: Vec3,
+    normal: Vec3,
     uv: [f32; 2],
     color: [f32; 4],
 }
@@ -1074,12 +976,15 @@ fn render_model_frame(
     nodes: &[usize],
     scale: f32,
     step: usize,
-    source: &vera20k_core::assets::asset_manager::AssetResolutionRef<'_>,
-    name: &str,
-    mask: Option<&vera20k_core::assets::picture_file::PictureFrames>,
+    (name, source_archive): (&str, &str),
+    (materials, pages): (&model_material::Materials<'_>, &[f32; 32]),
+    (remaining_pixels, remaining_samples): (&mut usize, &mut usize),
 ) -> Result<DecodedImage> {
-    let angle = step as f32 * std::f32::consts::TAU / 32.0;
-    let (sin, cos) = angle.sin_cos();
+    let basis = model_facing_basis(step as u8 * 8);
+    let axis_scale = Mat4::from_cols(Vec4::Y * scale, Vec4::Z * scale, Vec4::X * scale, Vec4::W);
+    let light = vxl_normals::world_light();
+    let viewer = basis.transform_vector3(Vec3::Z).normalize();
+    let half_vector = (light + viewer).normalize();
     let mut triangles = Vec::new();
     for &node_index in nodes {
         let Some(node) = model.nodes.get(node_index) else {
@@ -1091,48 +996,36 @@ fn render_model_frame(
         let Some(mesh) = model.meshes.get(mesh_index) else {
             continue;
         };
-        let matrix = model.world_matrix_at(node_index, None);
+        let world = Mat4::from_cols_array(&model.world_matrix_at(node_index, None));
+        let to_camera = basis * axis_scale * world;
+        let linear = Mat3::from_mat4(to_camera);
+        let normal_matrix = if linear.determinant().abs() > f32::EPSILON {
+            linear.inverse().transpose()
+        } else {
+            Mat3::IDENTITY
+        };
         for primitive in &mesh.primitives {
+            let normals = model_material::normals(primitive);
             for indices in primitive.indices.as_chunks::<3>().0 {
-                let mut vertices = [ModelVertex {
-                    screen: [0.; 2],
-                    depth: 0.,
-                    uv: [0.; 2],
-                    color: [1.; 4],
-                }; 3];
-                for (corner, &index) in indices.iter().enumerate() {
-                    let index = usize::try_from(index).unwrap_or(usize::MAX);
-                    let Some(position) = primitive.positions.get(index).copied() else {
-                        vertices = [ModelVertex {
-                            screen: [f32::NAN; 2],
-                            depth: f32::NAN,
-                            uv: [0.; 2],
-                            color: [1.; 4],
-                        }; 3];
-                        break;
-                    };
-                    let world =
-                        vera20k_core::assets::model_file::transform_point(&matrix, position);
-                    vertices[corner] = project_model_vertex(
-                        world,
-                        scale,
-                        sin,
-                        cos,
-                        primitive
+                let vertices = indices.map(|index| {
+                    let index = index as usize;
+                    let camera =
+                        to_camera.transform_point3(Vec3::from_array(primitive.positions[index]));
+                    ModelVertex {
+                        screen: [camera.x, -camera.y],
+                        camera,
+                        normal: normal_matrix * Vec3::from_array(normals[index]),
+                        uv: primitive
                             .uvs
                             .as_ref()
-                            .and_then(|uvs| uvs.get(index))
-                            .copied()
-                            .unwrap_or([0.; 2]),
-                        primitive
+                            .map_or([0.; 2], |values| values[index]),
+                        color: primitive
                             .colors
                             .as_ref()
-                            .and_then(|colors| colors.get(index))
-                            .copied()
-                            .unwrap_or([1.; 4]),
-                    );
-                }
-                if vertices.iter().all(|vertex| vertex.screen[0].is_finite()) {
+                            .map_or([1.; 4], |values| values[index]),
+                    }
+                });
+                if vertices.iter().all(|vertex| vertex.camera.is_finite()) {
                     triangles.push(ModelTriangle {
                         vertices,
                         material: primitive.material,
@@ -1169,9 +1062,14 @@ fn render_model_frame(
         "模型 {} 预览尺寸过大",
         name
     );
-    let mut rgba = vec![0; (width * height * 4) as usize];
-    let mut indices = vec![0; (width * height) as usize];
-    let mut depth = vec![f32::NEG_INFINITY; (width * height) as usize];
+    let pixels = (width * height) as usize;
+    *remaining_pixels = remaining_pixels
+        .checked_sub(pixels)
+        .context("GLB map facings exceed pixel budget")?;
+    let mut rgba = vec![0; pixels * 4];
+    let mut indices = vec![0; pixels];
+    let mut depth = vec![f32::NEG_INFINITY; pixels];
+    let mut model_remap_gain = materials.has_mask().then(|| vec![1.; pixels]);
     for triangle in triangles {
         let [a, b, c] = triangle.vertices;
         let area = cross2(
@@ -1181,6 +1079,16 @@ fn render_model_frame(
         if area.abs() < f32::EPSILON {
             continue;
         }
+        let uv_gradients =
+            model_material::uv_gradients([a.screen, b.screen, c.screen], [a.uv, b.uv, c.uv], area);
+        let material = materials.get(triangle.material, uv_gradients);
+        let dzdx = ((b.camera.z - a.camera.z) * (c.screen[1] - a.screen[1])
+            - (c.camera.z - a.camera.z) * (b.screen[1] - a.screen[1]))
+            / area;
+        let dzdy = ((c.camera.z - a.camera.z) * (b.screen[0] - a.screen[0])
+            - (b.camera.z - a.camera.z) * (c.screen[0] - a.screen[0]))
+            / area;
+        let position_gradients = [Vec3::new(1., 0., dzdx), Vec3::new(0., -1., dzdy)];
         let left = a.screen[0]
             .min(b.screen[0])
             .min(c.screen[0])
@@ -1201,6 +1109,9 @@ fn render_model_frame(
             .max(c.screen[1])
             .ceil()
             .min(max_y) as i32;
+        *remaining_samples = remaining_samples
+            .checked_sub((right - left).max(0) as usize * (bottom - top).max(0) as usize)
+            .context("GLB map facings exceed sample budget")?;
         for y in top..bottom {
             for x in left..right {
                 let point = [x as f32 + 0.5, y as f32 + 0.5];
@@ -1219,33 +1130,42 @@ fn render_model_frame(
                 let local_x = (x as f32 - min_x) as u32;
                 let local_y = (y as f32 - min_y) as u32;
                 let pixel = (local_y * width + local_x) as usize;
-                let z = a.depth * w0 + b.depth * w1 + c.depth * w2;
+                let z = a.camera.z * w0 + b.camera.z * w1 + c.camera.z * w2;
                 if z <= depth[pixel] {
                     continue;
                 }
                 let uv = combine3(a.uv, b.uv, c.uv, [w0, w1, w2]);
                 let vertex_color = combine4(a.color, b.color, c.color, [w0, w1, w2]);
-                let color = model_pixel(model, triangle.material, uv, vertex_color);
-                if color[3] <= 0.01 {
+                let Some((color, index, gain)) = material.pixel(uv, vertex_color, |normal_map| {
+                    let normal = a.normal * w0 + b.normal * w1 + c.normal * w2;
+                    model_material::lit_gain(
+                        normal,
+                        normal_map,
+                        position_gradients,
+                        uv_gradients,
+                        light,
+                        half_vector,
+                        pages,
+                    )
+                }) else {
                     continue;
-                }
+                };
                 depth[pixel] = z;
-                indices[pixel] = model_mask_index(mask, uv, color);
+                indices[pixel] = index;
+                if let Some(gains) = &mut model_remap_gain {
+                    gains[pixel] = gain;
+                }
                 let at = pixel * 4;
-                rgba[at..at + 4].copy_from_slice(&[
-                    (color[0].clamp(0., 1.) * 255.).round() as u8,
-                    (color[1].clamp(0., 1.) * 255.).round() as u8,
-                    (color[2].clamp(0., 1.) * 255.).round() as u8,
-                    (color[3].clamp(0., 1.) * 255.).round() as u8,
-                ]);
+                rgba[at..at + 4].copy_from_slice(&color);
             }
         }
     }
     Ok(DecodedImage {
         indices,
+        model_remap_gain,
         info: AssetInfo {
             name: name.into(),
-            source: source.source_archive.into(),
+            source: source_archive.into(),
             palette: "model".into(),
             palette_source: String::new(),
             index: step,
@@ -1256,107 +1176,6 @@ fn render_model_frame(
         },
         rgba,
     })
-}
-
-fn model_mask_index(
-    mask: Option<&vera20k_core::assets::picture_file::PictureFrames>,
-    uv: [f32; 2],
-    color: [f32; 4],
-) -> u8 {
-    let Some(mask) = mask else {
-        return 1;
-    };
-    let Some(frame) = mask.frames.first() else {
-        return 1;
-    };
-    let x = (uv[0].clamp(0., 1.) * mask.width.saturating_sub(1) as f32).round() as usize;
-    let y = ((1. - uv[1].clamp(0., 1.)) * mask.height.saturating_sub(1) as f32).round() as usize;
-    let at = (y * mask.width as usize + x) * 4;
-    let Some(pixel) = frame.get(at..at + 4) else {
-        return 1;
-    };
-    if pixel[0] >= 128 {
-        let brightness = (color[0].max(color[1]).max(color[2]).clamp(0., 1.) * 255.).round() as u8;
-        16 + ((255 - brightness) / 17).min(15)
-    } else if pixel[1] >= 128 {
-        240
-    } else {
-        1
-    }
-}
-
-fn project_model_vertex(
-    point: [f32; 3],
-    scale: f32,
-    sin: f32,
-    cos: f32,
-    uv: [f32; 2],
-    color: [f32; 4],
-) -> ModelVertex {
-    let mut voxel = [point[2] * scale, point[0] * scale, point[1] * scale];
-    let x = voxel[0] * cos - voxel[1] * sin;
-    let y = voxel[0] * sin + voxel[1] * cos;
-    voxel[0] = x;
-    voxel[1] = y;
-    // Same battlefield projection used by the voxel renderer. These are the
-    // retail camera matrix bits from vxl_raster::voxel_camera_view.
-    let screen = [
-        f32::from_bits(0x3f354bfb) * voxel[0] + f32::from_bits(0x3f34bdcf) * voxel[1],
-        f32::from_bits(0xbeb4d24b) * voxel[0]
-            + f32::from_bits(0x3eb56087) * voxel[1]
-            + f32::from_bits(0x3f5dab76) * voxel[2],
-    ];
-    let depth = f32::from_bits(0x3f1c80e9) * voxel[0]
-        + f32::from_bits(0xbf1cfc05) * voxel[1]
-        + f32::from_bits(0x3f000e82) * voxel[2];
-    ModelVertex {
-        screen,
-        depth,
-        uv,
-        color,
-    }
-}
-
-fn model_pixel(
-    model: &vera20k_core::assets::model_file::Model,
-    material_index: Option<usize>,
-    uv: [f32; 2],
-    vertex_color: [f32; 4],
-) -> [f32; 4] {
-    let Some(material) = material_index.and_then(|index| model.materials.get(index)) else {
-        return vertex_color;
-    };
-    let mut color = material.base_color_factor;
-    if let Some(texture) = material
-        .base_color_texture
-        .and_then(|texture| model.images.get(texture.image))
-    {
-        let x = (uv[0].clamp(0., 1.) * texture.width.saturating_sub(1) as f32).round() as usize;
-        let y =
-            ((1. - uv[1].clamp(0., 1.)) * texture.height.saturating_sub(1) as f32).round() as usize;
-        let at = (y * texture.width as usize + x) * 4;
-        if let Some(pixel) = texture.rgba.get(at..at + 4) {
-            for channel in 0..4 {
-                color[channel] *= f32::from(pixel[channel]) / 255.;
-            }
-        }
-    }
-    for channel in 0..4 {
-        color[channel] *= vertex_color[channel];
-    }
-    let light = 0.78
-        + (material.emissive_factor[0] + material.emissive_factor[1] + material.emissive_factor[2])
-            .min(1.)
-            * 0.22;
-    color[0] *= light;
-    color[1] *= light;
-    color[2] *= light;
-    if material.alpha_mode == vera20k_core::assets::model_file::AlphaMode::Mask
-        && color[3] < material.alpha_cutoff
-    {
-        color[3] = 0.;
-    }
-    color
 }
 
 fn cross2(a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -1459,6 +1278,7 @@ pub(crate) fn voxel_frames(
             })
             .collect();
         frames.push(Arc::new(DecodedImage {
+            model_remap_gain: None,
             indices: sprite.palette_indices,
             info: AssetInfo {
                 name: name.clone(),
@@ -1477,26 +1297,26 @@ pub(crate) fn voxel_frames(
     Ok(frames)
 }
 
+fn composite_layout(layers: &[(Arc<DecodedImage>, [i32; 2])]) -> Option<([i32; 2], [usize; 2])> {
+    let mut min = [i64::MAX; 2];
+    let mut max = [i64::MIN; 2];
+    for (image, shift) in layers {
+        for axis in 0..2 {
+            let start = i64::from(image.info.offset[axis]) + i64::from(shift[axis]);
+            let extent = i64::from([image.info.width, image.info.height][axis]);
+            min[axis] = min[axis].min(start);
+            max[axis] = max[axis].max(start + extent);
+        }
+    }
+    let origin = [i32::try_from(min[0]).ok()?, i32::try_from(min[1]).ok()?];
+    let w = usize::try_from(max[0] - min[0]).ok()?;
+    let h = usize::try_from(max[1] - min[1]).ok()?;
+    (w > 0 && h > 0 && w.checked_mul(h)? <= 4 * 1024 * 1024).then_some((origin, [w, h]))
+}
+
 /// Compose cropped SHP layers in their common canvas coordinate system.
 fn composite(layers: &[(Arc<DecodedImage>, [i32; 2])]) -> Option<DecodedImage> {
-    let min = std::array::from_fn::<_, 2, _>(|a| {
-        layers
-            .iter()
-            .map(|(i, p)| i.info.offset[a] + p[a])
-            .min()
-            .unwrap_or(0)
-    });
-    let max = std::array::from_fn::<_, 2, _>(|a| {
-        layers
-            .iter()
-            .map(|(i, p)| i.info.offset[a] + p[a] + [i.info.width, i.info.height][a] as i32)
-            .max()
-            .unwrap_or(0)
-    });
-    let (w, h) = ((max[0] - min[0]) as usize, (max[1] - min[1]) as usize);
-    if w == 0 || h == 0 || w.checked_mul(h)? > 4 * 1024 * 1024 {
-        return None;
-    }
+    let (min, [w, h]) = composite_layout(layers)?;
     let mut rgba = vec![0; w * h * 4];
     let mut indices = vec![0; w * h];
     for (image, at) in layers {
@@ -1506,8 +1326,12 @@ fn composite(layers: &[(Arc<DecodedImage>, [i32; 2])]) -> Option<DecodedImage> {
                 if image.rgba[src + 3] == 0 {
                     continue;
                 }
-                let dx = (image.info.offset[0] + at[0] - min[0]) as usize + x;
-                let dy = (image.info.offset[1] + at[1] - min[1]) as usize + y;
+                let dx = (i64::from(image.info.offset[0]) + i64::from(at[0]) - i64::from(min[0]))
+                    as usize
+                    + x;
+                let dy = (i64::from(image.info.offset[1]) + i64::from(at[1]) - i64::from(min[1]))
+                    as usize
+                    + y;
                 indices[dy * w + dx] = image.indices.get(src / 4).copied().unwrap_or(0);
                 rgba[(dy * w + dx) * 4..(dy * w + dx) * 4 + 4]
                     .copy_from_slice(&image.rgba[src..src + 4]);
@@ -1519,6 +1343,7 @@ fn composite(layers: &[(Arc<DecodedImage>, [i32; 2])]) -> Option<DecodedImage> {
     info.width = w as u32;
     info.height = h as u32;
     Some(DecodedImage {
+        model_remap_gain: None,
         info,
         rgba,
         indices,

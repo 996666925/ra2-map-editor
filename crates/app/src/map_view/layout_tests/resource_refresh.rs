@@ -137,6 +137,8 @@ fn stale_map_result_keeps_waiting_until_the_current_worker_disconnects() {
     sender
         .send(crate::map_loader::MapResult {
             generation: 1,
+            directory: Default::default(),
+            resources: None,
             result: Err(anyhow::anyhow!("obsolete result")),
             gpu: None,
             timings: Default::default(),
@@ -152,6 +154,70 @@ fn stale_map_result_keeps_waiting_until_the_current_worker_disconnects() {
     view.poll(&ctx);
     assert!(!view.loading);
     assert!(view.error.is_some());
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn published_preview_context_changes_only_after_successful_map_load() {
+    let fixture = crate::test_support::map_loader_fixture();
+    let path = fixture.0.join("preview-context.map");
+    std::fs::write(
+        &path,
+        crate::new_map::NewMapOptions {
+            width: 20,
+            height: 20,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+    )
+    .unwrap();
+    let (mut view, root) = view();
+    let ctx = egui::Context::default();
+    assert!(view.asset_preview_source().is_none());
+    view.open_now(fixture.0.clone(), path.to_string_lossy().into_owned());
+    assert!(view.asset_preview_source().is_none());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while view.loading {
+        view.poll(&ctx);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(view.error.is_none(), "{:?}", view.error);
+    let applied = view.asset_preview_source().unwrap();
+    assert_eq!(applied.directory, fixture.0);
+    assert_eq!(applied.resources, None);
+    assert_eq!(applied.theater, "TEMPERATE");
+    assert_eq!(applied.revision, view.scene.as_ref().unwrap().revision.id());
+    // A draft directory (including an in-flight settings refresh) does not
+    // relabel the successful scene's resource context.
+    view.directory = PathBuf::from("unapplied-directory");
+    view.loading = true;
+    assert_eq!(view.asset_preview_source(), Some(applied.clone()));
+    // A rejected response also cannot publish its resource configuration.
+    let (sender, receiver) = std::sync::mpsc::channel();
+    view.loader.results = receiver;
+    let mut wrong_resources = ra2_map_assets::map_resources::MapResources::default();
+    wrong_resources.ini.insert("art".into(), "wrong.ini".into());
+    sender
+        .send(crate::map_loader::MapResult {
+            generation: view.generation,
+            directory: PathBuf::from("wrong-directory"),
+            resources: Some(wrong_resources),
+            result: Err(anyhow::anyhow!("rejected refresh")),
+            gpu: None,
+            timings: Default::default(),
+            preview: None,
+            created: false,
+        })
+        .unwrap();
+    view.poll(&ctx);
+    assert_eq!(view.asset_preview_source(), Some(applied));
+    assert!(view.error.is_some());
+    // Closing/unpublishing the scene revokes the map source altogether.
+    view.scene = None;
+    assert!(view.asset_preview_source().is_none());
     drop(view);
     std::fs::remove_dir_all(root).unwrap();
 }

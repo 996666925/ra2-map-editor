@@ -5,8 +5,11 @@ pub(crate) fn view() -> (MapView, PathBuf) {
     let (editor, ctx, root) = crate::test_support::editor();
     let view = MapView {
         workbench: Default::default(),
+        #[cfg(feature = "smoke-test")]
         p2: Default::default(),
+        #[cfg(feature = "smoke-test")]
         ui_smoke: Default::default(),
+        #[cfg(feature = "smoke-test")]
         p2_playtest: false,
         editor,
         pending: None,
@@ -19,6 +22,8 @@ pub(crate) fn view() -> (MapView, PathBuf) {
         error: None,
         name: String::new(),
         scene: None,
+        preview_directory: PathBuf::new(),
+        preview_resources: None,
         gpu: None,
         target: None,
         cut_preview: None,
@@ -28,8 +33,11 @@ pub(crate) fn view() -> (MapView, PathBuf) {
         selected: None,
         hover: None,
         status: String::new(),
+        #[cfg(feature = "smoke-test")]
         verified: false,
+        #[cfg(feature = "smoke-test")]
         screenshot_requested: false,
+        #[cfg(feature = "smoke-test")]
         started: Instant::now(),
         stage: "",
         timings: Default::default(),
@@ -39,6 +47,7 @@ pub(crate) fn view() -> (MapView, PathBuf) {
         max_poll_ms: 0.,
         loading_ui_frames: 0,
         directory: PathBuf::new(),
+        #[cfg(feature = "smoke-test")]
         smoke_loads: Vec::new(),
         create_save_path: None,
     };

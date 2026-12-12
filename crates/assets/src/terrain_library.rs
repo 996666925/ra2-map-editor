@@ -221,6 +221,7 @@ pub(crate) fn template_preview_images(
     info.height = height;
     info.offset = [bounds[0], bounds[1]];
     Some(DecodedImage {
+        model_remap_gain: None,
         indices: Vec::new(),
         info,
         rgba,
@@ -279,6 +280,7 @@ mod tests {
         };
         tmp.tiles[0].as_mut().unwrap().depth = vec![0, 0];
         let image = |offset, rgba| DecodedImage {
+            model_remap_gain: None,
             indices: vec![],
             info: AssetInfo {
                 name: "fixture".into(),

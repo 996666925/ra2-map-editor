@@ -1,13 +1,42 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use std::path::PathBuf;
+#[cfg(feature = "smoke-test")]
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Context, Result, bail, ensure};
-use ra2_map_app::app::{EditorApp, LaunchOptions, SmokeOutcome};
+#[cfg(feature = "smoke-test")]
+use anyhow::bail;
+use anyhow::{Context, Result, ensure};
+#[cfg(feature = "smoke-test")]
+use ra2_map_app::app::SmokeOutcome;
+use ra2_map_app::app::{EditorApp, LaunchOptions};
 use ra2_map_document::new_map::{MAX_MAP_DIMENSION, MAX_MAP_SPAN, MAX_PLAYERS, MIN_MAP_DIMENSION};
 
 fn main() -> Result<()> {
+    // The isolated worker blocks on its first framed request before opening any
+    // resources. Keep this before normal logging, argument parsing and GUI setup.
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(
+            ra2_map_assets::building_activity_worker::CLI_FLAG,
+        ))
+    {
+        ensure!(
+            std::env::args_os().count() == 2,
+            "Unexpected preview worker arguments"
+        );
+        return ra2_map_assets::building_activity_worker::run_stdio();
+    }
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(
+            ra2_map_assets::preview::picture_worker::CLI_FLAG,
+        ))
+    {
+        ensure!(
+            std::env::args_os().count() == 2,
+            "Unexpected Picture worker arguments"
+        );
+        return ra2_map_assets::preview::picture_worker::run_stdio();
+    }
     env_logger::Builder::from_env(
         env_logger::Env::default()
             .default_filter_or("ra2_map_app=info,ra2_map_assets=info,ra2_map_scene=info,ra2_map_render=info,ra2_map_io=info,vera20k_core=warn,wgpu=warn"),
@@ -19,6 +48,7 @@ fn main() -> Result<()> {
     let Some(options) = arguments()? else {
         return Ok(());
     };
+    #[cfg(feature = "smoke-test")]
     if let Some(output) = &options.smoke_output {
         std::fs::create_dir_all(output)?;
         std::fs::write(
@@ -26,9 +56,21 @@ fn main() -> Result<()> {
             b"{\"passed\":false,\"status\":\"starting\"}\n",
         )?;
     }
+    #[cfg(feature = "smoke-test")]
     let outcome: SmokeOutcome = Arc::new(Mutex::new(None));
+    #[cfg(feature = "smoke-test")]
     let result_handle = outcome.clone();
+    #[cfg(feature = "smoke-test")]
     let smoke = options.smoke_output.is_some();
+    #[cfg(not(feature = "smoke-test"))]
+    let smoke = false;
+    #[cfg(feature = "smoke-test")]
+    let persistence_path = options
+        .smoke_output
+        .as_ref()
+        .map(|p| p.join("window-state.ron"));
+    #[cfg(not(feature = "smoke-test"))]
+    let persistence_path = None;
     let native = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         system_font_fallback: true,
@@ -38,22 +80,23 @@ fn main() -> Result<()> {
             .with_min_inner_size([900.0, 600.0]),
         multisampling: 0,
         persist_window: !smoke,
-        persistence_path: options
-            .smoke_output
-            .as_ref()
-            .map(|p| p.join("window-state.ron")),
+        persistence_path,
         ..Default::default()
     };
     eframe::run_native(
         "YR Map Editor",
         native,
         Box::new(move |cc| {
-            EditorApp::new(cc, options, outcome)
-                .map(|app| Box::new(app) as Box<dyn eframe::App>)
+            #[cfg(feature = "smoke-test")]
+            let app = EditorApp::new(cc, options, outcome);
+            #[cfg(not(feature = "smoke-test"))]
+            let app = EditorApp::new(cc, options);
+            app.map(|app| Box::new(app) as Box<dyn eframe::App>)
                 .map_err(Into::into)
         }),
     )
     .map_err(|error| anyhow::anyhow!("编辑器启动失败：{error}"))?;
+    #[cfg(feature = "smoke-test")]
     if smoke {
         match result_handle.lock().expect("smoke outcome").take() {
             Some(Ok(())) => (),
@@ -66,18 +109,27 @@ fn main() -> Result<()> {
 
 fn arguments() -> Result<Option<LaunchOptions>> {
     let mut options = LaunchOptions::default();
+    #[cfg(feature = "smoke-test")]
     let mut smoke = false;
+    #[cfg(feature = "smoke-test")]
     let mut smoke_output = None;
     let mut new_players = None;
     let mut new_theater = None;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let arg = arg.to_str().context("参数名不是有效 Unicode")?;
+        #[cfg(not(feature = "smoke-test"))]
+        ensure!(
+            !matches!(arg, "--smoke-test" | "--p2-smoke-test" | "--smoke-output"),
+            "窗口烟测未编入当前二进制，请使用 `cargo run --features smoke-test -- ...`"
+        );
         if matches!(arg, "--version" | "-V") {
             println!("YR Map Editor {}", env!("CARGO_PKG_VERSION"));
             return Ok(None);
         }
         if matches!(arg, "--help" | "-h") {
+            #[cfg(not(feature = "smoke-test"))]
+            println!("Window smoke options below require `--features smoke-test`.");
             println!(
                 "YR Map Editor — P2 basic editing\n\nUsage: ra2-map-editor [OPTIONS]\n  --version, -V        Display the editor version\n  --game-dir PATH      YR game resources (or RA2_DIR; otherwise use the folder picker)\n  --profile FILE       Mod profile JSON (resources, schema, executable)\n  --map PATH_OR_NAME   Open a map file or MIX resource\n  --new-map WxH       Create map ({MIN_MAP_DIMENSION}..{MAX_MAP_DIMENSION} per dimension, W+H <= {MAX_MAP_SPAN})\n  --theater NAME      TEMPERATE, SNOW, URBAN, NEWURBAN, DESERT or LUNAR\n  --players N         Player starts for --new-map (2..{MAX_PLAYERS}; default: 2)\n  --playtest-exe PATH  VERA20k executable for isolated -SPAWN playtests\n  --tmp NAME           TMP resource (default: clear01.tem)\n  --sub-tile INDEX     TMP sub-tile (default: 0)\n  --shp NAME           Unit-palette SHP resource (default: gi.shp)\n  --frame INDEX        SHP frame (default: 0)\n  --font PATH          CJK font override\n  --smoke-test         Verify P1 map when --map is set; otherwise verify P0 assets\n  --p2-smoke-test      Edit, undo/redo, recover, save, reopen, capture; needs --map or --new-map\n                      With --playtest-exe: also run the snapshot in VERA20k for 8s\n  --smoke-output PATH  Artifact directory (default: target/p0-smoke, p1-smoke or p2-smoke)"
             );
@@ -85,14 +137,17 @@ fn arguments() -> Result<Option<LaunchOptions>> {
             println!("{}", ra2_map_io::wasm_mission::HELP);
             return Ok(None);
         }
-        if arg == "--p2-smoke-test" {
-            smoke = true;
-            options.p2_smoke = true;
-            continue;
-        }
-        if arg == "--smoke-test" {
-            smoke = true;
-            continue;
+        #[cfg(feature = "smoke-test")]
+        {
+            if arg == "--p2-smoke-test" {
+                smoke = true;
+                options.p2_smoke = true;
+                continue;
+            }
+            if arg == "--smoke-test" {
+                smoke = true;
+                continue;
+            }
         }
         ensure!(
             matches!(
@@ -155,6 +210,7 @@ fn arguments() -> Result<Option<LaunchOptions>> {
             }
             "--font" => options.font = Some(value.into()),
             "--playtest-exe" => options.playtest_exe = Some(value.into()),
+            #[cfg(feature = "smoke-test")]
             "--smoke-output" => smoke_output = Some(PathBuf::from(value)),
             "--tmp" => {
                 options.tmp = Some(
@@ -211,6 +267,7 @@ fn arguments() -> Result<Option<LaunchOptions>> {
         options.map.is_none() || options.new_map.is_none(),
         "--map 与 --new-map 不能同时使用"
     );
+    #[cfg(feature = "smoke-test")]
     if smoke {
         ensure!(
             !options.p2_smoke || options.map.is_some() || options.new_map.is_some(),
