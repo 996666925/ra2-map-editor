@@ -15,8 +15,8 @@ pub(super) struct Settings {
     vertices: bool,
     force: bool,
 }
-impl From<Stroke> for Settings {
-    fn from(s: Stroke) -> Self {
+impl From<StrokeSettings> for Settings {
+    fn from(s: StrokeSettings) -> Self {
         Self {
             mode: s.mode,
             change: s.height_change,
@@ -298,10 +298,15 @@ impl Editor {
     }
 
     pub(super) fn raise_lower_preview_active(&self) -> bool {
-        self.stroke.filter(|_| self.stroking).is_some_and(|s| {
-            s.tool == Tool::Terrain && matches!(s.mode, TerrainMode::Raise | TerrainMode::Lower)
-        }) || self.tool == Tool::Terrain
-            && matches!(self.terrain_mode, TerrainMode::Raise | TerrainMode::Lower)
+        self.stroke
+            .as_ref()
+            .filter(|_| self.stroking)
+            .is_some_and(|stroke| {
+                let s = stroke.settings();
+                s.tool == Tool::Terrain && matches!(s.mode, TerrainMode::Raise | TerrainMode::Lower)
+            })
+            || self.tool == Tool::Terrain
+                && matches!(self.terrain_mode, TerrainMode::Raise | TerrainMode::Lower)
     }
 
     pub(super) fn raise_lower_plan(
@@ -313,8 +318,9 @@ impl Editor {
             .doc
             .as_ref()
             .ok_or_else(|| tr!("请先打开地图").to_owned())?;
-        let (settings, cells) = if let Some(s) = self.stroke.filter(|_| self.stroking) {
-            (Settings::from(s), self.stroke_cells.clone())
+        let (settings, cells) = if let Some(stroke) = self.stroke.as_ref().filter(|_| self.stroking)
+        {
+            (Settings::from(stroke.settings()), stroke.cells().clone())
         } else {
             let mut cells = BTreeSet::new();
             if let Some(center) = at {
@@ -445,8 +451,9 @@ impl Editor {
                 }
                 let mode = self
                     .stroke
+                    .as_ref()
                     .filter(|_| self.stroking)
-                    .map_or(self.terrain_mode, |s| s.mode);
+                    .map_or(self.terrain_mode, |stroke| stroke.settings().mode);
                 (
                     tr!(
                         "{arg0} · {arg1} 格",

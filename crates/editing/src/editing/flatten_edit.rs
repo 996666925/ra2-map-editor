@@ -170,7 +170,6 @@ impl Editor {
             };
             self.flatten_level = level;
             self.stroke = None;
-            self.brush_segment = None;
             self.flatten.cancel();
             self.flatten.gesture = Some(Gesture {
                 last: None,

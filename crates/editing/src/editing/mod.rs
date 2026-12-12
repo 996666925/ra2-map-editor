@@ -6,6 +6,7 @@ use crate::{
     map::MapScene,
 };
 use anyhow::{Context, Result, ensure};
+use brush_stroke::{BrushStroke, StrokeSettings};
 use eframe::egui::{self, Color32};
 use erase_edit::EraseLayers;
 use ra2_map_scene::terrain_tools::{self, TerrainMode};
@@ -17,13 +18,8 @@ use std::{
 };
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub enum SymmetryMode {
-    #[default]
-    Off,
-    Horizontal,
-    Vertical,
-}
+pub use symmetry::SymmetryMode;
+mod symmetry;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
@@ -72,33 +68,9 @@ impl Tool {
         )
     }
 }
-#[derive(Clone, Copy)]
-struct Stroke {
-    tool: Tool,
-    mode: TerrainMode,
-    erase_layers: EraseLayers,
-    brush: usize,
-    radius: u16,
-    lat: bool,
-    smooth: bool,
-    level: u8,
-    height_change: terrain_tools::HeightChange,
-    height_origin: Option<Cell>,
-    height_connected: bool,
-    height_steep: bool,
-    height_vertices: bool,
-    height_force: bool,
-    walls: bool,
-    overlay: u8,
-    frame: u8,
-    template_level: Option<u8>,
-}
-struct BrushSegment {
-    document: crate::document::EditCheckpoint,
-    cells: BTreeSet<Cell>,
-    feedback: BTreeSet<Cell>,
-}
+mod brush_stroke;
 mod erase_edit;
+use symmetry::SymmetryOffsets;
 pub mod interaction;
 mod playtest_ui;
 pub use playtest_ui::SPEEDS;
@@ -121,7 +93,7 @@ pub struct Editor {
     pub doc: Option<MapDocument>,
     pub tool: Tool,
     pub symmetry: SymmetryMode,
-    symmetry_offsets: [i16; 2],
+    symmetry_offsets: SymmetryOffsets,
     pending_symmetry: Option<(SymmetryMode, i16, Tool)>,
     pub brush: usize,
     pub radius: u16,
@@ -139,7 +111,6 @@ pub struct Editor {
     brush_direction: crate::brush_direction::BrushDirection,
     brush_ctrl: bool,
     brush_shift: bool,
-    brush_segment: Option<BrushSegment>,
     pub allow_overlap: bool,
     pub infantry_subcell: u8,
     property_extra: BTreeMap<usize, String>,
@@ -166,8 +137,7 @@ pub struct Editor {
     road_style: ra2_map_scene::road_tools::RoadStyle,
     pub bridge_kind: ra2_map_scene::bridge_tools::BridgeKind,
     pub auto_walls: bool,
-    stroke: Option<Stroke>,
-    stroke_cells: BTreeSet<Cell>,
+    stroke: Option<BrushStroke>,
     pub overlay_frame: u8,
     pub overlay_id: u8,
     pub section: String,
@@ -180,7 +150,6 @@ pub struct Editor {
     pub(super) marker_cache: object_markers::MarkerCache,
     pub(crate) visual_revision: u64,
     pub(crate) overlays: HashMap<Cell, (u8, u8)>,
-    last: Option<Cell>,
     pub stroking: bool,
     pub feedback: BTreeSet<Cell>,
     pub refresh: bool,
@@ -308,7 +277,7 @@ impl Editor {
             doc: None,
             tool: Tool::Select,
             symmetry: SymmetryMode::Off,
-            symmetry_offsets: [0; 2],
+            symmetry_offsets: SymmetryOffsets::default(),
             pending_symmetry: None,
             brush: 0,
             radius: 1,
@@ -326,7 +295,6 @@ impl Editor {
             brush_direction: Default::default(),
             brush_ctrl: false,
             brush_shift: false,
-            brush_segment: None,
             allow_overlap: false,
             infantry_subcell: 0,
             property_extra: BTreeMap::new(),
@@ -357,7 +325,6 @@ impl Editor {
             bridge_kind: Default::default(),
             auto_walls: true,
             stroke: None,
-            stroke_cells: BTreeSet::new(),
             overlay_frame: 11,
             overlay_id: 0,
             section: "Structures".into(),
@@ -370,7 +337,6 @@ impl Editor {
             marker_cache: Default::default(),
             visual_revision: 0,
             overlays: HashMap::new(),
-            last: None,
             stroking: false,
             feedback: BTreeSet::new(),
             refresh: false,
@@ -443,12 +409,9 @@ impl Editor {
         self.tool = Tool::Select;
         self.move_press = None;
         self.brush = 0;
-        self.last = None;
         self.stroking = false;
         self.feedback.clear();
         self.stroke = None;
-        self.brush_segment = None;
-        self.stroke_cells.clear();
         self.refresh = false;
         self.status.clear();
         self.last_recovery = None;
@@ -887,11 +850,8 @@ impl Editor {
         self.region.cancel();
         self.tunnel_edit.cancel_draft();
         self.stroking = false;
-        self.last = None;
         self.feedback.clear();
         self.stroke = None;
-        self.brush_segment = None;
-        self.stroke_cells.clear();
         if let Some(doc) = &mut self.doc {
             let name = if redo {
                 doc.redo_name()
@@ -1063,7 +1023,9 @@ impl Editor {
             .set_modifiers(axis_shift, modifiers.alt);
         if !axis_shift && !modifiers.alt {
             self.flatten.finish_segment();
-            self.brush_segment = None;
+            if let Some(stroke) = &mut self.stroke {
+                stroke.clear_line_segment();
+            }
             self.object_brush.finish_segment();
         }
     }
@@ -1076,7 +1038,7 @@ impl Editor {
             return true;
         }
         let (tool, mode) = if self.stroking {
-            let Some(stroke) = self.stroke else {
+            let Some(stroke) = self.stroke.as_ref().map(BrushStroke::settings) else {
                 return false;
             };
             (stroke.tool, stroke.mode)
@@ -1221,11 +1183,8 @@ impl Editor {
                 .take()
                 .is_some_and(|start| at.is_some_and(|at| at != start));
         if press || finish_move {
-            self.last = None;
-            self.brush_segment = None;
             self.feedback.clear();
-            self.stroke_cells.clear();
-            self.stroke = Some(Stroke {
+            self.stroke = Some(BrushStroke::new(StrokeSettings {
                 tool: self.tool,
                 mode: self.terrain_mode,
                 erase_layers: self.erase_layers,
@@ -1249,7 +1208,7 @@ impl Editor {
                 overlay: self.overlay_id,
                 frame: self.overlay_frame,
                 template_level: self.template_level,
-            });
+            }));
             if self.tool == Tool::Select {
                 if self.select_from_canvas(marker)
                     && self
@@ -1367,29 +1326,46 @@ impl Editor {
         // Capture settings on press: releasing over a sidebar must still finish
         // the original tool's transaction. Deduplicate cells for height strokes.
         if self.stroking && (down || press || release) {
-            let stroke = self.stroke.expect("active stroke settings");
+            let stroke = self
+                .stroke
+                .as_ref()
+                .expect("active stroke settings")
+                .settings();
             if let Some(origin) = self.brush_direction.line_origin() {
-                let segment = self.brush_segment.get_or_insert_with(|| BrushSegment {
-                    document: self.doc.as_ref().unwrap().edit_checkpoint(),
-                    cells: self.stroke_cells.clone(),
-                    feedback: self.feedback.clone(),
-                });
-                if at.is_some() && self.last != at {
-                    if let Err(e) = self.doc.as_mut().unwrap().restore_edit(&segment.document) {
-                        self.abort_stroke(scene, e);
+                let rewind = {
+                    let (stroke, document, feedback) =
+                        (&mut self.stroke, &mut self.doc, &mut self.feedback);
+                    let stroke = stroke.as_mut().expect("active stroke settings");
+                    stroke.remember_line_segment(document.as_ref().unwrap(), feedback);
+                    stroke.rewind_line_if_pointer_moved(
+                        document.as_mut().unwrap(),
+                        feedback,
+                        origin,
+                        at,
+                    )
+                };
+                match rewind {
+                    Ok(true) => {
+                        self.cache(scene);
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        self.abort_stroke(scene, error);
                         return;
                     }
-                    self.stroke_cells = segment.cells.clone();
-                    self.feedback = segment.feedback.clone();
-                    self.last = Some(origin);
-                    self.cache(scene);
                 }
             } else {
-                self.brush_segment = None;
+                self.stroke
+                    .as_mut()
+                    .expect("active stroke settings")
+                    .clear_line_segment();
             }
             if let Some(at) = at {
-                let line = cell_line(self.last.unwrap_or(at), at);
-                self.last = Some(at);
+                let line = self
+                    .stroke
+                    .as_mut()
+                    .expect("active stroke settings")
+                    .sample_line(Some(at));
                 let symmetry = self.pending_symmetry;
                 for center in line {
                     for dx in 0..stroke.radius {
@@ -1409,7 +1385,10 @@ impl Editor {
                             }
                             if stroke.tool == Tool::Terrain {
                                 if stroke.mode.edits_height() {
-                                    self.stroke_cells.insert(cell);
+                                    self.stroke
+                                        .as_mut()
+                                        .expect("active stroke settings")
+                                        .record(cell);
                                     self.feedback.insert(cell);
                                 } else if let Err(e) = self.stamp_terrain_brush(scene, stroke, cell)
                                 {
@@ -1423,7 +1402,12 @@ impl Editor {
                             });
                             for cell in std::iter::once(cell).chain(mirrored) {
                                 let doc = self.doc.as_mut().unwrap();
-                                if doc.check_cell(cell).is_err() || !self.stroke_cells.insert(cell)
+                                if doc.check_cell(cell).is_err()
+                                    || !self
+                                        .stroke
+                                        .as_mut()
+                                        .expect("active stroke settings")
+                                        .record(cell)
                                 {
                                     continue;
                                 }
@@ -1494,87 +1478,48 @@ impl Editor {
                     }
                 }
             } else {
-                self.last = None;
+                self.stroke
+                    .as_mut()
+                    .expect("active stroke settings")
+                    .sample_line(None);
             }
         }
         if self.stroking && (release || !down) {
             let stroke = self.stroke.take().expect("active stroke settings");
-            self.brush_segment = None;
             self.stroking = false;
-            self.last = None;
-            let result = (|| -> Result<()> {
-                let doc = self.doc.as_mut().unwrap();
-                if stroke.tool == Tool::Terrain {
-                    let planned_height =
-                        matches!(stroke.mode, TerrainMode::Raise | TerrainMode::Lower);
-                    if planned_height {
-                        let plan = self
-                            .height_edit
-                            .plan(doc, scene, &self.stroke_cells, stroke.into())
-                            .map_err(anyhow::Error::msg)?;
-                        self.feedback = plan.apply(doc)?.into_iter().collect();
-                    } else if stroke.mode.edits_height() {
-                        self.feedback = terrain_tools::height_with_change(
-                            doc,
-                            scene,
-                            &self.stroke_cells,
-                            stroke.mode,
-                            stroke.level,
-                            stroke.smooth,
-                            stroke.height_change,
-                        )?
-                        .into_iter()
-                        .collect();
-                    }
-                    if stroke.lat && !planned_height && !self.feedback.is_empty() {
-                        self.feedback.extend(terrain_tools::recalculate(
-                            doc,
-                            scene,
-                            &self.feedback,
-                        )?);
-                    }
-                } else if stroke.tool == Tool::Erase {
-                    let changed = stroke.erase_layers.finish(
-                        doc,
-                        scene,
-                        &self.stroke_cells,
-                        &self.feedback,
-                        stroke.walls,
-                    )?;
-                    self.feedback.extend(changed);
-                } else if stroke.walls {
-                    self.feedback
-                        .extend(terrain_tools::connect_walls(doc, scene, &self.feedback)?);
-                }
-                Ok(())
-            })();
+            let result = stroke.finish(
+                self.doc.as_mut().unwrap(),
+                scene,
+                &mut self.height_edit,
+                &mut self.feedback,
+            );
             match result {
-                Ok(()) => {
-                    let name = match stroke.tool {
-                        Tool::Terrain => stroke.mode.name(),
-                        tool => tool.name(),
-                    };
-                    if stroke.tool != Tool::Terrain || !stroke.mode.edits_height() {
+                Ok(summary) => {
+                    if !summary.mirrors_at_commit {
                         // Both halves were edited during the drag, including
                         // LAT/wall/bridge repair work. Don't reflect them again.
                         self.pending_symmetry = None;
                     }
-                    self.commit(scene, name);
+                    self.commit(scene, summary.name);
                     self.status = tr!(
                         "{arg0} · {arg1} 格",
-                        arg0 = name,
-                        arg1 = self.feedback.len()
+                        arg0 = summary.name,
+                        arg1 = summary.feedback_count
                     );
-                    if stroke.tool == Tool::Erase {
+                    if summary.clear_feedback {
                         self.feedback.clear();
                     }
                 }
                 Err(e) => self.abort_stroke(scene, e),
             }
-            self.stroke_cells.clear();
         }
     }
-    fn stamp_terrain_brush(&mut self, scene: &MapScene, stroke: Stroke, cell: Cell) -> Result<()> {
+    fn stamp_terrain_brush(
+        &mut self,
+        scene: &MapScene,
+        stroke: StrokeSettings,
+        cell: Cell,
+    ) -> Result<()> {
         let doc = self.doc.as_mut().unwrap();
         let brush = scene.brushes.get(stroke.brush).context(tr!("请选择地形"))?;
         let whole = stroke.mode == TerrainMode::Template;
@@ -1586,7 +1531,7 @@ impl Editor {
             };
             if footprint
                 .iter()
-                .any(|(at, _, _)| self.stroke_cells.contains(at))
+                .any(|(at, _, _)| self.stroke.as_ref().unwrap().contains(at))
             {
                 return Ok(());
             }
@@ -1594,7 +1539,7 @@ impl Editor {
                 .into_iter()
                 .collect()
         } else {
-            if self.stroke_cells.contains(&cell) {
+            if self.stroke.as_ref().unwrap().contains(&cell) {
                 return Ok(());
             }
             BTreeMap::from([(
@@ -1628,7 +1573,8 @@ impl Editor {
                 .collect::<Option<Vec<_>>>();
             if let Some(reflected) = reflected {
                 if reflected.iter().any(|(at, value)| {
-                    self.stroke_cells.contains(at) || edits.get(at).is_some_and(|v| v != value)
+                    self.stroke.as_ref().unwrap().contains(at)
+                        || edits.get(at).is_some_and(|v| v != value)
                 }) {
                     return Ok(());
                 }
@@ -1636,7 +1582,7 @@ impl Editor {
             }
         }
         for (at, value) in edits {
-            if !self.stroke_cells.insert(at) {
+            if !self.stroke.as_mut().unwrap().record(at) {
                 continue;
             }
             if doc.terrain(at) != Some(value) {
@@ -1647,37 +1593,21 @@ impl Editor {
         Ok(())
     }
     fn symmetry_offset_slot(&self, scene: &MapScene) -> Option<(usize, i16)> {
-        let header = &scene.source.header;
-        match self.symmetry {
-            SymmetryMode::Off => None,
-            SymmetryMode::Horizontal => Some((0, (header.height as i16 - 1).max(0))),
-            SymmetryMode::Vertical => Some((1, (header.width as i16 - 1).max(0))),
-        }
+        SymmetryOffsets::slot_limit(scene, self.symmetry)
     }
 
     pub fn symmetry_offset(&self, scene: &MapScene) -> i16 {
-        self.symmetry_offset_slot(scene).map_or(0, |(slot, limit)| {
-            self.symmetry_offsets[slot].clamp(-limit, limit)
-        })
+        self.symmetry_offsets.offset(scene, self.symmetry)
     }
 
     pub fn set_symmetry_offset(&mut self, scene: &MapScene, offset: i16) {
-        if let Some((slot, limit)) = self.symmetry_offset_slot(scene) {
-            self.symmetry_offsets[slot] = offset.clamp(-limit, limit);
-        }
+        self.symmetry_offsets.set(scene, self.symmetry, offset);
     }
 
     /// The same discrete axis coordinate drives both reflection and the canvas
     /// guide. Each step moves one projected row/column, preserving the grid.
     fn symmetry_axis_coordinate(scene: &MapScene, mode: SymmetryMode, offset: i16) -> Option<i32> {
-        let header = &scene.source.header;
-        match mode {
-            SymmetryMode::Off => None,
-            SymmetryMode::Horizontal => {
-                Some(header.width as i32 + header.height as i32 + i32::from(offset))
-            }
-            SymmetryMode::Vertical => Some(i32::from(offset)),
-        }
+        symmetry::axis_coordinate(scene, mode, offset)
     }
 
     fn mirror_cell(
@@ -1686,42 +1616,7 @@ impl Editor {
         mode: SymmetryMode,
         offset: i16,
     ) -> Option<Cell> {
-        let axis = Self::symmetry_axis_coordinate(scene, mode, offset)?;
-        let (x, y) = (i32::from(x), i32::from(y));
-        let (x, y) = match mode {
-            SymmetryMode::Off => return None,
-            SymmetryMode::Horizontal => (axis - y, axis - x),
-            SymmetryMode::Vertical => (y + axis, x - axis),
-        };
-        Self::symmetry_grid_cell(scene, x, y)
-    }
-
-    fn symmetry_grid_cell(scene: &MapScene, x: i32, y: i32) -> Option<Cell> {
-        let grid = 0..i32::from(scene.source.header.cell_grid().side());
-        if !grid.contains(&x) || !grid.contains(&y) {
-            return None;
-        }
-        vera20k_core::map::playfield::size_diamond_contains(
-            scene.source.header.width as i32,
-            scene.source.header.height as i32,
-            (x as i16, y as i16),
-        )
-        .then_some([x as u16, y as u16])
-    }
-
-    fn directional_terrain(scene: &MapScene, tile: u16) -> bool {
-        use ra2_map_assets::terrain_library::TerrainCategory;
-        scene.palette.groups.get(&tile).is_some_and(|group| {
-            matches!(
-                group.category,
-                TerrainCategory::Cliff
-                    | TerrainCategory::Ramp
-                    | TerrainCategory::Road
-                    | TerrainCategory::Shore
-                    | TerrainCategory::Bridge
-                    | TerrainCategory::Tunnel
-            )
-        })
+        symmetry::mirror_cell(scene, [x, y], mode, offset)
     }
 
     fn mirror_terrain_value(
@@ -1732,398 +1627,26 @@ impl Editor {
         symmetry: SymmetryMode,
         offset: i16,
     ) -> Option<ra2_map_document::document::TerrainValue> {
-        let Some(&source_tile) = scene.palette.raw_ids.get(&value.tile) else {
-            return Some(value);
-        };
-        let Some(source_group) = scene.palette.groups.get(&source_tile) else {
-            return Some(value);
-        };
-        if !Self::directional_terrain(scene, source_tile) {
-            return Some(value);
-        }
-        // Directional terrain is authored as tile templates. Reflect the full
-        // occupied footprint, then find a template in the same tileset group
-        // whose topology and per-cell heights match the reflected shape.
-        let source_template = scene.palette.templates.get(&(source_tile, 0))?;
-        let source_width = usize::from(source_template.width);
-        if source_width == 0 || source_template.cells.len() % source_width != 0 {
-            return None;
-        }
-        let source_sub = usize::from(value.sub);
-        let Some(Some(source_part)) = source_template.cells.get(source_sub) else {
-            return None;
-        };
-        let source_x = source_sub % source_width;
-        let source_y = source_sub / source_width;
-        let (origin_x, origin_y) = (
-            at[0].checked_sub(source_x as u16)?,
-            at[1].checked_sub(source_y as u16)?,
-        );
-        let mut reflected = Vec::new();
-        for (sub, part) in source_template.cells.iter().enumerate() {
-            let Some(part) = part else { continue };
-            let source_at = [
-                origin_x.checked_add((sub % source_width) as u16)?,
-                origin_y.checked_add((sub / source_width) as u16)?,
-            ];
-            let target_at = Self::mirror_cell(scene, source_at, symmetry, offset)?;
-            let side = scene.source.header.cell_grid().side();
-            if target_at[0] >= side
-                || target_at[1] >= side
-                || !vera20k_core::map::playfield::size_diamond_contains(
-                    scene.source.header.width as i32,
-                    scene.source.header.height as i32,
-                    (target_at[0] as i16, target_at[1] as i16),
-                )
-            {
-                return None;
-            }
-            reflected.push((sub, part.height, target_at));
-        }
-        let min_x = reflected.iter().map(|(_, _, at)| at[0]).min()?;
-        let min_y = reflected.iter().map(|(_, _, at)| at[1]).min()?;
-        let max_x = reflected.iter().map(|(_, _, at)| at[0]).max()?;
-        let max_y = reflected.iter().map(|(_, _, at)| at[1]).max()?;
-        let target_width = usize::from(max_x - min_x) + 1;
-        let target_height = usize::from(max_y - min_y) + 1;
-        let mut mappings = Vec::with_capacity(reflected.len());
-        let mut used_subtiles = BTreeSet::new();
-        for (sub, source_height, target_at) in reflected {
-            let target_sub = usize::from(target_at[1] - min_y) * target_width
-                + usize::from(target_at[0] - min_x);
-            if !used_subtiles.insert(target_sub) {
-                return None;
-            }
-            mappings.push((sub, source_height, target_sub, target_at));
-        }
-        let source_occupancy = source_template
-            .cells
-            .iter()
-            .filter(|cell| cell.is_some())
-            .count();
-        let mut candidates: Vec<_> = scene
-            .palette
-            .templates
-            .iter()
-            .filter_map(|(&(candidate_tile, variant), template)| {
-                let group = scene.palette.groups.get(&candidate_tile)?;
-                (variant == 0
-                    && group.category == source_group.category
-                    && group.id == source_group.id
-                    && usize::from(template.width) == target_width
-                    && template.width > 0
-                    && template.cells.len() / usize::from(template.width) == target_height
-                    && template.cells.iter().filter(|cell| cell.is_some()).count()
-                        == source_occupancy
-                    && mappings.iter().all(|(_, source_height, target_sub, _)| {
-                        template
-                            .cells
-                            .get(*target_sub)
-                            .and_then(|cell| *cell)
-                            .is_some_and(|target_part| target_part.height == *source_height)
-                    })
-                    && scene
-                        .palette
-                        .raw_ids
-                        .values()
-                        .any(|&id| id == candidate_tile)
-                    && mappings.iter().all(|(_, _, target_sub, _)| {
-                        u8::try_from(*target_sub).ok().is_some_and(|sub_tile| {
-                            scene.palette.images.contains_key(
-                                &vera20k_core::map::theater::TileKey {
-                                    tile_id: candidate_tile,
-                                    sub_tile,
-                                    variant: 0,
-                                },
-                            )
-                        })
-                    }))
-                .then_some((candidate_tile, template))
-            })
-            .collect();
-        candidates
-            .sort_by_key(|(candidate_tile, _)| (*candidate_tile != source_tile, *candidate_tile));
-        let (target_tile, target_template) = candidates.into_iter().next()?;
-        let (target_sub, target_at) =
-            mappings
-                .iter()
-                .find_map(|(sub, _, target_sub, target_at)| {
-                    (*sub == source_sub).then_some((*target_sub, *target_at))
-                })?;
-        if target_at != mirrored {
-            return None;
-        }
-        let raw_tile = scene
-            .palette
-            .raw_ids
-            .iter()
-            .find_map(|(&raw, &tile)| (tile == target_tile).then_some(raw))?;
-        let target_part = target_template
-            .cells
-            .get(target_sub)
-            .and_then(|part| *part)?;
-        let level = value
-            .level
-            .checked_sub(source_part.height)?
-            .checked_add(target_part.height)?;
-        Some(ra2_map_document::document::TerrainValue {
-            tile: raw_tile,
-            sub: u8::try_from(target_sub).ok()?,
-            level,
-            ..value
-        })
+        symmetry::mirror_terrain_value(scene, value, at, mirrored, symmetry, offset)
     }
     fn apply_pending_symmetry(&mut self, scene: &MapScene) {
-        let Some((symmetry, offset, operation)) = self.pending_symmetry.take() else {
+        let Some((mode, offset, operation)) = self.pending_symmetry.take() else {
             return;
         };
-        if symmetry == SymmetryMode::Off {
+        let Some(document) = &mut self.doc else {
             return;
-        }
-        let targets: Vec<_> = self
-            .doc
-            .as_ref()
-            .into_iter()
-            .flat_map(MapDocument::pending_targets)
-            .cloned()
-            .collect();
-        let route_result = self
-            .doc
-            .as_mut()
-            .map(|doc| {
-                tunnel_edit::mirror_created_routes(doc, &targets, |cell| {
-                    Self::mirror_cell(scene, cell, symmetry, offset)
-                })
-            })
-            .unwrap_or(Ok(()));
-        if let Err(error) = route_result {
-            self.status = tr!("对称隧道路径未能写入：{error}", error = error);
-        }
-        let mut wall_cells = BTreeSet::new();
-        // Never overwrite another explicit edit from this same gesture. Its
-        // value as authored, not a just-mirrored value, is the source.
-        let authored: BTreeSet<_> = targets.iter().collect();
-        for target in targets.iter().cloned() {
-            match target {
-                Target::Terrain(at) => {
-                    let Some(mirrored) = Self::mirror_cell(scene, at, symmetry, offset) else {
-                        continue;
-                    };
-                    if mirrored == at
-                        || authored.contains(&Target::Terrain(mirrored))
-                        || self
-                            .doc
-                            .as_ref()
-                            .is_none_or(|doc| doc.check_cell(mirrored).is_err())
-                    {
-                        continue;
-                    }
-                    let Some(source_value) = self.doc.as_ref().and_then(|doc| doc.terrain(at))
-                    else {
-                        continue;
-                    };
-                    let Some(value) = Self::mirror_terrain_value(
-                        scene,
-                        source_value,
-                        at,
-                        mirrored,
-                        symmetry,
-                        offset,
-                    )
-                    .map(Value::Terrain) else {
-                        self.status =
-                            tr!("该方向性地形模板无法沿当前对称轴完整映射，已跳过以避免损坏模板。")
-                                .into();
-                        continue;
-                    };
-                    if let Some(doc) = &mut self.doc
-                        && let Err(error) = doc.set(Target::Terrain(mirrored), Some(value))
-                    {
-                        self.status = tr!("对称地形未能写入：{error}", error = error);
-                    }
-                }
-                Target::Overlay(at) => {
-                    let Some(mirrored) = Self::mirror_cell(scene, at, symmetry, offset) else {
-                        continue;
-                    };
-                    if mirrored == at
-                        || authored.contains(&Target::Overlay(mirrored))
-                        || self
-                            .doc
-                            .as_ref()
-                            .is_none_or(|doc| doc.check_cell(mirrored).is_err())
-                    {
-                        continue;
-                    }
-                    let value = self.doc.as_ref().map(|doc| {
-                        let (id, frame) = doc.overlay(at);
-                        Value::Overlay(id, frame)
-                    });
-                    if let Some(doc) = &mut self.doc
-                        && let Err(error) = doc.set(Target::Overlay(mirrored), value)
-                    {
-                        self.status = tr!("对称覆盖物未能写入：{error}", error = error);
-                    }
-                }
-                Target::Record(id) => {
-                    if matches!(operation, Tool::Move | Tool::Waypoint)
-                        && let Some(original) = self.records.get(&id)
-                        && let Some(original_cell) = original.cell()
-                        && let Some(mirrored_original_cell) =
-                            Self::mirror_cell(scene, original_cell, symmetry, offset)
-                        && let Some(current) = self.doc.as_ref().and_then(|doc| doc.record(id))
-                        && let Some(current_cell) = current.cell()
-                        && let Some(mirrored_current_cell) =
-                            Self::mirror_cell(scene, current_cell, symmetry, offset)
-                        && mirrored_original_cell != original_cell
-                    {
-                        let counterpart = self.records.iter().find_map(|(pair_id, candidate)| {
-                            (*pair_id != id
-                                && candidate.section == original.section
-                                && (original.section == "Waypoints"
-                                    || candidate.type_id() == original.type_id())
-                                && candidate.cell() == Some(mirrored_original_cell))
-                            .then_some(*pair_id)
-                        });
-                        let template = counterpart
-                            .and_then(|pair_id| self.doc.as_ref()?.record(pair_id).cloned())
-                            .or_else(|| Some(current.clone()));
-                        if let Some(mirrored_record) = template
-                            && let Ok(mirrored_record) =
-                                mirrored_record.moved(mirrored_current_cell)
-                        {
-                            let valid = self.doc.as_ref().is_some_and(|doc| {
-                                ra2_map_scene::placement::validate(
-                                    doc,
-                                    scene,
-                                    std::slice::from_ref(&mirrored_record),
-                                    &counterpart.into_iter().collect(),
-                                    self.allow_overlap,
-                                    &BTreeMap::new(),
-                                )
-                                .is_ok()
-                            });
-                            if valid {
-                                if self.auto_walls && original.section == "Structures" {
-                                    if let Ok(cells) =
-                                        ra2_map_scene::placement::footprint(scene, original)
-                                    {
-                                        wall_cells.extend(cells);
-                                    }
-                                    if let Ok(cells) =
-                                        ra2_map_scene::placement::footprint(scene, &mirrored_record)
-                                    {
-                                        wall_cells.extend(cells);
-                                    }
-                                }
-                                if let Some(pair_id) = counterpart {
-                                    if let Some(doc) = &mut self.doc {
-                                        let _ = doc.set(
-                                            Target::Record(pair_id),
-                                            Some(Value::Record(mirrored_record)),
-                                        );
-                                    }
-                                } else if let Some(doc) = &mut self.doc {
-                                    let _ = doc.insert_record(mirrored_record);
-                                }
-                            }
-                        }
-                        continue;
-                    }
-                    if matches!(operation, Tool::RegionMove | Tool::Erase)
-                        && self
-                            .doc
-                            .as_ref()
-                            .is_some_and(|doc| doc.record(id).is_none())
-                    {
-                        if let Some(old) = self.records.get(&id)
-                            && let Some(at) = old.cell()
-                            && let Some(mirrored) = Self::mirror_cell(scene, at, symmetry, offset)
-                            && mirrored != at
-                            && let Some((pair_id, _)) =
-                                self.records.iter().find(|(pair_id, candidate)| {
-                                    **pair_id != id
-                                        && candidate.section == old.section
-                                        && candidate.type_id() == old.type_id()
-                                        && candidate.cell() == Some(mirrored)
-                                })
-                            && let Some(doc) = &mut self.doc
-                        {
-                            if self.auto_walls
-                                && old.section == "Structures"
-                                && let Ok(cells) = ra2_map_scene::placement::footprint(scene, old)
-                            {
-                                wall_cells.extend(cells);
-                            }
-                            let _ = doc.set(Target::Record(*pair_id), None);
-                        }
-                        continue;
-                    }
-                    let Some((record, mirrored)) = self.doc.as_ref().and_then(|doc| {
-                        if doc.base.records.contains_key(&id)
-                            && !matches!(operation, Tool::Move | Tool::Waypoint)
-                        {
-                            return None;
-                        }
-                        let record = doc.record(id)?.clone();
-                        let at = record.cell()?;
-                        let mirrored = Self::mirror_cell(scene, at, symmetry, offset)?;
-                        (mirrored != at).then_some((record, mirrored))
-                    }) else {
-                        continue;
-                    };
-                    let Ok(mut mirrored_record) = record.moved(mirrored) else {
-                        continue;
-                    };
-                    if mirrored_record.section == "Waypoints" {
-                        let Some(next_index) = self.doc.as_ref().and_then(|doc| {
-                            let used: BTreeSet<u32> = doc
-                                .record_iter()
-                                .filter(|(_, row)| row.section == "Waypoints")
-                                .filter_map(|(_, row)| row.key.parse().ok())
-                                .collect();
-                            (0..=ra2_map_document::mission::schema::MAX_WAYPOINT_INDEX)
-                                .find(|index| !used.contains(index))
-                        }) else {
-                            continue;
-                        };
-                        mirrored_record.key = next_index.to_string();
-                    }
-                    let valid = mirrored_record.section == "Waypoints"
-                        || self.doc.as_ref().is_some_and(|doc| {
-                            ra2_map_scene::placement::validate(
-                                doc,
-                                scene,
-                                std::slice::from_ref(&mirrored_record),
-                                &BTreeSet::new(),
-                                self.allow_overlap,
-                                &BTreeMap::new(),
-                            )
-                            .is_ok()
-                        });
-                    if !valid {
-                        continue;
-                    }
-                    if let Some(doc) = &mut self.doc
-                        && let Ok(new_id) = doc.insert_record(mirrored_record.clone())
-                        && self.auto_walls
-                        && mirrored_record.section == "Structures"
-                        && let Ok(cells) =
-                            ra2_map_scene::placement::footprint(scene, &mirrored_record)
-                    {
-                        wall_cells.extend(cells);
-                        let _ = new_id;
-                    }
-                }
-                Target::IniLine(_) | Target::IniNew(_, _) => {}
-            }
-        }
-        if self.auto_walls
-            && !wall_cells.is_empty()
-            && let Some(doc) = &mut self.doc
-            && let Err(error) = terrain_tools::connect_walls(doc, scene, &wall_cells)
-        {
-            self.status = tr!("对称墙体连接未完成：{error}", error = error);
+        };
+        if let Some(status) = symmetry::apply_pending(symmetry::ApplyContext {
+            document,
+            scene,
+            records: &self.records,
+            mode,
+            offset,
+            operation,
+            allow_overlap: self.allow_overlap,
+            auto_walls: self.auto_walls,
+        }) {
+            self.status = status;
         }
     }
     fn abort_stroke(&mut self, scene: &MapScene, error: anyhow::Error) {
@@ -2136,10 +1659,7 @@ impl Editor {
             doc.cancel();
         }
         self.stroking = false;
-        self.last = None;
         self.stroke = None;
-        self.brush_segment = None;
-        self.stroke_cells.clear();
         self.feedback.clear();
         self.pending_symmetry = None;
         self.cache(scene);
@@ -2428,8 +1948,9 @@ impl Editor {
         };
         let size = self
             .stroke
+            .as_ref()
             .filter(|_| self.stroking)
-            .map_or(self.erase_brush_size, |stroke| stroke.radius);
+            .map_or(self.erase_brush_size, |stroke| stroke.settings().radius);
         let color = Color32::from_rgb(245, 150, 80);
         let world = camera.world_rect(rect);
         for dx in 0..size {

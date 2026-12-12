@@ -1,4 +1,5 @@
 use super::*;
+use crate::document::cell_line;
 
 #[test]
 fn ini_commits_and_history_keep_spatial_caches_until_the_scene_changes() {
@@ -65,7 +66,7 @@ fn alt_line_retracts_the_previous_diagonal_segment_and_freezes_no_lat_on_press()
         ..Default::default()
     });
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
-    assert!(!e.stroke.unwrap().lat);
+    assert!(!e.stroke.as_ref().unwrap().settings().lat);
     e.cancel_active(&scene);
     e.auto_lat = false;
     e.brush_modifiers(egui::Modifiers::ALT);

@@ -138,11 +138,8 @@ impl Editor {
         }
         self.pending_symmetry = None;
         self.stroking = false;
-        self.last = None;
         self.feedback.clear();
         self.stroke = None;
-        self.brush_segment = None;
-        self.stroke_cells.clear();
         self.cache(scene);
         self.status = tr!("已取消当前操作；之前完成的修改已保留。").into();
         true
