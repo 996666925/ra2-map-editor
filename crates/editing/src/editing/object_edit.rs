@@ -21,7 +21,7 @@ impl Editor {
     }
     pub fn object_properties_dirty(&self) -> bool {
         self.property_draft.is_dirty(
-            self.doc.as_ref(),
+            self.session.document.as_ref(),
             self.selected.and_then(|id| self.records.get(&id)),
         )
     }
@@ -38,8 +38,10 @@ impl Editor {
         self.selected = id;
         self.property_error.clear();
         self.property_completion = Default::default();
-        self.property_draft
-            .load(self.doc.as_ref(), id.and_then(|id| self.records.get(&id)));
+        self.property_draft.load(
+            self.session.document.as_ref(),
+            id.and_then(|id| self.records.get(&id)),
+        );
     }
     pub fn finish_property_edit(&mut self, ctx: &egui::Context, scene: &MapScene) {
         self.finish_property_edit_inner(ctx, scene, false);
@@ -69,7 +71,7 @@ impl Editor {
     }
     pub(super) fn houses(&self, scene: &MapScene) -> Vec<String> {
         let mut houses = BTreeSet::from(["Neutral".to_owned(), "Special".to_owned()]);
-        if let Some(doc) = &self.doc {
+        if let Some(doc) = &self.session.document {
             houses.extend(ra2_map_document::mission::ids(
                 doc,
                 ra2_map_document::mission::Kind::House,
@@ -126,7 +128,8 @@ impl Editor {
         id: u64,
     ) -> Result<()> {
         if r.section == "Waypoints" {
-            self.doc
+            self.session
+                .document
                 .as_mut()
                 .context(tr!("没有地图"))?
                 .renumber_waypoint(id, self.property_draft.waypoint)?;
@@ -139,7 +142,7 @@ impl Editor {
             }
             return Ok(());
         }
-        let doc = self.doc.as_mut().context(tr!("没有地图"))?;
+        let doc = self.session.document.as_mut().context(tr!("没有地图"))?;
         let plan = plan::Plan::prepare(
             doc,
             scene,
@@ -155,7 +158,9 @@ impl Editor {
         Ok(())
     }
     fn garrison_properties(&mut self, ui: &mut egui::Ui, scene: &MapScene, record: &Record) {
-        let Some(doc) = &self.doc else { return };
+        let Some(doc) = &self.session.document else {
+            return;
+        };
         if startup_garrison::has_legacy_script(doc, record)
             && ui
                 .add_enabled(
@@ -164,7 +169,10 @@ impl Editor {
                 )
                 .clicked()
         {
-            let result = startup_garrison::update_legacy_script(self.doc.as_mut().unwrap(), record);
+            let result = startup_garrison::update_legacy_script(
+                self.session.document.as_mut().unwrap(),
+                record,
+            );
             match result {
                 Ok(true) => self.commit(scene, tr!("更新驻军脚本")),
                 Ok(false) => {}
@@ -295,7 +303,7 @@ impl Editor {
                 ui.add_enabled_ui(self.property_draft.startup_owner.is_none(), |ui| {
                     Self::house_picker(ui, "object-owner", &mut self.property_draft.owner, &houses);
                 });
-                if let Some(doc) = &self.doc {
+                if let Some(doc) = &self.session.document {
                     ui.label(tr!("开局交给"));
                     ui.add_enabled_ui(startup_owner::available(doc, &r), |ui| {
                         egui::ComboBox::from_id_salt("object-startup-owner")
@@ -344,7 +352,8 @@ impl Editor {
                         for field in object_properties::fields(&r.section) {
                             if Some(field.index) == startup_owner::tag_column(&r.section)
                                 && self
-                                    .doc
+                                    .session
+                                    .document
                                     .as_ref()
                                     .is_some_and(|doc| startup_owner::get(doc, &r).is_some())
                             {

@@ -20,16 +20,16 @@ fn click(editor: &mut Editor, scene: &MapScene, at: Cell) -> Result<()> {
 }
 
 fn undo_redo(editor: &mut Editor, scene: &MapScene, before: Vec<u8>) -> Result<()> {
-    let after = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let after = editor.document().unwrap().snapshot().bytes()?;
     ensure!(before != after, "工具没有产生修改");
     editor.history(false, scene);
     ensure!(
-        editor.doc.as_ref().unwrap().snapshot().bytes()? == before,
+        editor.document().unwrap().snapshot().bytes()? == before,
         "整笔撤销不一致"
     );
     editor.history(true, scene);
     ensure!(
-        editor.doc.as_ref().unwrap().snapshot().bytes()? == after,
+        editor.document().unwrap().snapshot().bytes()? == after,
         "整笔重做不一致"
     );
     Ok(())
@@ -52,7 +52,7 @@ pub(super) fn check(
     .bytes()?;
     let (source, _) =
         crate::map::SourceMap::parse("terrain-tools.map".into(), "P3 smoke".into(), bytes)?;
-    editor.doc = Some(MapDocument::new(
+    editor.install_document_for_test(MapDocument::new(
         source.edit_base.map_err(anyhow::Error::msg)?,
     ));
     editor.tool = Tool::Terrain;
@@ -72,7 +72,7 @@ pub(super) fn check(
         .context("缺少完整道路模板")?;
     let brush = scene.brushes[editor.brush].clone();
     let footprint = terrain_tools::footprint(scene, &brush, [60, 60])?;
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let before = editor.document().unwrap().snapshot().bytes()?;
     let width = scene.palette.templates[&(brush.key.tile_id, 0)].width;
     editor.pointer(scene, Some([60, 60]), true, true, false, None);
     editor.pointer(scene, Some([60 + width * 2, 60]), false, false, true, None);
@@ -83,8 +83,7 @@ pub(super) fn check(
     );
     for (at, sub, _) in &footprint {
         let v = editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .terrain(*at)
             .context("整模板漏格")?;
@@ -102,15 +101,15 @@ pub(super) fn check(
         .context("没有粗糙地面")?;
     editor.terrain_mode = TerrainMode::Subtile;
     editor.radius = 3;
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let before = editor.document().unwrap().snapshot().bytes()?;
     click(&mut editor, scene, [80, 80])?;
     let rough = scene.brushes[editor.brush].raw;
     ensure!(
-        editor.doc.as_ref().unwrap().terrain([80, 80]).unwrap().tile == rough,
+        editor.document().unwrap().terrain([80, 80]).unwrap().tile == rough,
         "LAT 中心错误"
     );
     ensure!(
-        editor.doc.as_ref().unwrap().terrain([79, 79]).unwrap().tile != rough,
+        editor.document().unwrap().terrain([79, 79]).unwrap().tile != rough,
         "LAT 边缘未连接"
     );
     undo_redo(&mut editor, scene, before)?;
@@ -122,7 +121,7 @@ pub(super) fn check(
             i32::from(b.key.tile_id) == ids.clear && b.key.variant == 0 && b.key.sub_tile == 0
         })
         .context("没有 clear")?;
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let before = editor.document().unwrap().snapshot().bytes()?;
     editor.pointer(scene, Some([79, 79]), true, true, false, None);
     editor.pointer(scene, Some([81, 81]), false, false, true, None);
     ensure!(editor.feedback.len() >= 9, "框选铺地未覆盖拖框区域");
@@ -130,7 +129,7 @@ pub(super) fn check(
 
     editor.terrain_mode = TerrainMode::Raise;
     editor.radius = 3;
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let before = editor.document().unwrap().snapshot().bytes()?;
     editor.pointer(scene, Some([90, 90]), true, true, false, None);
     editor.pointer(scene, Some([91, 90]), false, true, false, None);
     editor.pointer(scene, Some([90, 90]), false, true, false, None);
@@ -142,7 +141,7 @@ pub(super) fn check(
     );
     for x in 89..=93 {
         ensure!(
-            editor.doc.as_ref().unwrap().terrain([x, 90]).unwrap().level == 5,
+            editor.document().unwrap().terrain([x, 90]).unwrap().level == 5,
             "升高重复或漏格"
         );
     }
@@ -152,28 +151,20 @@ pub(super) fn check(
     editor.terrain_mode = TerrainMode::Flatten;
     editor.flatten_fixed = true;
     editor.flatten_level = 4;
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let before = editor.document().unwrap().snapshot().bytes()?;
     click(&mut editor, scene, [90, 90])?;
     ensure!(
-        editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .terrain([90, 90])
-            .unwrap()
-            .level
-            == 4,
+        editor.document().unwrap().terrain([90, 90]).unwrap().level == 4,
         "平整未生效"
     );
     undo_redo(&mut editor, scene, before)?;
     editor.history(false, scene); // Keep a raised plateau in the saved visual fixture.
     editor.terrain_mode = TerrainMode::Lower;
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let before = editor.document().unwrap().snapshot().bytes()?;
     click(&mut editor, scene, [100, 100])?;
     ensure!(
         editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .terrain([100, 100])
             .unwrap()
@@ -202,14 +193,14 @@ pub(super) fn check(
         click(&mut editor, scene, at)?;
     }
     ensure!(
-        editor.doc.as_ref().unwrap().overlay([76, 70]).1 == 14,
+        editor.document().unwrap().overlay([76, 70]).1 == 14,
         "墙体 T 连接错误"
     );
     editor.tool = Tool::Erase;
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let before = editor.document().unwrap().snapshot().bytes()?;
     click(&mut editor, scene, [76, 70])?;
     ensure!(
-        editor.doc.as_ref().unwrap().overlay([75, 70]).1 == 0,
+        editor.document().unwrap().overlay([75, 70]).1 == 0,
         "擦除未重连相邻墙"
     );
     undo_redo(&mut editor, scene, before)?;
@@ -239,22 +230,22 @@ pub(super) fn check(
         "缺少完整悬崖缩略图"
     );
     let planned = terrain_tools::template_placement(
-        editor.doc.as_ref().unwrap(),
+        editor.document().unwrap(),
         scene,
         cliff,
         [85, 85],
         Some(2),
     )?;
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let before = editor.document().unwrap().snapshot().bytes()?;
     click(&mut editor, scene, [85, 85])?;
     for (at, v) in &planned {
         ensure!(
-            editor.doc.as_ref().unwrap().terrain(*at) == Some(*v),
+            editor.document().unwrap().terrain(*at) == Some(*v),
             "悬崖预览与落笔不一致"
         );
     }
     undo_redo(&mut editor, scene, before)?;
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let before = editor.document().unwrap().snapshot().bytes()?;
     // A multi-height template at the maximum level must overflow its upper
     // subtile. The editor now accepts levels through 127, including 14.
     editor.template_level = Some(ra2_map_scene::cliff_tools::MAX_CLIFF_LEVEL);
@@ -264,10 +255,10 @@ pub(super) fn check(
         "悬崖高度超限未拒绝"
     );
     ensure!(
-        editor.doc.as_ref().unwrap().snapshot().bytes()? == before,
+        editor.document().unwrap().snapshot().bytes()? == before,
         "高度超限残留半笔修改"
     );
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.document().unwrap();
     let saved = doc.snapshot().bytes()?;
     let path = output.join("terrain-tools.map");
     std::fs::write(&path, &saved)?;
@@ -308,7 +299,7 @@ fn automatic_plateaus(
     .bytes()?;
     let (source, _) =
         crate::map::SourceMap::parse("automatic-plateaus.map".into(), "P3".into(), bytes)?;
-    editor.doc = Some(MapDocument::new(
+    editor.install_document_for_test(MapDocument::new(
         source.edit_base.map_err(anyhow::Error::msg)?,
     ));
     editor.tool = Tool::Terrain;
@@ -326,13 +317,13 @@ fn automatic_plateaus(
         ),
     ] {
         editor.terrain_mode = mode;
-        let before = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+        let before = editor.document().unwrap().snapshot().bytes()?;
         for (i, &at) in path.iter().enumerate() {
             editor.pointer(scene, Some(at), i == 0, true, false, None);
         }
         let plan = editor.plateau_preview_plan(scene, *path.last().unwrap())?;
         ensure!(
-            editor.doc.as_ref().unwrap().snapshot().bytes()? == before,
+            editor.document().unwrap().snapshot().bytes()? == before,
             "高台预览提前写入文档"
         );
         editor.pointer(scene, None, false, false, true, None);
@@ -343,7 +334,7 @@ fn automatic_plateaus(
         );
         for (&at, &v) in &plan.edits {
             ensure!(
-                editor.doc.as_ref().unwrap().terrain(at) == Some(v),
+                editor.document().unwrap().terrain(at) == Some(v),
                 "高台预览与落笔不一致"
             );
         }
@@ -351,7 +342,7 @@ fn automatic_plateaus(
         expected.extend(plan.edits.iter().map(|(&at, &v)| (at, v)));
         reports.push(serde_json::json!({"mode":mode.name(),"cliff_stamps":plan.cliffs.len(),"preview_matches_release":true}));
     }
-    let bytes = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let bytes = editor.document().unwrap().snapshot().bytes()?;
     std::fs::write(output.join("automatic-plateaus.map"), &bytes)?;
     let (source, _) = crate::map::SourceMap::parse("reopen.map".into(), "P3".into(), bytes)?;
     let reopened = MapDocument::new(source.edit_base.map_err(anyhow::Error::msg)?);
@@ -383,7 +374,7 @@ fn automatic_joining(
         "joining smoke".into(),
         bytes,
     )?;
-    editor.doc = Some(MapDocument::new(
+    editor.install_document_for_test(MapDocument::new(
         source.edit_base.map_err(anyhow::Error::msg)?,
     ));
     editor.tool = Tool::Terrain;
@@ -399,11 +390,11 @@ fn automatic_joining(
         (TerrainMode::RoadCut, [66, 70], [74, 70]),
     ] {
         editor.terrain_mode = mode;
-        let before = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+        let before = editor.document().unwrap().snapshot().bytes()?;
         editor.pointer(scene, Some(a), true, true, false, None);
         let plan = editor.plateau_preview_plan(scene, b)?;
         ensure!(
-            editor.doc.as_ref().unwrap().snapshot().bytes()? == before,
+            editor.document().unwrap().snapshot().bytes()? == before,
             "joining preview wrote map"
         );
         editor.pointer(scene, Some(b), false, false, true, None);
@@ -414,14 +405,14 @@ fn automatic_joining(
         );
         for (&at, &v) in &plan.edits {
             ensure!(
-                editor.doc.as_ref().unwrap().terrain(at) == Some(v),
+                editor.document().unwrap().terrain(at) == Some(v),
                 "joining preview/release mismatch"
             );
         }
         undo_redo(&mut editor, scene, before)?;
         reports.push(serde_json::json!({"mode":mode.name(),"templates":plan.cliffs.len(),"preview_matches_release":true,"undo_redo":true}));
     }
-    let bytes = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let bytes = editor.document().unwrap().snapshot().bytes()?;
     std::fs::write(output.join("automatic-joining.map"), &bytes)?;
     let (source, _) =
         crate::map::SourceMap::parse("reopened.map".into(), "joining smoke".into(), bytes.clone())?;

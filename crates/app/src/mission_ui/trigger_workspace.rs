@@ -65,11 +65,7 @@ impl MissionUi {
         kind: Kind,
     ) {
         if self.settle_trigger(editor, scene) {
-            self.trigger.inline = Some(inline::Dialog::new(
-                editor.doc.as_ref().unwrap(),
-                slot,
-                kind,
-            ));
+            self.trigger.inline = Some(inline::Dialog::new(editor.document().unwrap(), slot, kind));
         }
     }
     pub(super) fn show_inline_creation(
@@ -81,19 +77,16 @@ impl MissionUi {
         let Some(mut dialog) = self.trigger.inline.take() else {
             return;
         };
-        let Some(doc) = editor.doc.as_ref() else {
+        let Some(doc) = editor.document() else {
             return;
         };
         match inline::show(ctx, doc, scene, &mut dialog) {
             Some(inline::Response::Cancel) => {}
             Some(inline::Response::Create) => {
-                match mission::inline::create_and_bind(
-                    editor.doc.as_mut().unwrap(),
-                    &dialog.slot,
-                    &dialog.spec,
-                ) {
+                match editor.edit_document(scene, "新建关联定义并回填", |doc| {
+                    mission::inline::create_and_bind(doc, &dialog.slot, &dialog.spec)
+                }) {
                     Ok(id) => {
-                        editor.commit(scene, "新建关联定义并回填");
                         self.kind = dialog.slot.source_kind;
                         self.selected = dialog.slot.source_id.clone();
                         self.load(editor);
@@ -151,7 +144,7 @@ impl MissionUi {
         kind: Kind,
         id: String,
     ) {
-        let doc = editor.doc.as_ref().unwrap();
+        let doc = editor.document().unwrap();
         let local = mission::ids(doc, kind)
             .into_iter()
             .find(|candidate| mission::same_id(kind, candidate, &id));
@@ -188,7 +181,7 @@ impl MissionUi {
         !self.trigger.history.is_empty()
     }
     pub(crate) fn open_map_logic(&mut self, editor: &Editor, kind: Kind, id: String) {
-        let Some(doc) = editor.doc.as_ref() else {
+        let Some(doc) = editor.document() else {
             return;
         };
         let tag = if kind == Kind::CellTag {
@@ -249,19 +242,16 @@ impl MissionUi {
             .filter(|_| !editor.object_properties_dirty())
             .and_then(|id| {
                 editor
-                    .doc
-                    .as_ref()?
+                    .document()?
                     .record(id)
                     .cloned()
                     .map(|record| (id, record))
             });
-        match command(editor.doc.as_mut().unwrap()) {
+        match editor.edit_document(scene, label, command) {
             Ok(id) => {
-                editor.commit(scene, label);
                 if let Some((object, before)) = selected_object
                     && editor
-                        .doc
-                        .as_ref()
+                        .document()
                         .and_then(|doc| doc.record(object))
                         .is_some_and(|after| after != &before)
                 {
@@ -284,7 +274,7 @@ impl MissionUi {
     ) -> Option<Cell> {
         if let Some(result) = reinforcement::show(
             ui.ctx(),
-            editor.doc.as_ref().unwrap(),
+            editor.document().unwrap(),
             scene,
             cell,
             &mut self.trigger.wizard,
@@ -417,7 +407,7 @@ impl MissionUi {
         height: f32,
     ) {
         let top = ui.cursor().top();
-        let total = mission::ids(editor.doc.as_ref().unwrap(), Kind::Trigger).len();
+        let total = mission::ids(editor.document().unwrap(), Kind::Trigger).len();
         ui.horizontal(|ui| {
             ui.strong(tr!("触发器"));
             ui.weak(total.to_string());
@@ -451,7 +441,7 @@ impl MissionUi {
             };
             ui.menu_button(filter_label, |ui| {
                 control_spacing(ui);
-                let owners = mission::ids(editor.doc.as_ref().unwrap(), Kind::House);
+                let owners = mission::ids(editor.document().unwrap(), Kind::House);
                 egui::ComboBox::from_id_salt("trigger-owner-filter")
                     .selected_text(if self.trigger.owner.is_empty() {
                         tr!("全部所属方")
@@ -524,8 +514,7 @@ impl MissionUi {
             } else {
                 let group = mission::csv(
                     &editor
-                        .doc
-                        .as_ref()
+                        .document()
                         .unwrap()
                         .ini_text("Triggers", &self.selected),
                 )
@@ -554,7 +543,7 @@ impl MissionUi {
             self.trigger.owner.clear();
             self.trigger.issues_only = false;
         }
-        let doc = editor.doc.as_ref().unwrap();
+        let doc = editor.document().unwrap();
         let report = self.audit.get(doc, &scene.mission_definitions);
         let catalog = self.trigger.catalog.get(doc, &report);
         let query = self.trigger.search.trim().to_lowercase();
@@ -625,7 +614,7 @@ impl MissionUi {
             return None;
         }
         if self.selected.is_empty()
-            || !mission::ids(editor.doc.as_ref().unwrap(), Kind::Trigger).contains(&self.selected)
+            || !mission::ids(editor.document().unwrap(), Kind::Trigger).contains(&self.selected)
         {
             ui.heading(tr!("制作一个触发器"));
             ui.label(tr!("1. 在左侧选择模板并新建。"));
@@ -714,7 +703,7 @@ impl MissionUi {
                         let choices = choices::references(
                             ui.ctx(),
                             Kind::House,
-                            editor.doc.as_ref().unwrap(),
+                            editor.document().unwrap(),
                             &scene.mission_definitions,
                         );
                         let mut owners = choices.as_ref().clone();
@@ -771,14 +760,14 @@ impl MissionUi {
                         .show(ui, |ui| {
                             let selected = self.trigger.organizer.selected.clone();
                             if let Some(command) =
-                                markers::show(ui, editor.doc.as_ref().unwrap(), &selected)
+                                markers::show(ui, editor.document().unwrap(), &selected)
                             {
                                 self.apply_marker_command(editor, scene, command);
                             }
                         });
                     if let Some((ids, patch)) = organizer::batch(
                         ui,
-                        editor.doc.as_ref().unwrap(),
+                        editor.document().unwrap(),
                         &mut self.trigger.organizer,
                     ) {
                         let current = self.selected.clone();
@@ -796,7 +785,7 @@ impl MissionUi {
                 .show(ui, |ui| {
                     if let Some(request) = organizer::copy_options(
                         ui,
-                        editor.doc.as_ref().unwrap(),
+                        editor.document().unwrap(),
                         scene,
                         &self.selected,
                         &mut self.trigger.copy_options,
@@ -839,7 +828,7 @@ impl MissionUi {
                         .show(ui, |ui| {
                             let selected = [self.selected.clone()].into_iter().collect();
                             if let Some(command) =
-                                markers::show(ui, editor.doc.as_ref().unwrap(), &selected)
+                                markers::show(ui, editor.document().unwrap(), &selected)
                             {
                                 self.apply_marker_command(editor, scene, command);
                             }
@@ -861,7 +850,7 @@ impl MissionUi {
                 self.draft
                     .entry(if event { "Events" } else { "Actions" }.into())
                     .or_default(),
-                editor.doc.as_ref().unwrap(),
+                editor.document().unwrap(),
                 scene,
                 &mut self.pick,
                 &mut self.trigger.logic,
@@ -883,8 +872,7 @@ impl MissionUi {
                     }
                     logic::Target::Waypoint(number) => {
                         jump = editor
-                            .doc
-                            .as_ref()
+                            .document()
                             .unwrap()
                             .record_iter()
                             .find(|(_, r)| r.section == "Waypoints" && r.key == number.to_string())
@@ -915,8 +903,7 @@ impl MissionUi {
     }
 
     fn trigger_graph_page(&mut self, ui: &mut egui::Ui, editor: &mut Editor, scene: &MapScene) {
-        if let Some(target) = graph::show(ui, editor.doc.as_ref().unwrap(), &mut self.trigger.graph)
-        {
+        if let Some(target) = graph::show(ui, editor.document().unwrap(), &mut self.trigger.graph) {
             self.open_parameter_definition(editor, scene, target.kind, target.id);
             if self.kind == Kind::Trigger
                 && let Some(event) = target.event
@@ -931,7 +918,7 @@ impl MissionUi {
 
     fn trigger_reuse_page(&mut self, ui: &mut egui::Ui, editor: &mut Editor, scene: &MapScene) {
         let has_current =
-            mission::ids(editor.doc.as_ref().unwrap(), Kind::Trigger).contains(&self.selected);
+            mission::ids(editor.document().unwrap(), Kind::Trigger).contains(&self.selected);
         let action = egui::ScrollArea::vertical()
             .id_salt("trigger-reuse-page")
             .max_height(ui.available_height())
@@ -939,7 +926,7 @@ impl MissionUi {
             .show(ui, |ui| {
                 reuse::show(
                     ui,
-                    editor.doc.as_ref().unwrap(),
+                    editor.document().unwrap(),
                     scene,
                     &mut self.trigger.reuse,
                     has_current,
@@ -958,8 +945,9 @@ impl MissionUi {
         let result = (|| -> anyhow::Result<()> {
             match action {
                 reuse::Action::Import(package, options) => {
-                    let id = package.import(editor.doc.as_mut().unwrap(), &options)?;
-                    editor.commit(scene, "导入触发器逻辑包");
+                    let id = editor.edit_document(scene, "导入触发器逻辑包", |doc| {
+                        package.import(doc, &options)
+                    })?;
                     self.selected = id;
                     self.load(editor);
                     self.trigger.section = Some("Events");
@@ -967,14 +955,14 @@ impl MissionUi {
                 }
                 reuse::Action::SaveTemplate(name) => {
                     let package = mission::portable::Package::export(
-                        editor.doc.as_ref().unwrap(),
+                        editor.document().unwrap(),
                         &self.selected,
                     )?;
                     self.trigger.reuse.save(&name, &package)?;
                 }
                 reuse::Action::Export => {
                     let package = mission::portable::Package::export(
-                        editor.doc.as_ref().unwrap(),
+                        editor.document().unwrap(),
                         &self.selected,
                     )?;
                     if let Some(path) = rfd::FileDialog::new()
@@ -1015,7 +1003,7 @@ impl MissionUi {
                         let choices = choices::references(
                             ui.ctx(),
                             Kind::Trigger,
-                            editor.doc.as_ref().unwrap(),
+                            editor.document().unwrap(),
                             &scene.mission_definitions,
                         );
                         crate::completion::reference(
@@ -1082,7 +1070,7 @@ impl MissionUi {
     ) -> Option<Cell> {
         ui.strong(tr!("③ 重复方式与地图绑定"));
         ui.small(tr!("格子和对象通过标签关联触发器；定时事件无需绑定地图。"));
-        let tags = authoring::tags(editor.doc.as_ref().unwrap(), &self.selected);
+        let tags = authoring::tags(editor.document().unwrap(), &self.selected);
         if !tags.contains(&self.trigger.tag) {
             self.trigger.tag = tags.first().cloned().unwrap_or_default();
         }
@@ -1188,7 +1176,7 @@ impl MissionUi {
         }
         let report = self
             .audit
-            .get(editor.doc.as_ref().unwrap(), &scene.mission_definitions);
+            .get(editor.document().unwrap(), &scene.mission_definitions);
         let bindings: Vec<_> = report
             .references
             .iter()
@@ -1213,7 +1201,7 @@ impl MissionUi {
                                 .strip_prefix('@')
                                 .and_then(|s| s.split(':').next())
                                 .and_then(|s| s.parse().ok())
-                                .and_then(|id| editor.doc.as_ref().unwrap().record(id))
+                                .and_then(|id| editor.document().unwrap().record(id))
                                 .map(|r| {
                                     format!("{} {}", crate::labels::field(&r.section), r.type_id())
                                 })
@@ -1282,8 +1270,8 @@ impl MissionUi {
     fn trigger_diagnostics(&mut self, ui: &mut egui::Ui, editor: &mut Editor, scene: &MapScene) {
         let report = self
             .audit
-            .get(editor.doc.as_ref().unwrap(), &scene.mission_definitions);
-        let tags = authoring::tags(editor.doc.as_ref().unwrap(), &self.selected);
+            .get(editor.document().unwrap(), &scene.mission_definitions);
+        let tags = authoring::tags(editor.document().unwrap(), &self.selected);
         let diagnostics: Vec<_> = report
             .diagnostics
             .iter()
@@ -1403,10 +1391,10 @@ impl MissionUi {
         let Some(pick) = self.trigger.binding.clone() else {
             return;
         };
-        let Some(doc) = &mut editor.doc else {
+        let Some((document, state)) = editor.document().map(|doc| (doc.id, doc.state_id)) else {
             return;
         };
-        if (doc.id, doc.state_id) != (self.document, self.state) {
+        if (document, state) != (self.document, self.state) {
             self.message = tr!("文档已变化，请返回触发器重新开始绑定。").into();
             self.trigger.binding = None;
             return;
@@ -1419,16 +1407,18 @@ impl MissionUi {
             self.message = tr!("请先完成对象属性输入。").into();
             return;
         }
-        let result = authoring::bind(
-            editor.doc.as_mut().unwrap(),
-            &pick.tag,
-            at,
-            if pick.object { marker } else { None },
-            pick.replace,
-        );
+        let tag = pick.tag.clone();
+        let result = editor.edit_document(scene, "绑定触发器到地图", |doc| {
+            authoring::bind(
+                doc,
+                &tag,
+                at,
+                if pick.object { marker } else { None },
+                pick.replace,
+            )
+        });
         match result {
             Ok(()) => {
-                editor.commit(scene, "绑定触发器到地图");
                 if pick.object && marker == editor.selected {
                     // The dirty-property guard above makes reloading safe.
                     editor.select(marker);

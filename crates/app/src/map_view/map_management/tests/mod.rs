@@ -95,7 +95,7 @@ fn setup(
     view.scene = Some(scene);
     view.name = "base.yrm".into();
     view.directory = fixture.0.clone();
-    view.editor.directory = fixture.0.clone();
+    view.editor.set_directory(fixture.0.clone());
     view.center = egui::pos2(0., 1200.);
     view.zoom = 0.75;
     view.fit = false;

@@ -143,7 +143,10 @@ impl Editor {
                 .visible(self.layers)
                 .with_cell_tags_visible(self.task_labels);
             let clip = Clipboard::capture(
-                self.doc.as_ref().context(tr!("没有可编辑地图"))?,
+                self.session
+                    .document
+                    .as_ref()
+                    .context(tr!("没有可编辑地图"))?,
                 &self.region.cells,
                 layers,
             )?;
@@ -151,9 +154,12 @@ impl Editor {
                 self.region.clipboard = Some(clip.clone());
             }
             if matches!(action, Action::Cut | Action::Delete) {
-                self.pending_symmetry = Some((self.symmetry, offset, Tool::Erase));
+                self.gesture.pending_symmetry = Some((self.symmetry, offset, Tool::Erase));
                 transfer::cut(
-                    self.doc.as_mut().context(tr!("没有可编辑地图"))?,
+                    self.session
+                        .document
+                        .as_mut()
+                        .context(tr!("没有可编辑地图"))?,
                     scene,
                     &clip,
                     &self.region.cells,
@@ -185,7 +191,7 @@ impl Editor {
             Ok(())
         })();
         if let Err(e) = result {
-            self.pending_symmetry = None;
+            self.gesture.pending_symmetry = None;
             self.status = format!("{e:#}");
         }
         self.region.preview = None;
@@ -199,7 +205,10 @@ impl Editor {
             .with_cell_tags_visible(self.task_labels);
         let mut clip = if moving {
             Clipboard::capture(
-                self.doc.as_ref().context(tr!("没有可编辑地图"))?,
+                self.session
+                    .document
+                    .as_ref()
+                    .context(tr!("没有可编辑地图"))?,
                 &self.region.cells,
                 layers,
             )?
@@ -212,7 +221,10 @@ impl Editor {
         };
         clip.layers.cell_tags &= self.task_labels;
         let result = transfer::paste(
-            self.doc.as_mut().context(tr!("没有可编辑地图"))?,
+            self.session
+                .document
+                .as_mut()
+                .context(tr!("没有可编辑地图"))?,
             scene,
             &clip,
             at,
@@ -285,7 +297,7 @@ impl Editor {
             custom,
         }) = self.region.drag.as_mut()
             && let Some(at) = at
-            && let Some(doc) = self.doc.as_ref()
+            && let Some(doc) = self.session.document.as_ref()
             && (press || *last != at)
         {
             if !*custom {
@@ -377,7 +389,7 @@ impl Editor {
                             .add_enabled(!self.stroking && count > 0, egui::Button::new(label))
                             .clicked()
                             && self.check_property_draft()
-                            && let Some(doc) = &mut self.doc
+                            && let Some(doc) = &mut self.session.document
                         {
                             match region::set_ice_growth(doc, &self.region.cells, enabled) {
                                 Ok(()) => self.commit(scene, label),
@@ -463,7 +475,7 @@ impl Editor {
         }
     }
     fn make_preview(&self, scene: &MapScene, at: Cell) -> Result<PreviewGeometry> {
-        let doc = self.doc.as_ref().context(tr!("没有地图"))?;
+        let doc = self.session.document.as_ref().context(tr!("没有地图"))?;
         if matches!(self.tool, Tool::Paste | Tool::RegionMove) {
             let mut clip = if self.tool == Tool::RegionMove {
                 Clipboard::capture(
@@ -674,7 +686,9 @@ impl Editor {
         if self.object_brush.active() {
             return;
         }
-        let Some(doc) = self.doc.as_ref() else { return };
+        let Some(doc) = self.session.document.as_ref() else {
+            return;
+        };
         let world = camera.world_rect(rect);
         let outline = |cell: Cell, level: u8, color: Color32| {
             let (x, y) = vera20k_core::map::terrain::iso_to_screen(cell[0], cell[1], level);
@@ -958,7 +972,8 @@ impl Editor {
             tr!("剪贴板对象分类无效")
         );
         ensure!(
-            self.doc
+            self.session
+                .document
                 .as_ref()
                 .is_some_and(|doc| doc.resource_profile == clip.resource_profile),
             tr!("剪贴板来自不同 Mod 或旧版未知来源，请在当前资源中重新复制")

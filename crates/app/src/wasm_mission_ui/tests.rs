@@ -103,15 +103,15 @@ fn completed_build_keeps_its_original_map_target() {
     let (mut editor, ctx, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
-    let original_id = editor.doc.as_ref().unwrap().id;
+    let original_id = editor.document().unwrap().id;
     let (send, receive) = mpsc::channel();
     let mut state = WasmMissionUi {
         build_worker: Some(receive),
         embed_after_build: Some(original_id),
         ..Default::default()
     };
-    editor.doc = Some(ra2_map_document::test_support::document());
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    editor.install_document_for_test(ra2_map_document::test_support::document());
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     send.send(Ok(vec![BuiltModule {
         kind: ModuleKind::Rules,
         path: root.join("rules.wasm"),
@@ -126,7 +126,7 @@ fn completed_build_keeps_its_original_map_target() {
         "Build complete, but the target map was switched or closed."
     );
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(editor);
@@ -148,16 +148,16 @@ fn check_completed_build(kind: ModuleKind, other: ModuleKind) {
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
     let module = b"\0asm\x01\0\0\0";
-    wasm_mission::apply_kind(other, editor.doc.as_mut().unwrap(), Some(module)).unwrap();
+    wasm_mission::apply_kind(other, editor.document_mut_for_test().unwrap(), Some(module)).unwrap();
     let output = root.join(kind.file_name());
     std::fs::write(&output, module).unwrap();
     let (send, receive) = mpsc::channel();
     let mut state = WasmMissionUi {
         build_worker: Some(receive),
-        embed_after_build: Some(editor.doc.as_ref().unwrap().id),
+        embed_after_build: Some(editor.document().unwrap().id),
         ..Default::default()
     };
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     doc.set_ini("Basic", "Name", Some(b"Edited while building".to_vec()))
         .unwrap();
     doc.commit("concurrent edit");
@@ -171,7 +171,7 @@ fn check_completed_build(kind: ModuleKind, other: ModuleKind) {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert!(state.worker.is_none());
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     assert_eq!(doc.ini_text("Basic", "Name"), "Edited while building");
     assert_eq!(
         wasm_mission::extract_kind(kind, &doc.snapshot().bytes().unwrap())
@@ -210,9 +210,10 @@ fn wasm_panel_lists_both_modules_and_removes_only_the_selected_one() {
     editor.attach(&scene);
     let module = b"\0asm\x01\0\0\0";
     for kind in [ModuleKind::Rules, ModuleKind::Ui] {
-        wasm_mission::apply_kind(kind, editor.doc.as_mut().unwrap(), Some(module)).unwrap();
+        wasm_mission::apply_kind(kind, editor.document_mut_for_test().unwrap(), Some(module))
+            .unwrap();
     }
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     let state = std::cell::RefCell::new(WasmMissionUi {
         open: true,
         ..Default::default()
@@ -237,7 +238,7 @@ fn wasm_panel_lists_both_modules_and_removes_only_the_selected_one() {
     assert!(state.borrow().worker.is_none());
     assert_eq!(harness.get_all_by_label("Export…").count(), 1);
     drop(harness);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     let after = doc.snapshot().bytes().unwrap();
     assert!(
         wasm_mission::extract_kind(ModuleKind::Ui, &after)
@@ -260,14 +261,18 @@ fn pending_extension_writes_cannot_replace_each_other() {
     let (mut editor, _, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
-    wasm_mission::apply(editor.doc.as_mut().unwrap(), Some(b"\0asm\x01\0\0\0")).unwrap();
+    wasm_mission::apply(
+        editor.document_mut_for_test().unwrap(),
+        Some(b"\0asm\x01\0\0\0"),
+    )
+    .unwrap();
     let (_build_send, build_receive) = mpsc::channel();
     let (_write_send, write_receive) = mpsc::channel();
     let state = std::cell::RefCell::new(WasmMissionUi {
         open: true,
         selected_project: Some(root.clone()),
         build_worker: Some(build_receive),
-        embed_after_build: Some(editor.doc.as_ref().unwrap().id),
+        embed_after_build: Some(editor.document().unwrap().id),
         ..Default::default()
     });
     let mut harness = crate::test_support::harness()
@@ -358,7 +363,7 @@ fn wasm_panel_defaults_to_csharp_without_an_open_map() {
 }
 
 fn select_unit_for_property_draft(editor: &mut Editor, scene: &MapScene) -> u64 {
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     let id = doc
         .add_record("Units", [20, 20], "Neutral", "HTNK")
         .unwrap();
@@ -422,7 +427,7 @@ fn assert_prepared_extension_waits_for_invalid_property_draft(
 ) -> Vec<u8> {
     assert!(!state.open);
     let selected = editor.selected;
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     assert_eq!(
         initial_mission_input(editor, scene, Some("INVALID")),
         "INVALID"
@@ -443,7 +448,7 @@ fn assert_prepared_extension_waits_for_invalid_property_draft(
         assert_eq!(state.message, error);
         assert!(!editor.structural_refresh_pending());
         assert_eq!(
-            editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+            editor.document().unwrap().snapshot().bytes().unwrap(),
             before
         );
     }
@@ -472,7 +477,7 @@ fn prepared_import_and_reimport_wait_for_invalid_property_drafts() {
                 ModuleUpdate::Import(path)
             };
             let mut state = WasmMissionUi::default();
-            state.begin_update(&ctx, editor.doc.as_ref().unwrap(), kind, update);
+            state.begin_update(&ctx, editor.document().unwrap(), kind, update);
             wait_for_prepared_extension(&mut state);
             let before = assert_prepared_extension_waits_for_invalid_property_draft(
                 &mut state,
@@ -485,7 +490,7 @@ fn prepared_import_and_reimport_wait_for_invalid_property_drafts() {
             state.poll(&mut editor, Some(&scene));
             assert!(state.worker.is_none());
             assert!(!state.reimporting);
-            let doc = editor.doc.as_mut().unwrap();
+            let doc = editor.document_mut_for_test().unwrap();
             assert_eq!(
                 wasm_mission::extract_kind(kind, &doc.snapshot().bytes().unwrap())
                     .unwrap()
@@ -519,7 +524,7 @@ fn completed_build_waits_for_invalid_property_draft_then_embeds_after_cancel() {
     let (send, receive) = mpsc::channel();
     let mut state = WasmMissionUi {
         build_worker: Some(receive),
-        embed_after_build: Some(editor.doc.as_ref().unwrap().id),
+        embed_after_build: Some(editor.document().unwrap().id),
         ..Default::default()
     };
     send.send(Ok(modules)).unwrap();
@@ -534,7 +539,7 @@ fn completed_build_waits_for_invalid_property_draft_then_embeds_after_cancel() {
     editor.select(Some(id));
     state.poll(&mut editor, Some(&scene));
     assert!(state.worker.is_none());
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     for kind in [ModuleKind::Rules, ModuleKind::Ui] {
         assert_eq!(
             wasm_mission::extract_kind(kind, &doc.snapshot().bytes().unwrap())
@@ -561,7 +566,7 @@ fn deferred_extension_rejects_a_committed_property_correction_and_reports_it() {
     let mut state = WasmMissionUi::default();
     state.begin(
         &ctx,
-        editor.doc.as_ref().unwrap(),
+        editor.document().unwrap(),
         ModuleKind::Rules,
         Some(path),
     );
@@ -579,7 +584,7 @@ fn deferred_extension_rejects_a_committed_property_correction_and_reports_it() {
     );
     editor.finish_property_for_save(&ctx, &scene);
     assert!(!editor.object_properties_dirty());
-    let corrected = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let corrected = editor.document().unwrap().snapshot().bytes().unwrap();
     editor.status.clear();
     state.poll(&mut editor, Some(&scene));
     assert!(state.worker.is_none());
@@ -589,7 +594,7 @@ fn deferred_extension_rejects_a_committed_property_correction_and_reports_it() {
     assert!(!state.message.is_empty());
     assert_eq!(editor.status, state.message);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         corrected
     );
     assert!(wasm_mission::extract(&corrected).unwrap().is_none());
@@ -604,7 +609,7 @@ fn combined_build_is_embedded_as_one_undoable_transaction_or_not_at_all() {
         let (mut editor, ctx, root) = crate::test_support::editor();
         let scene = crate::test_support::terrain_scene();
         editor.attach(&scene);
-        let doc = editor.doc.as_mut().unwrap();
+        let doc = editor.document_mut_for_test().unwrap();
         doc.set_ini("Basic", "Name", Some(b"Keep edits".to_vec()))
             .unwrap();
         doc.commit("user edit");
@@ -625,7 +630,7 @@ fn combined_build_is_embedded_as_one_undoable_transaction_or_not_at_all() {
         let (send, receive) = mpsc::channel();
         let mut state = WasmMissionUi {
             build_worker: Some(receive),
-            embed_after_build: Some(editor.doc.as_ref().unwrap().id),
+            embed_after_build: Some(editor.document().unwrap().id),
             ..Default::default()
         };
         send.send(Ok(vec![
@@ -646,7 +651,7 @@ fn combined_build_is_embedded_as_one_undoable_transaction_or_not_at_all() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert!(state.worker.is_none());
-        let doc = editor.doc.as_mut().unwrap();
+        let doc = editor.document_mut_for_test().unwrap();
         assert_eq!(doc.ini_text("Basic", "Name"), "Keep edits");
         if valid_ui {
             for kind in [ModuleKind::Rules, ModuleKind::Ui] {

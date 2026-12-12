@@ -64,7 +64,7 @@ fn map_information_mode_input_applies_on_enter_through_the_form() {
         tab: 3,
         ..Default::default()
     };
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     let mut harness = egui_kittest::Harness::<(MapSettingsUi, Editor)>::builder()
         .with_context_setup(|ctx| {
             crate::ui_theme::install(ctx);
@@ -94,8 +94,7 @@ fn map_information_mode_input_applies_on_enter_through_the_form() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .snapshot()
             .bytes()
@@ -109,8 +108,7 @@ fn map_information_mode_input_applies_on_enter_through_the_form() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("Basic", "GameMode"),
         "standard,teamgame"
@@ -129,8 +127,8 @@ fn map_information_save_is_atomic_and_reloads_normalized_values_after_history() 
         tab: 3,
         ..Default::default()
     };
-    form.load(editor.doc.as_ref().unwrap());
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    form.load(editor.document().unwrap());
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     form.name = Some("新的地图".into());
     let info = form.info.as_mut().unwrap();
     info.values
@@ -142,7 +140,7 @@ fn map_information_save_is_atomic_and_reloads_normalized_values_after_history() 
     form.finish_for_save(&ctx, &mut editor, &scene);
     assert!(form.dirty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     form.info
@@ -158,23 +156,22 @@ fn map_information_save_is_atomic_and_reloads_normalized_values_after_history() 
     );
     assert_eq!(
         editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("MultiplayerDialogSettings", "Bases"),
         "no"
     );
     assert_eq!(
-        editor.doc.as_ref().unwrap().ini_text("Basic", "FreeRadar"),
+        editor.document().unwrap().ini_text("Basic", "FreeRadar"),
         "yes"
     );
-    let after = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = editor.document().unwrap().snapshot().bytes().unwrap();
     editor.history(false, &scene);
     crate::test_support::run_ui(&ctx, Default::default(), |ui| {
         form.show(ui.ctx(), &mut editor, &scene, false)
     });
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     assert_eq!(
@@ -186,7 +183,7 @@ fn map_information_save_is_atomic_and_reloads_normalized_values_after_history() 
         form.show(ui.ctx(), &mut editor, &scene, false)
     });
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         after
     );
     drop(editor);
@@ -199,7 +196,7 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
     let (mut editor, _, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     let form = MapSettingsUi {
         open: true,
         tab: 3,
@@ -235,8 +232,7 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .snapshot()
             .bytes()
@@ -246,7 +242,7 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
     harness.key_press(egui::Key::Enter);
     harness.run();
     assert_eq!(
-        ra2_map_document::player_starts::from_document(harness.state().1.doc.as_ref().unwrap()),
+        ra2_map_document::player_starts::from_document(harness.state().1.document().unwrap()),
         vec![0, 1, 2, 3]
     );
     assert!(!harness.state().0.dirty());
@@ -256,8 +252,7 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .snapshot()
             .bytes()
@@ -270,8 +265,7 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("Basic", "MaxPlayers"),
         "4"
@@ -288,7 +282,7 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
     harness.run();
     assert_eq!(
-        ra2_map_document::player_starts::from_document(harness.state().1.doc.as_ref().unwrap()),
+        ra2_map_document::player_starts::from_document(harness.state().1.document().unwrap()),
         vec![0, 1]
     );
     assert!(!harness.state().0.dirty());
@@ -311,7 +305,7 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
         assert_eq!(form.tab, 2);
         assert!(!form.dirty());
         assert_eq!(
-            ra2_map_document::player_starts::from_document(editor.doc.as_ref().unwrap()),
+            ra2_map_document::player_starts::from_document(editor.document().unwrap()),
             (0..expected).collect::<Vec<_>>(),
             "switching tabs via AccessKit: {via_accesskit}"
         );
@@ -342,7 +336,7 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
         assert!(!form.open);
         assert!(!form.dirty());
         assert_eq!(
-            ra2_map_document::player_starts::from_document(editor.doc.as_ref().unwrap()),
+            ra2_map_document::player_starts::from_document(editor.document().unwrap()),
             (0..expected).collect::<Vec<_>>()
         );
     }
@@ -356,7 +350,7 @@ fn map_name_input_commits_on_enter_and_save_and_discards_invalid_input_on_close(
     let (mut editor, _, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     let form = MapSettingsUi {
         open: true,
         tab: 3,
@@ -391,8 +385,7 @@ fn map_name_input_commits_on_enter_and_save_and_discards_invalid_input_on_close(
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .snapshot()
             .bytes()
@@ -406,8 +399,7 @@ fn map_name_input_commits_on_enter_and_save_and_discards_invalid_input_on_close(
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("Basic", "Name"),
         "中文地图"
@@ -418,8 +410,7 @@ fn map_name_input_commits_on_enter_and_save_and_discards_invalid_input_on_close(
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .snapshot()
             .bytes()
@@ -438,7 +429,7 @@ fn map_name_input_commits_on_enter_and_save_and_discards_invalid_input_on_close(
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
     harness.run();
     assert!(!harness.state().0.dirty());
-    let doc = harness.state().1.doc.as_ref().unwrap();
+    let doc = harness.state().1.document().unwrap();
     assert_eq!(doc.ini_text("Basic", "Name"), "保存前修改");
     let (source, _) = ra2_map_document::source::SourceMap::parse(
         "map.map".into(),
@@ -458,8 +449,7 @@ fn map_name_input_commits_on_enter_and_save_and_discards_invalid_input_on_close(
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("Basic", "Name"),
         "保存前修改"

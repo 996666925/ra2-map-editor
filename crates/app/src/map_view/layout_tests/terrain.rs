@@ -19,8 +19,7 @@ fn flatten_canvas_routes_arrows_to_height_and_keeps_wheel_zoom_without_terrain_e
     );
     assert_eq!(
         view.editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .terrain([35, 35])
             .unwrap()
@@ -59,37 +58,18 @@ fn flatten_canvas_routes_arrows_to_height_and_keeps_wheel_zoom_without_terrain_e
             |ui| view.canvas_inner(ui, None),
         );
     };
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
     wheel(&mut view, egui::Modifiers::NONE);
     assert!(view.zoom > 1.);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     let zoom = view.zoom;
     wheel(&mut view, egui::Modifiers::CTRL);
     assert!(view.zoom > zoom);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);
@@ -101,14 +81,7 @@ fn flat_terrain_canvas_drag_preview_commit_and_history_share_exact_cells() {
     let (mut view, scene, root) = flat_authoring_view();
     let ctx = egui::Context::default();
     flat_frame(&mut view, &ctx, None, None, None);
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
     flat_frame(&mut view, &ctx, Some([30, 30]), Some(true), None);
     flat_frame(&mut view, &ctx, Some([42, 42]), None, Some(egui::Key::F2));
     assert!(view.editor.flat_view, "a drag must not change projection");
@@ -118,13 +91,7 @@ fn flat_terrain_canvas_drag_preview_commit_and_history_share_exact_cells() {
     );
     let plan = view.editor.plateau_preview_plan(&scene, [42, 42]).unwrap();
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     flat_frame(&mut view, &ctx, Some([42, 42]), Some(false), None);
@@ -134,36 +101,17 @@ fn flat_terrain_canvas_drag_preview_commit_and_history_share_exact_cells() {
         view.editor.status
     );
     for (&at, &value) in &plan.edits {
-        assert_eq!(view.editor.doc.as_ref().unwrap().terrain(at), Some(value));
+        assert_eq!(view.editor.document().unwrap().terrain(at), Some(value));
     }
-    let after = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let after = view.editor.document().unwrap().snapshot().bytes().unwrap();
     view.editor.history(false, &scene);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     view.editor.history(true, &scene);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         after
     );
     flat_frame(&mut view, &ctx, None, None, Some(egui::Key::F2));
@@ -171,13 +119,7 @@ fn flat_terrain_canvas_drag_preview_commit_and_history_share_exact_cells() {
     flat_frame(&mut view, &ctx, None, None, Some(egui::Key::F2));
     assert!(view.editor.flat_view);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         after
     );
     flat_frame(&mut view, &ctx, Some([30, 30]), Some(true), None);
@@ -190,13 +132,7 @@ fn flat_terrain_canvas_drag_preview_commit_and_history_share_exact_cells() {
     );
     flat_frame(&mut view, &ctx, Some([42, 42]), Some(false), None);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         after
     );
     view.editor.tool = crate::editing::Tool::Region;
@@ -218,7 +154,7 @@ fn overlay_canvas_drag_keeps_tracking_outside_the_map() {
     // the off-map endpoint, and not the last hovered cell, will reach.
     let start = [54, 54];
     let path = [[54, 54], [55, 55], [60, 60]];
-    let doc = view.editor.doc.as_mut().unwrap();
+    let doc = view.editor.document_mut_for_test().unwrap();
     use crate::document::{Target, Value};
     for at in path {
         doc.set(Target::Overlay(at), Some(Value::Overlay(0, 0)))
@@ -269,11 +205,11 @@ fn overlay_canvas_drag_keeps_tracking_outside_the_map() {
     assert!(view.editor.stroking);
     frame(&mut view, vec![button(end_pos, false)]);
     for at in path {
-        assert_eq!(view.editor.doc.as_ref().unwrap().overlay(at), (255, 0));
+        assert_eq!(view.editor.document().unwrap().overlay(at), (255, 0));
     }
     view.editor.history(false, &scene);
     for at in path {
-        assert_eq!(view.editor.doc.as_ref().unwrap().overlay(at), (0, 0));
+        assert_eq!(view.editor.document().unwrap().overlay(at), (0, 0));
     }
     drop(view);
     std::fs::remove_dir_all(root).unwrap();

@@ -29,13 +29,13 @@ fn navigator_reuses_the_texture_across_unit_edits_and_scene_publication() {
     editor.attach(&scene);
     let mut workbench = Workbench::default();
     workbench.update_overview(&ctx, &scene, &editor).unwrap();
-    let mut published = editor.doc.as_ref().unwrap().snapshot();
+    let mut published = editor.document().unwrap().snapshot();
     let publish = |workbench: &mut Workbench,
                    editor: &mut crate::editing::Editor,
                    scene: &mut super::MapScene,
                    install: &mut crate::assets::Install,
                    published: &mut crate::document::Snapshot| {
-        let next = editor.doc.as_ref().unwrap().snapshot();
+        let next = editor.document().unwrap().snapshot();
         let updated = update_records(scene, published, &next, install, Profile::Normal, &|| false)
             .unwrap()
             .unwrap();
@@ -47,8 +47,8 @@ fn navigator_reuses_the_texture_across_unit_edits_and_scene_publication() {
         *published = next;
     };
     let texture = workbench.overview.as_ref().unwrap().id();
-    let before = radar::render(&scene, editor.doc.as_ref()).unwrap();
-    let doc = editor.doc.as_mut().unwrap();
+    let before = radar::render(&scene, editor.document()).unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     let id = doc
         .add_record("Units", [20, 20], "Neutral", "HTNK")
         .unwrap();
@@ -62,7 +62,7 @@ fn navigator_reuses_the_texture_across_unit_edits_and_scene_publication() {
         &mut install,
         &mut published,
     );
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     let moved = doc.record(id).unwrap().moved([21, 20]).unwrap();
     doc.set(Target::Record(id), Some(Value::Record(moved)))
         .unwrap();
@@ -87,11 +87,11 @@ fn navigator_reuses_the_texture_across_unit_edits_and_scene_publication() {
         );
         assert_eq!(workbench.overview.as_ref().unwrap().id(), texture);
     }
-    let after = radar::render(&scene, editor.doc.as_ref()).unwrap();
+    let after = radar::render(&scene, editor.document()).unwrap();
     assert_eq!(before.image, after.image);
     assert_eq!(before.bounds, after.bounds);
 
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     let (waypoint_id, mut waypoint) = doc
         .record_iter()
         .find(|(_, record)| record.section == "Waypoints" && record.key == "0")
@@ -105,7 +105,7 @@ fn navigator_reuses_the_texture_across_unit_edits_and_scene_publication() {
     workbench.update_overview(&ctx, &scene, &editor).unwrap();
     let waypoint_texture = workbench.overview.as_ref().unwrap().id();
     assert_ne!(waypoint_texture, texture);
-    let after = radar::render(&scene, editor.doc.as_ref()).unwrap();
+    let after = radar::render(&scene, editor.document()).unwrap();
     assert_ne!(before.image, after.image);
     publish(
         &mut workbench,
@@ -116,7 +116,7 @@ fn navigator_reuses_the_texture_across_unit_edits_and_scene_publication() {
     );
     assert_eq!(workbench.overview.as_ref().unwrap().id(), waypoint_texture);
 
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     doc.set(Target::Overlay([20, 20]), Some(Value::Overlay(0, 1)))
         .unwrap();
     editor.commit(&scene, "overlay");
@@ -167,7 +167,7 @@ fn real_map_navigator_edit_profile() {
     let scene = ra2_map_scene::map::load_scene(&mut install, &map).unwrap();
     let (mut editor, ctx, root) = crate::test_support::editor();
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     let (first, second) = scene
         .cells
         .iter()
@@ -192,8 +192,7 @@ fn real_map_navigator_edit_profile() {
     for index in 0..7 {
         let at = if index % 2 == 0 { second } else { first };
         editor
-            .doc
-            .as_mut()
+            .document_mut_for_test()
             .unwrap()
             .set(
                 Target::Record(id),
@@ -202,7 +201,7 @@ fn real_map_navigator_edit_profile() {
             .unwrap();
         editor.commit(&scene, "move unit");
         assert_eq!(
-            editor.doc.as_ref().unwrap().record(id).unwrap().cell(),
+            editor.document().unwrap().record(id).unwrap().cell(),
             Some(at)
         );
         let previous = workbench.overview.as_ref().unwrap().id();

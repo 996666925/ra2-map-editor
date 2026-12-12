@@ -6,7 +6,13 @@ fn waypoint_number_property_edits_canvas_selection_and_preserves_history() {
     let (mut editor, _, root) = editor();
     let scene = terrain_scene();
     editor.attach(&scene);
-    editor.doc.as_mut().unwrap().waypoint(42, [20, 20]).unwrap();
+    editor
+        .session
+        .document
+        .as_mut()
+        .unwrap()
+        .waypoint(42, [20, 20])
+        .unwrap();
     editor.commit(&scene, "fixture");
     let id = editor
         .records
@@ -18,7 +24,14 @@ fn waypoint_number_property_edits_canvas_selection_and_preserves_history() {
     editor.pointer(&scene, Some([20, 20]), true, false, true, Some(id));
     assert_eq!(editor.selected, Some(id));
     assert_eq!(editor.property_draft.waypoint, 42);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     {
         let mut harness = crate::test_support::harness()
             .with_context_setup(|ctx| {
@@ -67,16 +80,37 @@ fn waypoint_number_property_edits_canvas_selection_and_preserves_history() {
         "the placement-tool number must not change"
     );
     assert!(!editor.object_properties_dirty());
-    let after = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     assert_eq!(editor.property_draft.waypoint, 42);
     editor.history(true, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         after
     );
     assert_eq!(editor.property_draft.waypoint, 73);
@@ -89,7 +123,7 @@ fn waypoint_number_property_rejects_collisions_and_undo_cancels_input() {
     let (mut editor, _, root) = editor();
     let scene = terrain_scene();
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     doc.waypoint(42, [20, 20]).unwrap();
     doc.waypoint(73, [21, 20]).unwrap();
     editor.commit(&scene, "fixture");
@@ -100,7 +134,14 @@ fn waypoint_number_property_rejects_collisions_and_undo_cancels_input() {
         .map(|(&id, _)| id)
         .unwrap();
     editor.select(Some(id));
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     {
         let mut harness = crate::test_support::harness()
             .with_context_setup(|ctx| {
@@ -125,7 +166,14 @@ fn waypoint_number_property_rejects_collisions_and_undo_cancels_input() {
     assert_eq!(editor.property_draft.waypoint, 73);
     assert_eq!(editor.records[&id].key, "42");
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     editor.history(false, &scene);
@@ -134,10 +182,20 @@ fn waypoint_number_property_rejects_collisions_and_undo_cancels_input() {
     assert!(editor.property_error.is_empty());
     assert!(!editor.object_properties_dirty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
-    assert_eq!(editor.doc.as_ref().unwrap().undo_name(), Some("fixture"));
+    assert_eq!(
+        editor.session.document.as_ref().unwrap().undo_name(),
+        Some("fixture")
+    );
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -12,20 +12,72 @@ fn flatten_nudges_keep_the_tool_and_fixed_target_and_each_have_their_own_undo() 
     e.flatten_fixed = true;
     e.flatten_level = 9;
     e.height_step = 7;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.nudge_flatten_height(&scene, [20, 20], true);
-    assert_eq!(e.doc.as_ref().unwrap().terrain([20, 20]).unwrap().level, 1);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain([20, 20])
+            .unwrap()
+            .level,
+        1
+    );
     e.nudge_flatten_height(&scene, [20, 20], true);
-    assert_eq!(e.doc.as_ref().unwrap().terrain([20, 20]).unwrap().level, 2);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain([20, 20])
+            .unwrap()
+            .level,
+        2
+    );
     assert_eq!(e.terrain_mode, TerrainMode::Flatten);
     assert_eq!(e.flatten_level, 9);
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().terrain([20, 20]).unwrap().level, 1);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain([20, 20])
+            .unwrap()
+            .level,
+        1
+    );
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.nudge_flatten_height(&scene, [20, 20], true);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.cancel_active(&scene);
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
@@ -40,7 +92,14 @@ fn height_preview_freezes_all_settings_and_commits_its_exact_plan() {
     e.height_step = 4;
     e.smooth_heights = false;
     e.auto_lat = false;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, Some([21, 20]), false, true, false, None);
     let plan = e.raise_lower_plan(&scene, None).unwrap();
@@ -69,13 +128,31 @@ fn height_preview_freezes_all_settings_and_commits_its_exact_plan() {
         )
     });
     assert!(!output.shapes.is_empty());
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.pointer(&scene, None, false, false, true, None);
     for (&at, &v) in &plan.edits {
-        assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+        assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
     }
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -88,8 +165,9 @@ fn height_preview_clamps_raw_ground_and_rejects_a_partial_cliff_before_release()
     e.activate_terrain_mode(TerrainMode::Raise);
     e.smooth_heights = false;
     e.auto_lat = false;
-    let old = terrain_tools::value(e.doc.as_ref().unwrap(), &scene, [20, 20]);
-    e.doc
+    let old = terrain_tools::value(e.session.document.as_ref().unwrap(), &scene, [20, 20]);
+    e.session
+        .document
         .as_mut()
         .unwrap()
         .set(
@@ -105,7 +183,7 @@ fn height_preview_clamps_raw_ground_and_rejects_a_partial_cliff_before_release()
         e.raise_lower_plan(&scene, Some([20, 20])).unwrap().edits[&[20, 20]].level,
         127
     );
-    e.doc.as_mut().unwrap().cancel();
+    e.session.document.as_mut().unwrap().cancel();
     // Use the authoring fixture, which contains a complete multi-cell cliff.
     let f = ra2_map_assets::test_support::Fixture::with_authoring();
     let mut install = f.install();
@@ -126,14 +204,14 @@ fn height_preview_clamps_raw_ground_and_rejects_a_partial_cliff_before_release()
     .unwrap();
     e.attach(&scene);
     let ring = ra2_map_scene::cliff_tools::plan(
-        e.doc.as_ref().unwrap(),
+        e.session.document.as_ref().unwrap(),
         &scene,
         ra2_map_scene::cliff_tools::rectangle([40, 40], [52, 52]),
         0,
     )
     .unwrap();
-    ring.apply(e.doc.as_mut().unwrap()).unwrap();
-    e.doc.as_mut().unwrap().commit("cliffs");
+    ring.apply(e.session.document.as_mut().unwrap()).unwrap();
+    e.session.document.as_mut().unwrap().commit("cliffs");
     let stamp = ring
         .cliffs
         .iter()
@@ -186,7 +264,8 @@ fn height_preview_clamps_raw_ground_and_rejects_a_partial_cliff_before_release()
     e.smooth_heights = false;
     e.radius = 1;
     let missing = cells[1];
-    e.doc
+    e.session
+        .document
         .as_mut()
         .unwrap()
         .set(Target::Terrain(missing), Some(Value::Terrain(old)))
@@ -197,12 +276,28 @@ fn height_preview_clamps_raw_ground_and_rejects_a_partial_cliff_before_release()
             .unwrap()
             .contains("不完整")
     );
-    e.doc.as_mut().unwrap().commit("partial cliff");
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    e.session.document.as_mut().unwrap().commit("partial cliff");
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.pointer(&scene, Some(at), true, true, false, None);
     assert!(e.raise_lower_plan(&scene, None).is_err());
     e.pointer(&scene, None, false, false, true, None);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -227,7 +322,7 @@ fn raise_preview_draws_paved_slope_textures_and_commits_the_same_tiles() {
     )
     .unwrap();
     e.attach(&scene);
-    let doc = e.doc.as_mut().unwrap();
+    let doc = e.session.document.as_mut().unwrap();
     let road = ra2_map_scene::road_tools::plan(doc, &scene, [40, 50], [56, 50], false).unwrap();
     road.apply(doc).unwrap();
     doc.commit("paved road");
@@ -262,13 +357,31 @@ fn raise_preview_draws_paved_slope_textures_and_commits_the_same_tiles() {
             }));
         }
     }
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.pointer(&scene, None, false, false, true, None);
     for (&at, &v) in &plan.edits {
-        assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+        assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
     }
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
 
     e.smooth_heights = false;
     e.radius = 1;
@@ -276,7 +389,16 @@ fn raise_preview_draws_paved_slope_textures_and_commits_the_same_tiles() {
     let error = e.raise_lower_plan(&scene, None).err().unwrap();
     assert!(error.contains("整块公路"));
     e.pointer(&scene, None, false, false, true, None);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -302,7 +424,7 @@ fn unfilled_cliff_scene(e: &mut Editor) -> (MapScene, BTreeSet<Cell>) {
     .unwrap();
     e.attach(&scene);
     let ring = ra2_map_scene::cliff_tools::plan(
-        e.doc.as_ref().unwrap(),
+        e.session.document.as_ref().unwrap(),
         &scene,
         ra2_map_scene::cliff_tools::rectangle([40, 40], [52, 52]),
         0,
@@ -318,20 +440,25 @@ fn unfilled_cliff_scene(e: &mut Editor) -> (MapScene, BTreeSet<Cell>) {
                 group.category == ra2_map_assets::terrain_library::TerrainCategory::Cliff
             });
         if cliff {
-            e.doc
+            e.session
+                .document
                 .as_mut()
                 .unwrap()
                 .set(Target::Terrain(at), Some(Value::Terrain(v)))
                 .unwrap();
         }
     }
-    e.doc.as_mut().unwrap().commit("unfilled cliff outline");
+    e.session
+        .document
+        .as_mut()
+        .unwrap()
+        .commit("unfilled cliff outline");
     assert_eq!(
-        terrain_tools::value(e.doc.as_ref().unwrap(), &scene, [46, 46]).level,
+        terrain_tools::value(e.session.document.as_ref().unwrap(), &scene, [46, 46]).level,
         0
     );
     assert_eq!(
-        terrain_tools::value(e.doc.as_ref().unwrap(), &scene, [35, 46]).level,
+        terrain_tools::value(e.session.document.as_ref().unwrap(), &scene, [35, 46]).level,
         0
     );
     (scene, ring.interior)
@@ -343,7 +470,14 @@ fn raising_unfilled_cliff_interior_protects_the_exterior_in_raw_and_smooth_modes
     let (scene, interior) = unfilled_cliff_scene(&mut e);
     e.activate_terrain_mode(TerrainMode::Raise);
     e.radius = 31;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     for smooth in [false, true] {
         for absolute in [false, true] {
             for lat in [false, true] {
@@ -366,16 +500,40 @@ fn raising_unfilled_cliff_interior_protects_the_exterior_in_raw_and_smooth_modes
                     plan.edits.keys().all(|at| interior.contains(at)),
                     "dragging across the wall must keep the starting bank"
                 );
-                assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+                assert_eq!(
+                    e.session
+                        .document
+                        .as_ref()
+                        .unwrap()
+                        .snapshot()
+                        .bytes()
+                        .unwrap(),
+                    before
+                );
                 e.pointer(&scene, None, false, false, true, None);
                 for (&at, &v) in &plan.edits {
-                    assert_eq!(terrain_tools::value(e.doc.as_ref().unwrap(), &scene, at), v);
+                    assert_eq!(
+                        terrain_tools::value(e.session.document.as_ref().unwrap(), &scene, at),
+                        v
+                    );
                 }
                 e.history(false, &scene);
-                assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+                assert_eq!(
+                    e.session
+                        .document
+                        .as_ref()
+                        .unwrap()
+                        .snapshot()
+                        .bytes()
+                        .unwrap(),
+                    before
+                );
                 e.history(true, &scene);
                 for (&at, &v) in &plan.edits {
-                    assert_eq!(terrain_tools::value(e.doc.as_ref().unwrap(), &scene, at), v);
+                    assert_eq!(
+                        terrain_tools::value(e.session.document.as_ref().unwrap(), &scene, at),
+                        v
+                    );
                 }
                 e.history(false, &scene);
             }
@@ -424,7 +582,7 @@ fn raising_one_cell_diagonal_strokes_still_edits_every_sample() {
     e.pointer(&scene, None, false, false, true, None);
     for at in (20..=24).map(|x| [x, x]).chain([[26, 24]]) {
         assert_eq!(
-            terrain_tools::value(e.doc.as_ref().unwrap(), &scene, at).level,
+            terrain_tools::value(e.session.document.as_ref().unwrap(), &scene, at).level,
             1
         );
     }
@@ -466,7 +624,7 @@ fn vertex_raise_at_cliff_coordinates_keeps_the_picked_adjacent_ground_vertex() {
     e.height_vertices = true;
     e.height_step = 1;
     e.auto_lat = false;
-    let doc = e.doc.as_ref().unwrap();
+    let doc = e.session.document.as_ref().unwrap();
     let at = ra2_map_scene::cliff_tools::rectangle([38, 38], [54, 54])
         .into_iter()
         .find(|&at| {
@@ -519,7 +677,7 @@ fn smooth_raise_cannot_walk_around_an_open_cliff_and_raise_the_excluded_brush_ba
             })
         })
         .unwrap();
-    let doc = e.doc.as_mut().unwrap();
+    let doc = e.session.document.as_mut().unwrap();
     for at in ra2_map_scene::cliff_tools::rectangle([30, 30], [60, 60]) {
         if !doc.contains_cell(at) {
             continue;

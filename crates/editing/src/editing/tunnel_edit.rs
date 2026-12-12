@@ -993,7 +993,12 @@ impl TunnelEdit {
     }
 
     pub(super) fn options(&mut self, ui: &mut egui::Ui, scene: &MapScene, editor: &mut Editor) {
-        let entries = editor.doc.as_ref().map(rows).unwrap_or_default();
+        let entries = editor
+            .session
+            .document
+            .as_ref()
+            .map(rows)
+            .unwrap_or_default();
         ui.small(tr!(
             "编辑显式 [Tubes] 隧道路径。点击或拖动逐格绘制；入口是路径起点，出口由最后一步确定。"
         ));
@@ -1150,7 +1155,11 @@ impl TunnelEdit {
         }
         if let Some((tunnel, reciprocal)) = delete {
             let result = (|| -> Result<()> {
-                let doc = editor.doc.as_mut().context(tr!("没有可编辑地图"))?;
+                let doc = editor
+                    .session
+                    .document
+                    .as_mut()
+                    .context(tr!("没有可编辑地图"))?;
                 delete_tunnel(doc, scene, tunnel, reciprocal)?;
                 editor.commit(scene, "删除隧道");
                 Ok(())
@@ -1237,7 +1246,11 @@ impl TunnelEdit {
         target: Target,
         direction: u8,
     ) -> Result<()> {
-        let doc = editor.doc.as_ref().context(tr!("没有可编辑地图"))?;
+        let doc = editor
+            .session
+            .document
+            .as_ref()
+            .context(tr!("没有可编辑地图"))?;
         let value = doc.value(&target).context(tr!("请选择一条隧道"))?;
         let Value::Ini(bytes) = value else {
             anyhow::bail!("invalid tube target")
@@ -1269,7 +1282,7 @@ impl TunnelEdit {
                 Some(encoded),
             )
         } else {
-            editor.doc.as_mut().unwrap().atomic(|doc| {
+            editor.session.document.as_mut().unwrap().atomic(|doc| {
                 doc.set(target, Some(Value::Ini(encoded)))?;
                 doc.set_ini(
                     PORTAL_FACING_SECTION,
@@ -1296,7 +1309,11 @@ impl TunnelEdit {
         let entry = *draft.points.first().context(tr!("请先绘制入口"))?;
         let exit = *draft.points.last().context(tr!("请先绘制出口"))?;
         ensure!(exit != [0, 0], "{}", tr!("隧道出口不能是地图坐标 0,0"));
-        let source_doc = editor.doc.as_ref().context(tr!("没有可编辑地图"))?;
+        let source_doc = editor
+            .session
+            .document
+            .as_ref()
+            .context(tr!("没有可编辑地图"))?;
         let target = match draft.replace.clone() {
             Some(target) => target,
             None => Target::IniNew("Tubes".into(), next_key(source_doc, None)?),
@@ -1412,7 +1429,11 @@ impl TunnelEdit {
                 Some((Target::IniNew("Tubes".into(), key.clone()), key))
             }
         };
-        let doc = editor.doc.as_mut().context(tr!("没有可编辑地图"))?;
+        let doc = editor
+            .session
+            .document
+            .as_mut()
+            .context(tr!("没有可编辑地图"))?;
         doc.atomic(|doc| {
             if let Some(tunnel) = &replaced_tunnel {
                 restore_portal_backups(doc, scene, tunnel)?;
@@ -1510,7 +1531,7 @@ impl TunnelEdit {
         if !editor.tunnels_visible && editor.tool != Tool::Tunnel {
             return;
         }
-        let Some(doc) = &editor.doc else {
+        let Some(doc) = &editor.session.document else {
             return;
         };
         let project = |at: Cell| {

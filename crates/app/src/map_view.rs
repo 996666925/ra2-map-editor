@@ -194,7 +194,7 @@ impl MapView {
         {
             return;
         }
-        if self.editor.doc.is_none() {
+        if self.editor.document().is_none() {
             self.status = tr!("请先打开或新建地图。").into();
             return;
         }
@@ -206,7 +206,7 @@ impl MapView {
             self.map_resources_refresh = false;
         }
         self.directory = directory.clone();
-        self.editor.directory = directory;
+        self.editor.set_directory(directory);
         self.editor.require_structural_refresh();
         self.editor.refresh = true;
         self.status = tr!("正在刷新资源；地图修改与历史保留。").into();
@@ -278,9 +278,7 @@ impl MapView {
         self.workbench.size_guide.invalidate();
         self.workbench.canvas_pan = false;
         self.workbench.cancel_secondary = false;
-        self.editor.doc = None;
-        self.editor.refresh = false;
-        self.editor.directory = directory.clone();
+        self.editor.prepare_document_load(directory.clone());
         self.generation += 1;
         self.loading = true;
         self.error = None;
@@ -395,7 +393,7 @@ impl MapView {
         }
         if self.editor.saved {
             self.editor.saved = false;
-            if let Some(path) = &self.editor.target {
+            if let Some(path) = self.editor.target() {
                 self.name = path.display().to_string();
             }
             if self.leave_after_save && !self.editor.dirty() {
@@ -405,11 +403,7 @@ impl MapView {
                 }
             }
         }
-        if self.editor.refresh
-            && !self.workbench.management.open
-            && !self.editor.stroking
-            && let Some(doc) = &self.editor.doc
-        {
+        if self.editor.refresh && !self.workbench.management.open && !self.editor.stroking {
             self.editor.refresh = false;
             self.generation += 1;
             self.loading = true;
@@ -417,7 +411,11 @@ impl MapView {
             self.error = None;
             // Keep drawing the published scene while the worker prepares its
             // replacement. The worker never mutates callback-bound buffers.
-            let preview = self.workbench.map_settings.preview_snapshot(doc);
+            let preview = self
+                .editor
+                .document()
+                .map(|doc| self.workbench.map_settings.preview_snapshot(doc))
+                .unwrap_or_else(|| Err(anyhow::anyhow!(tr!("没有地图文档"))));
             let map_resources_refresh = std::mem::take(&mut self.map_resources_refresh);
             let request = preview.and_then(|(snapshot, profile)| {
                 if map_resources_refresh {
@@ -478,8 +476,7 @@ impl MapView {
             if let Some(identity) = message.preview
                 && self
                     .editor
-                    .doc
-                    .as_ref()
+                    .document()
                     .is_none_or(|doc| (doc.id, doc.state_id) != identity)
             {
                 self.editor.refresh = true;
@@ -553,9 +550,8 @@ impl MapView {
                         if !self.editor.stroking {
                             self.editor.feedback.clear();
                         }
-                        if let Some(doc) = &mut self.editor.doc {
-                            doc.resource_profile = Some(scene.revision.id());
-                        }
+                        self.editor
+                            .update_resource_profile(Some(scene.revision.id()));
                         if !visual_reused {
                             self.editor.cache(&scene);
                         }
@@ -771,14 +767,14 @@ impl MapView {
                     });
             });
         if start_management
-            && let Some(doc) = &self.editor.doc
+            && let Some(doc) = self.editor.document()
             && let Err(error) = self.workbench.management.prepare(doc, self.name.clone())
         {
             self.status = format!("{error:#}");
         }
         if start_layout_editor
             && self.editor.check_property_draft()
-            && let Some(doc) = self.editor.doc.as_ref()
+            && let Some(doc) = self.editor.document()
         {
             self.workbench.map_settings.enter_layout_workspace(doc);
         }
@@ -1257,7 +1253,7 @@ impl MapView {
                 }
             }
             if let Some(at) = at
-                && let Some(doc) = &self.editor.doc
+                && let Some(doc) = self.editor.document()
             {
                 let v = ra2_map_scene::terrain_tools::value(doc, scene, at);
                 painter.text(
@@ -1296,7 +1292,7 @@ impl MapView {
             .editor
             .markers(&painter, scene, rect, &camera, response.hover_pos());
         let task_hit = if self.editor.task_labels {
-            self.editor.doc.as_ref().and_then(|doc| {
+            self.editor.document().and_then(|doc| {
                 self.workbench.task_overlay.draw(
                     &painter,
                     doc,

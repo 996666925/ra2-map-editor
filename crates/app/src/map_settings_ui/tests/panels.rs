@@ -48,7 +48,7 @@ fn map_interface_is_edited_in_the_main_workspace_not_the_settings_window() {
     let (mut editor, _, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     let form = MapSettingsUi {
         open: true,
         tab: 7,
@@ -91,8 +91,7 @@ fn map_interface_is_edited_in_the_main_workspace_not_the_settings_window() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .snapshot()
             .bytes()
@@ -108,8 +107,7 @@ fn map_interface_is_edited_in_the_main_workspace_not_the_settings_window() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("VeraUI", "Parts"),
         "Part1"
@@ -130,8 +128,7 @@ fn map_interface_is_edited_in_the_main_workspace_not_the_settings_window() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .snapshot()
             .bytes()
@@ -155,8 +152,7 @@ fn map_interface_is_edited_in_the_main_workspace_not_the_settings_window() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("VeraUI.Part1", "Hold"),
         "BottomRight"
@@ -167,8 +163,7 @@ fn map_interface_is_edited_in_the_main_workspace_not_the_settings_window() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("VeraUI.Part1", "Hold"),
         "Middle"
@@ -180,8 +175,7 @@ fn map_interface_is_edited_in_the_main_workspace_not_the_settings_window() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("VeraUI.Part1", "Hold"),
         "Middle"
@@ -229,12 +223,12 @@ fn production_settings_apply_and_undo_through_map_settings() {
     harness.get_by_label("禁止生产海军").click();
     harness.run();
     assert!(harness.state().0.dirty());
-    let doc = harness.state().1.doc.as_ref().unwrap();
+    let doc = harness.state().1.document().unwrap();
     assert!(production_settings::read(doc).is_empty());
     harness.get_by_label("应用生产限制").click();
     harness.run();
     assert!(!harness.state().0.dirty());
-    let doc = harness.state().1.doc.as_ref().unwrap();
+    let doc = harness.state().1.document().unwrap();
     assert_eq!(doc.ini_text("ORCA", "TechLevel"), "-1");
     assert_eq!(doc.ini_text("DEST", "BuildLimit"), "0");
     let applied_state = doc.state_id;
@@ -247,7 +241,7 @@ fn production_settings_apply_and_undo_through_map_settings() {
     let (form, editor) = harness.state();
     assert!(!form.open);
     assert!(!form.dirty());
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.document().unwrap();
     assert_eq!(doc.state_id, applied_state);
     assert_eq!(doc.ini_text("ORCA", "TechLevel"), "-1");
     assert!(form.production.contains(&Restriction::Air));
@@ -277,17 +271,17 @@ fn production_settings_apply_and_undo_through_map_settings() {
     assert!(!harness.state().0.dirty());
     harness.get_by_label("应用生产限制").click();
     harness.run();
-    let doc = harness.state().1.doc.as_ref().unwrap();
+    let doc = harness.state().1.document().unwrap();
     assert!(doc.ini_value("ORCA", "TechLevel").is_none());
     assert_eq!(doc.ini_text("MODEJET", "BuildLimit"), "0");
     harness.get_by_label("撤销").click();
     harness.run();
-    let doc = harness.state().1.doc.as_ref().unwrap();
+    let doc = harness.state().1.document().unwrap();
     assert_eq!(doc.ini_text("ORCA", "TechLevel"), "-1");
     assert!(doc.ini_value("MODEJET", "BuildLimit").is_none());
     harness.get_by_label("撤销").click();
     harness.run();
-    let doc = harness.state().1.doc.as_ref().unwrap();
+    let doc = harness.state().1.document().unwrap();
     assert!(production_settings::read(doc).is_empty());
     assert!(doc.ini_value("ORCA", "TechLevel").is_none());
     assert!(doc.ini_value("DEST", "BuildLimit").is_none());

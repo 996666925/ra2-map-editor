@@ -15,7 +15,7 @@ impl MapView {
         let pos = rect.center() + egui::vec2(rect.width() * 0.24, 0.);
         match self.p2.stage {
             74 => {
-                let doc = self.editor.doc.as_ref().unwrap();
+                let doc = self.editor.document().unwrap();
                 self.p2.base_house = mission::ids(doc, Kind::House)
                     .last()
                     .context("House")?
@@ -59,7 +59,7 @@ impl MapView {
                 self.p2.stage = 76;
             }
             76 => {
-                let doc = self.editor.doc.as_ref().unwrap();
+                let doc = self.editor.document().unwrap();
                 let nodes = base_nodes::read(doc, &self.p2.base_house)?;
                 ensure!(
                     nodes.len() == self.p2.base_index + 1
@@ -72,7 +72,7 @@ impl MapView {
             }
             77 => {
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                    self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_after_click,
                     "node press wrote document before release"
                 );
@@ -81,7 +81,7 @@ impl MapView {
             }
             78 => {
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                    self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_after_click,
                     "node drag wrote document before release"
                 );
@@ -89,7 +89,7 @@ impl MapView {
                 self.p2.stage = 79;
             }
             79 => {
-                let doc = self.editor.doc.as_ref().unwrap();
+                let doc = self.editor.document().unwrap();
                 let nodes = base_nodes::read(doc, &self.p2.base_house)?;
                 ensure!(
                     nodes[self.p2.base_index].cell == [self.p2.at[0] + 2, self.p2.at[1]],
@@ -109,13 +109,13 @@ impl MapView {
                 );
                 self.editor.history(false, scene);
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                    self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_after_click,
                     "node move undo not atomic"
                 );
                 self.editor.history(true, scene);
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()? == after,
+                    self.editor.document().unwrap().snapshot().bytes()? == after,
                     "node move redo mismatch"
                 );
                 // Undo/redo requested a background scene refresh. Ask for a
@@ -147,7 +147,7 @@ impl MapView {
                     "Escape exited instead of cancelling node drag"
                 );
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                    self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_after_drag,
                     "Escape with release committed node drag"
                 );
@@ -163,7 +163,7 @@ impl MapView {
             }
             86 => {
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                    self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_after_drag,
                     "focus loss committed node drag"
                 );
@@ -174,7 +174,7 @@ impl MapView {
                 self.editor.history(false, scene);
                 self.editor.history(false, scene);
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                    self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_before,
                     "base gesture smoke did not restore document"
                 );
@@ -182,7 +182,7 @@ impl MapView {
                 self.workbench.mission.open = false;
                 // The UI gallery now also captures a real local AI form.
                 mission::create(
-                    self.editor.doc.as_mut().unwrap(),
+                    self.editor.document_mut_for_test().unwrap(),
                     Kind::AiTrigger,
                     "WINDOW_AI",
                     &self.p2.base_house,
@@ -191,7 +191,7 @@ impl MapView {
                 self.editor.commit(scene, "烟测：AI 触发器表单样例");
                 std::fs::write(
                     output.join("ai-authoring.map"),
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?,
+                    self.editor.document().unwrap().snapshot().bytes()?,
                 )?;
                 let path = output.join("report.json");
                 let mut report: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;

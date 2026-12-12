@@ -32,7 +32,7 @@ fn waypoint_canvas_click_move_cancel_history_and_reopen_preserve_identity() {
     view.editor.waypoint = 7; // Moving the clicked waypoint must ignore this palette index.
     let origin = [35, 35];
     let destination = [40, 37];
-    let doc = view.editor.doc.as_mut().unwrap();
+    let doc = view.editor.document_mut_for_test().unwrap();
     doc.waypoint(42, origin).unwrap();
     doc.set_ini("ScriptTypes", "0", Some(b"route".to_vec()))
         .unwrap();
@@ -45,14 +45,7 @@ fn waypoint_canvas_click_move_cancel_history_and_reopen_preserve_identity() {
         .find(|(_, r)| r.section == "Waypoints" && r.key == "42")
         .map(|(&id, _)| id)
         .unwrap();
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
     let ctx = egui::Context::default();
     frame(&mut view, &ctx, vec![]);
     let rect = view.workbench.canvas_rect.unwrap();
@@ -101,13 +94,7 @@ fn waypoint_canvas_click_move_cancel_history_and_reopen_preserve_identity() {
         );
         frame(&mut view, &ctx, vec![egui::Event::PointerMoved(target)]);
         assert_eq!(
-            view.editor
-                .doc
-                .as_ref()
-                .unwrap()
-                .snapshot()
-                .bytes()
-                .unwrap(),
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
             before
         );
         let cancel = if cancel_with_escape {
@@ -136,13 +123,7 @@ fn waypoint_canvas_click_move_cancel_history_and_reopen_preserve_identity() {
         frame(&mut view, &ctx, cancel);
         assert_eq!(view.editor.tool, Tool::Select);
         assert_eq!(
-            view.editor
-                .doc
-                .as_ref()
-                .unwrap()
-                .snapshot()
-                .bytes()
-                .unwrap(),
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
             before
         );
     }
@@ -175,35 +156,16 @@ fn waypoint_canvas_click_move_cancel_history_and_reopen_preserve_identity() {
     assert_eq!(view.editor.records()[&id].cell(), Some(destination));
     assert_eq!(view.editor.records()[&id].key, "42");
     assert_eq!(view.editor.waypoint, 7);
-    let after = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let after = view.editor.document().unwrap().snapshot().bytes().unwrap();
     assert_ne!(after, before);
     view.editor.history(false, &scene);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     view.editor.history(true, &scene);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         after
     );
     let path = root.join("moved-waypoint.map");
@@ -480,8 +442,7 @@ fn document_history_icons_match_toolbar_buttons_in_each_history_state() {
                     );
                     let view = harness.state_mut();
                     view.editor
-                        .doc
-                        .as_mut()
+                        .document_mut_for_test()
                         .unwrap()
                         .waypoint(7, [20, 20])
                         .unwrap();
@@ -521,15 +482,8 @@ fn language_settings_switch_both_ways_without_changing_map_or_draft() {
     let scene = terrain_scene();
     view.editor.attach(&scene);
     view.scene = Some(scene);
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
-    let state = view.editor.doc.as_ref().unwrap().state_id;
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
+    let state = view.editor.document().unwrap().state_id;
     let mut draft = "Name 地图 {language}".to_owned();
     let mut harness = crate::test_support::harness()
         .with_context_setup(setup)
@@ -563,15 +517,9 @@ fn language_settings_switch_both_ways_without_changing_map_or_draft() {
     harness.get_by_label("文件");
     drop(harness);
     assert_eq!(draft, "Name 地图 {language}");
-    assert_eq!(view.editor.doc.as_ref().unwrap().state_id, state);
+    assert_eq!(view.editor.document().unwrap().state_id, state);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);
@@ -583,7 +531,7 @@ fn map_settings_tabs_stay_inside_the_viewport_without_document_writes() {
     let (mut editor, _ctx, root) = crate::test_support::editor();
     let scene = terrain_scene();
     editor.attach(&scene);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     let mut settings = crate::map_settings_ui::MapSettingsUi::default();
     settings.open = true;
     for language in [
@@ -716,7 +664,7 @@ fn map_settings_tabs_stay_inside_the_viewport_without_document_writes() {
         }
     }
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(editor);
@@ -787,7 +735,7 @@ fn all_workbench_panel_layouts_fit_desktop_and_compact_viewports() {
             Arc::get_mut(&mut scene.palette).unwrap().bundled_ice_sets = Some([4096, 4160, 4224]);
         }
         view.editor.attach(&scene);
-        mission::seed(view.editor.doc.as_mut().unwrap()).unwrap();
+        mission::seed(view.editor.document_mut_for_test().unwrap()).unwrap();
         match panel {
             Panel::Library(tab) => view.editor.show_library(tab, "", ""),
             Panel::Terrain(mode) => view.editor.activate_terrain_mode(mode),
@@ -795,8 +743,7 @@ fn all_workbench_panel_layouts_fit_desktop_and_compact_viewports() {
             Panel::Object => {
                 let id = view
                     .editor
-                    .doc
-                    .as_mut()
+                    .document_mut_for_test()
                     .unwrap()
                     .add_record("Structures", [18, 20], "Neutral", "GAPOWR")
                     .unwrap();
@@ -820,14 +767,14 @@ fn all_workbench_panel_layouts_fit_desktop_and_compact_viewports() {
                 view.workbench.map_settings.tab = tab;
             }
             Panel::Mission(kind) => {
-                let id = mission::ids(view.editor.doc.as_ref().unwrap(), kind)
+                let id = mission::ids(view.editor.document().unwrap(), kind)
                     .first()
                     .cloned()
                     .unwrap_or_default();
                 view.workbench.mission.navigate(&view.editor, kind, id);
             }
             Panel::BaseNodes => {
-                let house = mission::ids(view.editor.doc.as_ref().unwrap(), Kind::House)[0].clone();
+                let house = mission::ids(view.editor.document().unwrap(), Kind::House)[0].clone();
                 view.workbench
                     .mission
                     .navigate(&view.editor, Kind::House, house.clone());
@@ -835,14 +782,7 @@ fn all_workbench_panel_layouts_fit_desktop_and_compact_viewports() {
             }
         }
         view.scene = Some(scene);
-        let before = view
-            .editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap();
+        let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
         let canvas = std::cell::Cell::new(egui::Rect::NOTHING);
         let mut directory = String::from("D:/YR");
         let mut workspace = crate::workspace::Workspace::default();
@@ -914,13 +854,7 @@ fn all_workbench_panel_layouts_fit_desktop_and_compact_viewports() {
         }
         drop(harness);
         assert_eq!(
-            view.editor
-                .doc
-                .as_ref()
-                .unwrap()
-                .snapshot()
-                .bytes()
-                .unwrap(),
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
             before,
             "{name}: document changed"
         );

@@ -279,20 +279,21 @@ fn audit_water(
                 if mode == TerrainMode::ShoreRepair {
                     // Replace one wet corner subtile on each bank with open
                     // water to create broken templates without changing extent.
-                    let doc = editor.doc.as_mut().unwrap();
-                    let water = doc.terrain([54, 80]).context("water seed")?;
-                    for at in [seed[0], reflected[0]] {
-                        let old = doc.terrain(at).context("shore corner")?;
-                        anyhow::ensure!(
-                            old != water && ra2_map_scene::shore_tools::wet(scene, old)
-                        );
-                        doc.set(Target::Terrain(at), Some(Value::Terrain(water)))?;
-                    }
-                    doc.commit("damage shore corners");
+                    editor.edit_document(scene, "damage shore corners", |doc| {
+                        let water = doc.terrain([54, 80]).context("water seed")?;
+                        for at in [seed[0], reflected[0]] {
+                            let old = doc.terrain(at).context("shore corner")?;
+                            anyhow::ensure!(
+                                old != water && ra2_map_scene::shore_tools::wet(scene, old)
+                            );
+                            doc.set(Target::Terrain(at), Some(Value::Terrain(water)))?;
+                        }
+                        Ok(())
+                    })?;
                 }
             }
         }
-        let before = actual.doc.as_ref().unwrap().snapshot().bytes()?;
+        let before = actual.document().unwrap().snapshot().bytes()?;
         actual.symmetry = if horizontal {
             SymmetryMode::Horizontal
         } else {
@@ -303,10 +304,10 @@ fn audit_water(
         }
         draw_water(&mut actual, scene, mode, &path);
         println!("{name}: {}", actual.status);
-        let actual_bytes = actual.doc.as_ref().unwrap().snapshot().bytes()?;
+        let actual_bytes = actual.document().unwrap().snapshot().bytes()?;
         draw_water(&mut expected, scene, mode, &path);
         draw_water(&mut expected, scene, mode, &mirror);
-        let expected_bytes = expected.doc.as_ref().unwrap().snapshot().bytes()?;
+        let expected_bytes = expected.document().unwrap().snapshot().bytes()?;
         if actual_bytes == before || expected_bytes == before {
             eprintln!("{name} produced no edits (reference: {})", expected.status);
             failed.push(name);
@@ -347,13 +348,13 @@ fn audit_shifted_plateau(install: &mut Install, scene: &MapScene, out: &Path) ->
     for (a, b) in [(a, b), (reflected(a), reflected(b))] {
         drag(&mut expected, scene, TerrainMode::Plateau, a, b);
     }
-    let doc = actual.doc.as_ref().unwrap();
+    let doc = actual.document().unwrap();
     anyhow::ensure!(
         doc.terrain(a).is_some_and(|v| v.level == 4)
             && doc.terrain(reflected(a)).is_some_and(|v| v.level == 4)
     );
     let a = doc.snapshot().bytes()?;
-    let b = expected.doc.as_ref().unwrap().snapshot().bytes()?;
+    let b = expected.document().unwrap().snapshot().bytes()?;
     let name = "plateau-horizontal-offset";
     render(install, a.clone(), out, name)?;
     render(install, b.clone(), out, &format!("{name}-reference"))?;
@@ -378,31 +379,32 @@ fn audit_transport(install: &mut Install, scene: &MapScene, out: &Path) -> Resul
             vec![([81, 41], [115, 66])]
         };
         for e in [&mut actual, &mut expected] {
-            let doc = e.doc.as_mut().unwrap();
-            for &(a, b) in &banks {
-                for (a, b) in [(a, b), (swap(a), swap(b))] {
-                    let cells = cliff_tools::rectangle(a, b);
-                    let plan = if kind.high() {
-                        cliff_tools::plan(doc, scene, cells, 0)?
-                    } else {
-                        shore_tools::plan(doc, scene, cells, Some(true))?
-                    };
-                    plan.apply(doc)?;
+            e.edit_document(scene, "bridge banks", |doc| {
+                for &(a, b) in &banks {
+                    for (a, b) in [(a, b), (swap(a), swap(b))] {
+                        let cells = cliff_tools::rectangle(a, b);
+                        let plan = if kind.high() {
+                            cliff_tools::plan(doc, scene, cells, 0)?
+                        } else {
+                            shore_tools::plan(doc, scene, cells, Some(true))?
+                        };
+                        plan.apply(doc)?;
+                    }
                 }
-            }
-            e.commit(scene, "bridge banks");
+                Ok(())
+            })?;
             e.bridge_kind = kind;
         }
-        let before = actual.doc.as_ref().unwrap().snapshot().bytes()?;
+        let before = actual.document().unwrap().snapshot().bytes()?;
         actual.symmetry = SymmetryMode::Vertical;
         drag(&mut actual, scene, TerrainMode::Bridge, start, end);
         for (a, b) in [(start, end), (swap(start), swap(end))] {
-            let doc = expected.doc.as_mut().unwrap();
-            bridge_tools::plan(doc, scene, a, b, kind)?.apply(doc)?;
-            expected.commit(scene, "reference bridge");
+            expected.edit_document(scene, "reference bridge", |doc| {
+                bridge_tools::plan(doc, scene, a, b, kind)?.apply(doc)
+            })?;
         }
-        let actual_bytes = actual.doc.as_ref().unwrap().snapshot().bytes()?;
-        let expected_bytes = expected.doc.as_ref().unwrap().snapshot().bytes()?;
+        let actual_bytes = actual.document().unwrap().snapshot().bytes()?;
+        let expected_bytes = expected.document().unwrap().snapshot().bytes()?;
         println!("{name}: {}", actual.status);
         render(install, actual_bytes.clone(), out, &name)?;
         render(
@@ -426,12 +428,12 @@ fn audit_transport(install: &mut Install, scene: &MapScene, out: &Path) -> Resul
         ("road-junction", TerrainMode::Road, [80, 52], [80, 44]),
         ("road-cut", TerrainMode::RoadCut, [85, 52], [89, 52]),
     ] {
-        let before = actual.doc.as_ref().unwrap().snapshot().bytes()?;
+        let before = actual.document().unwrap().snapshot().bytes()?;
         drag(&mut actual, scene, mode, a, b);
         drag(&mut expected, scene, mode, a, b);
         drag(&mut expected, scene, mode, swap(a), swap(b));
-        let actual_bytes = actual.doc.as_ref().unwrap().snapshot().bytes()?;
-        let expected_bytes = expected.doc.as_ref().unwrap().snapshot().bytes()?;
+        let actual_bytes = actual.document().unwrap().snapshot().bytes()?;
+        let expected_bytes = expected.document().unwrap().snapshot().bytes()?;
         println!("{name}: {}", actual.status);
         render(install, actual_bytes.clone(), out, name)?;
         render(
@@ -452,7 +454,7 @@ fn audit_transport(install: &mut Install, scene: &MapScene, out: &Path) -> Resul
     actual.attach(scene);
     actual.symmetry = SymmetryMode::Vertical;
     actual.activate_terrain_mode(TerrainMode::RoadPolyline);
-    let before = actual.doc.as_ref().unwrap().snapshot().bytes()?;
+    let before = actual.document().unwrap().snapshot().bytes()?;
     for at in path {
         actual.pointer(scene, Some(at), true, false, true, None);
     }
@@ -476,13 +478,15 @@ fn audit_transport(install: &mut Install, scene: &MapScene, out: &Path) -> Resul
     );
     output.textures_delta.clear();
     let mut expected = editor(scene, out)?;
-    let doc = expected.doc.as_mut().unwrap();
-    for path in [path, path.map(swap)] {
-        ra2_map_scene::road_tools::plan_polyline(doc, scene, &path, Default::default())?
-            .apply(doc)?;
-    }
-    let a = actual.doc.as_ref().unwrap().snapshot().bytes()?;
-    let b = doc.snapshot().bytes()?;
+    expected.edit_document(scene, "reference road polylines", |doc| {
+        for path in [path, path.map(swap)] {
+            ra2_map_scene::road_tools::plan_polyline(doc, scene, &path, Default::default())?
+                .apply(doc)?;
+        }
+        Ok(())
+    })?;
+    let a = actual.document().unwrap().snapshot().bytes()?;
+    let b = expected.document().unwrap().snapshot().bytes()?;
     anyhow::ensure!(a != before, "{}", actual.status);
     render(install, a.clone(), out, "road-polyline")?;
     render(install, b.clone(), out, "road-polyline-reference")?;
@@ -539,14 +543,14 @@ fn main() -> Result<()> {
             e.symmetry = SymmetryMode::Horizontal;
             e.pointer(&scene, Some(a), true, true, false, None);
             e.pointer(&scene, Some(b), false, true, false, None);
-            let live = e.doc.as_ref().unwrap().snapshot().bytes()?;
+            let live = e.document().unwrap().snapshot().bytes()?;
             e.pointer(&scene, Some(b), false, false, true, None);
-            let doc = e.doc.as_ref().unwrap();
+            let doc = e.document().unwrap();
             let saved = doc.snapshot().bytes()?;
             render(&mut install, saved.clone(), &out, name)?;
             for at in ra2_map_document::document::cell_line(a, b) {
                 let mirror = mirror_builtin(&scene, at, true).context("reflected brush cell")?;
-                let base = base.doc.as_ref().unwrap();
+                let base = base.document().unwrap();
                 let matched = if tool == Tool::Ore {
                     doc.overlay(at) != base.overlay(at) && doc.overlay(at) == doc.overlay(mirror)
                 } else {
@@ -562,7 +566,7 @@ fn main() -> Result<()> {
                 reference.pointer(&scene, Some(b), false, true, false, None);
                 reference.pointer(&scene, Some(b), false, false, true, None);
             }
-            let expected = reference.doc.as_ref().unwrap().snapshot().bytes()?;
+            let expected = reference.document().unwrap().snapshot().bytes()?;
             render(
                 &mut install,
                 expected.clone(),
@@ -595,7 +599,7 @@ fn main() -> Result<()> {
     e.pointer(&scene, Some([66, 66]), false, false, true, None);
     render(
         &mut install,
-        e.doc.as_ref().unwrap().snapshot().bytes()?,
+        e.document().unwrap().snapshot().bytes()?,
         &out,
         "cliff-plateau-horizontal",
     )?;
@@ -610,7 +614,7 @@ fn main() -> Result<()> {
     println!("vertical status: {}", e.status);
     render(
         &mut install,
-        e.doc.as_ref().unwrap().snapshot().bytes()?,
+        e.document().unwrap().snapshot().bytes()?,
         &out,
         "cliff-plateau-vertical",
     )?;
@@ -622,7 +626,7 @@ fn main() -> Result<()> {
     e.symmetry = SymmetryMode::Horizontal;
     e.pointer(&scene, Some([62, 62]), true, true, false, None);
     e.pointer(&scene, Some([62, 62]), false, false, true, None);
-    let stamped = e.doc.as_ref().unwrap().snapshot().bytes()?;
+    let stamped = e.document().unwrap().snapshot().bytes()?;
     let mut stamp_reference = editor(&scene, &out)?;
     stamp_reference.activate_tool(Tool::Terrain);
     stamp_reference.terrain_mode = TerrainMode::Template;
@@ -633,7 +637,7 @@ fn main() -> Result<()> {
     stamp_reference.pointer(&scene, Some([98, 98]), false, false, true, None);
     assert_eq!(
         stamped,
-        stamp_reference.doc.as_ref().unwrap().snapshot().bytes()?,
+        stamp_reference.document().unwrap().snapshot().bytes()?,
         "terrain template mirror differs from independent placement"
     );
     render(&mut install, stamped, &out, "terrain-template-horizontal")?;
@@ -646,7 +650,7 @@ fn main() -> Result<()> {
     e.pointer(&scene, Some([65, 62]), false, true, false, None);
     e.pointer(&scene, Some([65, 62]), false, false, true, None);
     println!("height brush status: {}", e.status);
-    let raised = e.doc.as_ref().unwrap().snapshot().bytes()?;
+    let raised = e.document().unwrap().snapshot().bytes()?;
     let mut height_reference = editor(&scene, &out)?;
     height_reference.activate_terrain_mode(TerrainMode::Raise);
     height_reference.pointer(&scene, Some([62, 62]), true, true, false, None);
@@ -660,7 +664,7 @@ fn main() -> Result<()> {
     assert_height_levels_equal(
         &mut install,
         raised.clone(),
-        height_reference.doc.as_ref().unwrap().snapshot().bytes()?,
+        height_reference.document().unwrap().snapshot().bytes()?,
     )?;
     render(&mut install, raised, &out, "height-horizontal")?;
 
@@ -672,15 +676,14 @@ fn main() -> Result<()> {
     e.pointer(&scene, Some([62, 72]), true, true, false, None);
     e.pointer(&scene, Some([62, 72]), false, false, true, None);
     let placed: Vec<_> = e
-        .doc
-        .as_ref()
+        .document()
         .unwrap()
         .record_iter()
         .filter(|(_, r)| r.section == "Structures")
         .map(|(_, r)| (r.type_id(), r.cell()))
         .collect();
     println!("building placement: {} {:?}", e.status, placed);
-    let building_bytes = e.doc.as_ref().unwrap().snapshot().bytes()?;
+    let building_bytes = e.document().unwrap().snapshot().bytes()?;
     let mut building_reference = editor(&scene, &out)?;
     building_reference.activate_tool(Tool::Place);
     building_reference.section = "Structures".into();
@@ -691,12 +694,7 @@ fn main() -> Result<()> {
     }
     assert_eq!(
         building_bytes,
-        building_reference
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()?,
+        building_reference.document().unwrap().snapshot().bytes()?,
         "placed structure mirror differs from independent placement"
     );
     render(&mut install, building_bytes, &out, "building-horizontal")?;
@@ -707,8 +705,7 @@ fn main() -> Result<()> {
     e.symmetry = SymmetryMode::Horizontal;
     e.pointer(&scene, Some([62, 78]), true, true, false, None);
     let waypoints: Vec<_> = e
-        .doc
-        .as_ref()
+        .document()
         .unwrap()
         .record_iter()
         .filter(|(_, r)| r.section == "Waypoints")
@@ -717,7 +714,7 @@ fn main() -> Result<()> {
     println!("waypoint placement: {} {:?}", e.status, waypoints);
     render(
         &mut install,
-        e.doc.as_ref().unwrap().snapshot().bytes()?,
+        e.document().unwrap().snapshot().bytes()?,
         &out,
         "waypoint-horizontal",
     )?;
@@ -729,7 +726,7 @@ fn main() -> Result<()> {
     e.pointer(&scene, Some([65, 62]), false, true, false, None);
     e.pointer(&scene, Some([65, 62]), false, false, true, None);
     println!("ore status: {}", e.status);
-    let ore_bytes = e.doc.as_ref().unwrap().snapshot().bytes()?;
+    let ore_bytes = e.document().unwrap().snapshot().bytes()?;
     let mut ore_reference = editor(&scene, &out)?;
     ore_reference.activate_tool(Tool::Ore);
     ore_reference.pointer(&scene, Some([62, 62]), true, true, false, None);
@@ -742,7 +739,7 @@ fn main() -> Result<()> {
     }
     assert_eq!(
         ore_bytes,
-        ore_reference.doc.as_ref().unwrap().snapshot().bytes()?,
+        ore_reference.document().unwrap().snapshot().bytes()?,
         "ore mirror differs from independent strokes"
     );
     render(&mut install, ore_bytes, &out, "ore-horizontal")?;

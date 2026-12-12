@@ -3,7 +3,7 @@ use super::*;
 fn large_workspace(size: [f32; 2], grouped: bool) -> Harness {
     let mut h = workspace(size);
     let state = h.state_mut();
-    let doc = state.editor.doc.as_mut().unwrap();
+    let doc = state.editor.document_mut_for_test().unwrap();
     for index in 0..600 {
         let id = format!("MASS{index:04}");
         let name = if grouped {

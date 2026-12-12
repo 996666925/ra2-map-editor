@@ -29,7 +29,7 @@ fn bot_controls_validate_without_a_map_and_can_return_to_native_ai() {
     harness.get_by_label("ui.wasm");
     assert!(harness.query_by_label("Playtest AI extension").is_none());
     assert!(harness.query_by_label("Map extension").is_none());
-    assert!(harness.state().1.doc.is_none());
+    assert!(harness.state().1.document().is_none());
     let imports: Vec<_> = harness.get_all_by_label("Import…").collect();
     assert_eq!(imports.len(), 3);
     assert!(
@@ -67,7 +67,7 @@ fn bot_controls_validate_without_a_map_and_can_return_to_native_ai() {
             )
             .is_none()
     );
-    assert!(harness.state().1.doc.is_none());
+    assert!(harness.state().1.document().is_none());
 }
 
 #[test]
@@ -112,9 +112,14 @@ fn ai_shares_the_module_list_and_removal_preserves_embedded_modules() {
             editor.attach(&scene);
             editor.play_options.ai_bot = file.display().to_string();
             for kind in [ModuleKind::Rules, ModuleKind::Ui] {
-                wasm_mission::apply_kind(kind, editor.doc.as_mut().unwrap(), Some(module)).unwrap();
+                wasm_mission::apply_kind(
+                    kind,
+                    editor.document_mut_for_test().unwrap(),
+                    Some(module),
+                )
+                .unwrap();
             }
-            let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+            let before = editor.document().unwrap().snapshot().bytes().unwrap();
             let mut harness = egui_kittest::Harness::<(WasmMissionUi, Editor)>::builder()
                 .with_context_setup(crate::ui_theme::install)
                 .with_context_setup(|ctx| {
@@ -191,8 +196,7 @@ fn ai_shares_the_module_list_and_removal_preserves_embedded_modules() {
                 harness
                     .state()
                     .1
-                    .doc
-                    .as_ref()
+                    .document()
                     .unwrap()
                     .snapshot()
                     .bytes()

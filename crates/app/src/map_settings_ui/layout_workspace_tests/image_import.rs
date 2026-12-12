@@ -21,7 +21,10 @@ fn png_import_registers_map_resources_selects_art_and_preserves_native_history()
     let map = root.join("mission.yrm");
     let before = bytes(&harness);
     std::fs::write(&map, &before).unwrap();
-    harness.state_mut().editor.target = Some(map.clone());
+    harness
+        .state_mut()
+        .editor
+        .set_target_for_test(Some(map.clone()));
     let source = root.join("透明图标.png");
     let mut rgba = Vec::new();
     for y in 0..40 {
@@ -186,7 +189,10 @@ fn invalid_png_reports_an_error_without_changing_map_or_history() {
     let map = root.join("mission.yrm");
     let before = bytes(&harness);
     std::fs::write(&map, &before).unwrap();
-    harness.state_mut().editor.target = Some(map.clone());
+    harness
+        .state_mut()
+        .editor
+        .set_target_for_test(Some(map.clone()));
     let source = root.join("broken.png");
     std::fs::write(&source, b"broken PNG").unwrap();
     harness.run();
@@ -229,7 +235,10 @@ fn pending_png_import_blocks_save_as_navigation_and_queued_history_commands() {
     let map = harness.state().root.join("mission.yrm");
     let before = bytes(&harness);
     std::fs::write(&map, &before).unwrap();
-    harness.state_mut().editor.target = Some(map.clone());
+    harness
+        .state_mut()
+        .editor
+        .set_target_for_test(Some(map.clone()));
     harness.run();
     let part = harness.state().form.ui_layout.as_ref().unwrap().parts[0].clone();
     assert!(art_import::queue(

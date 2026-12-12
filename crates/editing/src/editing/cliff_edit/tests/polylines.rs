@@ -7,7 +7,14 @@ fn polyline_high_side_dropdown_selects_a_direction_without_terrain_edits() {
     let scene = scene();
     e.attach(&scene);
     e.activate_terrain_mode(TerrainMode::CliffPolyline);
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     let mut harness = crate::test_support::harness()
         .with_context_setup(|ctx| {
             ctx.add_font_provider(Arc::new(
@@ -28,7 +35,16 @@ fn polyline_high_side_dropdown_selects_a_direction_without_terrain_edits() {
     assert!(harness.query_by_label("绘制方向左侧").is_none());
     drop(harness);
     assert!(!e.cliff_high_left);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -40,12 +56,28 @@ fn polyline_clicks_keep_a_draft_enter_commits_confirmed_vertices_and_history_is_
     e.attach(&scene);
     e.activate_terrain_mode(TerrainMode::CliffPolyline);
     e.cliff_high_left = false;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     for at in [[30, 30], [44, 30], [44, 44]] {
         e.pointer(&scene, Some(at), true, true, false, None);
         e.pointer(&scene, Some(at), false, false, true, None);
         assert!(e.stroking, "releasing a click must keep the polyline draft");
-        assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+        assert_eq!(
+            e.session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
     }
     let p = e.plateau_preview_plan(&scene, [44, 44]).unwrap();
     assert!(p.interior.is_empty());
@@ -59,13 +91,38 @@ fn polyline_clicks_keep_a_draft_enter_commits_confirmed_vertices_and_history_is_
     polyline_key(&mut e, &ctx, &scene, egui::Key::Enter);
     assert!(!e.stroking, "{}", e.status);
     for (&at, &v) in &p.edits {
-        assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+        assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
     }
-    let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.history(true, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -76,7 +133,14 @@ fn polyline_closes_on_first_vertex_and_can_retract_invalid_or_cancelled_drafts()
     let scene = scene();
     e.attach(&scene);
     e.activate_terrain_mode(TerrainMode::CliffPolyline);
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.pointer(&scene, Some([30, 30]), true, true, false, None);
     polyline_key(&mut e, &ctx, &scene, egui::Key::Enter);
     assert!(e.stroking, "invalid draft remains editable");
@@ -98,16 +162,34 @@ fn polyline_closes_on_first_vertex_and_can_retract_invalid_or_cancelled_drafts()
     e.pointer(&scene, Some([30, 30]), false, false, true, None);
     assert!(!e.stroking);
     for (&at, &v) in &p.edits {
-        assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+        assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
     }
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.pointer(&scene, Some([30, 30]), true, true, false, None);
     e.pointer(&scene, Some([44, 30]), true, true, false, None);
     polyline_key(&mut e, &ctx, &scene, egui::Key::Escape);
     assert!(!e.stroking);
     e.pointer(&scene, Some([44, 30]), false, false, true, None);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -119,19 +201,44 @@ fn polyline_zero_ground_pit_prompts_to_raise_ground_and_keeps_an_editable_draft(
     e.attach(&scene);
     e.activate_terrain_mode(TerrainMode::CliffPolyline);
     e.cliff_high_left = true;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     for at in [[30, 30], [44, 30], [44, 44], [30, 44], [30, 30]] {
         e.pointer(&scene, Some(at), true, true, false, None);
         e.pointer(&scene, Some(at), false, false, true, None);
     }
     assert!(e.status.contains("请先抬高地面"), "{}", e.status);
     assert!(e.stroking);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     polyline_key(&mut e, &ctx, &scene, egui::Key::Backspace);
     assert_eq!(e.plateau.gesture.as_ref().unwrap().path.len(), 4);
     polyline_key(&mut e, &ctx, &scene, egui::Key::Escape);
     assert!(!e.stroking);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }

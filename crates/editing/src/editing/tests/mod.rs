@@ -16,6 +16,7 @@ fn poll_until(editor: &mut Editor, ctx: &egui::Context, condition: impl Fn(&Edit
 }
 
 mod brush_strokes;
+mod document_session;
 mod library;
 mod object_moves;
 mod persistence;

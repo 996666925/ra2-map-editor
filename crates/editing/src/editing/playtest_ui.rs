@@ -239,7 +239,12 @@ impl Editor {
             ui.selectable_value(&mut self.play_options.mission, true, tr!("单人任务"));
         });
         ui.separator();
-        let starts = self.doc.as_ref().map(map_starts).unwrap_or_default();
+        let starts = self
+            .session
+            .document
+            .as_ref()
+            .map(map_starts)
+            .unwrap_or_default();
         let mut invalid = None;
         egui::ScrollArea::vertical()
             .id_salt("playtest-options")
@@ -258,7 +263,7 @@ impl Editor {
                     ui.small(tr!(
                         "电脑阵营、部队和资金由地图任务定义；选择遭遇战可设置电脑对手。"
                     ));
-                    if let Some(doc) = &self.doc {
+                    if let Some(doc) = &self.session.document {
                         let player = doc.ini_text("Basic", "Player");
                         if !ra2_map_document::mission::ids(
                             doc,
@@ -406,7 +411,7 @@ impl Editor {
         if !Path::new(&self.executable).is_file() {
             invalid = Some(tr!("请在“游戏程序”中选择 vera20k.exe。").into());
         }
-        if self.doc.is_none() {
+        if self.session.document.is_none() {
             invalid = Some(tr!("请先打开或新建可编辑地图。").into());
         }
         if let Some(message) = &invalid {

@@ -63,7 +63,8 @@ fn assert_repair_ghost(multi: bool) {
         })
         .unwrap();
     let at = [36, 36];
-    e.doc
+    e.session
+        .document
         .as_mut()
         .unwrap()
         .set(
@@ -76,7 +77,7 @@ fn assert_repair_ghost(multi: bool) {
             })),
         )
         .unwrap();
-    e.doc.as_mut().unwrap().commit("old subtile");
+    e.session.document.as_mut().unwrap().commit("old subtile");
     e.activate_terrain_mode(TerrainMode::CliffHeightRepair);
     e.pointer(&scene, Some(at), true, true, false, None);
     let camera = crate::camera::MapCamera {

@@ -97,7 +97,7 @@ impl Editor {
             self.stroking = true;
             self.object_brush.gesture = Some(Gesture {
                 occupancy: Arc::new(placement::Occupancy::new(
-                    self.doc.as_ref().unwrap(),
+                    self.session.document.as_ref().unwrap(),
                     scene,
                     &BTreeSet::new(),
                 )),
@@ -123,18 +123,24 @@ impl Editor {
         }
         let mut changed = false;
         if down || press || release {
-            if let Some(origin) = self.brush_direction.line_origin() {
+            if let Some(origin) = self.gesture.brush_direction.line_origin() {
                 let segment = self.object_brush.segment.get_or_insert_with(|| {
                     let mut gesture = self.object_brush.gesture.as_ref().unwrap().clone();
                     gesture.last = Some(origin);
                     ObjectSegment {
-                        document: self.doc.as_ref().unwrap().edit_checkpoint(),
+                        document: self.session.document.as_ref().unwrap().edit_checkpoint(),
                         gesture,
                         feedback: self.feedback.clone(),
                     }
                 });
                 if at.is_some() && self.object_brush.gesture.as_ref().unwrap().last != at {
-                    if let Err(e) = self.doc.as_mut().unwrap().restore_edit(&segment.document) {
+                    if let Err(e) = self
+                        .session
+                        .document
+                        .as_mut()
+                        .unwrap()
+                        .restore_edit(&segment.document)
+                    {
                         self.abort_stroke(scene, e);
                         return true;
                     }
@@ -147,7 +153,7 @@ impl Editor {
             }
         }
         let g = self.object_brush.gesture.as_mut().unwrap();
-        let symmetry = self.pending_symmetry;
+        let symmetry = self.gesture.pending_symmetry;
         if down || press || release {
             if let Some(at) = at {
                 let line = cell_line(g.last.unwrap_or(at), at);
@@ -185,7 +191,7 @@ impl Editor {
                     }
                     let result = footprint.and_then(|cells| {
                         let id = place(
-                            self.doc.as_mut().unwrap(),
+                            self.session.document.as_mut().unwrap(),
                             scene,
                             &g.settings,
                             &g.occupancy,
@@ -229,14 +235,17 @@ impl Editor {
                 self.cache(scene);
             }
             if self.auto_walls && g.settings.section == "Structures" {
-                let result =
-                    terrain_tools::connect_walls(self.doc.as_mut().unwrap(), scene, &self.feedback);
+                let result = terrain_tools::connect_walls(
+                    self.session.document.as_mut().unwrap(),
+                    scene,
+                    &self.feedback,
+                );
                 if let Err(error) = result {
                     self.abort_stroke(scene, error);
                     return true;
                 }
             }
-            self.pending_symmetry = None;
+            self.gesture.pending_symmetry = None;
             self.commit(scene, "刷对象");
             if let Some(id) = g.selected {
                 self.select(Some(id));

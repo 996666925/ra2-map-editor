@@ -20,7 +20,7 @@ fn map_size_applies_in_one_click_and_reports_blocked_migrations() {
     let (mut editor, _, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
-    let original_bytes = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let original_bytes = editor.document().unwrap().snapshot().bytes().unwrap();
     let form = MapSettingsUi {
         open: true,
         ..Default::default()
@@ -70,7 +70,7 @@ fn map_size_applies_in_one_click_and_reports_blocked_migrations() {
     apply(&mut harness);
     let (form, editor) = harness.state();
     assert!(!form.dirty(), "{}", form.message);
-    let header = &editor.doc.as_ref().unwrap().base.header;
+    let header = &editor.document().unwrap().base.header;
     assert_eq!(header.local_left, 2);
     assert_eq!(header.local_top, 4);
     assert_eq!(header.local_width, 16);
@@ -105,7 +105,7 @@ fn map_size_applies_in_one_click_and_reports_blocked_migrations() {
     apply(&mut harness);
     let (form, editor) = harness.state();
     assert!(!form.dirty(), "{}", form.message);
-    let header = &editor.doc.as_ref().unwrap().base.header;
+    let header = &editor.document().unwrap().base.header;
     assert_eq!((header.width, header.height), (24, 25));
     assert_eq!((header.local_width, header.local_height), (20, 13));
 
@@ -117,8 +117,7 @@ fn map_size_applies_in_one_click_and_reports_blocked_migrations() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .snapshot()
             .bytes()
@@ -158,7 +157,7 @@ fn map_size_applies_in_one_click_and_reports_blocked_migrations() {
     harness.state_mut().0.open = true;
     harness.run();
     let (form, editor) = harness.state();
-    let expected = Options::from_document(editor.doc.as_ref().unwrap());
+    let expected = Options::from_document(editor.document().unwrap());
     assert_eq!(form.options.as_ref(), Some(&expected));
     drop(harness);
     std::fs::remove_dir_all(root).unwrap();

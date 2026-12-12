@@ -8,16 +8,36 @@ fn click(editor: &mut Editor, scene: &MapScene, at: Cell) -> Result<()> {
     Ok(())
 }
 fn undo_redo(editor: &mut Editor, scene: &MapScene, before: Vec<u8>) -> Result<()> {
-    let after = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+    let after = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()?;
     ensure!(after != before, "操作未产生修改");
     editor.history(false, scene);
     ensure!(
-        editor.doc.as_ref().unwrap().snapshot().bytes()? == before,
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()?
+            == before,
         "撤销不一致"
     );
     editor.history(true, scene);
     ensure!(
-        editor.doc.as_ref().unwrap().snapshot().bytes()? == after,
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()?
+            == after,
         "重做不一致"
     );
     Ok(())
@@ -36,7 +56,8 @@ impl Editor {
             self.type_id = type_id.into();
             click(self, scene, at)?;
             ensure!(
-                self.doc
+                self.session
+                    .document
                     .as_ref()
                     .unwrap()
                     .records()
@@ -49,7 +70,8 @@ impl Editor {
         self.infantry_subcell = 1;
         click(self, scene, [64, 90])?;
         ensure!(
-            self.doc
+            self.session
+                .document
                 .as_ref()
                 .unwrap()
                 .records()
@@ -60,10 +82,10 @@ impl Editor {
             "步兵子格放置失败"
         );
         self.infantry_subcell = 0;
-        let before = self.doc.as_ref().unwrap().snapshot().bytes()?;
+        let before = self.session.document.as_ref().unwrap().snapshot().bytes()?;
         self.pointer(scene, Some([64, 90]), true, false, true, None);
         ensure!(
-            self.doc.as_ref().unwrap().snapshot().bytes()? == before,
+            self.session.document.as_ref().unwrap().snapshot().bytes()? == before,
             "同子格冲突未阻止"
         );
         for (section, at) in [("Terrain", [65, 90]), ("Smudge", [66, 90])] {
@@ -81,14 +103,15 @@ impl Editor {
             click(self, scene, at)?;
         }
         let id = self
-            .doc
+            .session
+            .document
             .as_ref()
             .unwrap()
             .records()
             .iter()
             .find_map(|(&id, r)| (r.section == "Units" && r.cell() == Some([63, 90])).then_some(id))
             .context("no tank")?;
-        let doc = self.doc.as_mut().unwrap();
+        let doc = self.session.document.as_mut().unwrap();
         let mut r = doc.records()[&id].clone();
         r.value.extend_from_slice(b",\xd6\xd0,extension");
         doc.set(Target::Record(id), Some(Value::Record(r.clone())))?;
@@ -99,7 +122,7 @@ impl Editor {
         self.property_draft.extra.insert(8, "100".into());
         self.apply_object_properties(scene, &r, id)?;
         ensure!(
-            self.doc.as_ref().unwrap().records()[&id]
+            self.session.document.as_ref().unwrap().records()[&id]
                 .value
                 .ends_with(b",\xd6\xd0,extension"),
             "属性编辑破坏尾字段"
@@ -109,7 +132,7 @@ impl Editor {
         let clone = self.selected.context("克隆未选中新对象")?;
         ensure!(
             clone != id
-                && self.doc.as_ref().unwrap().records()[&clone]
+                && self.session.document.as_ref().unwrap().records()[&clone]
                     .value
                     .ends_with(b",\xd6\xd0,extension"),
             "克隆属性丢失"
@@ -134,7 +157,7 @@ impl Editor {
         self.terrain_mode = TerrainMode::Template;
         self.brush = road;
         click(self, scene, [60, 92])?;
-        let doc = self.doc.as_mut().unwrap();
+        let doc = self.session.document.as_mut().unwrap();
         ra2_map_document::mission::create(
             doc,
             ra2_map_document::mission::Kind::Trigger,
@@ -159,10 +182,10 @@ impl Editor {
                 .any(|c| c.cell_tag.as_deref() == Some(tag.as_bytes())),
             "未复制格子标签"
         );
-        let before = self.doc.as_ref().unwrap().snapshot().bytes()?;
+        let before = self.session.document.as_ref().unwrap().snapshot().bytes()?;
         self.region_action(scene, Action::Paste);
         click(self, scene, [80, 110])?;
-        let doc = self.doc.as_ref().unwrap();
+        let doc = self.session.document.as_ref().unwrap();
         ensure!(
             doc.ini_text("CellTags", "110083") == tag && doc.ini_text("CellTags", "90063") == tag,
             "共享 Tag 复制失败"
@@ -185,16 +208,22 @@ impl Editor {
         );
         undo_redo(self, scene, before)?;
         self.tool = Tool::RegionMove;
-        let before = self.doc.as_ref().unwrap().snapshot().bytes()?;
+        let before = self.session.document.as_ref().unwrap().snapshot().bytes()?;
         click(self, scene, [61, 90])?;
         ensure!(
-            self.doc.as_ref().unwrap().records()[&id].cell() == Some([64, 90]),
+            self.session.document.as_ref().unwrap().records()[&id].cell() == Some([64, 90]),
             "区域移动未保留记录身份"
         );
         ensure!(
-            self.doc.as_ref().unwrap().ini_text("CellTags", "90064") == tag
+            self.session
+                .document
+                .as_ref()
+                .unwrap()
+                .ini_text("CellTags", "90064")
+                == tag
                 && self
-                    .doc
+                    .session
+                    .document
                     .as_ref()
                     .unwrap()
                     .ini_value("CellTags", "90063")
@@ -207,7 +236,8 @@ impl Editor {
         self.tool = Tool::Region;
         self.region_action(scene, Action::Cut);
         ensure!(
-            self.doc
+            self.session
+                .document
                 .as_ref()
                 .unwrap()
                 .ini_value("CellTags", "90063")
@@ -215,23 +245,39 @@ impl Editor {
             "剪切未移除 CellTag"
         );
         ensure!(
-            !self.doc.as_ref().unwrap().records().contains_key(&id),
+            !self
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .records()
+                .contains_key(&id),
             "剪切未移除对象"
         );
         self.history(false, scene);
         ensure!(
-            self.doc.as_ref().unwrap().ini_text("CellTags", "90063") == tag,
+            self.session
+                .document
+                .as_ref()
+                .unwrap()
+                .ini_text("CellTags", "90063")
+                == tag,
             "剪切撤销未恢复 CellTag"
         );
         ensure!(
-            self.doc.as_ref().unwrap().records().contains_key(&id),
+            self.session
+                .document
+                .as_ref()
+                .unwrap()
+                .records()
+                .contains_key(&id),
             "剪切撤销未恢复对象"
         );
-        let before = self.doc.as_ref().unwrap().snapshot().bytes()?;
+        let before = self.session.document.as_ref().unwrap().snapshot().bytes()?;
         self.tool = Tool::Paste;
         self.pointer(scene, Some([1, 1]), true, false, true, None);
         ensure!(
-            self.doc.as_ref().unwrap().snapshot().bytes()? == before,
+            self.session.document.as_ref().unwrap().snapshot().bytes()? == before,
             "越界粘贴部分写入"
         );
         let path = output.join("region-objects.map");

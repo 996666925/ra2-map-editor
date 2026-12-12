@@ -121,16 +121,16 @@ impl MapView {
         match self.p2.stage {
             0 => {
                 std::fs::create_dir_all(output)?;
-                ensure!(self.editor.doc.is_some(), "该地图不可编辑");
+                ensure!(self.editor.document().is_some(), "该地图不可编辑");
                 if !self.p2.interactions_checked {
                     self.p2.new_map = scene.source.origin == "新建地图";
                 }
                 if self.p2.new_map {
                     ensure!(
-                        self.editor.dirty() && self.editor.target.is_none(),
+                        self.editor.dirty() && self.editor.target().is_none(),
                         "新建地图必须未保存且无磁盘目标"
                     );
-                    let doc = self.editor.doc.as_ref().unwrap();
+                    let doc = self.editor.document().unwrap();
                     self.p2.starts = doc
                         .records()
                         .values()
@@ -170,7 +170,7 @@ impl MapView {
                         return Ok(false);
                     }
                 }
-                let doc = self.editor.doc.as_ref().unwrap();
+                let doc = self.editor.document().unwrap();
                 let occupied: std::collections::BTreeSet<_> = doc
                     .records()
                     .values()
@@ -208,8 +208,8 @@ impl MapView {
                     .context("缺少可容纳烟测对象的空闲等高区域")?;
                 let at = [c.rx, c.ry];
                 self.p2.at = at;
-                self.p2.document = self.editor.doc.as_ref().unwrap().id;
-                let old = self.editor.doc.as_ref().unwrap().terrain(at);
+                self.p2.document = self.editor.document().unwrap().id;
+                let old = self.editor.document().unwrap().terrain(at);
                 self.editor.brush = scene
                     .brushes
                     .iter()
@@ -227,7 +227,7 @@ impl MapView {
                 self.editor.radius = 1;
                 if !self.p2.interactions_checked {
                     self.p2.interaction_before =
-                        self.editor.doc.as_ref().unwrap().snapshot().bytes()?;
+                        self.editor.document().unwrap().snapshot().bytes()?;
                     self.center = egui::pos2(c.screen_x + 30., c.screen_y + 15.);
                     self.zoom = 1.;
                     self.fit = false;
@@ -246,17 +246,17 @@ impl MapView {
                     .pointer(scene, Some([at[0] + 2, at[1]]), false, true, false, None);
                 self.editor.pointer(scene, None, false, false, true, None);
                 self.p2.terrain = (0..3).map(|dx| [at[0] + dx, at[1]]).collect();
-                let terrain = self.editor.doc.as_ref().unwrap().snapshot().bytes()?;
+                let terrain = self.editor.document().unwrap().snapshot().bytes()?;
                 self.editor.history(false, scene);
                 ensure!(
                     self.editor.dirty() == self.p2.new_map
-                        && self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                        && self.editor.document().unwrap().snapshot().bytes()?
                             == scene.source.bytes(),
                     "一笔地形未能整体撤销到原文和原始保存状态"
                 );
                 self.editor.history(true, scene);
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()? == terrain,
+                    self.editor.document().unwrap().snapshot().bytes()? == terrain,
                     "地形 redo 不确定"
                 );
                 self.p2.ore = [at[0] + 5, at[1]];
@@ -285,17 +285,11 @@ impl MapView {
                     .pointer(scene, Some(self.p2.infantry), true, true, false, None);
                 self.editor.pointer(scene, None, false, false, true, None);
                 ensure!(
-                    self.editor
-                        .doc
-                        .as_ref()
-                        .unwrap()
-                        .records()
-                        .values()
-                        .any(|r| {
-                            r.section == "Infantry"
-                                && r.type_id() == "E1"
-                                && r.cell() == Some(self.p2.infantry)
-                        }),
+                    self.editor.document().unwrap().records().values().any(|r| {
+                        r.section == "Infantry"
+                            && r.type_id() == "E1"
+                            && r.cell() == Some(self.p2.infantry)
+                    }),
                     "步兵放置未执行：{}",
                     self.editor.status
                 );
@@ -319,8 +313,7 @@ impl MapView {
                         .pointer(scene, Some(cell), false, false, true, None);
                     ensure!(
                         self.editor
-                            .doc
-                            .as_ref()
+                            .document()
                             .unwrap()
                             .records()
                             .values()
@@ -331,8 +324,7 @@ impl MapView {
                     ensure!(
                         !self
                             .editor
-                            .doc
-                            .as_ref()
+                            .document()
                             .unwrap()
                             .records()
                             .values()
@@ -345,7 +337,7 @@ impl MapView {
                 // Exercise native VXL body/gun appearance in four directions on the map.
                 for (index, facing) in [0u8, 64, 128, 192].into_iter().enumerate() {
                     let cell = [at[0] + index as u16 * 3, at[1] + 7];
-                    let doc = self.editor.doc.as_mut().unwrap();
+                    let doc = self.editor.document_mut_for_test().unwrap();
                     let id = doc.add_record("Units", cell, "Neutral", "HTNK")?;
                     let mut record = doc.records()[&id].clone();
                     let mut fields = record.fields();
@@ -366,7 +358,7 @@ impl MapView {
                 self.editor.waypoint = 0;
                 self.editor
                     .pointer(scene, Some(at), true, true, false, None);
-                let doc = self.editor.doc.as_ref().unwrap();
+                let doc = self.editor.document().unwrap();
                 ensure!(
                     doc.overlay(self.p2.ore).0 == scene.catalog.ore.context("矿石类型未解析")?,
                     "矿石画笔未执行"
@@ -384,8 +376,7 @@ impl MapView {
             1 => {
                 let path = self
                     .editor
-                    .recovery
-                    .as_ref()
+                    .recovery_path_for_test()
                     .context("没有自动恢复路径")?
                     .clone();
                 if !path.is_file() {
@@ -399,7 +390,7 @@ impl MapView {
                 self.p2.stage = 2;
             }
             2 => {
-                let doc = self.editor.doc.as_ref().context("恢复文档缺失")?;
+                let doc = self.editor.document().context("恢复文档缺失")?;
                 if doc.id == self.p2.document {
                     return Ok(false);
                 }
@@ -410,7 +401,7 @@ impl MapView {
                 let path = output.join("edited.map");
                 self.editor.io.send(Job::Save {
                     directory: Some(self.directory.clone()),
-                    source: self.editor.target.clone(),
+                    source: self.editor.target().cloned(),
                     snapshot: doc.snapshot(),
                     path,
                     expected: Expected::Capture,
@@ -447,13 +438,13 @@ impl MapView {
                     scene.source.bytes() == self.p2.expected,
                     "保存后重开字节不匹配"
                 );
-                let doc = self.editor.doc.as_ref().context("重开缺少可编辑文档")?;
+                let doc = self.editor.document().context("重开缺少可编辑文档")?;
                 ensure!(!doc.dirty(), "重开状态不干净");
                 if !self.p2.export_started {
                     self.editor.io.send(Job::Export {
                         snapshot: doc.snapshot(),
                         directory: self.directory.clone(),
-                        source: self.editor.target.clone(),
+                        source: self.editor.target().cloned(),
                         path: output.join("full-map.png"),
                         max_edge: 4096,
                         options: Default::default(),
@@ -622,7 +613,7 @@ impl MapView {
                         image.resolution()[1] as u32,
                         image::ColorType::Rgba8,
                     )?;
-                    let selected = self.editor.doc.as_ref().and_then(|doc| {
+                    let selected = self.editor.document().and_then(|doc| {
                         doc.records().iter().find_map(|(&id, record)| {
                             (record.type_id() == "GAPOWR"
                                 && record.cell() == Some(self.p2.building))
@@ -706,18 +697,14 @@ impl MapView {
             }
             10 => {
                 if save_capture(ctx, &output.join("blank.png"))? {
-                    let document = self.editor.doc.as_ref().context("新建文档缺失")?.id;
+                    let document = self.editor.document().context("新建文档缺失")?.id;
                     self.create(
                         self.directory.clone(),
                         crate::new_map::NewMapOptions::default(),
                     );
                     ensure!(
                         matches!(self.pending, Some(Leave::New(..)))
-                            && self
-                                .editor
-                                .doc
-                                .as_ref()
-                                .is_some_and(|doc| doc.id == document),
+                            && self.editor.document().is_some_and(|doc| doc.id == document),
                         "新建另一地图未保护尚未保存的空白地图"
                     );
                     // Cancel the pending replacement, then capture the real creation form.
@@ -857,7 +844,7 @@ impl MapView {
                 let at = [cell.rx, cell.ry];
                 let brush = &scene.brushes[self.editor.brush];
                 let placement = ra2_map_scene::terrain_tools::template_placement(
-                    self.editor.doc.as_ref().unwrap(),
+                    self.editor.document().unwrap(),
                     scene,
                     brush,
                     at,
@@ -881,7 +868,7 @@ impl MapView {
                 self.center = egui::pos2(x + 30., y + 15.);
                 self.zoom = 1.;
                 self.fit = false;
-                self.p2.plateau_before = self.editor.doc.as_ref().unwrap().snapshot().bytes()?;
+                self.p2.plateau_before = self.editor.document().unwrap().snapshot().bytes()?;
                 let pos = plateau_pointer(
                     self.workbench.canvas_rect.context("没有画布")?,
                     self.center,
@@ -922,7 +909,7 @@ impl MapView {
                 self.p2.input_events = pointer_events(pos, &[]);
                 ensure!(self.editor.stroking, "高台拖动被提前提交");
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()? == self.p2.plateau_before,
+                    self.editor.document().unwrap().snapshot().bytes()? == self.p2.plateau_before,
                     "高台拖动提前写入文档"
                 );
                 if self.p2.compact_started.unwrap().elapsed() < Duration::from_millis(350) {
@@ -957,7 +944,7 @@ impl MapView {
                 }
                 ensure!(!self.editor.stroking, "高台鼠标释放没有提交");
                 let plan = self.p2.plateau_plan.as_ref().context("高台预览缺失")?;
-                let doc = self.editor.doc.as_ref().unwrap();
+                let doc = self.editor.document().unwrap();
                 for (&at, &v) in &plan.edits {
                     ensure!(doc.terrain(at) == Some(v), "实际鼠标释放与高台预览不一致");
                 }
@@ -1014,7 +1001,7 @@ impl MapView {
                 report["passed"] = true.into();
                 report["region_paste_preview"] = "region-paste-preview.png".into();
                 std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
-                let doc = self.editor.doc.as_mut().context("no document")?;
+                let doc = self.editor.document_mut_for_test().context("no document")?;
                 let before = doc.snapshot().bytes()?;
                 let baseline_issues = ra2_map_document::mission::issues(doc).len();
                 let trigger = ra2_map_document::mission::seed(doc)?;
@@ -1073,7 +1060,10 @@ impl MapView {
                 // Keep the mission fixture's Houses for the later base-node
                 // checks while exercising the requested extended start count.
                 if self.p2.new_map && self.p2.starts.len() > 8 {
-                    let doc = self.editor.doc.as_mut().context("no mission map")?;
+                    let doc = self
+                        .editor
+                        .document_mut_for_test()
+                        .context("no mission map")?;
                     ra2_map_document::player_starts::set_count(doc, self.p2.starts.len() as u8)?;
                     self.editor.commit(scene, "extended playtest starts");
                 }
@@ -1114,8 +1104,7 @@ impl MapView {
                 }
                 let map = vera20k_core::map::map_file::load_from_bytes(
                     self.editor
-                        .doc
-                        .as_ref()
+                        .document()
                         .context("no playtest map")?
                         .snapshot()
                         .bytes()?,
@@ -1149,8 +1138,7 @@ impl MapView {
                 self.zoom = 1.;
                 self.fit = false;
                 self.p2.navigator_expected = self.center - egui::vec2(60., 30.);
-                self.p2.interaction_before =
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?;
+                self.p2.interaction_before = self.editor.document().unwrap().snapshot().bytes()?;
                 let canvas = self.workbench.canvas_rect.context("no canvas")?;
                 self.p2.input_events = vec![key_event(egui::Key::Space, true)];
                 self.p2
@@ -1182,7 +1170,7 @@ impl MapView {
                     self.p2.navigator_expected
                 );
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                    self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_before,
                     "space pan edited the map"
                 );
@@ -1296,7 +1284,7 @@ impl MapView {
             73 => {
                 ensure!(!self.editor.stroking, "focus loss left an active stroke");
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                    self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_before,
                     "focus loss committed an unfinished stroke"
                 );
@@ -1314,7 +1302,7 @@ impl MapView {
                 self.p2.stage = 18;
             }
             18 => {
-                let doc = self.editor.doc.as_ref().unwrap();
+                let doc = self.editor.document().unwrap();
                 let brush = &scene.brushes[self.editor.brush];
                 let value = doc.terrain(self.p2.at).context("快速点击未写入地形")?;
                 ensure!(
@@ -1358,7 +1346,7 @@ impl MapView {
                 self.p2.stage = 28;
             }
             28 => {
-                let doc = self.editor.doc.as_ref().unwrap();
+                let doc = self.editor.document().unwrap();
                 let brush = &scene.brushes[self.editor.brush];
                 for dx in 0..3 {
                     let value = doc
@@ -1380,7 +1368,7 @@ impl MapView {
             }
             47 => {
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                    self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_after_click,
                     "鼠标拖动未合并为一笔撤销"
                 );
@@ -1393,7 +1381,7 @@ impl MapView {
             }
             48 => {
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                    self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_after_drag,
                     "鼠标拖动重做不一致"
                 );
@@ -1407,7 +1395,7 @@ impl MapView {
                 let bounds = self.workbench.overview_bounds.context("导航缺少地图范围")?;
                 self.p2.navigator_expected = ra2_map_scene::radar::canvas_position(
                     scene,
-                    self.editor.doc.as_ref(),
+                    self.editor.document(),
                     bounds.min + bounds.size() * egui::vec2(0.27, 0.38),
                 );
                 self.p2.input_events = pointer_events(pointer, &[true, false]);
@@ -1443,7 +1431,7 @@ impl MapView {
                 ensure!(
                     self.center.distance(ra2_map_scene::radar::canvas_position(
                         scene,
-                        self.editor.doc.as_ref(),
+                        self.editor.document(),
                         self.workbench
                             .overview_bounds
                             .context("导航缺少地图范围")?
@@ -1453,7 +1441,7 @@ impl MapView {
                 );
                 self.editor.history(false, scene);
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                    self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_before,
                     "鼠标一笔撤销未恢复原文"
                 );

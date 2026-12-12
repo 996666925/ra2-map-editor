@@ -7,7 +7,14 @@ fn mirrored_road_routes_reflect_the_resolved_staircase_and_commit_it_once() {
     editor.attach(&scene);
     editor.symmetry = SymmetryMode::Vertical;
     editor.activate_terrain_mode(TerrainMode::RoadPolyline);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     for at in [[44, 23], [53, 32], [53, 39]] {
         editor.pointer(&scene, Some(at), true, false, true, None);
     }
@@ -21,7 +28,7 @@ fn mirrored_road_routes_reflect_the_resolved_staircase_and_commit_it_once() {
         "mirroring only the endpoints can choose a different staircase"
     );
     polyline_key(&mut editor, &ctx, &scene, egui::Key::Enter);
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     assert!(!editor.stroking, "{}", editor.status);
     assert!(
         preview
@@ -32,7 +39,14 @@ fn mirrored_road_routes_reflect_the_resolved_staircase_and_commit_it_once() {
     assert!(doc.snapshot().bytes().unwrap() != before);
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     drop(editor);
@@ -51,7 +65,7 @@ fn roads_crossing_the_axis_are_fitted_as_one_network_and_cut_in_one_step() {
         editor.pointer(&scene, Some(b), false, true, false, None);
         let preview = editor.plateau_preview_plan(&scene, b).unwrap();
         editor.pointer(&scene, Some(b), false, false, true, None);
-        let doc = editor.doc.as_ref().unwrap();
+        let doc = editor.session.document.as_ref().unwrap();
         assert!(!preview.edits.is_empty());
         assert!(
             preview
@@ -68,12 +82,26 @@ fn roads_crossing_the_axis_are_fitted_as_one_network_and_cut_in_one_step() {
             && stamp.origin[0].abs_diff(39) <= 2
             && stamp.origin[1].abs_diff(39) <= 2
     }));
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     let cut = draw(&mut editor, TerrainMode::RoadCut, [45, 39], [49, 39]);
     assert!(cut.edits.contains_key(&[47, 39]) && cut.edits.contains_key(&[39, 47]));
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     drop(editor);
@@ -86,7 +114,14 @@ fn road_line_respects_shift_and_commits_the_rendered_plan_in_one_edit() {
     let scene = scene_from_fixture(&ra2_map_assets::test_support::Fixture::with_joining(), 4);
     editor.attach(&scene);
     editor.activate_terrain_mode(TerrainMode::Road);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     let start = [26, 26];
     let end = [46, 42];
     editor.pointer(&scene, Some(start), true, true, false, None);
@@ -101,17 +136,34 @@ fn road_line_respects_shift_and_commits_the_rendered_plan_in_one_edit() {
     assert!(diagonal.interior.contains(&start) && diagonal.interior.contains(&end));
     assert_ne!(straight.edits, diagonal.edits);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     editor.pointer(&scene, Some(end), false, false, true, None);
     assert!(!editor.stroking, "{}", editor.status);
     for (&at, &v) in &diagonal.edits {
-        assert_eq!(editor.doc.as_ref().unwrap().terrain(at), Some(v));
+        assert_eq!(
+            editor.session.document.as_ref().unwrap().terrain(at),
+            Some(v)
+        );
     }
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     drop(editor);
@@ -124,7 +176,14 @@ fn road_route_start_clicked_in_one_frame_does_not_confirm_a_hover_leg() {
     let scene = scene_from_fixture(&ra2_map_assets::test_support::Fixture::with_joining(), 4);
     editor.attach(&scene);
     editor.activate_terrain_mode(TerrainMode::RoadPolyline);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     let start = [25, 27];
     let hover = [39, 27];
 
@@ -136,7 +195,14 @@ fn road_route_start_clicked_in_one_frame_does_not_confirm_a_hover_leg() {
     polyline_key(&mut editor, &ctx, &scene, egui::Key::Enter);
     assert!(editor.stroking);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
 
@@ -148,7 +214,14 @@ fn road_route_start_clicked_in_one_frame_does_not_confirm_a_hover_leg() {
     polyline_key(&mut editor, &ctx, &scene, egui::Key::Enter);
     assert!(!editor.stroking, "{}", editor.status);
     assert_ne!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     drop(editor);
@@ -164,7 +237,7 @@ fn road_route_hover_keeps_confirmed_diagonal_and_displays_it_behind_an_error() {
     let start = [38, 28];
     let first = [48, 38];
     let blocked = [48, 48];
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     doc.set(Target::Overlay(blocked), Some(Value::Overlay(0, 0)))
         .unwrap();
     doc.commit("block hover");
@@ -196,7 +269,7 @@ fn road_route_hover_keeps_confirmed_diagonal_and_displays_it_behind_an_error() {
         );
     }
     let result = editor.plateau.generate(
-        editor.doc.as_ref().unwrap(),
+        editor.session.document.as_ref().unwrap(),
         &scene,
         blocked,
         CutOptions::default(),
@@ -218,7 +291,14 @@ fn road_route_hover_keeps_confirmed_diagonal_and_displays_it_behind_an_error() {
         &editor.plateau_preview_plan(&scene, first).unwrap()
     ));
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     drop(editor);
@@ -231,7 +311,14 @@ fn road_route_connects_dragged_and_clicked_legs_and_commits_confirmed_points() {
     let scene = scene_from_fixture(&ra2_map_assets::test_support::Fixture::with_joining(), 4);
     editor.attach(&scene);
     editor.activate_terrain_mode(TerrainMode::RoadPolyline);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     let start = [25, 27];
     let first = [37, 27];
     let second = [37, 39];
@@ -269,27 +356,58 @@ fn road_route_connects_dragged_and_clicked_legs_and_commits_confirmed_points() {
         confirmed.edits
     );
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     polyline_key(&mut editor, &ctx, &scene, egui::Key::Enter);
     assert!(!editor.stroking, "{}", editor.status);
     for (&at, &v) in &confirmed.edits {
-        assert_eq!(editor.doc.as_ref().unwrap().terrain(at), Some(v));
+        assert_eq!(
+            editor.session.document.as_ref().unwrap().terrain(at),
+            Some(v)
+        );
     }
     assert_eq!(
-        terrain_tools::value(editor.doc.as_ref().unwrap(), &scene, hover).tile,
+        terrain_tools::value(editor.session.document.as_ref().unwrap(), &scene, hover).tile,
         scene.catalog.raw_tiles[&(scene.palette.tile_ids.unwrap().clear as u16)]
     );
-    let after = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     editor.history(true, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         after
     );
 
@@ -298,7 +416,14 @@ fn road_route_connects_dragged_and_clicked_legs_and_commits_confirmed_points() {
     polyline_key(&mut editor, &ctx, &scene, egui::Key::Escape);
     assert!(!editor.stroking);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         after
     );
     drop(editor);

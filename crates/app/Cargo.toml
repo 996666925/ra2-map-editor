@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 ui-test-video = ["egui_kittest/video", "egui_kittest/wgpu", "ra2-map-ui/ui-test-video", "ra2-map-editing/ui-test-video"]
-smoke-test = []
+smoke-test = ["ra2-map-editing/test-support"]
 
 [dependencies]
 rodio = { version = "=0.22.2", default-features = false, features = ["playback"] }

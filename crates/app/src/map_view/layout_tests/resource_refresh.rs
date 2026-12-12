@@ -56,8 +56,7 @@ fn mission_refresh_preserves_gpu_and_viewport_bindings_through_history() {
     let target = gpu.target(&state.device, [128, 128]);
     view.target = Some(target.clone());
     view.editor
-        .doc
-        .as_mut()
+        .document_mut_for_test()
         .unwrap()
         .set_ini("Events", "TRIGGER", Some(b"1,13,0,2".to_vec()))
         .unwrap();
@@ -75,8 +74,7 @@ fn mission_refresh_preserves_gpu_and_viewport_bindings_through_history() {
         assert!(Arc::ptr_eq(view.target.as_ref().unwrap(), &target));
     }
     view.editor
-        .doc
-        .as_mut()
+        .document_mut_for_test()
         .unwrap()
         .set_ini("Lighting", "Ambient", Some(b"0.5".to_vec()))
         .unwrap();
@@ -93,7 +91,7 @@ fn mission_refresh_preserves_gpu_and_viewport_bindings_through_history() {
 fn map_loader_disconnect_ends_loading_and_preserves_unsaved_document() {
     let (mut view, root) = view();
     let ctx = egui::Context::default();
-    let doc = view.editor.doc.as_mut().unwrap();
+    let doc = view.editor.document_mut_for_test().unwrap();
     doc.waypoint(1, [3, 2]).unwrap();
     doc.commit("unsaved edit");
     let before = doc.snapshot().bytes().unwrap();
@@ -110,13 +108,7 @@ fn map_loader_disconnect_ends_loading_and_preserves_unsaved_document() {
     assert!(view.editor.structural_refresh_pending());
     assert!(view.editing_blocked());
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     view.error = Some("later error".into());

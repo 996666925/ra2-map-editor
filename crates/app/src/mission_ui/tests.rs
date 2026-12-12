@@ -12,7 +12,7 @@ fn saving_a_focused_task_field_commits_once_and_preserves_text_focus() {
         ..Default::default()
     };
     form.load(&editor);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     form.draft.insert("Author".into(), "New author".into());
     let _ = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
         ui.text_edit_singleline(form.draft.get_mut("Author").unwrap())
@@ -24,16 +24,16 @@ fn saving_a_focused_task_field_commits_once_and_preserves_text_focus() {
     });
     assert!(!form.dirty());
     assert!(ctx.text_edit_focused());
-    let after = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = editor.document().unwrap().snapshot().bytes().unwrap();
     form.finish_for_save(&ctx, &mut editor, &scene);
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     editor.history(true, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         after
     );
     drop(editor);
@@ -65,7 +65,7 @@ fn new_empty_fields_survive_until_filled_without_committing_empty_values() {
     });
     assert!(!form.dirty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().ini_text("Basic", "Author"),
+        editor.document().unwrap().ini_text("Basic", "Author"),
         "新作者"
     );
     drop(editor);
@@ -85,33 +85,32 @@ fn completed_task_fields_apply_automatically_and_stale_edits_never_overwrite_his
     };
     form.load(&editor);
     form.rename_id = "keep-ui-state".into();
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     form.draft.insert("Author".into(), "中文作者".into());
     let _ = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
         form.finish_edit(ui.ctx(), &mut editor, &scene)
     });
     assert!(!form.dirty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().ini_text("Basic", "Author"),
+        editor.document().unwrap().ini_text("Basic", "Author"),
         "中文作者"
     );
     assert_eq!(form.rename_id, "keep-ui-state");
-    let after = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = editor.document().unwrap().snapshot().bytes().unwrap();
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     editor.history(true, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         after
     );
     form.load(&editor);
     form.draft.insert("Author".into(), "stale".into());
     editor
-        .doc
-        .as_mut()
+        .document_mut_for_test()
         .unwrap()
         .set_ini("Basic", "Author", Some(b"newer".to_vec()))
         .unwrap();
@@ -122,7 +121,7 @@ fn completed_task_fields_apply_automatically_and_stale_edits_never_overwrite_his
     assert!(form.dirty());
     assert!(!form.edit_error.is_empty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().ini_text("Basic", "Author"),
+        editor.document().unwrap().ini_text("Basic", "Author"),
         "newer"
     );
     drop(editor);

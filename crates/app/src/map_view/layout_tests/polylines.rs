@@ -8,14 +8,7 @@ fn cliff_polyline_canvas_clicks_preview_close_enter_and_cancel_use_one_transacti
     view.editor
         .activate_terrain_mode(TerrainMode::CliffPolyline);
     flat_frame(&mut view, &ctx, None, None, None);
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
     for closed in [false, true] {
         let path = if closed {
             vec![[30, 30], [44, 30], [44, 44], [30, 44]]
@@ -27,13 +20,7 @@ fn cliff_polyline_canvas_clicks_preview_close_enter_and_cancel_use_one_transacti
             flat_frame(&mut view, &ctx, Some(at), Some(false), None);
             assert!(view.editor.stroking);
             assert_eq!(
-                view.editor
-                    .doc
-                    .as_ref()
-                    .unwrap()
-                    .snapshot()
-                    .bytes()
-                    .unwrap(),
+                view.editor.document().unwrap().snapshot().bytes().unwrap(),
                 before
             );
         }
@@ -53,17 +40,11 @@ fn cliff_polyline_canvas_clicks_preview_close_enter_and_cancel_use_one_transacti
         }
         assert!(!view.editor.stroking, "{}", view.editor.status);
         for (&at, &v) in &p.edits {
-            assert_eq!(view.editor.doc.as_ref().unwrap().terrain(at), Some(v));
+            assert_eq!(view.editor.document().unwrap().terrain(at), Some(v));
         }
         view.editor.history(false, &scene);
         assert_eq!(
-            view.editor
-                .doc
-                .as_ref()
-                .unwrap()
-                .snapshot()
-                .bytes()
-                .unwrap(),
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
             before
         );
     }
@@ -78,13 +59,7 @@ fn cliff_polyline_canvas_clicks_preview_close_enter_and_cancel_use_one_transacti
     );
     assert!(!view.editor.stroking);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);
@@ -104,15 +79,7 @@ fn polyline_canvas_accepts_off_map_vertices_and_commits_the_cropped_preview() {
         flat_frame(view, &ctx, Some(at), Some(true), None);
         flat_frame(view, &ctx, Some(at), Some(false), None);
     };
-    let bytes = |view: &MapView| {
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap()
-    };
+    let bytes = |view: &MapView| view.editor.document().unwrap().snapshot().bytes().unwrap();
     let before = bytes(&view);
     for (mode, path, close) in [
         (
@@ -152,7 +119,7 @@ fn polyline_canvas_accepts_off_map_vertices_and_commits_the_cropped_preview() {
         ),
     ] {
         view.editor.activate_terrain_mode(mode);
-        let doc = view.editor.doc.as_ref().unwrap();
+        let doc = view.editor.document().unwrap();
         let start = path[0];
         let outside = *path.iter().find(|&&at| !doc.contains_cell(at)).unwrap();
         let end = if close { start } else { *path.last().unwrap() };
@@ -170,7 +137,7 @@ fn polyline_canvas_accepts_off_map_vertices_and_commits_the_cropped_preview() {
                 assert!(view.hover.is_none());
             }
         }
-        let doc = view.editor.doc.as_ref().unwrap();
+        let doc = view.editor.document().unwrap();
         let expected = match mode {
             TerrainMode::CliffPolyline => {
                 let mut vertices = path.clone();
@@ -200,7 +167,7 @@ fn polyline_canvas_accepts_off_map_vertices_and_commits_the_cropped_preview() {
         }
         assert!(!view.editor.stroking, "{}", view.editor.status);
         for (&at, &value) in &preview.edits {
-            assert_eq!(view.editor.doc.as_ref().unwrap().terrain(at), Some(value));
+            assert_eq!(view.editor.document().unwrap().terrain(at), Some(value));
         }
         let after = bytes(&view);
         assert_ne!(after, before);
@@ -242,7 +209,7 @@ fn elevated_cliff_polyline_can_start_and_close_outside_size() {
     flat_frame(&mut view, &ctx, None, None, None);
 
     let path = [[48, 5], [48, 15], [39, 15], [39, 5], [48, 5]];
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     assert!(!doc.contains_cell(path[0]));
     let expected = cliff_authoring::polyline(doc, &scene, &path, 4, true).unwrap();
     assert!(!expected.edits.is_empty());
@@ -262,7 +229,7 @@ fn elevated_cliff_polyline_can_start_and_close_outside_size() {
         view.editor.feedback,
         expected.edits.keys().copied().collect()
     );
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     for (&at, &value) in &expected.edits {
         assert!(doc.contains_cell(at));
         assert_eq!(doc.terrain(at), Some(value));
@@ -280,19 +247,11 @@ fn water_polyline_canvas_closes_fills_and_keeps_invalid_drafts_editable() {
     view.editor
         .activate_terrain_mode(TerrainMode::WaterPolyline);
     flat_frame(&mut view, &ctx, None, None, None);
-    let bytes = |view: &MapView| {
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap()
-    };
+    let bytes = |view: &MapView| view.editor.document().unwrap().snapshot().bytes().unwrap();
     let before = bytes(&view);
     let path = [[30, 30], [38, 30], [38, 38], [30, 38]];
     let expected =
-        ra2_map_scene::shore_tools::polyline(view.editor.doc.as_ref().unwrap(), &scene, &path)
+        ra2_map_scene::shore_tools::polyline(view.editor.document().unwrap(), &scene, &path)
             .unwrap();
     let click = |view: &mut MapView, at| {
         flat_frame(view, &ctx, Some(at), Some(true), None);
@@ -328,7 +287,7 @@ fn water_polyline_canvas_closes_fills_and_keeps_invalid_drafts_editable() {
         }
         assert!(!view.editor.stroking, "{}", view.editor.status);
         for (&at, &v) in &plan.edits {
-            assert_eq!(view.editor.doc.as_ref().unwrap().terrain(at), Some(v));
+            assert_eq!(view.editor.document().unwrap().terrain(at), Some(v));
         }
         let after = bytes(&view);
         assert_ne!(after, before);

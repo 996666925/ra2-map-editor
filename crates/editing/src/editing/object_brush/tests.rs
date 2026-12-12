@@ -40,7 +40,14 @@ fn crossed_object_stroke_keeps_both_halves_without_creating_duplicates() {
     start(&mut e, "Units", "HTNK");
     e.allow_overlap = true;
     e.symmetry = SymmetryMode::Vertical;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.pointer(&scene, Some([15, 20]), true, true, false, None);
     e.pointer(&scene, Some([25, 20]), false, true, false, None);
     let expected: BTreeSet<_> = (15..=25).flat_map(|x| [[x, 20], [20, x]]).collect();
@@ -56,7 +63,16 @@ fn crossed_object_stroke_keeps_both_halves_without_creating_duplicates() {
     e.pointer(&scene, Some([25, 20]), false, false, true, None);
     assert_eq!(units(&e).len(), expected.len());
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -67,7 +83,14 @@ fn shift_object_brush_locks_both_axes_and_preserves_undo_and_cancel() {
     let scene = scene();
     e.attach(&scene);
     start(&mut e, "Units", "HTNK");
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.brush_modifiers(egui::Modifiers::SHIFT);
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, Some([24, 21]), false, true, false, None);
@@ -85,11 +108,36 @@ fn shift_object_brush_locks_both_axes_and_preserves_undo_and_cancel() {
         .filter_map(Record::cell)
         .collect();
     assert_eq!(cells, (20..=26).map(|x| [x, 20]).collect());
-    let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.history(true, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
 
     e.pointer(&scene, Some([20, 22]), true, true, false, None);
     e.pointer(&scene, Some([21, 26]), false, true, false, None);
@@ -98,7 +146,16 @@ fn shift_object_brush_locks_both_axes_and_preserves_undo_and_cancel() {
     e.pointer(&scene, Some([26, 24]), false, true, false, None);
     assert_eq!(e.feedback, (22..=24).map(|y| [20, y]).collect());
     e.cancel_operation(&scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     // Cancellation must not retain the preceding stroke's lock.
     e.pointer(&scene, Some([22, 22]), true, true, false, None);
     e.pointer(&scene, Some([26, 23]), false, true, false, None);
@@ -125,7 +182,14 @@ fn occupancy_is_shared_during_retraction_and_rebuilt_for_each_new_stroke() {
     ));
     e.pointer(&scene, Some([21, 20]), false, false, true, None);
     assert!(e.object_brush.gesture.is_none());
-    let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.brush_modifiers(egui::Modifiers::NONE);
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     assert!(!Arc::ptr_eq(
@@ -146,7 +210,16 @@ fn occupancy_is_shared_during_retraction_and_rebuilt_for_each_new_stroke() {
     );
     e.cancel_active(&scene);
     e.history(true, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     assert!(
         e.object_brush.gesture.as_ref().unwrap().created.is_empty(),
@@ -157,7 +230,16 @@ fn occupancy_is_shared_during_retraction_and_rebuilt_for_each_new_stroke() {
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     assert_eq!(e.object_brush.gesture.as_ref().unwrap().created.len(), 1);
     e.cancel_active(&scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -168,13 +250,21 @@ fn shift_building_line_shrinks_without_losing_prefix_or_existing_objects() {
     let scene = scene();
     e.attach(&scene);
     let existing = e
-        .doc
+        .session
+        .document
         .as_mut()
         .unwrap()
         .add_record("Units", [26, 20], "Neutral", "HTNK")
         .unwrap();
     e.commit(&scene, "existing occupant");
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     start(&mut e, "Structures", "BUILDING");
     // Begin freely, then keep the prefix when the constrained part retracts.
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
@@ -203,15 +293,40 @@ fn shift_building_line_shrinks_without_losing_prefix_or_existing_objects() {
     );
     e.pointer(&scene, Some([25, 22]), false, false, true, None);
     assert_eq!(anchors(&e), BTreeSet::from([[20, 20], [23, 20], [24, 22]]));
-    let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.history(true, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     start(&mut e, "Units", "HTNK");
     let records = e.records.clone();
     let marker_ids: BTreeSet<_> = e.marker_cache.markers.iter().map(|m| m.id).collect();
-    let state = e.doc.as_ref().unwrap().state_id;
+    let state = e.session.document.as_ref().unwrap().state_id;
     e.pointer(&scene, Some([26, 20]), true, true, false, None);
     e.pointer(&scene, Some([30, 21]), false, true, false, None);
     assert!(e.records.len() > records.len());
@@ -227,8 +342,17 @@ fn shift_building_line_shrinks_without_losing_prefix_or_existing_objects() {
             .collect::<BTreeSet<_>>(),
         marker_ids
     );
-    assert_eq!(e.doc.as_ref().unwrap().state_id, state);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(e.session.document.as_ref().unwrap().state_id, state);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -240,7 +364,14 @@ fn object_drag_interpolates_deduplicates_freezes_settings_and_undoes_once() {
     e.attach(&scene);
     start(&mut e, "Units", "HTNK");
     e.radius = 5; // Terrain brush size never multiplies objects.
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, Some([24, 20]), false, true, false, None);
     e.pointer(&scene, Some([20, 20]), false, true, false, None);
@@ -249,7 +380,7 @@ fn object_drag_interpolates_deduplicates_freezes_settings_and_undoes_once() {
         5
     );
     assert!(e.stroking);
-    assert!(e.doc.as_ref().unwrap().undo_name().is_none());
+    assert!(e.session.document.as_ref().unwrap().undo_name().is_none());
     e.tool = Tool::Erase;
     e.section = "Infantry".into();
     e.type_id = "E1".into();
@@ -270,7 +401,14 @@ fn object_drag_interpolates_deduplicates_freezes_settings_and_undoes_once() {
             .iter()
             .all(|r| r.type_id() == "HTNK" && r.fields()[0] == "Neutral")
     );
-    let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     let (source, _) = SourceMap::parse("objects.map".into(), "test".into(), after.clone()).unwrap();
     assert_eq!(
         MapDocument::new(source.edit_base.unwrap())
@@ -281,9 +419,27 @@ fn object_drag_interpolates_deduplicates_freezes_settings_and_undoes_once() {
         7
     );
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.history(true, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -293,7 +449,7 @@ fn object_drag_skips_blocked_and_uneven_foundations_without_losing_valid_placeme
     let (mut e, _, root) = editor();
     let scene = scene();
     e.attach(&scene);
-    let doc = e.doc.as_mut().unwrap();
+    let doc = e.session.document.as_mut().unwrap();
     doc.add_record("Units", [26, 20], "Neutral", "HTNK")
         .unwrap();
     let old = doc.terrain([28, 21]).unwrap();
@@ -342,13 +498,21 @@ fn object_drag_cancel_preserves_previous_history_and_reentry_does_not_bridge_the
     let (mut e, ctx, root) = editor();
     let scene = scene();
     e.attach(&scene);
-    e.doc
+    e.session
+        .document
         .as_mut()
         .unwrap()
         .add_record("Units", [18, 20], "Neutral", "HTNK")
         .unwrap();
     e.commit(&scene, "previous");
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     start(&mut e, "Infantry", "E1");
     e.infantry_subcell = 3;
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
@@ -366,8 +530,20 @@ fn object_drag_cancel_preserves_previous_history_and_reentry_does_not_bridge_the
     let _ = crate::test_support::run_ui(&ctx, input, |ui| e.shortcuts(ui.ctx(), &scene));
     e.pointer(&scene, None, false, false, true, None);
     assert!(!e.stroking);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
-    assert_eq!(e.doc.as_ref().unwrap().undo_name(), Some("previous"));
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
+    assert_eq!(
+        e.session.document.as_ref().unwrap().undo_name(),
+        Some("previous")
+    );
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, None, false, true, false, None);
     e.infantry_subcell = 1;
@@ -390,7 +566,8 @@ fn terrain_objects_are_never_replaced_and_single_click_and_noop_keep_history_cor
     let scene = scene();
     e.attach(&scene);
     let tree = e
-        .doc
+        .session
+        .document
         .as_mut()
         .unwrap()
         .add_record("Terrain", [20, 20], "Neutral", "TREE01")
@@ -398,9 +575,9 @@ fn terrain_objects_are_never_replaced_and_single_click_and_noop_keep_history_cor
     e.commit(&scene, "existing tree");
     start(&mut e, "Terrain", "TREE02");
     e.allow_overlap = true;
-    let state = e.doc.as_ref().unwrap().state_id;
+    let state = e.session.document.as_ref().unwrap().state_id;
     e.pointer(&scene, Some([20, 20]), true, false, true, None);
-    assert_eq!(e.doc.as_ref().unwrap().state_id, state);
+    assert_eq!(e.session.document.as_ref().unwrap().state_id, state);
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, Some([22, 20]), false, false, true, None);
     assert_eq!(e.records[&tree].type_id(), "TREE01");
@@ -488,45 +665,116 @@ fn multi_cell_gate_brush_move_clone_and_cancel_reconnect_walls_atomically() {
     // The existing fixture's 3x2 foundation must join walls along every cell,
     // not just the record's northwest anchor.
     e.attach(&scene);
-    let doc = e.doc.as_mut().unwrap();
+    let doc = e.session.document.as_mut().unwrap();
     for at in [[19, 21], [23, 21], [25, 21], [29, 21], [19, 25], [23, 25]] {
         doc.set(Target::Overlay(at), Some(Value::Overlay(0, 0x20)))
             .unwrap();
     }
     doc.commit("walls");
     e.cache(&scene);
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     start(&mut e, "Structures", "BUILDING");
     e.pointer(&scene, Some([20, 20]), true, false, true, None);
     let id = e.selected.unwrap();
-    assert_eq!(e.doc.as_ref().unwrap().overlay([19, 21]), (0, 0x22));
-    assert_eq!(e.doc.as_ref().unwrap().overlay([23, 21]), (0, 0x28));
-    let placed = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    assert_eq!(
+        e.session.document.as_ref().unwrap().overlay([19, 21]),
+        (0, 0x22)
+    );
+    assert_eq!(
+        e.session.document.as_ref().unwrap().overlay([23, 21]),
+        (0, 0x28)
+    );
+    let placed = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.history(true, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), placed);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        placed
+    );
     e.select(Some(id));
     e.tool = Tool::Move;
     e.pointer(&scene, Some([26, 20]), true, false, true, None);
-    let doc = e.doc.as_ref().unwrap();
+    let doc = e.session.document.as_ref().unwrap();
     assert_eq!(doc.overlay([19, 21]), (0, 0x20));
     assert_eq!(doc.overlay([23, 21]), (0, 0x20));
     assert_eq!(doc.overlay([25, 21]), (0, 0x22));
     assert_eq!(doc.overlay([29, 21]), (0, 0x28));
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), placed);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        placed
+    );
     e.select(Some(id));
     e.tool = Tool::Clone;
     e.pointer(&scene, Some([20, 24]), true, false, true, None);
-    assert_eq!(e.doc.as_ref().unwrap().overlay([19, 25]), (0, 0x22));
-    assert_eq!(e.doc.as_ref().unwrap().overlay([23, 25]), (0, 0x28));
+    assert_eq!(
+        e.session.document.as_ref().unwrap().overlay([19, 25]),
+        (0, 0x22)
+    );
+    assert_eq!(
+        e.session.document.as_ref().unwrap().overlay([23, 25]),
+        (0, 0x28)
+    );
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), placed);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        placed
+    );
     start(&mut e, "Structures", "BUILDING");
     e.pointer(&scene, Some([20, 24]), true, true, false, None);
     e.cancel_operation(&scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), placed);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        placed
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }

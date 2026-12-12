@@ -1,9 +1,5 @@
 //! Shared tool commands, cancellation and guidance for buttons and shortcuts.
-use crate::editing::{Editor, Tool};
-use crate::i18n::tr;
-use crate::map::MapScene;
-use eframe::egui;
-use ra2_map_scene::terrain_tools::TerrainMode;
+use super::*;
 
 pub const TOOL_KEYS: [(egui::Key, Tool, &str); 10] = [
     (egui::Key::V, Tool::Select, "V"),
@@ -96,8 +92,8 @@ impl Editor {
             return;
         }
         self.tool = tool;
-        self.pending_symmetry = None;
-        self.move_press = None;
+        self.gesture.pending_symmetry = None;
+        self.gesture.move_press = None;
         if tool == Tool::Tunnel && !self.tunnel_edit.has_draft() {
             self.tunnel_edit.begin_new();
         }
@@ -115,8 +111,8 @@ impl Editor {
     /// Cancel just the in-progress transaction; never pop committed history.
     pub fn cancel_active(&mut self, scene: &MapScene) -> bool {
         if self.tool == Tool::Move {
-            self.pending_symmetry = None;
-            self.move_press = None;
+            self.gesture.pending_symmetry = None;
+            self.gesture.move_press = None;
             self.region.cancel();
             self.feedback.clear();
             self.tool = Tool::Select;
@@ -133,21 +129,21 @@ impl Editor {
         self.object_brush.cancel();
         self.region.cancel();
         self.tunnel_edit.cancel_draft();
-        if let Some(doc) = &mut self.doc {
+        if let Some(doc) = &mut self.session.document {
             doc.cancel();
         }
-        self.pending_symmetry = None;
+        self.gesture.pending_symmetry = None;
         self.stroking = false;
         self.feedback.clear();
-        self.stroke = None;
+        self.gesture.stroke = None;
         self.cache(scene);
         self.status = tr!("已取消当前操作；之前完成的修改已保留。").into();
         true
     }
 
     pub fn cancel_operation(&mut self, scene: &MapScene) {
-        self.pending_symmetry = None;
-        self.move_press = None;
+        self.gesture.pending_symmetry = None;
+        self.gesture.move_press = None;
         if self.cancel_active(scene) {
             return;
         }

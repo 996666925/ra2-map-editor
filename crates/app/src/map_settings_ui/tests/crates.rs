@@ -10,8 +10,8 @@ fn crate_settings_finish_for_save_and_protect_invalid_or_stale_drafts() {
         tab: 2,
         ..Default::default()
     };
-    form.load(editor.doc.as_ref().unwrap());
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    form.load(editor.document().unwrap());
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     form.crates
         .as_mut()
         .unwrap()
@@ -36,25 +36,24 @@ fn crate_settings_finish_for_save_and_protect_invalid_or_stale_drafts() {
     assert!(!form.dirty());
     assert_eq!(
         editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("CrateRules", "CrateRegen"),
         "0.5"
     );
-    let after = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = editor.document().unwrap().snapshot().bytes().unwrap();
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     editor.history(true, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         after
     );
 
-    form.load(editor.doc.as_ref().unwrap());
+    form.load(editor.document().unwrap());
     form.crates
         .as_mut()
         .unwrap()
@@ -64,7 +63,7 @@ fn crate_settings_finish_for_save_and_protect_invalid_or_stale_drafts() {
     form.finish_for_save(&ctx, &mut editor, &scene);
     assert!(!form.allow_leave());
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         after
     );
     assert_eq!(form.crates.as_ref().unwrap().values["CrateRegen"], "NaN");
@@ -74,8 +73,7 @@ fn crate_settings_finish_for_save_and_protect_invalid_or_stale_drafts() {
         .values
         .insert("CrateRegen".into(), "1".into());
     editor
-        .doc
-        .as_mut()
+        .document_mut_for_test()
         .unwrap()
         .set_ini("CrateRules", "CrateRegen", Some(b"2".to_vec()))
         .unwrap();
@@ -84,8 +82,7 @@ fn crate_settings_finish_for_save_and_protect_invalid_or_stale_drafts() {
     assert!(form.message.contains("文档已变化"));
     assert_eq!(
         editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("CrateRules", "CrateRegen"),
         "2"
@@ -130,8 +127,7 @@ fn crate_panel_typing_close_reset_and_undo_use_real_widgets() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("CrateRules", "CrateRegen")
             .is_empty()
@@ -143,8 +139,7 @@ fn crate_panel_typing_close_reset_and_undo_use_real_widgets() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("CrateRules", "CrateRegen"),
         "0.5"
@@ -169,8 +164,7 @@ fn crate_panel_typing_close_reset_and_undo_use_real_widgets() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("CrateRules", "CrateMinimum")
             .is_empty()
@@ -194,8 +188,7 @@ fn crate_panel_typing_close_reset_and_undo_use_real_widgets() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("CrateRules", "CrateMinimum"),
         "4"
@@ -209,8 +202,7 @@ fn crate_panel_typing_close_reset_and_undo_use_real_widgets() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("CrateRules", "CrateRegen")
             .is_empty()
@@ -221,8 +213,7 @@ fn crate_panel_typing_close_reset_and_undo_use_real_widgets() {
         harness
             .state()
             .1
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("CrateRules", "CrateRegen"),
         "0.5"

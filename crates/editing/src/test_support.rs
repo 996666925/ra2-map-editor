@@ -53,8 +53,8 @@ pub fn editor() -> (Editor, egui::Context, PathBuf) {
         Done::Scan(result) => assert!(result.unwrap().is_empty()),
         _ => panic!("expected initial recovery scan"),
     }
-    editor.doc = Some(document());
-    editor.recovery = Some(root.join("recovery/current.yrrec"));
+    editor.replace_document_for_test(Some(document()));
+    editor.set_recovery_path_for_test(Some(root.join("recovery/current.yrrec")));
     (editor, ctx, root)
 }
 

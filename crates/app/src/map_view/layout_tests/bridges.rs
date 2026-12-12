@@ -10,7 +10,7 @@ fn bridge_canvas_release_outside_size_does_not_use_the_last_valid_endpoint() {
     let ctx = egui::Context::default();
     flat_frame(&mut view, &ctx, None, None, None);
     let [start, valid, outside] = [[35, 35], [47, 35], [77, 35]];
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     assert!(!doc.contains_cell(outside));
     let before = doc.snapshot().bytes().unwrap();
     flat_frame(&mut view, &ctx, Some(start), Some(true), None);
@@ -18,7 +18,7 @@ fn bridge_canvas_release_outside_size_does_not_use_the_last_valid_endpoint() {
     assert!(view.editor.plateau_preview_plan(&scene, valid).is_ok());
     flat_frame(&mut view, &ctx, Some(outside), Some(false), None);
     assert!(!view.editor.stroking);
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
     assert_eq!(doc.undo_name(), None);
     drop(view);
@@ -115,7 +115,7 @@ fn bridge_drag_in_canvas_keeps_tracking_pointer_as_preview_gets_longer() {
         }
     }
     assert_eq!(counts, [15, 75]);
-    assert_eq!(view.editor.doc.as_ref().unwrap().overlay([84, 60]).0, 92);
+    assert_eq!(view.editor.document().unwrap().overlay([84, 60]).0, 92);
     drop(view);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -184,14 +184,7 @@ fn low_bridge_preview_stretches_over_open_water_before_reaching_the_far_bank() {
             },
             |ui| view.canvas_inner(ui, None),
         );
-        let before = view
-            .editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap();
+        let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
         let mut ghost_counts = Vec::new();
         for frame in 0..7 {
             let at = match frame {
@@ -234,26 +227,14 @@ fn low_bridge_preview_stretches_over_open_water_before_reaching_the_far_bank() {
                     "open water is not a valid final landing"
                 );
                 assert_eq!(
-                    view.editor
-                        .doc
-                        .as_ref()
-                        .unwrap()
-                        .snapshot()
-                        .bytes()
-                        .unwrap(),
+                    view.editor.document().unwrap().snapshot().bytes().unwrap(),
                     before
                 );
                 ghost_counts.push(output.shapes.iter().filter(|s|matches!(&s.shape,egui::Shape::Mesh(m) if m.texture_id!=egui::TextureId::default())).count());
             }
             if frame == 4 {
                 assert_eq!(
-                    view.editor
-                        .doc
-                        .as_ref()
-                        .unwrap()
-                        .snapshot()
-                        .bytes()
-                        .unwrap(),
+                    view.editor.document().unwrap().snapshot().bytes().unwrap(),
                     before,
                     "releasing an unfinished crossing must not place the draft"
                 );
@@ -271,24 +252,12 @@ fn low_bridge_preview_stretches_over_open_water_before_reaching_the_far_bank() {
             view.editor.status
         );
         assert_ne!(
-            view.editor
-                .doc
-                .as_ref()
-                .unwrap()
-                .snapshot()
-                .bytes()
-                .unwrap(),
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
             before
         );
         view.editor.history(false, &scene);
         assert_eq!(
-            view.editor
-                .doc
-                .as_ref()
-                .unwrap()
-                .snapshot()
-                .bytes()
-                .unwrap(),
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
             before
         );
         drop(view);

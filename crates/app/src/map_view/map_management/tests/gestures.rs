@@ -3,14 +3,7 @@ use super::*;
 #[test]
 fn main_canvas_drags_full_import_and_reveals_original_before_release_without_writing_live_map() {
     let (mut view, ctx, _fixture, root) = setup(None);
-    let original = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let original = view.editor.document().unwrap().snapshot().bytes().unwrap();
     let center = view.center;
     settle(&mut view, &ctx, None);
     assert!(view.workbench.management.open);
@@ -74,13 +67,7 @@ fn main_canvas_drags_full_import_and_reveals_original_before_release_without_wri
         "expansion must not move the camera during a drag"
     );
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         original
     );
     let release = end + egui::vec2(30., 15.) * view.zoom;

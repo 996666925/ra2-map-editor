@@ -134,24 +134,17 @@ fn map_canvas_header_stays_compact() {
 fn flat_terrain_workspace_fits_compact_and_desktop_windows() {
     let (mut view, scene, root) = flat_authoring_view();
     ra2_map_scene::cliff_tools::plan(
-        view.editor.doc.as_ref().unwrap(),
+        view.editor.document().unwrap(),
         &scene,
         ra2_map_scene::cliff_tools::rectangle([28, 28], [44, 44]),
         4,
     )
     .unwrap()
-    .apply(view.editor.doc.as_mut().unwrap())
+    .apply(view.editor.document_mut_for_test().unwrap())
     .unwrap();
     view.editor.commit(&scene, "fixture plateau");
     view.editor.tool = crate::editing::Tool::Select;
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
     let mut harness = crate::test_support::harness()
         .with_context_setup(setup)
         .with_accessibility_check(false)
@@ -184,13 +177,7 @@ fn flat_terrain_workspace_fits_compact_and_desktop_windows() {
     }
     drop(harness);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);
@@ -200,14 +187,7 @@ fn flat_terrain_workspace_fits_compact_and_desktop_windows() {
 #[test]
 fn framework_and_flat_modes_are_mutually_exclusive_and_keep_other_tools() {
     let (mut view, _scene, root) = flat_authoring_view();
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
     let ctx = egui::Context::default();
     flat_frame(&mut view, &ctx, None, None, None);
     let modifiers = egui::Modifiers {
@@ -250,13 +230,7 @@ fn framework_and_flat_modes_are_mutually_exclusive_and_keep_other_tools() {
     flat_frame(&mut view, &ctx, None, None, None);
     assert!(view.editor.framework);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);
@@ -286,13 +260,13 @@ fn framework_workspace_shows_matching_palette_in_compact_and_desktop_windows() {
         view.editor.attach(&scene);
     }
     ra2_map_scene::cliff_tools::plan(
-        view.editor.doc.as_ref().unwrap(),
+        view.editor.document().unwrap(),
         &scene,
         ra2_map_scene::cliff_tools::rectangle([28, 28], [44, 44]),
         4,
     )
     .unwrap()
-    .apply(view.editor.doc.as_mut().unwrap())
+    .apply(view.editor.document_mut_for_test().unwrap())
     .unwrap();
     view.editor.commit(&scene, "plateau");
     view.editor.prepare_cliff_smoke_preview(&scene).unwrap();
@@ -300,14 +274,7 @@ fn framework_workspace_shows_matching_palette_in_compact_and_desktop_windows() {
     view.editor.flat_view = false;
     view.zoom = 0.75;
     view.scene = Some(scene);
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
     let mut harness = crate::test_support::harness()
         .with_context_setup(setup)
         .with_accessibility_check(false)
@@ -340,13 +307,7 @@ fn framework_workspace_shows_matching_palette_in_compact_and_desktop_windows() {
     }
     drop(harness);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);
@@ -366,14 +327,7 @@ fn map_boundaries_follow_camera_and_toggle_in_every_canvas_mode() {
     view.editor.tool = crate::editing::Tool::Terrain;
     assert!(view.editor.map_boundaries);
     let ctx = egui::Context::default();
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
     for (flat, framework) in [(false, false), (false, true), (true, false)] {
         view.editor.flat_view = flat;
         view.editor.framework = framework;
@@ -441,13 +395,7 @@ fn map_boundaries_follow_camera_and_toggle_in_every_canvas_mode() {
         }
     }
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);
@@ -457,14 +405,7 @@ fn map_boundaries_follow_camera_and_toggle_in_every_canvas_mode() {
 #[test]
 fn canvas_mode_buttons_switch_exclusively_without_moving_the_map() {
     let (mut view, _, root) = flat_authoring_view();
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
     let modes = std::cell::Cell::new((false, false));
     let mut harness = crate::test_support::harness()
         .with_context_setup(setup)
@@ -489,13 +430,7 @@ fn canvas_mode_buttons_switch_exclusively_without_moving_the_map() {
     }
     drop(harness);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);

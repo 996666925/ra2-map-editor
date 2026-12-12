@@ -19,7 +19,7 @@ fn plateau_canvas_release_beyond_map_and_viewport_crops_the_full_stroke() {
     let end_pos =
         rect.min + (crate::flat_view::position(end) - camera.world_rect(rect).min) * camera.zoom;
     assert!(!rect.contains(end_pos));
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     assert!(doc.check_cell(end).is_err());
     let before = doc.snapshot().bytes().unwrap();
     let expected =
@@ -41,13 +41,7 @@ fn plateau_canvas_release_beyond_map_and_viewport_crops_the_full_stroke() {
     flat_frame(&mut view, &ctx, Some(last_visible), None, None);
     assert!(view.editor.stroking);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     flat_frame(&mut view, &ctx, Some(end), Some(false), None);
@@ -58,20 +52,14 @@ fn plateau_canvas_release_beyond_map_and_viewport_crops_the_full_stroke() {
         view.editor.feedback,
         expected.edits.keys().copied().collect()
     );
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     for (&at, &value) in &expected.edits {
         assert!(doc.check_cell(at).is_ok());
         assert_eq!(doc.terrain(at), Some(value));
     }
     view.editor.history(false, &scene);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);
@@ -105,7 +93,7 @@ fn whole_template_canvas_drag_skips_incomplete_edge_placements() {
     let start = [52, 52];
     let edge = [60, 60];
     let end = [64, 64];
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     let before = doc.snapshot().bytes().unwrap();
     let brush = &scene.brushes[brush];
     let start_stamp =
@@ -120,7 +108,7 @@ fn whole_template_canvas_drag_skips_incomplete_edge_placements() {
     flat_frame(&mut view, &ctx, Some(start), None, None);
     flat_frame(&mut view, &ctx, Some(start), Some(true), None);
     flat_frame(&mut view, &ctx, Some(end), Some(false), None);
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     for (at, terrain) in start_stamp {
         assert_eq!(doc.terrain(at), Some(terrain));
     }
@@ -132,13 +120,7 @@ fn whole_template_canvas_drag_skips_incomplete_edge_placements() {
     );
     view.editor.history(false, &scene);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);
@@ -151,7 +133,7 @@ fn plateau_cut_rectangle_canvas_tracks_the_original_surface() {
     use vera20k_core::map::terrain::iso_to_screen;
 
     let (mut view, scene, root) = flat_authoring_view();
-    let doc = view.editor.doc.as_mut().unwrap();
+    let doc = view.editor.document_mut_for_test().unwrap();
     cliff_authoring::reshape(
         doc,
         &scene,
@@ -236,20 +218,14 @@ fn plateau_cut_rectangle_canvas_tracks_the_original_surface() {
             if stroke.color == egui::Color32::YELLOW)
     }));
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     let plan = view.editor.plateau_preview_plan(&scene, end).unwrap();
     let release = frame(&mut view, vec![button(end_pos, false)]);
     assert!(!marker_at(&release, start_pos));
     assert!(!view.editor.stroking);
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     for (&at, &value) in &plan.edits {
         assert_eq!(
             ra2_map_scene::terrain_tools::value(doc, &scene, at),
@@ -267,7 +243,7 @@ fn plateau_cut_canvas_right_click_cancels_before_second_click_commits() {
     use ra2_map_scene::{cliff_authoring, cliff_tools, terrain_tools::TerrainMode};
     let (mut view, scene, root) = flat_authoring_view();
     let ctx = egui::Context::default();
-    let doc = view.editor.doc.as_mut().unwrap();
+    let doc = view.editor.document_mut_for_test().unwrap();
     cliff_authoring::reshape(
         doc,
         &scene,
@@ -279,15 +255,7 @@ fn plateau_cut_canvas_right_click_cancels_before_second_click_commits() {
     .apply(doc)
     .unwrap();
     view.editor.commit(&scene, TerrainMode::Plateau.name());
-    let bytes = |view: &MapView| {
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap()
-    };
+    let bytes = |view: &MapView| view.editor.document().unwrap().snapshot().bytes().unwrap();
     let before = bytes(&view);
     view.editor.activate_terrain_mode(TerrainMode::PlateauCut);
     let mut options = egui_kittest::Harness::builder()
@@ -301,7 +269,7 @@ fn plateau_cut_canvas_right_click_cancels_before_second_click_commits() {
     flat_frame(&mut view, &ctx, None, None, None);
 
     let (start, end) = ([37, 20], [37, 79]);
-    assert!(!view.editor.doc.as_ref().unwrap().contains_cell(end));
+    assert!(!view.editor.document().unwrap().contains_cell(end));
     flat_frame(&mut view, &ctx, Some(start), Some(true), None);
     flat_frame(&mut view, &ctx, Some(start), Some(false), None);
     flat_frame(&mut view, &ctx, Some(end), None, None);
@@ -324,7 +292,7 @@ fn plateau_cut_canvas_right_click_cancels_before_second_click_commits() {
         flat_frame(&mut view, &ctx, Some(at), Some(false), None);
     }
     assert!(!view.editor.stroking, "{}", view.editor.status);
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     assert_eq!(doc.undo_name(), Some(TerrainMode::PlateauCut.name()));
     for (&at, &value) in &preview.edits {
         assert_eq!(doc.terrain(at), Some(value));
@@ -355,38 +323,25 @@ fn flat_terrain_manual_cliff_uses_the_selected_subtile_and_base_height() {
     view.editor.template_level = Some(6);
     let at = [35, 35];
     let planned = ra2_map_scene::terrain_tools::template_placement(
-        view.editor.doc.as_ref().unwrap(),
+        view.editor.document().unwrap(),
         &scene,
         &scene.brushes[view.editor.brush],
         at,
         Some(6),
     )
     .unwrap();
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
     let ctx = egui::Context::default();
     flat_frame(&mut view, &ctx, None, None, None);
     flat_frame(&mut view, &ctx, Some(at), None, None);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     flat_frame(&mut view, &ctx, Some(at), Some(true), None);
     flat_frame(&mut view, &ctx, Some(at), Some(false), None);
     for (at, value) in planned {
-        assert_eq!(view.editor.doc.as_ref().unwrap().terrain(at), Some(value));
+        assert_eq!(view.editor.document().unwrap().terrain(at), Some(value));
     }
     let brush = scene.brushes[view.editor.brush].key;
     view.editor.tool = crate::editing::Tool::Pick;
@@ -399,13 +354,7 @@ fn flat_terrain_manual_cliff_uses_the_selected_subtile_and_base_height() {
     );
     view.editor.history(false, &scene);
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);
@@ -438,7 +387,7 @@ fn plateau_cut_targets_lower_tiers_and_protects_overlying_terraces() {
     view.editor.activate_terrain_mode(TerrainMode::Plateau);
     view.scene = Some(initial_scene.clone());
 
-    let doc = view.editor.doc.as_mut().unwrap();
+    let doc = view.editor.document_mut_for_test().unwrap();
     for (bounds, base) in [
         (([40, 40], [120, 120]), 0),
         (([52, 52], [108, 108]), 4),
@@ -464,14 +413,7 @@ fn plateau_cut_targets_lower_tiers_and_protects_overlying_terraces() {
     }
 
     // A single drag must not cut through the middle and upper terraces.
-    let before_rejected = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before_rejected = view.editor.document().unwrap().snapshot().bytes().unwrap();
     let scene = initial_scene.clone();
     view.editor.activate_terrain_mode(TerrainMode::PlateauCut);
     for fixed in [None, Some(0), Some(4)] {
@@ -487,25 +429,13 @@ fn plateau_cut_targets_lower_tiers_and_protects_overlying_terraces() {
             .expect("a multi-tier cut preview must be rejected");
         assert!(error.to_string().contains("一次只能切除一层"), "{error:#}");
         assert_eq!(
-            view.editor
-                .doc
-                .as_ref()
-                .unwrap()
-                .snapshot()
-                .bytes()
-                .unwrap(),
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
             before_rejected
         );
         view.editor
             .pointer(&scene, Some([108, 108]), false, false, true, None);
         assert_eq!(
-            view.editor
-                .doc
-                .as_ref()
-                .unwrap()
-                .snapshot()
-                .bytes()
-                .unwrap(),
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
             before_rejected,
             "releasing an invalid cut preview must not commit edits"
         );
@@ -515,14 +445,7 @@ fn plateau_cut_targets_lower_tiers_and_protects_overlying_terraces() {
         ([45, 80], [47, 85], 0, [46, 82], [80, 80], 0),
         ([56, 80], [58, 85], 4, [57, 82], [80, 80], 4),
     ] {
-        let before = view
-            .editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap();
+        let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
         let scene = ra2_map_scene::map::load_scene_bytes(
             &mut install,
             "nested.map",
@@ -548,13 +471,7 @@ fn plateau_cut_targets_lower_tiers_and_protects_overlying_terraces() {
             Some(highest_cut_base)
         );
         assert_eq!(
-            view.editor
-                .doc
-                .as_ref()
-                .unwrap()
-                .snapshot()
-                .bytes()
-                .unwrap(),
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
             before
         );
         view.editor
@@ -562,7 +479,7 @@ fn plateau_cut_targets_lower_tiers_and_protects_overlying_terraces() {
         assert!(!view.editor.stroking);
 
         {
-            let doc = view.editor.doc.as_ref().unwrap();
+            let doc = view.editor.document().unwrap();
             for (&at, &terrain) in &plan.edits {
                 assert_eq!(
                     ra2_map_scene::terrain_tools::value(doc, &scene, at),
@@ -581,17 +498,11 @@ fn plateau_cut_targets_lower_tiers_and_protects_overlying_terraces() {
         }
         view.editor.history(false, &scene);
         assert_eq!(
-            view.editor
-                .doc
-                .as_ref()
-                .unwrap()
-                .snapshot()
-                .bytes()
-                .unwrap(),
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
             before
         );
         view.editor.history(true, &scene);
-        let doc = view.editor.doc.as_ref().unwrap();
+        let doc = view.editor.document().unwrap();
         assert_eq!(
             ra2_map_scene::terrain_tools::value(doc, &scene, lowered).level,
             base

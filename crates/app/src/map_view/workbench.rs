@@ -57,14 +57,14 @@ impl Workbench {
         if self.overview_revision == Some(editor.visual_revision()) {
             return Ok(());
         }
-        let snapshot = editor.doc.as_ref().map(|doc| doc.snapshot());
+        let snapshot = editor.document().map(|doc| doc.snapshot());
         let reuse = self
             .overview_snapshot
             .as_ref()
             .zip(snapshot.as_ref())
             .is_some_and(|(previous, next)| same_overview_inputs(previous, next));
         if !reuse {
-            let radar = ra2_map_scene::radar::render(scene, editor.doc.as_ref())?;
+            let radar = ra2_map_scene::radar::render(scene, editor.document())?;
             self.overview_bounds = Some(radar.bounds);
             self.overview =
                 Some(ctx.load_texture("map-navigator", radar.image, egui::TextureOptions::NEAREST));
@@ -238,7 +238,7 @@ impl MapView {
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
                 self.pick_map(directory);
             }
-            if self.editor.doc.is_some()
+            if self.editor.document().is_some()
                 && !self.editor.stroking
                 && self.editor.tool != Tool::Terrain
                 && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5))
@@ -260,14 +260,14 @@ impl MapView {
                 ui.close();
             }
             for (label, import) in [(tr!("多地图模式"), false), (tr!("导入地图到当前地图…"), true)] {
-                if ui.add_enabled(self.editor.doc.is_some() && !self.loading && !self.editor.stroking && !self.editing_blocked(), egui::Button::new(label)).clicked() {
+                if ui.add_enabled(self.editor.document().is_some() && !self.loading && !self.editor.stroking && !self.editing_blocked(), egui::Button::new(label)).clicked() {
                     self.open_map_management(ui.ctx(), import);
                     ui.close();
                 }
             }
             if ui
                 .add_enabled(
-                    self.editor.doc.is_some()
+                    self.editor.document().is_some()
                         && !self.editor.saving
                         && !self.editor.stroking
                         && !self.workbench.mission.has_draft()
@@ -281,21 +281,17 @@ impl MapView {
             }
             if ui
                 .add_enabled(
-                    self.editor.target.is_some()
+                    self.editor.target().is_some()
                         || self.scene.is_some()
                             && self
-                                .editor
-                                .doc
-                                .as_ref()
+                                .editor.document()
                                 .is_none_or(|doc| doc.saved_state.is_some()),
                     egui::Button::new(tr!("重新加载地图")),
                 )
                 .clicked()
             {
                 let name = self
-                    .editor
-                    .target
-                    .as_ref()
+                    .editor.target()
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| self.name.clone());
                 self.open(PathBuf::from(directory.trim()), name);
@@ -304,7 +300,7 @@ impl MapView {
             ui.separator();
             if ui
                 .add_enabled(
-                    self.editor.doc.is_some()
+                    self.editor.document().is_some()
                         && !self.loading
                         && !self.editor.exporting
                         && !self.editor.stroking
@@ -362,7 +358,7 @@ impl MapView {
             ] {
                 if ui
                     .add_enabled(
-                        self.editor.doc.is_some()
+                        self.editor.document().is_some()
                             && !self.loading
                             && !self.editor.stroking
                             && !self.workbench.mission.has_draft()
@@ -393,7 +389,7 @@ impl MapView {
         let toolbar_button_height = file_button.response.rect.height();
         if ui
             .add_enabled(
-                self.editor.doc.is_some()
+                self.editor.document().is_some()
                     && !self.editor.stroking
                     && !self.workbench.map_settings.open,
                 egui::Button::new(tr!("任务制作")),
@@ -472,7 +468,7 @@ impl MapView {
             self.workbench.help = true;
         }
         ui.separator();
-        let target_name = self.editor.target.as_ref().map(|p| p.display().to_string());
+        let target_name = self.editor.target().map(|p| p.display().to_string());
         let name = target_name
             .as_deref()
             .or_else(|| self.scene.as_ref().map(|scene| scene.source.name.as_str()))
@@ -505,16 +501,19 @@ impl MapView {
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
             |ui| {
                 if ui
-                    .add_enabled_ui(self.editor.doc.is_some() && !self.editor.stroking, |ui| {
-                        theme::button_with_height(
-                            ui,
-                            Icon::Play,
-                            tr!("试玩"),
-                            76.,
-                            toolbar_button_height,
-                            false,
-                        )
-                    })
+                    .add_enabled_ui(
+                        self.editor.document().is_some() && !self.editor.stroking,
+                        |ui| {
+                            theme::button_with_height(
+                                ui,
+                                Icon::Play,
+                                tr!("试玩"),
+                                76.,
+                                toolbar_button_height,
+                                false,
+                            )
+                        },
+                    )
                     .inner
                     .on_hover_text(tr!(
                         "设置电脑、游戏速度，并启动当前地图快照（选择模式下按 F5）"
@@ -622,8 +621,7 @@ impl MapView {
             // map-local folder that the import worker already saved to disk.
             if self
                 .editor
-                .target
-                .as_ref()
+                .target()
                 .is_some_and(|map| std::path::Path::new(&self.workbench.resource_map_loaded) == map)
             {
                 for config in [
@@ -676,8 +674,7 @@ impl MapView {
         } else if let Some(cell) = self.selected.and_then(|i| scene.cells.get(i)) {
             let value = self
                 .editor
-                .doc
-                .as_ref()
+                .document()
                 .map(|doc| ra2_map_scene::terrain_tools::value(doc, scene, [cell.rx, cell.ry]));
             theme::field(ui, tr!("格子坐标"), format!("{}, {}", cell.rx, cell.ry));
             theme::field(
@@ -871,7 +868,7 @@ impl MapView {
             self.center = if self.editor.flat_view {
                 position
             } else {
-                ra2_map_scene::radar::canvas_position(scene, self.editor.doc.as_ref(), position)
+                ra2_map_scene::radar::canvas_position(scene, self.editor.document(), position)
             };
             self.fit = false;
         }
@@ -1095,7 +1092,7 @@ impl MapView {
         }
         if refresh {
             let directory = PathBuf::from(directory.trim());
-            if self.editor.doc.is_some() {
+            if self.editor.document().is_some() {
                 self.refresh_map_resources(directory);
             } else if !directory.as_os_str().is_empty() {
                 self.open(directory, name.clone());
@@ -1313,7 +1310,7 @@ impl MapView {
                         ui.label(tr!("资源版本：{arg0} · {arg1} 文件", arg0 = scene.revision.resources, arg1 = scene.revision.files));
                     }
                     ui.horizontal_wrapped(|ui| {
-                        if ui.add_enabled(!self.loading && self.editor.doc.is_some(), egui::Button::new(tr!("刷新当前资源（保留地图）"))).clicked() {
+                        if ui.add_enabled(!self.loading && self.editor.document().is_some(), egui::Button::new(tr!("刷新当前资源（保留地图）"))).clicked() {
                             self.refresh_resources(PathBuf::from(directory.trim()));
                         }
                         if ui.button(tr!("载入模组配置…")).clicked()
@@ -1407,8 +1404,7 @@ impl MapView {
             {
                 let level = self
                     .editor
-                    .doc
-                    .as_ref()
+                    .document()
                     .and_then(|d| d.terrain(at))
                     .map_or(0, |v| v.level);
                 let (x, y) = vera20k_core::map::terrain::iso_to_screen(at[0], at[1], level);

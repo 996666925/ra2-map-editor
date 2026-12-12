@@ -150,10 +150,10 @@ impl Editor {
             return false;
         }
         if press && let Some(at) = at {
-            let doc = self.doc.as_ref().unwrap();
-            let force = self.smooth_heights && self.brush_ctrl && self.brush_shift;
+            let doc = self.session.document.as_ref().unwrap();
+            let force = self.smooth_heights && self.gesture.brush_ctrl && self.gesture.brush_shift;
             let options = flatten_tools::Options {
-                steep: self.brush_shift && !force,
+                steep: self.gesture.brush_shift && !force,
                 vertices: self.height_vertices && self.smooth_heights,
                 force,
                 ..Default::default()
@@ -169,7 +169,7 @@ impl Editor {
                 terrain_tools::value(doc, scene, at).level
             };
             self.flatten_level = level;
-            self.stroke = None;
+            self.gesture.stroke = None;
             self.flatten.cancel();
             self.flatten.gesture = Some(Gesture {
                 last: None,
@@ -185,7 +185,7 @@ impl Editor {
             self.stroking = true;
         }
         if let Some(g) = &mut self.flatten.gesture {
-            if let Some(origin) = self.brush_direction.line_origin() {
+            if let Some(origin) = self.gesture.brush_direction.line_origin() {
                 let saved = g.segment.get_or_insert_with(|| g.cells.clone());
                 if at.is_some() && g.last != at {
                     g.cells = saved.clone();
@@ -197,7 +197,7 @@ impl Editor {
             if (press || down || release)
                 && let Some(at) = at
             {
-                let doc = self.doc.as_ref().unwrap();
+                let doc = self.session.document.as_ref().unwrap();
                 for center in cell_line(g.last.unwrap_or(at), at) {
                     match flatten_tools::window_with_force(
                         doc,
@@ -218,7 +218,9 @@ impl Editor {
             } else if down {
                 g.last = None;
             }
-            let result = self.flatten.plan(self.doc.as_ref().unwrap(), scene);
+            let result = self
+                .flatten
+                .plan(self.session.document.as_ref().unwrap(), scene);
             if let Ok(plan) = &result {
                 self.feedback = plan.edits.keys().copied().collect();
             }
@@ -226,7 +228,7 @@ impl Editor {
                 self.flatten.cancel();
                 self.stroking = false;
                 match result {
-                    Ok(plan) => match plan.apply(self.doc.as_mut().unwrap()) {
+                    Ok(plan) => match plan.apply(self.session.document.as_mut().unwrap()) {
                         Ok(cells) => {
                             self.feedback = cells.into_iter().collect();
                             self.commit(scene, TerrainMode::Flatten.name());
@@ -252,7 +254,9 @@ impl Editor {
         rect: egui::Rect,
         camera: &crate::camera::MapCamera,
     ) {
-        let result = self.flatten.plan(self.doc.as_ref().unwrap(), scene);
+        let result = self
+            .flatten
+            .plan(self.session.document.as_ref().unwrap(), scene);
         match result {
             Ok(plan) => {
                 let world = camera.world_rect(rect);

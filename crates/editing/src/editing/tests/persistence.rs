@@ -4,7 +4,7 @@ use super::*;
 fn late_save_receipt_does_not_clear_new_edits_and_undo_reaches_saved_state() {
     let (mut editor, ctx, root) = editor();
     let path = root.join("edited.map");
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     doc.waypoint(1, [3, 2]).unwrap();
     doc.commit("saved start");
     let snapshot = doc.snapshot();
@@ -20,7 +20,7 @@ fn late_save_receipt_does_not_clear_new_edits_and_undo_reaches_saved_state() {
         })
         .unwrap();
     editor.saving = true;
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     doc.waypoint(2, [2, 3]).unwrap();
     doc.commit("newer start");
     poll_until(&mut editor, &ctx, |e| !e.saving);
@@ -29,10 +29,17 @@ fn late_save_receipt_does_not_clear_new_edits_and_undo_reaches_saved_state() {
         std::fs::read(path).unwrap(),
         ra2_map_document::digest::embed(&saved_bytes).unwrap()
     );
-    editor.doc.as_mut().unwrap().undo();
+    editor.session.document.as_mut().unwrap().undo();
     assert!(!editor.dirty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         saved_bytes
     );
     drop(editor);
@@ -42,11 +49,11 @@ fn late_save_receipt_does_not_clear_new_edits_and_undo_reaches_saved_state() {
 #[test]
 fn late_recovery_is_removed_after_undo_to_clean_document() {
     let (mut editor, ctx, root) = editor();
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     doc.waypoint(1, [3, 2]).unwrap();
     doc.commit("start");
     let snapshot = doc.snapshot();
-    let path = editor.recovery.clone().unwrap();
+    let path = editor.session.recovery.clone().unwrap();
     let meta = RecoveryMeta {
         version: 1,
         name: "test.map".into(),
@@ -64,13 +71,20 @@ fn late_recovery_is_removed_after_undo_to_clean_document() {
             meta,
         })
         .unwrap();
-    editor.persistence.begin_recovery();
-    editor.doc.as_mut().unwrap().undo();
+    editor.session.lifecycle.begin_recovery();
+    editor.session.document.as_mut().unwrap().undo();
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         fixture()
     );
-    poll_until(&mut editor, &ctx, |e| !e.persistence.recovering());
+    poll_until(&mut editor, &ctx, |e| !e.session.lifecycle.recovering());
     // Fence the discard behind a real read on the same worker queue.
     editor.io.send(Job::Restore(path.clone())).unwrap();
     poll_until(&mut editor, &ctx, |e| e.status.starts_with("恢复失败"));
@@ -93,27 +107,35 @@ fn untouched_new_map_recovers_without_a_target_and_first_save_clears_dirty() {
         crate::map::SourceMap::parse("Untitled.map".into(), "新建地图".into(), bytes.clone())
             .unwrap();
     assert_eq!(source.title, "新建测试");
-    editor.doc = Some(MapDocument::new(source.edit_base.unwrap()));
+    editor.session.document = Some(MapDocument::new(source.edit_base.unwrap()));
     editor.mark_new();
     assert!(editor.dirty());
-    assert!(editor.target.is_none());
-    assert!(editor.expected.is_none());
+    assert!(editor.session.target.is_none());
+    assert!(editor.session.expected.is_none());
     // Cancelling or undoing back to the initial blank state still needs a save.
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     doc.waypoint(2, [80, 80]).unwrap();
     doc.commit("add start");
     doc.undo();
     assert!(editor.dirty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         bytes
     );
     editor
-        .persistence
+        .session
+        .lifecycle
         .set_last_edit(Instant::now() - Duration::from_secs(4));
-    poll_until(&mut editor, &ctx, |e| e.persistence.has_recovery());
+    poll_until(&mut editor, &ctx, |e| e.session.lifecycle.has_recovery());
     let (meta, recovered) =
-        crate::editor_io::read_recovery(editor.recovery.as_ref().unwrap()).unwrap();
+        crate::editor_io::read_recovery(editor.session.recovery.as_ref().unwrap()).unwrap();
     assert_eq!(meta.target, None);
     assert_eq!(recovered, bytes);
     let path = root.join("新地图.map");
@@ -122,7 +144,7 @@ fn untouched_new_map_recovers_without_a_target_and_first_save_clears_dirty() {
         .send(Job::Save {
             directory: None,
             source: None,
-            snapshot: editor.doc.as_ref().unwrap().snapshot(),
+            snapshot: editor.session.document.as_ref().unwrap().snapshot(),
             path: path.clone(),
             expected: Expected::Exact(None),
         })
@@ -130,13 +152,20 @@ fn untouched_new_map_recovers_without_a_target_and_first_save_clears_dirty() {
     editor.saving = true;
     poll_until(&mut editor, &ctx, |e| !e.saving);
     assert!(!editor.dirty());
-    assert_eq!(editor.target, Some(path.clone()));
+    assert_eq!(editor.session.target, Some(path.clone()));
     assert_eq!(
         std::fs::read(&path).unwrap(),
         ra2_map_document::digest::embed(&bytes).unwrap()
     );
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         bytes
     );
     drop(editor);
@@ -148,20 +177,21 @@ fn file_worker_disconnect_releases_busy_states_without_losing_unsaved_data() {
     let (mut editor, ctx, root) = editor();
     let target = root.join("original.map");
     std::fs::write(&target, b"original bytes").unwrap();
-    let recovery = editor.recovery.clone().unwrap();
+    let recovery = editor.session.recovery.clone().unwrap();
     std::fs::write(&recovery, b"existing recovery").unwrap();
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     doc.waypoint(1, [3, 2]).unwrap();
     doc.commit("unsaved edit");
     let before = doc.snapshot().bytes().unwrap();
     let saved_state = doc.saved_state;
-    editor.target = Some(target.clone());
+    editor.session.target = Some(target.clone());
     editor.saving = true;
-    editor.persistence.begin_recovery();
+    editor.session.lifecycle.begin_recovery();
     editor.exporting = true;
     editor.launching = true;
     editor
-        .persistence
+        .session
+        .lifecycle
         .set_last_edit(Instant::now() - Duration::from_secs(10));
     let (sender, receiver) = std::sync::mpsc::channel();
     editor.io.results = receiver;
@@ -171,16 +201,26 @@ fn file_worker_disconnect_releases_busy_states_without_losing_unsaved_data() {
     assert!(editor.io.is_disconnected());
     assert!(
         !editor.saving
-            && !editor.persistence.recovering()
+            && !editor.session.lifecycle.recovering()
             && !editor.exporting
             && !editor.launching
     );
     assert!(!editor.saved);
     assert!(!editor.status.is_empty());
     assert!(editor.dirty());
-    assert_eq!(editor.doc.as_ref().unwrap().saved_state, saved_state);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.session.document.as_ref().unwrap().saved_state,
+        saved_state
+    );
+    assert_eq!(
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     assert_eq!(std::fs::read(&target).unwrap(), b"original bytes");
@@ -190,7 +230,7 @@ fn file_worker_disconnect_releases_busy_states_without_losing_unsaved_data() {
     editor.status = "later message".into();
     editor.poll(&ctx);
     assert_eq!(editor.status, "later message");
-    assert!(!editor.persistence.recovering());
+    assert!(!editor.session.lifecycle.recovering());
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -198,7 +238,7 @@ fn file_worker_disconnect_releases_busy_states_without_losing_unsaved_data() {
 #[test]
 fn queued_save_success_is_applied_before_reporting_file_worker_disconnect() {
     let (mut editor, ctx, root) = editor();
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     doc.waypoint(1, [3, 2]).unwrap();
     doc.commit("saved edit");
     let state = doc.state_id;
@@ -228,12 +268,22 @@ fn queued_save_success_is_applied_before_reporting_file_worker_disconnect() {
     assert!(editor.io.is_disconnected());
     assert!(!editor.saving);
     assert!(editor.saved);
-    assert_eq!(editor.target.as_ref(), Some(&target));
-    assert_eq!(editor.expected, Some(stamp));
-    assert_eq!(editor.doc.as_ref().unwrap().saved_state, Some(state));
+    assert_eq!(editor.session.target.as_ref(), Some(&target));
+    assert_eq!(editor.session.expected, Some(stamp));
+    assert_eq!(
+        editor.session.document.as_ref().unwrap().saved_state,
+        Some(state)
+    );
     assert!(editor.dirty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     drop(editor);

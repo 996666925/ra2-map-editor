@@ -46,7 +46,7 @@ pub fn set_enabled(
     *center = if enabled {
         radar::radar_position(scene, *center)
     } else {
-        radar::canvas_position(scene, editor.doc.as_ref(), *center)
+        radar::canvas_position(scene, editor.document(), *center)
     };
     editor.flat_view = enabled;
     if enabled {
@@ -128,7 +128,7 @@ impl FlatView {
         rect: Rect,
         camera: &MapCamera,
     ) {
-        let Some(doc) = editor.doc.as_ref() else {
+        let Some(doc) = editor.document() else {
             return;
         };
         let world = camera.world_rect(rect).expand(60.);

@@ -71,7 +71,7 @@ fn real_map_ui_profile() {
                     let start = Instant::now();
                     overlay.draw(
                         ui.painter(),
-                        editor.doc.as_ref().unwrap(),
+                        editor.document().unwrap(),
                         rect,
                         &camera,
                         Some(rect.center()),
@@ -95,7 +95,7 @@ fn real_map_ui_profile() {
     }
     let mut navigator_frames = Vec::new();
     let started = Instant::now();
-    let radar = ra2_map_scene::radar::render(&scene, editor.doc.as_ref()).unwrap();
+    let radar = ra2_map_scene::radar::render(&scene, editor.document()).unwrap();
     let texture = ctx.load_texture(
         "navigator-profile",
         radar.image,

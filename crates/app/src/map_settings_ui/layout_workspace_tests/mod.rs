@@ -105,7 +105,7 @@ fn workspace(template: bool) -> WorkspaceHarness {
                 ],
             ),
         ];
-        let doc = editor.doc.as_mut().unwrap();
+        let doc = editor.document_mut_for_test().unwrap();
         for &(section, fields) in sections {
             for &(key, value) in fields {
                 doc.set_ini(section, key, Some(value.as_bytes().to_vec()))
@@ -115,12 +115,12 @@ fn workspace(template: bool) -> WorkspaceHarness {
     }
     // Start from a saved baseline, rather than hiding fixture edits in the
     // history whose transaction boundaries these tests are checking.
-    let bytes = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let bytes = editor.document().unwrap().snapshot().bytes().unwrap();
     let map = ra2_map_io::editor_io::validate(&bytes).unwrap();
     let base = ra2_map_document::document::Baseline::parse(bytes.into(), &map).unwrap();
-    editor.doc = Some(MapDocument::new(base));
+    editor.install_document_for_test(MapDocument::new(base));
     let mut form = MapSettingsUi::default();
-    form.enter_layout_workspace(editor.doc.as_ref().unwrap());
+    form.enter_layout_workspace(editor.document().unwrap());
     form.ui_layout.as_ref().unwrap().validate().unwrap();
 
     egui_kittest::Harness::<Workspace>::builder()
@@ -188,7 +188,7 @@ fn workspace(template: bool) -> WorkspaceHarness {
 }
 
 fn doc(harness: &WorkspaceHarness) -> &MapDocument {
-    harness.state().editor.doc.as_ref().unwrap()
+    harness.state().editor.document().unwrap()
 }
 
 fn bytes(harness: &WorkspaceHarness) -> Vec<u8> {

@@ -162,7 +162,7 @@ fn fill_choices(scene: &MapScene) -> Vec<usize> {
 
 impl Editor {
     pub(super) fn terrain_placement_shortcuts(&mut self, ctx: &egui::Context, scene: &MapScene) {
-        if self.stroking || self.tool != Tool::Terrain || self.doc.is_none() {
+        if self.stroking || self.tool != Tool::Terrain || self.session.document.is_none() {
             return;
         }
         let delta = ctx.input_mut(|i| {
@@ -189,7 +189,9 @@ impl Editor {
         if !manual && !automatic {
             return;
         }
-        let Some(doc) = self.doc.as_ref() else { return };
+        let Some(doc) = self.session.document.as_ref() else {
+            return;
+        };
         let mut max = if self.terrain_mode == TerrainMode::CliffPolyline {
             127u8
         } else {

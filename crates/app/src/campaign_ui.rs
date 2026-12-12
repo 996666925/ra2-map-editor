@@ -163,7 +163,7 @@ impl CampaignUi {
             ui.add_enabled_ui(self.worker.is_none(),|ui| {
                 ui.horizontal_wrapped(|ui| {
                     if ui.add_enabled(!self.dirty(),egui::Button::new(tr!("从当前地图新建项目"))).clicked() {
-                        if let Some(path)=editor.target.as_ref() {
+                        if let Some(path)=editor.target() {
                             let name=campaign_map_name(path).to_ascii_uppercase();
                             self.project=Project {version:1,id:"EDITOR_CAMPAIGN".into(),entry:name.clone(),missions:vec![Mission {file:name.clone(),source:path.to_string_lossy().into(),side:"GDI".into(),..Default::default()}],..Default::default()};
                             self.current_file=name; self.path=None; self.selected=0; self.saved=String::new(); self.report=None;
@@ -238,7 +238,7 @@ impl CampaignUi {
                     if check || export {
                         let output=if export {rfd::FileDialog::new().set_file_name("mission-package").save_file()}else{None};
                         if !export || output.is_some() {
-                            let snapshot=if self.current_file.is_empty(){None}else{editor.doc.as_ref().map(|d|d.snapshot())};
+                            let snapshot=if self.current_file.is_empty(){None}else{editor.document().map(|d|d.snapshot())};
                             let current_file=self.current_file.clone();let project=self.project.clone();let directory=directory.to_owned();
                             let root=self.path.as_ref().and_then(|p|p.parent()).unwrap_or(Path::new(".")).to_owned();
                             self.start(ctx,move || {let bytes=snapshot.map(|s|s.bytes()).transpose()?;let prepared=campaign::prepare(&project,&root,&directory,bytes.as_ref().map(|b|(current_file.as_str(),b.as_slice())))?;

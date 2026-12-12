@@ -7,7 +7,7 @@ impl MissionUi {
         editor: &mut Editor,
         scene: &MapScene,
     ) -> Result<serde_json::Value> {
-        let doc = editor.doc.as_ref().context("document")?;
+        let doc = editor.document().context("document")?;
         let before = doc.snapshot().bytes()?;
         let trigger = self.selected.clone();
         let team = mission::ids(doc, Kind::Team)[0].clone();
@@ -36,7 +36,7 @@ impl MissionUi {
             "letter waypoint pick"
         );
         ensure!(
-            editor.doc.as_ref().unwrap().snapshot().bytes()? == before,
+            editor.document().unwrap().snapshot().bytes()? == before,
             "pick modified document"
         );
         let bytes = preserve_csv(
@@ -44,21 +44,21 @@ impl MissionUi {
             &self.draft["Actions"],
         );
         mission::write_fields(
-            editor.doc.as_mut().unwrap(),
+            editor.document_mut_for_test().unwrap(),
             Kind::Trigger,
             &trigger,
             &[("Actions".into(), bytes)],
         )?;
         editor.commit(scene, "烟测：拾取动作航点");
-        let after = editor.doc.as_ref().unwrap().snapshot().bytes()?;
+        let after = editor.document().unwrap().snapshot().bytes()?;
         editor.history(false, scene);
         ensure!(
-            editor.doc.as_ref().unwrap().snapshot().bytes()? == before,
+            editor.document().unwrap().snapshot().bytes()? == before,
             "apply undo"
         );
         editor.history(true, scene);
         ensure!(
-            editor.doc.as_ref().unwrap().snapshot().bytes()? == after,
+            editor.document().unwrap().snapshot().bytes()? == after,
             "apply redo"
         );
         editor.history(false, scene);
@@ -84,7 +84,7 @@ impl MissionUi {
             "object type pick"
         );
         self.load(editor);
-        let script = mission::ids(editor.doc.as_ref().unwrap(), Kind::Script)[0].clone();
+        let script = mission::ids(editor.document().unwrap(), Kind::Script)[0].clone();
         self.kind = Kind::Script;
         self.selected = script;
         self.load(editor);
@@ -98,7 +98,7 @@ impl MissionUi {
         ensure!(self.draft["0"] == "3,1", "integer script waypoint pick");
         self.load(editor);
         ensure!(
-            editor.doc.as_ref().unwrap().snapshot().bytes()? == before,
+            editor.document().unwrap().snapshot().bytes()? == before,
             "smoke restoration"
         );
         ensure!(

@@ -122,10 +122,10 @@ fn mode_and_speed_pickers_preserve_custom_modes_and_store_engine_values() {
 #[test]
 fn map_information_boolean_controls_preserve_defaults_until_selected() {
     let (editor, _, root) = crate::test_support::editor();
-    let draft = Draft::read(editor.doc.as_ref().unwrap());
+    let draft = Draft::read(editor.document().unwrap());
     let original = draft.clone();
     let scene = crate::test_support::terrain_scene();
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.document().unwrap();
     let mut name = doc.ini_text("Basic", "Name");
     let mut author = doc.ini_text("Basic", "Author");
     let mut players = 2;

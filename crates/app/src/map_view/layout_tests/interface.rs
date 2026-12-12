@@ -117,7 +117,7 @@ fn map_interface_playtest_flushes_focused_input_and_opens_the_shared_setup() {
     let (mut view, root) = view();
     let scene = terrain_scene();
     view.editor.attach(&scene);
-    let doc = view.editor.doc.as_mut().unwrap();
+    let doc = view.editor.document_mut_for_test().unwrap();
     for (section, key, value) in [
         ("VeraUI", "Parts", "Caption"),
         ("VeraUI.Caption", "Type", "Text"),
@@ -129,7 +129,7 @@ fn map_interface_playtest_flushes_focused_input_and_opens_the_shared_setup() {
     view.editor.commit(&scene, "fixture");
     view.workbench
         .map_settings
-        .enter_layout_workspace(view.editor.doc.as_ref().unwrap());
+        .enter_layout_workspace(view.editor.document().unwrap());
     view.scene = Some(scene);
     let mut harness = egui_kittest::Harness::<MapView>::builder()
         .with_context_setup(setup)
@@ -170,8 +170,7 @@ fn map_interface_playtest_flushes_focused_input_and_opens_the_shared_setup() {
     let before = harness
         .state()
         .editor
-        .doc
-        .as_ref()
+        .document()
         .unwrap()
         .snapshot()
         .bytes()
@@ -190,8 +189,7 @@ fn map_interface_playtest_flushes_focused_input_and_opens_the_shared_setup() {
         harness
             .state()
             .editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .snapshot()
             .bytes()
@@ -207,8 +205,7 @@ fn map_interface_playtest_flushes_focused_input_and_opens_the_shared_setup() {
     assert!(view.layout_workspace_active());
     assert_eq!(
         view.editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_text("VeraUI.Caption", "Label"),
         "current UI"
@@ -234,8 +231,7 @@ fn map_interface_playtest_flushes_focused_input_and_opens_the_shared_setup() {
         harness
             .state()
             .editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .snapshot()
             .bytes()
@@ -262,8 +258,7 @@ fn map_interface_playtest_flushes_focused_input_and_opens_the_shared_setup() {
         harness
             .state()
             .editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .snapshot()
             .bytes()
@@ -282,7 +277,7 @@ fn map_interface_png_import_requests_the_shared_resource_refresh() {
     let (mut view, root) = view();
     let scene = terrain_scene();
     view.editor.attach(&scene);
-    let doc = view.editor.doc.as_mut().unwrap();
+    let doc = view.editor.document_mut_for_test().unwrap();
     for (section, key, value) in [
         ("VeraUI", "Parts", "Logo"),
         ("VeraUI.Logo", "Type", "Image"),
@@ -293,11 +288,11 @@ fn map_interface_png_import_requests_the_shared_resource_refresh() {
     }
     view.editor.commit(&scene, "fixture");
     let map = root.join("mission.yrm");
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     let before = doc.snapshot().bytes().unwrap();
     std::fs::write(&map, &before).unwrap();
     view.workbench.map_settings.enter_layout_workspace(doc);
-    view.editor.target = Some(map.clone());
+    view.editor.set_target_for_test(Some(map.clone()));
     view.editor.refresh = false;
     view.editor.finish_structural_refresh();
     view.scene = Some(scene);
@@ -324,7 +319,7 @@ fn map_interface_png_import_requests_the_shared_resource_refresh() {
             view,
         );
     harness.run();
-    let draft = Draft::read(harness.state().editor.doc.as_ref().unwrap());
+    let draft = Draft::read(harness.state().editor.document().unwrap());
     assert!(art_import::queue(&harness.ctx, &draft.parts[0], source));
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -348,7 +343,7 @@ fn map_interface_png_import_requests_the_shared_resource_refresh() {
             .is_none(),
         "MapView must consume the result, not leave it in an editor-only queue"
     );
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     let name = doc.ini_text("VeraUI.Logo", "Art");
     assert!(name.starts_with("mui_") && name.ends_with(".pcx"));
     let config = ra2_map_assets::map_resources::MapResources::read(&map)

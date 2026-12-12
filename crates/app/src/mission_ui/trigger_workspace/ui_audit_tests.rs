@@ -5,7 +5,7 @@ fn fixture(size: [f32; 2]) -> Harness {
     let mut h = workspace(size);
     let state = h.state_mut();
     state.form.trigger.reuse.store.root = state.root.join("audit-templates");
-    let doc = state.editor.doc.as_mut().unwrap();
+    let doc = state.editor.document_mut_for_test().unwrap();
     for index in 0..24 {
         let id = format!("AUDIT{index:04}");
         let name = format!(
@@ -44,7 +44,7 @@ fn fixture(size: [f32; 2]) -> Harness {
     state.editor.commit(&state.scene, "UI audit fixture");
     state.form.load(&state.editor);
     state.form.trigger.organizer.selected =
-        mission::ids(state.editor.doc.as_ref().unwrap(), Kind::Trigger)
+        mission::ids(state.editor.document().unwrap(), Kind::Trigger)
             .into_iter()
             .collect();
     h
@@ -115,8 +115,7 @@ fn trigger_page_layout_audit_at_three_sizes_in_both_languages() {
                     let name = mission::csv(
                         &h.state()
                             .editor
-                            .doc
-                            .as_ref()
+                            .document()
                             .unwrap()
                             .ini_text("Triggers", "AUDIT0000"),
                     )[2]
@@ -175,7 +174,7 @@ fn linked_definition_dialog_layout_audit_for_every_kind() {
                     index: 1,
                 };
                 state.form.trigger.inline = Some(inline::Dialog::new(
-                    state.editor.doc.as_ref().unwrap(),
+                    state.editor.document().unwrap(),
                     slot,
                     kind,
                 ));
@@ -305,7 +304,7 @@ fn expanded_panels_and_popups_layout_audit() {
             {
                 let state = h.state_mut();
                 let package = mission::portable::Package::export(
-                    state.editor.doc.as_ref().unwrap(),
+                    state.editor.document().unwrap(),
                     &state.form.selected,
                 )
                 .unwrap();
@@ -430,7 +429,7 @@ fn browser_menus_empty_states_and_map_pick_overlays_are_accessible() {
             h.run();
             for object in [false, true] {
                 let state = h.state_mut();
-                let tag = authoring::tags(state.editor.doc.as_ref().unwrap(), &state.form.selected)
+                let tag = authoring::tags(state.editor.document().unwrap(), &state.form.selected)
                     [0]
                 .clone();
                 state.form.trigger.binding = Some(BindingPick {
@@ -462,8 +461,7 @@ fn browser_menus_empty_states_and_map_pick_overlays_are_accessible() {
                 let state = h.state_mut();
                 state
                     .editor
-                    .doc
-                    .as_mut()
+                    .document_mut_for_test()
                     .unwrap()
                     .set_ini(
                         "Actions",
@@ -496,7 +494,11 @@ fn empty_map_allows_template_import_and_graph_on_narrow_windows() {
         {
             let state = h.state_mut();
             state.form.trigger.reuse.store.root = state.root.join("empty-audit-templates");
-            authoring::delete(state.editor.doc.as_mut().unwrap(), &state.form.selected).unwrap();
+            authoring::delete(
+                state.editor.document_mut_for_test().unwrap(),
+                &state.form.selected,
+            )
+            .unwrap();
             state.editor.commit(&state.scene, "empty audit map");
             state.form.selected.clear();
             state.form.load(&state.editor);

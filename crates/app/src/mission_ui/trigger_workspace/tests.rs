@@ -13,7 +13,11 @@ fn workspace(size: [f32; 2]) -> Harness {
     let (mut editor, _, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
-    let id = authoring::create(editor.doc.as_mut().unwrap(), Template::TimedVictory).unwrap();
+    let id = authoring::create(
+        editor.document_mut_for_test().unwrap(),
+        Template::TimedVictory,
+    )
+    .unwrap();
     editor.commit(&scene, "initial trigger");
     let mut form = MissionUi {
         open: true,
@@ -76,8 +80,7 @@ fn bytes(harness: &Harness) -> Vec<u8> {
     harness
         .state()
         .editor
-        .doc
-        .as_ref()
+        .document()
         .unwrap()
         .snapshot()
         .bytes()
@@ -86,7 +89,7 @@ fn bytes(harness: &Harness) -> Vec<u8> {
 
 fn binding_target(h: &mut Harness, section: &str, type_id: &str, at: Cell, bound: bool) -> u64 {
     let state = h.state_mut();
-    let doc = state.editor.doc.as_mut().unwrap();
+    let doc = state.editor.document_mut_for_test().unwrap();
     let object = doc.add_record(section, at, "Neutral", type_id).unwrap();
     if bound {
         let tag = authoring::tags(doc, &state.form.selected)[0].clone();
@@ -108,12 +111,12 @@ fn save_object_properties(state: &mut Workspace) {
 
 fn assert_property_save_is_noop(h: &mut Harness) {
     let before = bytes(h);
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     let revision = (doc.state_id, doc.edit_revision());
     let selected = h.state().editor.selected;
     save_object_properties(h.state_mut());
     assert_eq!(bytes(h), before, "saving must not restore the cached tag");
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     assert_eq!((doc.state_id, doc.edit_revision()), revision);
     assert_eq!(h.state().editor.selected, selected);
     assert!(!h.state().editor.object_properties_dirty());
@@ -165,7 +168,7 @@ fn editing_name_then_creating_trigger_finishes_the_draft_without_a_second_click(
     let first = h.state().form.selected.clone();
     replace(&mut h, "触发器名称", "抵达基地后增援");
     click(&mut h, "＋ 新建触发器");
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     assert_eq!(
         mission::csv(&doc.ini_text("Triggers", &first))[2],
         "抵达基地后增援"
@@ -216,7 +219,7 @@ fn adding_an_action_searches_the_catalog_and_has_one_undo_step() {
     h.get_by_label("触发器设置").click();
     h.run();
     let id = h.state().form.selected.clone();
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     let rows = mission::decode_list(&doc.ini_text("Actions", &id), false).unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[1][0], "53");
@@ -231,18 +234,17 @@ fn repeat_mode_and_header_are_saved_together_and_legacy_tag_name_survives() {
     let (mut editor, _, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
-    let id = authoring::create(editor.doc.as_mut().unwrap(), Template::Empty).unwrap();
-    let tag = authoring::tags(editor.doc.as_ref().unwrap(), &id)[0].clone();
+    let id = authoring::create(editor.document_mut_for_test().unwrap(), Template::Empty).unwrap();
+    let tag = authoring::tags(editor.document().unwrap(), &id)[0].clone();
     let mut raw = format!("0,old,{id}").into_bytes();
     raw.extend_from_slice(b",\xD6\xD0");
     editor
-        .doc
-        .as_mut()
+        .document_mut_for_test()
         .unwrap()
         .set_ini("Tags", &tag, Some(raw.clone()))
         .unwrap();
     editor.commit(&scene, "original");
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     let mut form = MissionUi {
         open: true,
         kind: Kind::Trigger,
@@ -258,21 +260,16 @@ fn repeat_mode_and_header_are_saved_together_and_legacy_tag_name_survives() {
         .insert("Triggers".into(), "Neutral,<none>,新名称,0,1,1,1,0".into());
     form.apply_edit(&mut editor, &scene).unwrap();
     assert!(!form.dirty());
-    let changed = editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .ini_value("Tags", &tag)
-        .unwrap();
+    let changed = editor.document().unwrap().ini_value("Tags", &tag).unwrap();
     assert_eq!(changed[0], b'2');
     assert!(changed.ends_with(b"\xD6\xD0"));
     assert_eq!(
-        mission::csv(&editor.doc.as_ref().unwrap().ini_text("Triggers", &id))[2],
+        mission::csv(&editor.document().unwrap().ini_text("Triggers", &id))[2],
         "新名称"
     );
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(editor);
@@ -284,7 +281,8 @@ fn canvas_binding_rejects_stale_document_and_returns_after_success() {
     let (mut editor, _, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
-    let id = authoring::create(editor.doc.as_mut().unwrap(), Template::EnterCell).unwrap();
+    let id =
+        authoring::create(editor.document_mut_for_test().unwrap(), Template::EnterCell).unwrap();
     editor.commit(&scene, "initial trigger");
     let mut form = MissionUi {
         open: true,
@@ -293,22 +291,22 @@ fn canvas_binding_rejects_stale_document_and_returns_after_success() {
         ..Default::default()
     };
     form.load(&editor);
-    let tag = authoring::tags(editor.doc.as_ref().unwrap(), &id)[0].clone();
+    let tag = authoring::tags(editor.document().unwrap(), &id)[0].clone();
     form.trigger.binding = Some(BindingPick {
         tag: tag.clone(),
         object: false,
         replace: false,
     });
     assert!(form.picking());
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     let at = [20, 20];
     form.bind_canvas(&mut editor, &scene, at, None);
     assert!(!form.picking(), "{}", form.message);
-    let key = mission::cell_key(editor.doc.as_ref().unwrap(), at).unwrap();
-    assert_eq!(editor.doc.as_ref().unwrap().ini_text("CellTags", &key), tag);
+    let key = mission::cell_key(editor.document().unwrap(), at).unwrap();
+    assert_eq!(editor.document().unwrap().ini_text("CellTags", &key), tag);
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     form.trigger.binding = Some(BindingPick {
@@ -319,7 +317,7 @@ fn canvas_binding_rejects_stale_document_and_returns_after_success() {
     form.bind_canvas(&mut editor, &scene, [2, 2], None);
     assert!(!form.picking());
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(editor);
@@ -399,7 +397,7 @@ fn map_binding_and_unbinding_are_reachable_in_the_trigger_workspace() {
     let bound = bytes(&h);
     assert_ne!(before, bound);
     click(&mut h, "解除绑定");
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     assert!(
         doc.ini_text("CellTags", &mission::cell_key(doc, [20, 20]).unwrap())
             .is_empty()
@@ -432,7 +430,7 @@ fn continuous_binding_updates_its_baseline_and_can_be_cancelled_with_escape() {
     h.run();
     assert!(!h.state().form.binding_pick());
     assert!(h.state().form.open);
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     let tags = authoring::tags(doc, &h.state().form.selected);
     for at in [[20, 20], [20, 21]] {
         assert_eq!(
@@ -457,7 +455,7 @@ fn action_picker_accepts_the_first_search_result_with_enter() {
     h.key_press(egui::Key::Enter);
     h.run();
     assert!(!crate::form_edit::popup_open(&h.ctx));
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     assert_eq!(
         mission::decode_list(&doc.ini_text("Actions", &h.state().form.selected), false).unwrap()[1]
             [0],
@@ -474,7 +472,7 @@ fn sidebar_filters_by_action_and_copy_creates_a_separate_tag() {
     replace(&mut h, "搜索触发器", "宣告胜利");
     h.get_by_label(&format!("选择触发器 {original}"));
     click(&mut h, "复制为新触发器");
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     assert_ne!(h.state().form.selected, original);
     assert_eq!(mission::ids(doc, Kind::Trigger).len(), 2);
     assert_ne!(
@@ -500,7 +498,7 @@ fn selected_object_binding_and_unbinding_survive_property_save() {
         click(&mut h, "地图绑定");
         click(&mut h, "绑定选中对象");
         let state = h.state();
-        let doc = state.editor.doc.as_ref().unwrap();
+        let doc = state.editor.document().unwrap();
         let tag = authoring::tags(doc, &state.form.selected)[0].clone();
         assert_eq!(
             doc.record(object).unwrap().fields()[column],
@@ -515,8 +513,7 @@ fn selected_object_binding_and_unbinding_survive_property_save() {
         assert_eq!(
             h.state()
                 .editor
-                .doc
-                .as_ref()
+                .document()
                 .unwrap()
                 .record(object)
                 .unwrap()
@@ -564,8 +561,7 @@ fn object_binding_can_be_removed_from_its_map_reference_and_undone() {
     assert_eq!(
         h.state()
             .editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .record(object)
             .unwrap()
@@ -627,8 +623,7 @@ fn selected_object_unbinding_waits_for_pending_properties() {
     assert_eq!(
         h.state()
             .editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .record(object)
             .unwrap()
@@ -661,8 +656,7 @@ fn unbinding_another_object_preserves_pending_properties() {
     assert_eq!(
         h.state()
             .editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .record(target)
             .unwrap()
@@ -682,8 +676,7 @@ fn unbinding_another_object_preserves_pending_properties() {
     assert_ne!(
         h.state()
             .editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .record(target)
             .unwrap()
@@ -722,8 +715,7 @@ fn english_workspace_renders_translated_controls_without_translating_map_names()
         mission::csv(
             &h.state()
                 .editor
-                .doc
-                .as_ref()
+                .document()
                 .unwrap()
                 .ini_text("Triggers", id)
         )[2],
@@ -746,7 +738,7 @@ fn selecting_the_same_instruction_preserves_entered_operands() {
     let id = h.state().form.selected.clone();
     {
         let state = h.state_mut();
-        let doc = state.editor.doc.as_mut().unwrap();
+        let doc = state.editor.document_mut_for_test().unwrap();
         doc.set_ini("Events", &id, Some(b"1,13,0,90".to_vec()))
             .unwrap();
         doc.set_ini("Actions", &id, Some(b"1,53,2,EDTR0099,4,5,6,7,AB".to_vec()))
@@ -783,7 +775,7 @@ fn selected_action_snippet_pastes_across_triggers_as_one_undo_step() {
     let second;
     {
         let state = h.state_mut();
-        let doc = state.editor.doc.as_mut().unwrap();
+        let doc = state.editor.document_mut_for_test().unwrap();
         doc.set_ini(
             "Actions",
             &first,
@@ -804,7 +796,7 @@ fn selected_action_snippet_pastes_across_triggers_as_one_undo_step() {
     click(&mut h, &format!("选择触发器 {second}"));
     let before = bytes(&h);
     click(&mut h, "粘贴到此处");
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     assert_eq!(
         doc.ini_text("Actions", &second),
         doc.ini_text("Actions", &first)
@@ -823,7 +815,7 @@ fn parameter_navigation_returns_to_the_same_action_and_map_marks_open_logic() {
     let tag;
     {
         let state = h.state_mut();
-        let doc = state.editor.doc.as_mut().unwrap();
+        let doc = state.editor.document_mut_for_test().unwrap();
         second = authoring::create(doc, Template::Empty).unwrap();
         tag = authoring::tags(doc, &second)[0].clone();
         doc.set_ini(
@@ -866,7 +858,11 @@ fn batch_edit_previews_hidden_selection_and_undoes_all_changes_together() {
     let second;
     {
         let state = h.state_mut();
-        second = authoring::create(state.editor.doc.as_mut().unwrap(), Template::Empty).unwrap();
+        second = authoring::create(
+            state.editor.document_mut_for_test().unwrap(),
+            Template::Empty,
+        )
+        .unwrap();
         state.editor.commit(&state.scene, "two triggers");
         state.form.load(&state.editor);
     }
@@ -895,7 +891,7 @@ fn batch_edit_previews_hidden_selection_and_undoes_all_changes_together() {
         )
         .unwrap();
     click(&mut h, "应用批量修改");
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     for id in [&first, &second] {
         let fields = mission::csv(&doc.ini_text("Triggers", id));
         assert_eq!(fields[3], "1");
@@ -924,7 +920,7 @@ fn copying_a_difficulty_variant_is_reachable_and_undoable() {
         .unwrap();
     click(&mut h, "复制为难度变体");
     assert_ne!(h.state().form.selected, first);
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     let fields = mission::csv(&doc.ini_text("Triggers", &h.state().form.selected));
     assert_eq!(&fields[4..7], ["1", "0", "0"]);
     let state = h.state_mut();
@@ -940,7 +936,7 @@ fn reference_graph_navigates_to_the_exact_instruction_without_changing_map_bytes
     let second;
     {
         let state = h.state_mut();
-        let doc = state.editor.doc.as_mut().unwrap();
+        let doc = state.editor.document_mut_for_test().unwrap();
         second = authoring::create(doc, Template::Empty).unwrap();
         doc.set_ini(
             "Actions",
@@ -983,7 +979,7 @@ fn copied_unknown_action_preserves_legacy_operand_bytes_in_another_trigger() {
     let raw = b"1,9999,0,\xD6\xD0,4,5,6,7,AB".to_vec();
     {
         let state = h.state_mut();
-        let doc = state.editor.doc.as_mut().unwrap();
+        let doc = state.editor.document_mut_for_test().unwrap();
         doc.set_ini("Actions", &first, Some(raw.clone())).unwrap();
         second = authoring::create(doc, Template::Empty).unwrap();
         state.editor.commit(&state.scene, "legacy");
@@ -997,8 +993,7 @@ fn copied_unknown_action_preserves_legacy_operand_bytes_in_another_trigger() {
     assert_eq!(
         h.state()
             .editor
-            .doc
-            .as_ref()
+            .document()
             .unwrap()
             .ini_value("Actions", &second)
             .unwrap(),
@@ -1046,7 +1041,7 @@ fn reinforcement_wizard_cancel_is_a_noop_and_new_team_finishes_in_one_transactio
     let member_label = choices::get(
         &h.ctx,
         mission::schema::ParameterKind::Type("Foot"),
-        h.state().editor.doc.as_ref().unwrap(),
+        h.state().editor.document().unwrap(),
         &h.state().scene,
     )
     .iter()
@@ -1072,7 +1067,7 @@ fn reinforcement_wizard_cancel_is_a_noop_and_new_team_finishes_in_one_transactio
         "{}",
         h.state().form.message
     );
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     let id = h.state().form.selected.clone();
     assert_eq!(mission::csv(&doc.ini_text("Triggers", &id))[2], "北侧增援");
     assert_eq!(mission::ids(doc, Kind::Team).len(), 1);
@@ -1088,7 +1083,7 @@ fn large_trigger_groups_and_many_actions_keep_primary_controls_visible() {
     let id = h.state().form.selected.clone();
     {
         let state = h.state_mut();
-        let doc = state.editor.doc.as_mut().unwrap();
+        let doc = state.editor.document_mut_for_test().unwrap();
         let rows = (0..10)
             .map(|_| mission::schema::row(false, 67).unwrap())
             .collect::<Vec<_>>();
@@ -1146,8 +1141,7 @@ fn deleting_an_instruction_clears_stale_multi_selection_before_copying() {
         let state = h.state_mut();
         state
             .editor
-            .doc
-            .as_mut()
+            .document_mut_for_test()
             .unwrap()
             .set_ini("Events", &id, Some(b"3,13,0,10,13,0,20,13,0,30".to_vec()))
             .unwrap();
@@ -1161,12 +1155,7 @@ fn deleting_an_instruction_clears_stale_multi_selection_before_copying() {
     click(&mut h, "复制选中");
     click(&mut h, "粘贴到此处");
     assert_eq!(
-        h.state()
-            .editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .ini_text("Events", &id),
+        h.state().editor.document().unwrap().ini_text("Events", &id),
         "3,13,0,20,13,0,20,13,0,30"
     );
     cleanup(h);
@@ -1191,8 +1180,7 @@ fn select_action(h: &mut Harness, opcode: i32) {
     let id = state.form.selected.clone();
     state
         .editor
-        .doc
-        .as_mut()
+        .document_mut_for_test()
         .unwrap()
         .set_ini(
             "Actions",
@@ -1219,8 +1207,7 @@ fn inline_variable_creation_cancels_then_fills_navigates_and_undoes_atomically()
         rows.push(mission::schema::row(false, 56).unwrap());
         state
             .editor
-            .doc
-            .as_mut()
+            .document_mut_for_test()
             .unwrap()
             .set_ini(
                 "Actions",
@@ -1246,7 +1233,7 @@ fn inline_variable_creation_cancels_then_fills_navigates_and_undoes_atomically()
     click(&mut h, "创建并回填");
     assert!(h.state().form.trigger.inline.is_none());
     assert_eq!(h.state().form.kind, Kind::Variable);
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     let variable =
         mission::decode_list(&doc.ini_text("Actions", &source), false).unwrap()[1][2].clone();
     assert_eq!(doc.ini_text("VariableNames", &variable), "基地已建立,0");
@@ -1277,7 +1264,7 @@ fn inline_team_creates_script_and_members_without_leaving_the_action() {
     let member = choices::get(
         &h.ctx,
         mission::schema::ParameterKind::Type("Foot"),
-        h.state().editor.doc.as_ref().unwrap(),
+        h.state().editor.document().unwrap(),
         &h.state().scene,
     )
     .iter()
@@ -1298,7 +1285,7 @@ fn inline_team_creates_script_and_members_without_leaving_the_action() {
     click(&mut h, "创建并回填");
     assert!(h.state().form.trigger.inline.is_none());
     assert_eq!(h.state().form.selected, source);
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     let team =
         mission::decode_list(&doc.ini_text("Actions", &source), false).unwrap()[0][2].clone();
     assert_eq!(doc.ini_text(&team, "Name"), "北门增援");
@@ -1340,7 +1327,11 @@ fn personal_template_reopens_in_another_map_and_import_is_one_undo() {
     dest.state_mut().form.trigger.reuse.store.root = store.path().into();
     {
         let state = dest.state_mut();
-        authoring::delete(state.editor.doc.as_mut().unwrap(), &state.form.selected).unwrap();
+        authoring::delete(
+            state.editor.document_mut_for_test().unwrap(),
+            &state.form.selected,
+        )
+        .unwrap();
         state.editor.commit(&state.scene, "empty destination");
         state.form.selected.clear();
         state.form.load(&state.editor);
@@ -1363,7 +1354,7 @@ fn personal_template_reopens_in_another_map_and_import_is_one_undo() {
         .unwrap();
     click(&mut dest, "导入为新触发器");
     assert_eq!(
-        mission::ids(dest.state().editor.doc.as_ref().unwrap(), Kind::Trigger).len(),
+        mission::ids(dest.state().editor.document().unwrap(), Kind::Trigger).len(),
         1,
         "{}",
         dest.state().form.trigger.reuse.message
@@ -1406,7 +1397,7 @@ fn narrow_inline_dialog_keeps_create_and_cancel_visible() {
 fn manual_import_mapping_persists_until_confirmed_and_edits_require_reconfirmation() {
     let mut h = workspace([1280., 900.]);
     let package = mission::portable::Package::export(
-        h.state().editor.doc.as_ref().unwrap(),
+        h.state().editor.document().unwrap(),
         &h.state().form.selected,
     )
     .unwrap();
@@ -1453,7 +1444,7 @@ fn manual_import_mapping_persists_until_confirmed_and_edits_require_reconfirmati
     click(&mut h, "确认映射");
     click(&mut h, "导入为新触发器");
     let state = h.state();
-    let doc = state.editor.doc.as_ref().unwrap();
+    let doc = state.editor.document().unwrap();
     assert_eq!(
         mission::csv(&doc.ini_text("Triggers", &state.form.selected))[0],
         "Special"

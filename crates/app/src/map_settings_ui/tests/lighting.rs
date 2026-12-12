@@ -10,7 +10,7 @@ fn save_finishes_focused_lighting_but_preserves_invalid_input_and_resize_plans()
         tab: 1,
         ..Default::default()
     };
-    form.load(editor.doc.as_ref().unwrap());
+    form.load(editor.document().unwrap());
     form.light_editing = true;
     form.light
         .as_mut()
@@ -34,10 +34,10 @@ fn save_finishes_focused_lighting_but_preserves_invalid_input_and_resize_plans()
     });
     assert!(!form.dirty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().ini_text("Lighting", "Ambient"),
+        editor.document().unwrap().ini_text("Lighting", "Ambient"),
         "0.65"
     );
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     form.light_editing = true;
     form.light
         .as_mut()
@@ -48,7 +48,7 @@ fn save_finishes_focused_lighting_but_preserves_invalid_input_and_resize_plans()
     assert!(!form.allow_leave());
     assert_eq!(form.light.as_ref().unwrap().values["Ambient"], "NaN");
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     form.light
@@ -60,7 +60,7 @@ fn save_finishes_focused_lighting_but_preserves_invalid_input_and_resize_plans()
     form.finish_for_save(&ctx, &mut editor, &scene);
     assert!(!form.allow_leave());
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(editor);
@@ -77,8 +77,8 @@ fn completed_lighting_is_undoable_and_invalid_or_stale_input_cannot_write() {
         tab: 1,
         ..Default::default()
     };
-    form.load(editor.doc.as_ref().unwrap());
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    form.load(editor.document().unwrap());
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     form.light
         .as_mut()
         .unwrap()
@@ -90,22 +90,22 @@ fn completed_lighting_is_undoable_and_invalid_or_stale_input_cannot_write() {
     });
     assert!(!form.dirty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().ini_text("Lighting", "Ambient"),
+        editor.document().unwrap().ini_text("Lighting", "Ambient"),
         "0.65"
     );
-    let after = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = editor.document().unwrap().snapshot().bytes().unwrap();
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     editor.history(true, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         after
     );
 
-    form.load(editor.doc.as_ref().unwrap());
+    form.load(editor.document().unwrap());
     form.light
         .as_mut()
         .unwrap()
@@ -118,7 +118,7 @@ fn completed_lighting_is_undoable_and_invalid_or_stale_input_cannot_write() {
     assert!(form.dirty());
     assert!(form.message.starts_with("尚未生效"));
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         after
     );
 
@@ -128,8 +128,7 @@ fn completed_lighting_is_undoable_and_invalid_or_stale_input_cannot_write() {
         .values
         .insert("Ambient".into(), "0.7".into());
     editor
-        .doc
-        .as_mut()
+        .document_mut_for_test()
         .unwrap()
         .set_ini("Lighting", "Ambient", Some(b"0.8".to_vec()))
         .unwrap();
@@ -139,7 +138,7 @@ fn completed_lighting_is_undoable_and_invalid_or_stale_input_cannot_write() {
     });
     assert!(form.message.contains("文档已变化"));
     assert_eq!(
-        editor.doc.as_ref().unwrap().ini_text("Lighting", "Ambient"),
+        editor.document().unwrap().ini_text("Lighting", "Ambient"),
         "0.8"
     );
     drop(editor);
@@ -152,13 +151,13 @@ fn lighting_preview_and_pending_resize_do_not_auto_write() {
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
     let mut form = MapSettingsUi::default();
-    form.smoke_preview(editor.doc.as_ref().unwrap(), Profile::Ion);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    form.smoke_preview(editor.document().unwrap(), Profile::Ion);
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     let _ = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
         form.finish_edits(ui.ctx(), &mut editor, &scene);
     });
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     form.light_editing = true;
@@ -168,7 +167,7 @@ fn lighting_preview_and_pending_resize_do_not_auto_write() {
     });
     assert!(form.dirty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(editor);

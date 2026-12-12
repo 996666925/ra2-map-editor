@@ -313,7 +313,7 @@ impl MapManagement {
         }
         // Entering the mode does not edit the document. Reuse its published
         // scene when the final layout is unchanged, including cancelled drags.
-        if self.apply_requested && self.layout_unchanged(editor.doc.as_ref().unwrap()) {
+        if self.apply_requested && self.layout_unchanged(editor.document().unwrap()) {
             self.camera_shift += translation(self.document_shift);
             self.published_shift = [0, 0];
             self.open = false;
@@ -331,13 +331,14 @@ impl MapManagement {
         {
             let prepared = self.ready.take().unwrap();
             let shift = prepared.shift;
-            let result = self
-                .workspace
-                .as_mut()
-                .unwrap()
-                .apply_prepared(editor.doc.as_mut().unwrap(), prepared.replacement);
+            let workspace = self.workspace.as_mut().unwrap();
+            let result = editor.replace_document_state(|doc| {
+                workspace
+                    .apply_prepared(doc, prepared.replacement)
+                    .map(|changed| (changed, ()))
+            });
             match result {
-                Ok(changed) => {
+                Ok((_changed, ())) => {
                     self.applied_layout = self
                         .workspace
                         .as_ref()
@@ -346,9 +347,6 @@ impl MapManagement {
                         .iter()
                         .map(|p| (p.clip.clone(), p.offset))
                         .collect();
-                    if changed {
-                        editor.queue_structural_refresh();
-                    }
                     self.camera_shift += translation(shift);
                     self.document_shift = shift;
                     self.open = false;
@@ -378,7 +376,7 @@ impl MapManagement {
             self.dirty = false;
             let workspace = self.workspace.as_ref().unwrap().fork();
             let revision = self.revision;
-            let doc = editor.doc.as_ref().unwrap();
+            let doc = editor.document().unwrap();
             let snapshot = doc.snapshot();
             let edit_revision = doc.edit_revision();
             let footprints = workspace
@@ -833,7 +831,9 @@ impl MapView {
         {
             return;
         }
-        let Some(doc) = &self.editor.doc else { return };
+        let Some(doc) = self.editor.document() else {
+            return;
+        };
         if let Err(error) = self.workbench.management.prepare(doc, self.name.clone()) {
             self.status = format!("{error:#}");
             return;

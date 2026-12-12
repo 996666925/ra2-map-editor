@@ -85,7 +85,7 @@ impl TerrainPage {
 
 impl Editor {
     pub fn activate_terrain_mode(&mut self, mode: TerrainMode) {
-        if self.doc.is_none() || self.stroking {
+        if self.session.document.is_none() || self.stroking {
             return;
         }
         if self.tool != Tool::Terrain || self.terrain_mode != mode {
@@ -115,7 +115,7 @@ impl Editor {
 
     /// Selecting a fill material keeps rectangular ground painting active.
     pub(super) fn select_terrain_material(&mut self, index: usize, subtiles: bool) {
-        if self.doc.is_none() || self.stroking {
+        if self.session.document.is_none() || self.stroking {
             return;
         }
         let mode = if self.tool == Tool::Terrain && self.terrain_mode == TerrainMode::Fill {
@@ -130,7 +130,7 @@ impl Editor {
     }
 
     pub fn quick_tools(&mut self, ui: &mut egui::Ui, button_height: f32) {
-        ui.add_enabled_ui(self.doc.is_some() && !self.stroking, |ui| {
+        ui.add_enabled_ui(self.session.document.is_some() && !self.stroking, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(tr!("工具")).color(theme::MUTED));
                 for (tool, icon, label) in [
@@ -223,7 +223,7 @@ impl Editor {
 
     fn terrain_mode_buttons(&mut self, ui: &mut egui::Ui, ice_available: bool) {
         let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
-        ui.add_enabled_ui(self.doc.is_some() && !self.stroking, |ui| {
+        ui.add_enabled_ui(self.session.document.is_some() && !self.stroking, |ui| {
             for pair in self.ui_state.terrain_page.modes().chunks(2) {
                 let visible = |mode| mode != TerrainMode::IceFill || ice_available;
                 if !pair.iter().any(|&(mode, _)| visible(mode)) {

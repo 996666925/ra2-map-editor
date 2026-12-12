@@ -108,14 +108,7 @@ fn asset_library_docking_resize_and_compact_layout_preserve_document() {
         let (mut view, _, root) = flat_authoring_view();
         view.editor
             .activate_terrain_mode(ra2_map_scene::terrain_tools::TerrainMode::Template);
-        let before = view
-            .editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap();
+        let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
         let rects = Rc::new(Cell::new([egui::Rect::NOTHING; 4]));
         let measured = rects.clone();
         let mut workspace = crate::workspace::Workspace::default();
@@ -191,8 +184,7 @@ fn asset_library_docking_resize_and_compact_layout_preserve_document() {
             harness
                 .state()
                 .editor
-                .doc
-                .as_ref()
+                .document()
                 .unwrap()
                 .snapshot()
                 .bytes()
@@ -221,14 +213,7 @@ fn asset_library_other_categories_stay_left_and_return_canvas_space() {
         view.scene = Some(scene);
         view.editor
             .activate_terrain_mode(ra2_map_scene::terrain_tools::TerrainMode::Template);
-        let before = view
-            .editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap();
+        let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
         let rects = Rc::new(Cell::new([egui::Rect::NOTHING; 4]));
         let measured = rects.clone();
         let mut workspace = crate::workspace::Workspace::default();
@@ -349,8 +334,7 @@ fn asset_library_other_categories_stay_left_and_return_canvas_space() {
             harness
                 .state()
                 .editor
-                .doc
-                .as_ref()
+                .document()
                 .unwrap()
                 .snapshot()
                 .bytes()
@@ -402,14 +386,7 @@ fn asset_library_search_reset_and_tile_labels_preserve_selection_and_document() 
             name = crate::labels::terrain_brush(&first.label)
         );
         let selected = view.editor.brush;
-        let before = view
-            .editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap();
+        let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
         let rects = Rc::new(Cell::new([egui::Rect::NOTHING; 4]));
         let measured = rects.clone();
         let mut workspace = crate::workspace::Workspace::default();
@@ -538,8 +515,7 @@ fn asset_library_search_reset_and_tile_labels_preserve_selection_and_document() 
             harness
                 .state()
                 .editor
-                .doc
-                .as_ref()
+                .document()
                 .unwrap()
                 .snapshot()
                 .bytes()

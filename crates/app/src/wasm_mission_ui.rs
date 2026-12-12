@@ -68,7 +68,7 @@ impl WasmMissionUi {
         self.poll(editor, scene);
         self.poll_build(ctx, editor, scene);
         self.sources
-            .sync_document(editor.doc.as_ref().filter(|_| scene.is_some()));
+            .sync_document(editor.document().filter(|_| scene.is_some()));
         self.sources.poll(ctx);
         if !self.open {
             self.reimport_prompt(ctx, editor, scene);
@@ -84,7 +84,7 @@ impl WasmMissionUi {
         window.open(&mut open).vscroll(true).show(ctx, |ui| {
             self.project_controls(ui, ctx, editor, scene);
             ui.separator();
-            if let Some(doc) = editor.doc.as_ref().filter(|_| scene.is_some()) {
+            if let Some(doc) = editor.document().filter(|_| scene.is_some()) {
                 let revision = (doc.id, doc.edit_revision());
                 if self
                     .embedded
@@ -176,7 +176,7 @@ impl WasmMissionUi {
         if self.worker.is_some() || self.embed_after_build.is_some() {
             return;
         }
-        let Some(doc) = editor.doc.as_ref().filter(|_| scene.is_some()) else {
+        let Some(doc) = editor.document().filter(|_| scene.is_some()) else {
             return;
         };
         let Some(source) = self.sources.pending() else {
@@ -218,8 +218,7 @@ impl WasmMissionUi {
     ) {
         ui.strong(tr!("项目"));
         let embed_target = editor
-            .doc
-            .as_ref()
+            .document()
             .filter(|_| scene.is_some())
             .map(|doc| doc.id);
         ui.add_enabled_ui(
@@ -531,7 +530,7 @@ impl WasmMissionUi {
                 });
                 self.project_message = tr!("构建完成").to_owned();
                 if let Some(document_id) = embed_after_build {
-                    if let Some(doc) = editor.doc.as_ref().filter(|doc| doc.id == document_id)
+                    if let Some(doc) = editor.document().filter(|doc| doc.id == document_id)
                         && scene.is_some()
                     {
                         self.begin_updates(
@@ -636,7 +635,7 @@ impl WasmMissionUi {
         let Some(worker) = &self.worker else { return };
         // Keep the prepared result queued until property input is resolved. A
         // structural replacement clears the selection and its UI-only draft.
-        if scene.is_some() && editor.doc.is_some() && !editor.check_property_draft() {
+        if scene.is_some() && editor.document().is_some() && !editor.check_property_draft() {
             self.message.clone_from(&editor.status);
             return;
         }
@@ -647,16 +646,16 @@ impl WasmMissionUi {
         };
         self.worker = None;
         let result = result.and_then(|prepared| {
-            let scene = scene.context(tr!("缺少地图"))?;
-            let doc = editor.doc.as_mut().context(tr!("缺少地图"))?;
-            let changed = doc.replace_prepared(prepared.replacement, "Map extension")?;
-            for (kind, source) in prepared.sources {
-                self.sources.imported(doc, kind, source);
-            }
-            if changed {
-                editor.structural_changed(scene);
-            }
-            Ok(changed)
+            scene.context(tr!("缺少地图"))?;
+            editor
+                .replace_document_state(|doc| {
+                    let changed = doc.replace_prepared(prepared.replacement, "Map extension")?;
+                    for (kind, source) in prepared.sources {
+                        self.sources.imported(doc, kind, source);
+                    }
+                    Ok((changed, ()))
+                })
+                .map(|(changed, ())| changed)
         });
         if std::mem::take(&mut self.reimporting)
             && let Err(error) = &result

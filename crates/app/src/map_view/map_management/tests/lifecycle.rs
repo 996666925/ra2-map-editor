@@ -19,16 +19,9 @@ fn unchanged_mode_exits_in_one_poll_without_composition_reload_or_document_edits
             view.workbench.management = Default::default();
         }
         for cancelled_drag in [false, true] {
-            let before = view
-                .editor
-                .doc
-                .as_ref()
-                .unwrap()
-                .snapshot()
-                .bytes()
-                .unwrap();
+            let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
             let document_state = {
-                let doc = view.editor.doc.as_ref().unwrap();
+                let doc = view.editor.document().unwrap();
                 (
                     doc.state_id,
                     doc.edit_revision(),
@@ -64,7 +57,7 @@ fn unchanged_mode_exits_in_one_poll_without_composition_reload_or_document_edits
                 !view.loading && !view.editor.refresh && !view.editor.structural_refresh_pending()
             );
             assert_eq!(view.center, camera);
-            let doc = view.editor.doc.as_ref().unwrap();
+            let doc = view.editor.document().unwrap();
             assert_eq!(
                 (
                     doc.state_id,
@@ -88,14 +81,7 @@ fn saved_map_reopens_with_independent_layers_and_canvas_alignment() {
     view.workbench.management.changed();
     view.workbench.management.apply_requested = true;
     settle(&mut view, &ctx, None);
-    let bytes = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let bytes = view.editor.document().unwrap().snapshot().bytes().unwrap();
     let bytes = ra2_map_io::publication::Publisher::default()
         .map_bytes(bytes, &fixture.0)
         .unwrap();
@@ -103,7 +89,7 @@ fn saved_map_reopens_with_independent_layers_and_canvas_alignment() {
     std::fs::write(&saved_path, bytes).unwrap();
     view.open_now(fixture.0.clone(), saved_path.to_string_lossy().into_owned());
     settle(&mut view, &ctx, None);
-    assert!(view.editor.doc.is_some());
+    assert!(view.editor.document().is_some());
     let camera = view.center;
     view.open_map_management(&ctx, false);
     settle(&mut view, &ctx, None);
@@ -134,14 +120,7 @@ fn saved_map_reopens_with_independent_layers_and_canvas_alignment() {
 #[test]
 fn finishing_main_canvas_mode_commits_once_and_reentering_keeps_original_layers_and_camera() {
     let (mut view, ctx, _fixture, root) = setup(None);
-    let original = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let original = view.editor.document().unwrap().snapshot().bytes().unwrap();
     view.workbench.management.workspace.as_mut().unwrap().pieces[1].offset = [-12, 20];
     view.workbench.management.changed();
     settle(&mut view, &ctx, None);
@@ -160,17 +139,10 @@ fn finishing_main_canvas_mode_commits_once_and_reentering_keeps_original_layers_
     settle(&mut view, &ctx, None);
     assert!(!view.workbench.management.open);
     assert_eq!(view.center, camera + translation(shift));
-    let applied = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let applied = view.editor.document().unwrap().snapshot().bytes().unwrap();
     assert_ne!(applied, original);
     assert_eq!(
-        view.editor.doc.as_ref().unwrap().undo_name(),
+        view.editor.document().unwrap().undo_name(),
         Some("地图拼接")
     );
     view.open_map_management(&ctx, false);
@@ -205,26 +177,14 @@ fn finishing_main_canvas_mode_commits_once_and_reentering_keeps_original_layers_
     view.workbench.management.apply_requested = true;
     view.workbench.management.dirty = true;
     settle(&mut view, &ctx, None);
-    assert!(view.editor.doc.as_mut().unwrap().undo());
+    assert!(view.editor.document_mut_for_test().unwrap().undo());
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         applied
     );
-    assert!(view.editor.doc.as_mut().unwrap().undo());
+    assert!(view.editor.document_mut_for_test().unwrap().undo());
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         original
     );
     drop(view);

@@ -90,7 +90,7 @@ fn navigator_uses_the_same_complete_engine_image_as_previewpack() {
     let (mut editor, _ctx, root) = editor();
     let scene = terrain_scene();
     editor.attach(&scene);
-    let radar = ra2_map_scene::radar::render(&scene, editor.doc.as_ref()).unwrap();
+    let radar = ra2_map_scene::radar::render(&scene, editor.session.document.as_ref()).unwrap();
     let preview = ra2_map_io::publication::render_preview(&scene).unwrap();
     assert_eq!(
         radar.image.resolution(),
@@ -103,10 +103,10 @@ fn navigator_uses_the_same_complete_engine_image_as_previewpack() {
         .flat_map(|p| p.to_array())
         .collect();
     assert_eq!(&pixels, preview.as_raw());
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     doc.waypoint(0, [20, 20]).unwrap();
     editor.commit(&scene, "start");
-    let moved = ra2_map_scene::radar::render(&scene, editor.doc.as_ref()).unwrap();
+    let moved = ra2_map_scene::radar::render(&scene, editor.session.document.as_ref()).unwrap();
     assert_ne!(radar.image, moved.image);
     assert!(
         moved
@@ -117,14 +117,14 @@ fn navigator_uses_the_same_complete_engine_image_as_previewpack() {
     editor.history(false, &scene);
     assert_eq!(
         radar.image,
-        ra2_map_scene::radar::render(&scene, editor.doc.as_ref())
+        ra2_map_scene::radar::render(&scene, editor.session.document.as_ref())
             .unwrap()
             .image
     );
     editor.history(true, &scene);
     assert_eq!(
         moved.image,
-        ra2_map_scene::radar::render(&scene, editor.doc.as_ref())
+        ra2_map_scene::radar::render(&scene, editor.session.document.as_ref())
             .unwrap()
             .image
     );

@@ -61,9 +61,10 @@ fn ctrl_ground_fill_captures_source_and_material_and_commits_once_after_release(
     let (mut e, _, root) = editor();
     let scene = setup();
     e.attach(&scene);
-    let old = terrain_tools::value(e.doc.as_ref().unwrap(), &scene, [20, 20]);
+    let old = terrain_tools::value(e.session.document.as_ref().unwrap(), &scene, [20, 20]);
     for (at, level) in [([20, 20], 0), ([21, 20], 4), ([24, 20], 0)] {
-        e.doc
+        e.session
+            .document
             .as_mut()
             .unwrap()
             .set(
@@ -76,24 +77,85 @@ fn ctrl_ground_fill_captures_source_and_material_and_commits_once_after_release(
             )
             .unwrap();
     }
-    e.doc.as_mut().unwrap().commit("source group");
+    e.session.document.as_mut().unwrap().commit("source group");
     e.activate_terrain_mode(TerrainMode::Subtile);
     e.brush = 0;
     e.auto_lat = false;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.brush_modifiers(egui::Modifiers::CTRL);
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.brush_modifiers(egui::Modifiers::NONE);
     e.brush = 1;
     e.pointer(&scene, Some([24, 20]), false, true, false, None);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.pointer(&scene, None, false, false, true, None);
-    assert_eq!(e.doc.as_ref().unwrap().terrain([20, 20]).unwrap().tile, 0);
-    assert_eq!(e.doc.as_ref().unwrap().terrain([21, 20]).unwrap().tile, 0);
-    assert_eq!(e.doc.as_ref().unwrap().terrain([21, 20]).unwrap().level, 4);
-    assert_eq!(e.doc.as_ref().unwrap().terrain([24, 20]).unwrap().tile, 1);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain([20, 20])
+            .unwrap()
+            .tile,
+        0
+    );
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain([21, 20])
+            .unwrap()
+            .tile,
+        0
+    );
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain([21, 20])
+            .unwrap()
+            .level,
+        4
+    );
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain([24, 20])
+            .unwrap()
+            .tile,
+        1
+    );
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -107,11 +169,24 @@ fn fill_drag_previews_without_writing_and_freezes_material_and_lat_until_sidebar
     e.brush = scene.brushes.len() - 1;
     e.auto_lat = false;
     e.radius = 5;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.pointer(&scene, Some([22, 22]), true, true, false, None);
     e.pointer(&scene, Some([20, 20]), false, true, false, None);
-    let plan = e.fill.generate(e.doc.as_ref().unwrap(), &scene).unwrap();
-    let cached = e.fill.generate(e.doc.as_ref().unwrap(), &scene).unwrap();
+    let plan = e
+        .fill
+        .generate(e.session.document.as_ref().unwrap(), &scene)
+        .unwrap();
+    let cached = e
+        .fill
+        .generate(e.session.document.as_ref().unwrap(), &scene)
+        .unwrap();
     assert!(Arc::ptr_eq(&plan, &cached));
     assert_eq!(plan.cells.len(), 9);
     let output = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
@@ -127,21 +202,64 @@ fn fill_drag_previews_without_writing_and_freezes_material_and_lat_until_sidebar
         );
     });
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Mesh(m) if m.vertices.iter().all(|v| v.color == Color32::from_white_alpha(180)))));
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.brush = 0;
     e.auto_lat = true;
     e.tool = Tool::Erase;
     e.pointer(&scene, None, false, false, true, None);
     for (&at, &v) in &plan.edits {
-        assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+        assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
     }
     assert_eq!(e.feedback.len(), 9);
-    assert_eq!(e.doc.as_ref().unwrap().terrain([19, 20]).unwrap().tile, 0);
-    let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain([19, 20])
+            .unwrap()
+            .tile,
+        0
+    );
+    let after = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.history(true, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -154,13 +272,29 @@ fn fill_cancel_does_not_write_and_release_samples_the_final_endpoint() {
     e.activate_terrain_mode(TerrainMode::Fill);
     e.brush = scene.brushes.len() - 1;
     e.auto_lat = false;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, Some([23, 23]), false, true, false, None);
     assert!(e.cancel_active(&scene));
     e.pointer(&scene, Some([23, 23]), false, false, true, None);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
-    assert!(e.doc.as_ref().unwrap().undo_name().is_none());
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
+    assert!(e.session.document.as_ref().unwrap().undo_name().is_none());
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, Some([22, 21]), false, false, true, None);
     assert_eq!(e.feedback.len(), 6);
@@ -180,7 +314,7 @@ fn fill_brush_interpolates_a_bent_stroke_and_commits_the_exact_plan() {
     e.fill_brush_size = 3;
     e.brush = 1;
     e.auto_lat = false;
-    let doc = e.doc.as_ref().unwrap();
+    let doc = e.session.document.as_ref().unwrap();
     let before = doc.snapshot().bytes().unwrap();
     let _ = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
         e.terrain_preview(
@@ -216,7 +350,10 @@ fn fill_brush_interpolates_a_bent_stroke_and_commits_the_exact_plan() {
         "freeze shape, size, and material on press"
     );
     e.pointer(&scene, Some([23, 24]), false, true, false, None);
-    let plan = e.fill.generate(e.doc.as_ref().unwrap(), &scene).unwrap();
+    let plan = e
+        .fill
+        .generate(e.session.document.as_ref().unwrap(), &scene)
+        .unwrap();
     assert_eq!(plan.cells.len(), 39);
     assert!(plan.cells.contains(&[20, 21]));
     assert!(plan.cells.contains(&[24, 25]));
@@ -224,22 +361,52 @@ fn fill_brush_interpolates_a_bent_stroke_and_commits_the_exact_plan() {
         !plan.cells.contains(&[18, 23]),
         "do not paint the enclosing rectangle"
     );
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.pointer(&scene, Some([23, 20]), false, true, false, None);
-    let revisited = e.fill.generate(e.doc.as_ref().unwrap(), &scene).unwrap();
+    let revisited = e
+        .fill
+        .generate(e.session.document.as_ref().unwrap(), &scene)
+        .unwrap();
     assert!(Arc::ptr_eq(&plan, &revisited));
     e.pointer(&scene, None, false, false, true, None);
     assert!(!e.fill_brushing());
-    let doc = e.doc.as_ref().unwrap();
+    let doc = e.session.document.as_ref().unwrap();
     for (&at, &v) in &plan.edits {
         assert_eq!(doc.terrain(at), Some(v));
         assert_eq!(v.tile, 1);
     }
     let after = doc.snapshot().bytes().unwrap();
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.history(true, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -254,22 +421,38 @@ fn fill_brush_does_not_bridge_a_gap_and_cancel_keeps_the_map_unchanged() {
     e.fill_brush_size = 1;
     e.brush = 1;
     e.auto_lat = false;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     let (first, second) = ([17, 20], [24, 24]);
     e.pointer(&scene, Some(first), true, true, false, None);
     e.pointer(&scene, None, false, true, false, None);
     e.pointer(&scene, Some(second), false, true, false, None);
     assert_eq!(
         e.fill
-            .generate(e.doc.as_ref().unwrap(), &scene)
+            .generate(e.session.document.as_ref().unwrap(), &scene)
             .unwrap()
             .cells,
         BTreeSet::from([first, second])
     );
     assert!(e.cancel_active(&scene));
     e.pointer(&scene, Some(second), false, false, true, None);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
-    assert!(e.doc.as_ref().unwrap().undo_name().is_none());
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
+    assert!(e.session.document.as_ref().unwrap().undo_name().is_none());
 
     e.pointer(&scene, Some(first), true, true, false, None);
     e.pointer(&scene, Some([21, 20]), false, false, true, None);
@@ -454,7 +637,7 @@ fn ice_fill_captures_the_gesture_and_skips_protected_cells() {
     let scene = ice_scene();
     editor.attach(&scene);
     editor.activate_terrain_mode(TerrainMode::IceFill);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let water = crate::document::TerrainValue {
         tile: 1,
         sub: 0,
@@ -474,7 +657,14 @@ fn ice_fill_captures_the_gesture_and_skips_protected_cells() {
     editor.pointer(&scene, Some([20, 20]), true, true, false, None);
     editor.pointer(&scene, Some([20, 20]), false, false, true, None);
     assert_eq!(
-        editor.doc.as_ref().unwrap().terrain([20, 20]).unwrap().tile,
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain([20, 20])
+            .unwrap()
+            .tile,
         4096
     );
     let previous_edge = crate::document::TerrainValue {
@@ -488,7 +678,7 @@ fn ice_fill_captures_the_gesture_and_skips_protected_cells() {
     editor.pointer(&scene, Some([21, 21]), false, true, false, None);
     let plan = editor
         .fill
-        .generate(editor.doc.as_ref().unwrap(), &scene)
+        .generate(editor.session.document.as_ref().unwrap(), &scene)
         .unwrap();
     assert_eq!(plan.cells, BTreeSet::from([[21, 20]]));
     assert_eq!(plan.skipped, BTreeSet::from([[21, 21]]));
@@ -498,11 +688,11 @@ fn ice_fill_captures_the_gesture_and_skips_protected_cells() {
     assert_eq!(plan.edits[&[22, 19]].tile, 4147); // diagonal-only water corner
     assert!(!plan.edits.contains_key(&[21, 21]));
     assert_eq!(
-        editor.doc.as_ref().unwrap().terrain([21, 20]),
+        editor.session.document.as_ref().unwrap().terrain([21, 20]),
         Some(previous_edge)
     );
     editor.pointer(&scene, None, false, false, true, None);
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     for (&at, &value) in &plan.edits {
         assert_eq!(doc.terrain(at), Some(value));
         assert_eq!(value.level, 2);
@@ -521,18 +711,32 @@ fn ice_fill_captures_the_gesture_and_skips_protected_cells() {
     assert_eq!(reopened.terrain([21, 20]), Some(plan.edits[&[21, 20]]));
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().terrain([21, 20]),
+        editor.session.document.as_ref().unwrap().terrain([21, 20]),
         Some(previous_edge)
     );
     editor.history(true, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         after
     );
     editor.history(false, &scene);
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     editor.fill_style = FillStyle::Brush;
@@ -541,14 +745,14 @@ fn ice_fill_captures_the_gesture_and_skips_protected_cells() {
     editor.pointer(&scene, Some([20, 20]), true, true, false, None);
     let plan = editor
         .fill
-        .generate(editor.doc.as_ref().unwrap(), &scene)
+        .generate(editor.session.document.as_ref().unwrap(), &scene)
         .unwrap();
     assert_eq!(plan.cells.len(), 8);
     assert_eq!(plan.skipped, BTreeSet::from([[21, 21]]));
     assert!(!plan.cells.contains(&[22, 20]));
     assert_eq!(plan.edits[&[22, 20]].tile, 4120);
     editor.pointer(&scene, Some([20, 20]), false, false, true, None);
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     assert_eq!(doc.terrain([21, 21]), Some(water));
     for (&at, &value) in &plan.edits {
         assert_eq!(doc.terrain(at), Some(value));
@@ -558,12 +762,26 @@ fn ice_fill_captures_the_gesture_and_skips_protected_cells() {
     let brushed = doc.snapshot().bytes().unwrap();
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     editor.history(true, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         brushed
     );
 
@@ -578,7 +796,14 @@ fn ice_fill_captures_the_gesture_and_skips_protected_cells() {
     assert!(!editor.stroking);
     editor.pointer(&refreshed, Some([22, 20]), false, false, true, None);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         brushed
     );
     drop(editor);
@@ -590,7 +815,7 @@ fn ice_water_edge_keeps_existing_growth_and_skips_protected_and_uneven_water() {
     let (mut editor, _, root) = editor();
     let scene = ice_scene();
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let water = crate::document::TerrainValue {
         tile: 1,
         sub: 0,
@@ -656,7 +881,7 @@ fn ice_fill_preserves_occupied_water_in_the_stroke_and_in_its_automatic_edges() 
     let (mut editor, _, root) = editor();
     let scene = ice_scene();
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let free = [20, 20];
     let selected_ship = [21, 20];
     let neighboring_ship = [20, 19];
@@ -712,7 +937,7 @@ fn ice_bank_rebrush_rounds_the_shore_and_can_restore_direct_contact() {
     let (mut editor, _, root) = editor();
     let scene = ice_scene();
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     ice_bank_fixture(doc, true);
     let selection = rectangle([19, 19], [26, 23]);
     let direct = ice_tools::Options {
@@ -730,7 +955,7 @@ fn ice_bank_rebrush_rounds_the_shore_and_can_restore_direct_contact() {
     editor.pointer(&scene, Some([26, 23]), false, true, false, None);
     let preview = editor
         .fill
-        .generate(editor.doc.as_ref().unwrap(), &scene)
+        .generate(editor.session.document.as_ref().unwrap(), &scene)
         .unwrap();
     let corner = [20, 20];
     let straight = [24, 20];
@@ -741,7 +966,7 @@ fn ice_bank_rebrush_rounds_the_shore_and_can_restore_direct_contact() {
     assert!(preview.cells.contains(&inside));
     assert!(!preview.cells.contains(&corner));
     editor.pointer(&scene, Some([26, 23]), false, false, true, None);
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     assert_eq!(doc.terrain([24, 19]), Some(STOCK_BANK));
     for (&at, &v) in &preview.edits {
         assert_eq!(doc.terrain(at), Some(v));
@@ -760,12 +985,19 @@ fn ice_bank_rebrush_rounds_the_shore_and_can_restore_direct_contact() {
     }
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     editor.history(true, &scene);
 
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let restore = ice_tools::plan(doc, &scene, selection, direct).unwrap();
     restore.apply(doc).unwrap();
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
@@ -778,7 +1010,7 @@ fn ice_bank_preserves_narrow_approaches_and_protected_cells() {
     let (mut editor, _, root) = editor();
     let scene = ice_scene();
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let water = ice_bank_fixture(doc, false);
     for width in [1, 2] {
         let lane = rectangle([21, 20], [20 + width, 23]);
@@ -827,7 +1059,7 @@ fn ice_bank_rounds_backed_steps_but_leaves_a_narrow_entry() {
     let (mut editor, _, root) = editor();
     let scene = ice_scene();
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let tip = [24, 21];
     let lane = rectangle(tip, [25, 26]);
     let mut wide = lane.clone();
@@ -874,7 +1106,7 @@ fn ice_bank_rebrush_mixes_matching_textures_without_long_repeats() {
     let (mut editor, _, root) = editor();
     let single_style = ice_scene();
     editor.attach(&single_style);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let water = ice_bank_fixture(doc, false);
     let old_plan = ice_tools::plan(doc, &single_style, water.clone(), Default::default()).unwrap();
     old_plan.apply(doc).unwrap();

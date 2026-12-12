@@ -98,23 +98,27 @@ impl Editor {
         scene: &MapScene,
         toolbar_button_height: f32,
     ) {
-        ui.add_enabled_ui(self.doc.is_some() && !self.saving && !self.stroking, |ui| {
-            if theme::button_with_height(
-                ui,
-                Icon::Save,
-                tr!("保存"),
-                73.,
-                toolbar_button_height,
-                false,
-            )
-            .on_hover_text(tr!("保存当前地图  Ctrl+S"))
-            .clicked()
-            {
-                self.save_requested = Some(false);
-            }
-        });
+        ui.add_enabled_ui(
+            self.session.document.is_some() && !self.saving && !self.stroking,
+            |ui| {
+                if theme::button_with_height(
+                    ui,
+                    Icon::Save,
+                    tr!("保存"),
+                    73.,
+                    toolbar_button_height,
+                    false,
+                )
+                .on_hover_text(tr!("保存当前地图  Ctrl+S"))
+                .clicked()
+                {
+                    self.save_requested = Some(false);
+                }
+            },
+        );
         let (undo, redo) = self
-            .doc
+            .session
+            .document
             .as_ref()
             .map(|doc| {
                 (
@@ -666,7 +670,7 @@ impl Editor {
                 "",
             );
         }
-        if self.doc.is_none() {
+        if self.session.document.is_none() {
             ui.label(
                 RichText::new(
                     scene

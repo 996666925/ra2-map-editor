@@ -133,21 +133,22 @@ fn built_in_symmetry_mirrors_complete_cliff_and_tunnel_templates() {
             });
             for (at, _, value, _) in &edits {
                 editor
-                    .doc
+                    .session
+                    .document
                     .as_mut()
                     .unwrap()
                     .set(Target::Terrain(*at), Some(Value::Terrain(*value)))
                     .unwrap();
             }
-            editor.pending_symmetry = Some((symmetry, 0, Tool::Terrain));
+            editor.gesture.pending_symmetry = Some((symmetry, 0, Tool::Terrain));
             editor.apply_pending_symmetry(&scene);
             for (_, mirrored, _, expected) in edits {
                 assert_eq!(
-                    editor.doc.as_ref().unwrap().terrain(mirrored),
+                    editor.session.document.as_ref().unwrap().terrain(mirrored),
                     Some(expected)
                 );
             }
-            editor.doc.as_mut().unwrap().cancel();
+            editor.session.document.as_mut().unwrap().cancel();
         }
     }
     drop(editor);
@@ -164,13 +165,20 @@ fn symmetry_copies_terrain_overlays_and_new_waypoints() {
     let mirrored = Editor::mirror_cell(&scene, source, symmetry, 0).unwrap();
     assert_ne!(source, mirrored);
 
-    let original_terrain = editor.doc.as_ref().unwrap().terrain(source).unwrap();
+    let original_terrain = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .terrain(source)
+        .unwrap();
     let changed_terrain = TerrainValue {
         level: original_terrain.level.saturating_add(1),
         ..original_terrain
     };
     editor
-        .doc
+        .session
+        .document
         .as_mut()
         .unwrap()
         .set(
@@ -179,23 +187,34 @@ fn symmetry_copies_terrain_overlays_and_new_waypoints() {
         )
         .unwrap();
     editor
-        .doc
+        .session
+        .document
         .as_mut()
         .unwrap()
         .set(Target::Overlay(source), Some(Value::Overlay(1, 3)))
         .unwrap();
-    editor.doc.as_mut().unwrap().waypoint(120, source).unwrap();
-    editor.pending_symmetry = Some((symmetry, 0, Tool::Waypoint));
+    editor
+        .session
+        .document
+        .as_mut()
+        .unwrap()
+        .waypoint(120, source)
+        .unwrap();
+    editor.gesture.pending_symmetry = Some((symmetry, 0, Tool::Waypoint));
     editor.apply_pending_symmetry(&scene);
 
     assert_eq!(
-        editor.doc.as_ref().unwrap().terrain(mirrored),
+        editor.session.document.as_ref().unwrap().terrain(mirrored),
         Some(changed_terrain)
     );
-    assert_eq!(editor.doc.as_ref().unwrap().overlay(mirrored), (1, 3));
+    assert_eq!(
+        editor.session.document.as_ref().unwrap().overlay(mirrored),
+        (1, 3)
+    );
     assert!(
         editor
-            .doc
+            .session
+            .document
             .as_ref()
             .unwrap()
             .record_iter()
@@ -316,7 +335,7 @@ fn mirrored_closed_cliff_plateau_matches_freshly_authored_contour() {
     editor.set_symmetry_offset(&scene, 5);
     let interior = ra2_map_scene::cliff_tools::rectangle([31, 20], [36, 25]);
     let plan = ra2_map_scene::cliff_authoring::reshape(
-        editor.doc.as_ref().unwrap(),
+        editor.session.document.as_ref().unwrap(),
         &scene,
         interior.clone(),
         0,
@@ -328,7 +347,7 @@ fn mirrored_closed_cliff_plateau_matches_freshly_authored_contour() {
         .iter()
         .map(|&[x, y]| [85 - y, 85 - x])
         .collect();
-    let mut expected = editor.doc.as_ref().unwrap().fork();
+    let mut expected = editor.session.document.as_ref().unwrap().fork();
     plan.apply(&mut expected).unwrap();
     ra2_map_scene::cliff_authoring::reshape(
         &expected,
@@ -344,7 +363,7 @@ fn mirrored_closed_cliff_plateau_matches_freshly_authored_contour() {
     let preview = editor.plateau_preview_plan(&scene, [36, 25]).unwrap();
     assert!(preview.interior.is_superset(&mirrored_interior));
     editor.pointer(&scene, Some([36, 25]), false, false, true, None);
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     assert!(
         preview
             .edits
@@ -415,7 +434,14 @@ fn overlapping_mirrored_cliffs_reject_the_whole_stroke_without_partial_walls() {
     editor.activate_tool(Tool::Terrain);
     editor.terrain_mode = ra2_map_scene::terrain_tools::TerrainMode::Plateau;
     editor.symmetry = SymmetryMode::Vertical;
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     editor.pointer(&scene, Some([58, 64]), true, true, false, None);
     editor.pointer(&scene, Some([62, 69]), false, true, false, None);
     editor.pointer(&scene, Some([62, 69]), false, false, true, None);
@@ -425,7 +451,14 @@ fn overlapping_mirrored_cliffs_reject_the_whole_stroke_without_partial_walls() {
         editor.status
     );
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     drop(editor);
@@ -466,7 +499,14 @@ fn symmetric_water_preview_and_commit_use_complete_shores_on_both_sides() {
         (TerrainMode::WaterOutline, &outline[..]),
         (TerrainMode::WaterPolyline, &outline[..]),
     ] {
-        let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+        let before = editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap();
         editor.activate_terrain_mode(mode);
         for (i, &at) in path.iter().enumerate() {
             let press = i == 0 || mode == TerrainMode::WaterPolyline;
@@ -475,7 +515,14 @@ fn symmetric_water_preview_and_commit_use_complete_shores_on_both_sides() {
         let last = *path.last().unwrap();
         let preview = editor.plateau_preview_plan(&scene, last).unwrap();
         assert_eq!(
-            editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+            editor
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
             before
         );
         assert!(!preview.cliffs.is_empty());
@@ -488,7 +535,7 @@ fn symmetric_water_preview_and_commit_use_complete_shores_on_both_sides() {
         }
         // Compare the preview and committed bytes to independent, normal
         // shoreline generation in the mirrored orientation, not to TMP copies.
-        let mut expected = editor.doc.as_ref().unwrap().fork();
+        let mut expected = editor.session.document.as_ref().unwrap().fork();
         let source = preview
             .interior
             .iter()
@@ -512,7 +559,14 @@ fn symmetric_water_preview_and_commit_use_complete_shores_on_both_sides() {
         } else {
             editor.pointer(&scene, Some(last), false, false, true, None);
         }
-        let after = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+        let after = editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap();
         assert!(
             after == expected.snapshot().bytes().unwrap(),
             "{mode:?}: {}",
@@ -520,12 +574,26 @@ fn symmetric_water_preview_and_commit_use_complete_shores_on_both_sides() {
         );
         editor.history(false, &scene);
         assert_eq!(
-            editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+            editor
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
             before
         );
         editor.history(true, &scene);
         assert_eq!(
-            editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+            editor
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
             after
         );
         editor.history(false, &scene);
@@ -540,7 +608,7 @@ fn mirrored_shore_respects_destination_protection_without_writing_either_side() 
     let scene = shoreline_scene();
     let (mut editor, _, root) = editor();
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     doc.set(Target::Overlay([78, 50]), Some(Value::Overlay(1, 0)))
         .unwrap();
     doc.commit("protect mirror only");
@@ -554,7 +622,14 @@ fn mirrored_shore_respects_destination_protection_without_writing_either_side() 
     editor.pointer(&scene, Some([59, 87]), false, false, true, None);
     assert!(editor.status.contains("78,50"), "{}", editor.status);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     drop(editor);
@@ -575,7 +650,7 @@ fn water_touching_the_axis_builds_one_lake_without_an_internal_shore() {
     editor.pointer(&scene, Some(end), false, true, false, None);
     let preview = editor.plateau_preview_plan(&scene, end).unwrap();
     editor.pointer(&scene, Some(end), false, false, true, None);
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     for at in [[70, 74], [71, 73], [72, 73], [73, 72], [73, 71], [74, 70]] {
         let terrain = doc.terrain(at).unwrap();
         let tile = scene.palette.raw_ids[&terrain.tile];
@@ -606,7 +681,14 @@ fn crossing_the_axis_paints_both_halves_during_drag_and_undoes_once() {
         .flat_map(|[x, y]| [[x, y], [160 - y, 160 - x]])
         .collect();
     assert_eq!(expected.len(), 113); // Shared cell on the axis is included just once.
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     for (tool, mode) in [
         (Tool::Overlay, TerrainMode::Subtile),
         (Tool::Terrain, TerrainMode::Subtile),
@@ -621,7 +703,7 @@ fn crossing_the_axis_paints_both_halves_during_drag_and_undoes_once() {
         editor.pointer(&scene, Some(a), true, true, false, None);
         editor.pointer(&scene, Some(b), false, true, false, None);
         assert_eq!(editor.feedback, expected, "{tool:?}/{mode:?}");
-        let doc = editor.doc.as_ref().unwrap();
+        let doc = editor.session.document.as_ref().unwrap();
         assert!(expected.iter().all(|&at| match tool {
             Tool::Overlay => editor.overlays().get(&at) == Some(&(1, 3)),
             _ => doc.terrain(at).is_some_and(|v| v.tile == 1337),
@@ -629,7 +711,14 @@ fn crossing_the_axis_paints_both_halves_during_drag_and_undoes_once() {
         let live = doc.snapshot().bytes().unwrap();
         editor.pointer(&scene, Some(b), false, false, true, None);
         assert_eq!(
-            editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+            editor
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
             live
         );
         if tool == Tool::Overlay {
@@ -644,18 +733,39 @@ fn crossing_the_axis_paints_both_halves_during_drag_and_undoes_once() {
             );
             editor.pointer(&scene, Some(a), false, false, true, None);
             assert_eq!(
-                editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+                editor
+                    .session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
                 before
             );
             editor.history(false, &scene);
             assert_eq!(
-                editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+                editor
+                    .session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
                 live
             );
         }
         editor.history(false, &scene);
         assert_eq!(
-            editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+            editor
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
             before
         );
     }

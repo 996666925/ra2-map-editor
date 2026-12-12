@@ -8,7 +8,7 @@ fn region_drag_crops_outside_size_and_tracks_reentry_in_both_selection_modes() {
     e.attach(&scene);
     e.activate_tool(Tool::Region);
     let [start, edge, outside, end] = [[25, 10], [29, 10], [34, 10], [32, 15]];
-    let doc = e.doc.as_ref().unwrap();
+    let doc = e.session.document.as_ref().unwrap();
     assert!(doc.contains_cell(end) && !doc.contains_cell(outside));
     let before = doc.snapshot().bytes().unwrap();
     assert_eq!(e.region.dimensions(), None);
@@ -22,7 +22,7 @@ fn region_drag_crops_outside_size_and_tracks_reentry_in_both_selection_modes() {
         assert_eq!(e.region.dimensions(), Some([5, 1]));
         e.pointer(&scene, Some(end), false, false, true, None);
         assert!(!e.stroking);
-        let doc = e.doc.as_ref().unwrap();
+        let doc = e.session.document.as_ref().unwrap();
         assert!(e.region.cells.contains(&start) && e.region.cells.contains(&end));
         assert!(e.region.cells.iter().all(|&at| doc.contains_cell(at)));
         assert_eq!(e.region.dimensions(), Some([8, 6]));
@@ -97,7 +97,14 @@ fn water_vehicle_paste_ghost_uses_the_pasted_terrain_and_overlay() {
             &mut install,
             "placed.map",
             "test".into(),
-            editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+            editor
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
             Instant::now(),
         )
         .unwrap();
@@ -294,7 +301,7 @@ fn high_bridge_region_ghost_matches_the_reloaded_unit() {
                 sprite.image_at(0, target),
             );
             editor.pointer(&scene, Some(at), true, false, true, None);
-            let placed = load(&mut install, editor.doc.as_ref().unwrap());
+            let placed = load(&mut install, editor.session.document.as_ref().unwrap());
             let placed_doc = MapDocument::new(placed.source.edit_base.as_ref().unwrap().clone());
             let (owner, _) = placed_doc
                 .records()
@@ -324,14 +331,22 @@ fn startup_owner_property_dropdown_auto_commits_and_undo_restores_graph() {
     let scene = terrain_scene();
     editor.attach(&scene);
     let id = editor
-        .doc
+        .session
+        .document
         .as_mut()
         .unwrap()
         .add_record("Units", [20, 20], "Americans", "GI")
         .unwrap();
     editor.commit(&scene, "place");
     editor.select(Some(id));
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     {
         let mut harness = crate::test_support::harness()
             .with_context_setup(|ctx| {
@@ -355,18 +370,42 @@ fn startup_owner_property_dropdown_auto_commits_and_undo_restores_graph() {
     assert_eq!(editor.property_draft.startup_owner, Some(0));
     assert_eq!(editor.property_draft.owner, "Neutral");
     assert_eq!(
-        startup_owner::get(editor.doc.as_ref().unwrap(), &editor.records[&id]),
+        startup_owner::get(
+            editor.session.document.as_ref().unwrap(),
+            &editor.records[&id]
+        ),
         Some(0)
     );
-    let after = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     editor.history(true, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         after
     );
     editor.property_draft.startup_owner = None;
@@ -375,7 +414,13 @@ fn startup_owner_property_dropdown_auto_commits_and_undo_restores_graph() {
         editor.finish_property_for_save(ui.ctx(), &scene)
     });
     assert!(!editor.object_properties_dirty());
-    assert!(mission::ids(editor.doc.as_ref().unwrap(), mission::Kind::Trigger).is_empty());
+    assert!(
+        mission::ids(
+            editor.session.document.as_ref().unwrap(),
+            mission::Kind::Trigger
+        )
+        .is_empty()
+    );
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -403,7 +448,7 @@ fn selection_modifiers_are_temporary_and_frozen_on_mouse_down() {
     e.region_modifiers(egui::Modifiers::NONE);
     e.pointer(&scene, Some([21, 21]), true, false, true, None);
     assert_eq!(e.region.cells, BTreeSet::from([[21, 21]]));
-    assert!(!e.doc.as_ref().unwrap().dirty());
+    assert!(!e.session.document.as_ref().unwrap().dirty());
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -414,14 +459,22 @@ fn object_drafts_survive_reselection_and_block_save_until_applied_or_discarded()
     let scene = terrain_scene();
     e.attach(&scene);
     let id = e
-        .doc
+        .session
+        .document
         .as_mut()
         .unwrap()
         .add_record("Units", [20, 20], "Neutral", "GI")
         .unwrap();
     e.commit(&scene, "place");
     e.select(Some(id));
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.property_draft.health = 64;
     assert!(e.object_properties_dirty());
     assert!(e.select_from_canvas(Some(id)));
@@ -431,11 +484,29 @@ fn object_drafts_survive_reselection_and_block_save_until_applied_or_discarded()
     assert!(!e.saving);
     e.delete(&scene);
     assert!(e.records.contains_key(&id));
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.history(false, &scene);
     assert!(!e.object_properties_dirty());
     assert_eq!(e.property_draft.health, 256);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.property_draft.health = 128;
     let r = e.records[&id].clone();
     e.apply_object_properties(&scene, &r, id).unwrap();
@@ -452,14 +523,22 @@ fn object_edits_auto_commit_once_after_drag_and_keep_invalid_input_out_of_histor
     let scene = terrain_scene();
     editor.attach(&scene);
     let id = editor
-        .doc
+        .session
+        .document
         .as_mut()
         .unwrap()
         .add_record("Units", [20, 20], "Neutral", "GI")
         .unwrap();
     editor.commit(&scene, "place");
     editor.select(Some(id));
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     for (pressed, value) in [(true, 200), (false, 128)] {
         let _ = crate::test_support::run_ui(
             &ctx,
@@ -478,7 +557,14 @@ fn object_edits_auto_commit_once_after_drag_and_keep_invalid_input_out_of_histor
             },
         );
         assert_eq!(
-            editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+            editor
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
             before
         );
     }
@@ -487,19 +573,40 @@ fn object_edits_auto_commit_once_after_drag_and_keep_invalid_input_out_of_histor
     });
     assert!(!editor.object_properties_dirty());
     assert_eq!(editor.records[&id].fields()[2], "128");
-    let after = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     assert!(
         editor.select_from_canvas(None),
         "completed edits must not block reselection"
     );
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     editor.history(true, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         after
     );
     editor.select(Some(id));
@@ -510,13 +617,27 @@ fn object_edits_auto_commit_once_after_drag_and_keep_invalid_input_out_of_histor
     assert!(!editor.property_error.is_empty());
     assert!(!editor.select_from_canvas(None));
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         after
     );
     editor.history(false, &scene); // Cancel invalid input, preserving committed history.
     assert!(!editor.object_properties_dirty());
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         after
     );
     drop(editor);
@@ -603,7 +724,14 @@ fn building_ghost_matches_placed_pixels_across_foundations_height_and_zoom() {
                 ghost_position = Some(world_min);
             }
             editor.pointer(&scene, Some(at), true, false, true, None);
-            let saved = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+            let saved = editor
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap();
             let placed = ra2_map_scene::map::load_scene_bytes(
                 &mut install,
                 "placed.map",
@@ -633,7 +761,7 @@ fn unchanged_unknown_types_and_legacy_owners_do_not_block_nonspatial_property_ed
     let (mut editor, _, root) = editor();
     let scene = terrain_scene();
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let id = doc
         .add_record("Units", [20, 20], "Neutral", "UNLISTED")
         .unwrap();
@@ -650,7 +778,7 @@ fn unchanged_unknown_types_and_legacy_owners_do_not_block_nonspatial_property_ed
     let r = editor.records[&id].clone();
     editor.property_draft.extra.insert(8, "100".into());
     editor.apply_object_properties(&scene, &r, id).unwrap();
-    let r = editor.doc.as_ref().unwrap().records()[&id].clone();
+    let r = editor.session.document.as_ref().unwrap().records()[&id].clone();
     assert_eq!(r.fields()[0], "Map House");
     assert_eq!(r.type_id(), "UNLISTED");
     assert_eq!(r.fields()[8], "100");
@@ -684,7 +812,7 @@ fn selection_samples_release_custom_add_subtract_and_cancel_restores_previous_se
     assert!(!editor.region.cells.contains(&[24, 22]));
     assert_eq!(editor.region.cells.len(), 8);
     assert!(
-        !editor.doc.as_ref().unwrap().dirty(),
+        !editor.session.document.as_ref().unwrap().dirty(),
         "selection creates no edits"
     );
     drop(editor);
@@ -695,7 +823,7 @@ fn hidden_object_layers_are_not_copied_or_cut_and_boundary_failure_is_atomic() {
     let (mut editor, _, root) = editor();
     let scene = terrain_scene();
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let id = doc
         .add_record("Units", [20, 20], "Neutral", "HTNK")
         .unwrap();
@@ -706,15 +834,37 @@ fn hidden_object_layers_are_not_copied_or_cut_and_boundary_failure_is_atomic() {
     editor.auto_lat = false;
     editor.region_action(&scene, Action::Cut);
     assert!(editor.region.clipboard.as_ref().unwrap().records.is_empty());
-    assert!(editor.doc.as_ref().unwrap().records().contains_key(&id));
+    assert!(
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .records()
+            .contains_key(&id)
+    );
     editor.layers[1] = true;
     editor.region_action(&scene, Action::Copy);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     editor.tool = Tool::Paste;
     editor.pointer(&scene, Some([1, 1]), true, false, true, None);
     assert!(editor.status.starts_with("未修改"));
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     drop(editor);
@@ -803,7 +953,7 @@ fn startup_garrison_property_applies_and_undoes() {
          [INIT]\nName=教团新兵\nOccupier=yes\n",
     );
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let id = doc
         .add_record("Structures", [20, 20], "Neutral", "BUNKER")
         .unwrap();
@@ -832,7 +982,7 @@ fn startup_garrison_property_applies_and_undoes() {
         harness.get_by_label("尤里新兵 · INIT").click();
         harness.run();
     }
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     assert_eq!(
         startup_garrison::infantry(doc, doc.record(id).unwrap()).as_deref(),
         Some("INIT")
@@ -844,11 +994,11 @@ fn startup_garrison_property_applies_and_undoes() {
         Some("E1")
     );
     editor.history(false, &scene);
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     assert!(startup_garrison::infantry(doc, doc.record(id).unwrap()).is_none());
     editor.history(true, &scene);
     editor.history(true, &scene);
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     assert_eq!(
         startup_garrison::infantry(doc, doc.record(id).unwrap()).as_deref(),
         Some("INIT")
@@ -865,7 +1015,7 @@ fn property_edit_preserves_non_utf8_tail_and_aircraft_uses_its_own_recruitment_c
         .object_types
         .insert("Aircraft".into(), vec!["ORCA".into()]);
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let id = doc
         .add_record("Aircraft", [20, 20], "Neutral", "ORCA")
         .unwrap();
@@ -880,14 +1030,21 @@ fn property_edit_preserves_non_utf8_tail_and_aircraft_uses_its_own_recruitment_c
     editor.property_draft.extra.insert(8, "100".into());
     editor.property_draft.extra.insert(10, "0".into());
     editor.apply_object_properties(&scene, &r, id).unwrap();
-    let r = editor.doc.as_ref().unwrap().records()[&id].clone();
+    let r = editor.session.document.as_ref().unwrap().records()[&id].clone();
     assert!(r.value.ends_with(b",\xd6\xd0,extension"));
     assert_eq!(r.fields()[10], "0");
     assert_eq!(r.fields()[11], "1");
     let (_, map) = crate::map::SourceMap::parse(
         "reopen.map".into(),
         "fixture".into(),
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
     )
     .unwrap();
     let entity = map.entities.iter().find(|r| r.type_id == "ORCA").unwrap();
@@ -904,7 +1061,7 @@ fn house_choices_track_pending_creates_deletes_and_history_without_reopening() {
     let scene = terrain_scene();
     editor.attach(&scene);
     mission::create(
-        editor.doc.as_mut().unwrap(),
+        editor.session.document.as_mut().unwrap(),
         Kind::House,
         "CustomHouse",
         "Neutral",
@@ -917,7 +1074,12 @@ fn house_choices_track_pending_creates_deletes_and_history_without_reopening() {
     assert!(!editor.houses(&scene).contains(&"CustomHouse".into()));
     editor.history(true, &scene);
     assert!(editor.houses(&scene).contains(&"CustomHouse".into()));
-    mission::delete(editor.doc.as_mut().unwrap(), Kind::House, "CustomHouse").unwrap();
+    mission::delete(
+        editor.session.document.as_mut().unwrap(),
+        Kind::House,
+        "CustomHouse",
+    )
+    .unwrap();
     editor.commit(&scene, "delete house");
     assert!(!editor.houses(&scene).contains(&"CustomHouse".into()));
     editor.history(false, &scene);
@@ -932,7 +1094,8 @@ fn cell_tag_clipboards_preserve_legacy_payloads_and_respect_hidden_layer_on_past
     let scene = terrain_scene();
     editor.attach(&scene);
     editor
-        .doc
+        .session
+        .document
         .as_mut()
         .unwrap()
         .set_ini("CellTags", "20020", Some(b"TAG_SHARED".to_vec()))
@@ -967,7 +1130,8 @@ fn cell_tag_clipboards_preserve_legacy_payloads_and_respect_hidden_layer_on_past
     editor.pointer(&scene, Some([21, 20]), true, false, true, None);
     assert!(
         editor
-            .doc
+            .session
+            .document
             .as_ref()
             .unwrap()
             .ini_value("CellTags", "20021")
@@ -975,7 +1139,12 @@ fn cell_tag_clipboards_preserve_legacy_payloads_and_respect_hidden_layer_on_past
     );
     editor.region_action(&scene, Action::Cut);
     assert_eq!(
-        editor.doc.as_ref().unwrap().ini_text("CellTags", "20020"),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .ini_text("CellTags", "20020"),
         "TAG_SHARED"
     );
     drop(editor);
@@ -996,7 +1165,7 @@ fn derelict_property_checkbox_and_gate_delete_are_undoable() {
     catalog.rules = IniFile::from_str("[WALL]\nWall=yes\n");
     catalog.wall_buildings.gdi_gate_one = Some("GATE".into());
     editor.attach(&scene);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.session.document.as_mut().unwrap();
     let id = doc
         .add_record("Structures", [20, 20], "Neutral", "GATE")
         .unwrap();
@@ -1018,20 +1187,29 @@ fn derelict_property_checkbox_and_gate_delete_are_undoable() {
         harness.get_by_label("VERA 废弃建筑").click();
         harness.run();
     }
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     let key = doc.record(id).unwrap().key.clone();
     assert!(doc.record(id).unwrap().derelict);
     assert_eq!(doc.ini_text("VeraDerelicts", &key), "yes");
     editor.delete(&scene);
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     assert_eq!(doc.overlay([19, 20]), (0, 0));
     assert_eq!(doc.ini_text("VeraDerelicts", &key), "");
     editor.history(false, &scene);
-    let doc = editor.doc.as_ref().unwrap();
+    let doc = editor.session.document.as_ref().unwrap();
     assert!(doc.record(id).unwrap().derelict);
     assert_eq!(doc.overlay([19, 20]), (0, 2));
     editor.history(false, &scene);
-    assert!(!editor.doc.as_ref().unwrap().record(id).unwrap().derelict);
+    assert!(
+        !editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .record(id)
+            .unwrap()
+            .derelict
+    );
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }

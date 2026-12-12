@@ -594,9 +594,12 @@ impl Editor {
         let mode = g.mode;
         let two_point_cut = g.cut.is_some();
         let closed_cliff_polyline = closed_high_cliff(mode, &g.path, g.high_left);
-        let result = self
-            .plateau
-            .generate(self.doc.as_ref().unwrap(), scene, last, self.cliff_cut);
+        let result = self.plateau.generate(
+            self.session.document.as_ref().unwrap(),
+            scene,
+            last,
+            self.cliff_cut,
+        );
         // Invalid clicks leave the existing draft available for correction.
         if (click_polyline(mode) || two_point_cut)
             && let Err(ref e) = result
@@ -611,17 +614,17 @@ impl Editor {
         self.stroking = false;
         match result {
             Ok(plan) => {
-                match plan.apply(self.doc.as_mut().unwrap()) {
+                match plan.apply(self.session.document.as_mut().unwrap()) {
                     Ok(cells) => {
                         if plans_both_sides(mode) || closed_cliff_polyline {
                             // The preview and final plan already include both sides.
                             // Do not re-mirror the fitted subtiles or bridge overlays.
-                            self.pending_symmetry = None;
+                            self.gesture.pending_symmetry = None;
                         }
                         self.feedback = cells.into_iter().collect();
                         self.commit(scene, mode.name());
                         if mode == TerrainMode::PlateauCut {
-                            let doc = self.doc.as_ref().unwrap();
+                            let doc = self.session.document.as_ref().unwrap();
                             self.plateau.committed_cut = Some(CommittedCut {
                                 plan: plan.clone(),
                                 document: doc.id,
@@ -647,7 +650,10 @@ impl Editor {
     pub fn plateau_preview_plan(&mut self, scene: &MapScene, at: Cell) -> Result<Arc<PlateauPlan>> {
         self.plateau
             .generate(
-                self.doc.as_ref().context(tr!("没有地图文档"))?,
+                self.session
+                    .document
+                    .as_ref()
+                    .context(tr!("没有地图文档"))?,
                 scene,
                 at,
                 self.cliff_cut,
@@ -670,7 +676,7 @@ impl Editor {
             return self.plateau_preview_plan(scene, at).ok();
         }
         let committed = self.plateau.committed_cut.as_ref()?;
-        if self.doc.as_ref().is_some_and(|doc| {
+        if self.session.document.as_ref().is_some_and(|doc| {
             doc.id == committed.document && doc.edit_revision() == committed.revision
         }) && committed.previous_scene.as_ptr() == Arc::as_ptr(&scene.visual)
         {
@@ -707,7 +713,7 @@ impl Editor {
             && click_polyline(g.mode)
         {
             if g.mode == TerrainMode::RoadPolyline {
-                g.road_axis_lock = self.brush_shift;
+                g.road_axis_lock = self.gesture.brush_shift;
                 if press && at.is_some() {
                     g.road_leg_pressed = true;
                 }
@@ -737,7 +743,7 @@ impl Editor {
             return true;
         }
         if press && let Some(at) = at {
-            let Some(doc) = self.doc.as_ref() else {
+            let Some(doc) = self.session.document.as_ref() else {
                 return true;
             };
             let two_point_cut = self.two_point_cut_selected();
@@ -780,7 +786,7 @@ impl Editor {
                 high_left: self.cliff_high_left,
                 bridge: self.bridge_kind,
                 road: self.road_style,
-                road_axis_lock: self.brush_shift,
+                road_axis_lock: self.gesture.brush_shift,
                 repair_brush: matches!(
                     self.terrain_mode,
                     TerrainMode::ShoreRepair | TerrainMode::CliffRepair
@@ -806,10 +812,12 @@ impl Editor {
         }
         if let Some(g) = self.plateau.gesture.as_mut() {
             if g.mode == TerrainMode::Road {
-                g.road_axis_lock = self.brush_shift;
+                g.road_axis_lock = self.gesture.brush_shift;
             }
             if let Some(brush) = &mut g.repair_brush {
-                if (down || press || release) && brush.sample(self.doc.as_ref().unwrap(), at) {
+                if (down || press || release)
+                    && brush.sample(self.session.document.as_ref().unwrap(), at)
+                {
                     self.plateau.preview = None;
                 }
             } else if (down || press || release)
@@ -826,7 +834,7 @@ impl Editor {
     }
 
     pub fn cliff_polyline_reference_level(&self, scene: &MapScene, at: Cell) -> u8 {
-        let Some(doc) = &self.doc else {
+        let Some(doc) = &self.session.document else {
             return scene.source.header.level as u8;
         };
         if doc.contains_cell(at) {
@@ -881,7 +889,7 @@ impl Editor {
         at: Cell,
         replaces_terrain: bool,
     ) {
-        let Some(doc) = self.doc.as_ref() else {
+        let Some(doc) = self.session.document.as_ref() else {
             return;
         };
         let world = camera.world_rect(rect);

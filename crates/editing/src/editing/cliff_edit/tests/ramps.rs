@@ -6,16 +6,23 @@ fn ramp_gesture_widens_and_shrinks_preview_then_commits_once() {
     let scene = scene();
     e.attach(&scene);
     cliff_tools::plan(
-        e.doc.as_ref().unwrap(),
+        e.session.document.as_ref().unwrap(),
         &scene,
         cliff_tools::rectangle([25, 25], [45, 45]),
         4,
     )
     .unwrap()
-    .apply(e.doc.as_mut().unwrap())
+    .apply(e.session.document.as_mut().unwrap())
     .unwrap();
     e.commit(&scene, "plateau");
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.tool = Tool::Terrain;
     e.terrain_mode = TerrainMode::RampEntrance;
     for (start, axis) in [([35, 45], 0), ([45, 35], 1), ([35, 25], 0), ([25, 35], 1)] {
@@ -35,24 +42,67 @@ fn ramp_gesture_widens_and_shrinks_preview_then_commits_once() {
             e.pointer(&scene, Some(end), false, true, false, None);
             let shrunk = e.plateau_preview_plan(&scene, end).unwrap();
             assert_eq!(shrunk.edits.len(), narrow.edits.len() + 8);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                before
+            );
             e.pointer(&scene, None, false, false, true, None);
             assert!(!e.status.starts_with("本笔未修改"), "{}", e.status);
             for (&at, &v) in &shrunk.edits {
-                assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+                assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
             }
-            let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+            let after = e
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap();
             e.history(false, &scene);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                before
+            );
             e.history(true, &scene);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                after
+            );
             e.history(false, &scene);
         }
     }
     e.pointer(&scene, Some([35, 45]), true, true, false, None);
     e.pointer(&scene, Some([55, 45]), false, false, true, None);
     assert!(e.status.starts_with("本笔未修改"), "{}", e.status);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -63,16 +113,23 @@ fn corner_ramp_gesture_converts_the_corner_and_release_matches_preview() {
     let scene = scene();
     e.attach(&scene);
     cliff_tools::plan(
-        e.doc.as_ref().unwrap(),
+        e.session.document.as_ref().unwrap(),
         &scene,
         cliff_tools::rectangle([25, 25], [45, 45]),
         4,
     )
     .unwrap()
-    .apply(e.doc.as_mut().unwrap())
+    .apply(e.session.document.as_mut().unwrap())
     .unwrap();
     e.commit(&scene, "plateau");
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.tool = Tool::Terrain;
     e.terrain_mode = TerrainMode::RampEntrance;
     for (corner, signs) in [
@@ -99,17 +156,51 @@ fn corner_ramp_gesture_converts_the_corner_and_release_matches_preview() {
                 &p,
                 &e.plateau_preview_plan(&scene, end).unwrap()
             ));
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                before
+            );
             e.pointer(&scene, None, false, false, true, None);
             assert!(!e.status.starts_with("本笔未修改"), "{}", e.status);
             for (&at, &v) in &p.edits {
-                assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+                assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
             }
-            let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+            let after = e
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap();
             e.history(false, &scene);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                before
+            );
             e.history(true, &scene);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                after
+            );
             e.history(false, &scene);
         }
     }
@@ -123,13 +214,13 @@ fn joining_an_existing_corner_and_straight_ramp_previews_and_commits_as_one_edit
     let scene = scene();
     e.attach(&scene);
     cliff_tools::plan(
-        e.doc.as_ref().unwrap(),
+        e.session.document.as_ref().unwrap(),
         &scene,
         cliff_tools::rectangle([25, 25], [45, 45]),
         4,
     )
     .unwrap()
-    .apply(e.doc.as_mut().unwrap())
+    .apply(e.session.document.as_mut().unwrap())
     .unwrap();
     e.commit(&scene, "plateau");
     e.tool = Tool::Terrain;
@@ -143,21 +234,62 @@ fn joining_an_existing_corner_and_straight_ramp_previews_and_commits_as_one_edit
         e.pointer(&scene, Some(a), true, true, false, None);
         e.pointer(&scene, Some(b), false, false, true, None);
         assert!(!e.status.starts_with("本笔未修改"), "{}", e.status);
-        let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+        let before = e
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap();
         e.pointer(&scene, Some(c), true, true, false, None);
         e.pointer(&scene, Some(d), false, true, false, None);
         let p = e.plateau_preview_plan(&scene, d).unwrap();
-        assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+        assert_eq!(
+            e.session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
         e.pointer(&scene, None, false, false, true, None);
         assert!(!e.status.starts_with("本笔未修改"), "{}", e.status);
         for (&at, &v) in &p.edits {
-            assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+            assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
         }
-        let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+        let after = e
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap();
         e.history(false, &scene);
-        assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+        assert_eq!(
+            e.session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
         e.history(true, &scene);
-        assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+        assert_eq!(
+            e.session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            after
+        );
         e.history(false, &scene);
         e.history(false, &scene);
     }

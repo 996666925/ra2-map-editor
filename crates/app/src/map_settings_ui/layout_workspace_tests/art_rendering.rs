@@ -12,7 +12,7 @@ fn canvas_loads_real_art_and_keeps_intrinsic_sizes_flow_and_anchors_consistent()
     let mut harness = workspace(false);
     {
         let state = harness.state_mut();
-        let doc = state.editor.doc.as_mut().unwrap();
+        let doc = state.editor.document_mut_for_test().unwrap();
         let sections: &[(&str, &[(&str, &str)])] = &[
             ("VeraUI", &[("Parts", "Logo,Go,Metrics")]),
             (
@@ -66,11 +66,13 @@ fn canvas_loads_real_art_and_keeps_intrinsic_sizes_flow_and_anchors_consistent()
         let bytes = doc.snapshot().bytes().unwrap();
         let map = ra2_map_io::editor_io::validate(&bytes).unwrap();
         let base = ra2_map_document::document::Baseline::parse(bytes.into(), &map).unwrap();
-        state.editor.doc = Some(MapDocument::new(base));
+        state
+            .editor
+            .install_document_for_test(MapDocument::new(base));
         state.form = MapSettingsUi::default();
         state
             .form
-            .enter_layout_workspace(state.editor.doc.as_ref().unwrap());
+            .enter_layout_workspace(state.editor.document().unwrap());
         state.scene.mission_resources = install.mission_resources();
     }
     let before = bytes(&harness);

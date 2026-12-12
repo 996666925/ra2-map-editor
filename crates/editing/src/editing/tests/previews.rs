@@ -7,7 +7,7 @@ fn eraser_hover_previews_the_cells_erased_at_each_brush_size_and_view() {
     e.attach(&scene);
     e.activate_tool(Tool::Erase);
     let center = [20, 20];
-    let doc = e.doc.as_mut().unwrap();
+    let doc = e.session.document.as_mut().unwrap();
     let mut raised = terrain_tools::value(doc, &scene, center);
     raised.level = 4;
     doc.set(Target::Terrain(center), Some(Value::Terrain(raised)))
@@ -27,7 +27,14 @@ fn eraser_hover_previews_the_cells_erased_at_each_brush_size_and_view() {
                 center: scene.bounds.center(),
                 zoom: 0.75,
             };
-            let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+            let before = e
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap();
             let output = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
                 e.terrain_preview(ui.painter(), &scene, rect, &camera, Some(center));
             });
@@ -46,14 +53,25 @@ fn eraser_hover_previews_the_cells_erased_at_each_brush_size_and_view() {
                 usize::from(size * size),
                 "hover must show the whole brush"
             );
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                before
+            );
             e.pointer(&scene, Some(center), true, true, false, None);
             assert_eq!(paths.len(), e.feedback.len());
             for cell in &e.feedback {
                 let points = if flat {
                     crate::flat_view::points(*cell, rect, &camera)
                 } else {
-                    let level = terrain_tools::value(e.doc.as_ref().unwrap(), &scene, *cell).level;
+                    let level =
+                        terrain_tools::value(e.session.document.as_ref().unwrap(), &scene, *cell)
+                            .level;
                     let (x, y) = vera20k_core::map::terrain::iso_to_screen(cell[0], cell[1], level);
                     let center = rect.min
                         + (egui::pos2(x + 30., y + 15.) - camera.world_rect(rect).min)
@@ -166,7 +184,14 @@ fn terrain_template_ghost_matches_saved_tile_position_at_multiple_heights_and_zo
             assert!((ghost.unwrap() - egui::pos2(x, y)).length() < 0.001);
         }
         editor.pointer(&scene, Some(at), true, false, true, None);
-        let bytes = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+        let bytes = editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap();
         let placed = ra2_map_scene::map::load_scene_bytes(
             &mut install,
             "placed.map",

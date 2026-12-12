@@ -60,13 +60,12 @@ impl BaseNodesUi {
     fn finish(
         &mut self,
         result: anyhow::Result<()>,
-        editor: &mut Editor,
-        scene: &MapScene,
+        _editor: &mut Editor,
+        _scene: &MapScene,
         name: &str,
     ) {
         match result {
             Ok(()) => {
-                editor.commit(scene, name);
                 self.message = tr!("{name}，可撤销。", name = name);
             }
             Err(e) => self.message = format!("{e:#}"),
@@ -81,7 +80,7 @@ impl BaseNodesUi {
         )
         .default_pos(ctx.content_rect().min + egui::vec2(16., 80.))
         .show(ctx, |ui| {
-            let Some(doc) = editor.doc.as_ref() else {
+            let Some(doc) = editor.document() else {
                 self.stop();
                 return;
             };
@@ -130,17 +129,14 @@ impl BaseNodesUi {
                         self.selected = None;
                     }
                     if ui.button(tr!("从本方建筑补齐节点")).clicked() {
-                        let result = base_nodes::import_structures(
-                            editor.doc.as_mut().unwrap(),
-                            &self.house,
-                        )
-                        .map(|_| ());
+                        let result = editor.edit_document(scene, tr!("补齐基地节点"), |doc| {
+                            base_nodes::import_structures(doc, &self.house).map(|_| ())
+                        });
                         self.finish(result, editor, scene, tr!("补齐基地节点"));
                     }
                 });
                 let mut percent = editor
-                    .doc
-                    .as_ref()
+                    .document()
                     .unwrap()
                     .ini_text(&self.house, "PercentBuilt")
                     .parse::<i32>()
@@ -157,10 +153,16 @@ impl BaseNodesUi {
                     )
                     .changed()
                     {
-                        let result = editor.doc.as_mut().unwrap().set_ini(
-                            &self.house,
-                            "PercentBuilt",
-                            Some(percent.to_string().into_bytes()),
+                        let result = editor.edit_document(
+                            scene,
+                            tr!("修改基地初始建成比例"),
+                            |doc| {
+                                doc.set_ini(
+                                    &self.house,
+                                    "PercentBuilt",
+                                    Some(percent.to_string().into_bytes()),
+                                )
+                            },
                         );
                         self.finish(result, editor, scene, tr!("修改基地初始建成比例"));
                     }
@@ -208,11 +210,10 @@ impl BaseNodesUi {
                             (tr!("后移"), i + 1, i + 1 < nodes.len()),
                         ] {
                             if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-                                let result = base_nodes::reorder(
-                                    editor.doc.as_mut().unwrap(),
-                                    &self.house,
-                                    i,
-                                    to,
+                                let result = editor.edit_document(
+                                    scene,
+                                    tr!("调整基地节点顺序"),
+                                    |doc| base_nodes::reorder(doc, &self.house, i, to),
                                 );
                                 if result.is_ok() {
                                     self.selected = Some(to);
@@ -222,14 +223,16 @@ impl BaseNodesUi {
                         }
                         if ui.button(tr!("删除节点")).clicked() {
                             let result =
-                                base_nodes::remove(editor.doc.as_mut().unwrap(), &self.house, i);
+                                editor.edit_document(scene, tr!("删除基地节点"), |doc| {
+                                    base_nodes::remove(doc, &self.house, i)
+                                });
                             if result.is_ok() {
                                 self.selected = None;
                             }
                             self.finish(result, editor, scene, tr!("删除基地节点"));
                         }
                     });
-                    let doc = editor.doc.as_ref().unwrap();
+                    let doc = editor.document().unwrap();
                     let ids = base_nodes::matching_structures(doc, &self.house, &nodes[i]);
                     if ids.len() == 1 {
                         let mut rebuild = doc.records()[&ids[0]]
@@ -243,12 +246,10 @@ impl BaseNodesUi {
                             ))
                             .changed()
                         {
-                            let result = base_nodes::set_rebuild(
-                                editor.doc.as_mut().unwrap(),
-                                &self.house,
-                                i,
-                                rebuild,
-                            );
+                            let result =
+                                editor.edit_document(scene, tr!("修改建筑 AI 重建"), |doc| {
+                                    base_nodes::set_rebuild(doc, &self.house, i, rebuild)
+                                });
                             self.finish(result, editor, scene, tr!("修改建筑 AI 重建"));
                         }
                     } else {
@@ -282,7 +283,7 @@ impl BaseNodesUi {
         release: bool,
         enabled: bool,
     ) {
-        let Some(doc) = editor.doc.as_ref() else {
+        let Some(doc) = editor.document() else {
             self.stop();
             return;
         };
@@ -405,20 +406,20 @@ impl BaseNodesUi {
             }
             let at = drag.at.unwrap();
             let result = if let Some(i) = drag.index {
-                base_nodes::move_node(editor.doc.as_mut().unwrap(), &self.house, i, at)
+                editor.edit_document(scene, tr!("编辑基地节点"), |doc| {
+                    base_nodes::move_node(doc, &self.house, i, at)
+                })
             } else if scene
                 .catalog
                 .object_types
                 .get("Structures")
                 .is_some_and(|ids| ids.contains(&self.building))
             {
-                base_nodes::append(
-                    editor.doc.as_mut().unwrap(),
-                    &self.house,
-                    &self.building,
-                    at,
-                )
-                .map(|i| self.selected = Some(i))
+                editor
+                    .edit_document(scene, tr!("编辑基地节点"), |doc| {
+                        base_nodes::append(doc, &self.house, &self.building, at)
+                    })
+                    .map(|i| self.selected = Some(i))
             } else {
                 Err(anyhow::anyhow!(tr!("请选择已注册的建筑类型")))
             };

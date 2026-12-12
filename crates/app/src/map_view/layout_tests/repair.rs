@@ -12,7 +12,7 @@ fn shore_repair_canvas_brush_follows_the_drag_and_undoes_as_one_edit() {
     let ctx = egui::Context::default();
     let lake = cliff_tools::rectangle([31, 31], [48, 46]);
     let tile = scene.catalog.raw_tiles[&((scene.palette.tile_ids.unwrap().water_base + 8) as u16)];
-    let doc = view.editor.doc.as_mut().unwrap();
+    let doc = view.editor.document_mut_for_test().unwrap();
     for &at in &lake {
         doc.set(
             Target::Terrain(at),
@@ -27,15 +27,7 @@ fn shore_repair_canvas_brush_follows_the_drag_and_undoes_as_one_edit() {
     view.editor.commit(&scene, "raw lake");
     view.editor.activate_terrain_mode(TerrainMode::ShoreRepair);
     flat_frame(&mut view, &ctx, None, None, None);
-    let snapshot = |view: &MapView| {
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap()
-    };
+    let snapshot = |view: &MapView| view.editor.document().unwrap().snapshot().bytes().unwrap();
     let before = snapshot(&view);
     let (start, corner, end) = ([31, 44], [31, 31], [46, 31]);
     for cancel in [true, false] {
@@ -67,7 +59,7 @@ fn shore_repair_canvas_brush_follows_the_drag_and_undoes_as_one_edit() {
             // The final position can arrive with the release event.
             let release = [48, 40];
             let mut cells = plan.interior.clone();
-            let doc = view.editor.doc.as_ref().unwrap();
+            let doc = view.editor.document().unwrap();
             for [x, y] in cell_line(end, release) {
                 cells.extend(cliff_tools::rectangle([x - 3, y - 3], [x + 3, y + 3]));
             }
@@ -77,7 +69,7 @@ fn shore_repair_canvas_brush_follows_the_drag_and_undoes_as_one_edit() {
             flat_frame(&mut view, &ctx, Some(release), Some(false), None);
             assert!(!view.editor.stroking, "{}", view.editor.status);
             for (&at, &v) in &expected.edits {
-                assert_eq!(view.editor.doc.as_ref().unwrap().terrain(at), Some(v));
+                assert_eq!(view.editor.document().unwrap().terrain(at), Some(v));
             }
             let after = snapshot(&view);
             view.editor.history(false, &scene);
@@ -97,7 +89,7 @@ fn cliff_repair_canvas_left_brush_previews_cancels_and_samples_release_position(
     let (mut view, scene, root) =
         flat_authoring_view_with(ra2_map_assets::test_support::Fixture::with_authoring());
     let ctx = egui::Context::default();
-    let doc = view.editor.doc.as_mut().unwrap();
+    let doc = view.editor.document_mut_for_test().unwrap();
     let line = cliff_authoring::polyline(doc, &scene, &[[28, 28], [46, 28]], 4, false).unwrap();
     line.apply(doc).unwrap();
     doc.commit("line");
@@ -123,15 +115,7 @@ fn cliff_repair_canvas_left_brush_previews_cancels_and_samples_release_position(
     view.editor.commit(&scene, "erase");
     view.editor.activate_terrain_mode(TerrainMode::CliffRepair);
     flat_frame(&mut view, &ctx, None, None, None);
-    let snapshot = |view: &MapView| {
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap()
-    };
+    let snapshot = |view: &MapView| view.editor.document().unwrap().snapshot().bytes().unwrap();
     let before = snapshot(&view);
     let start = missing[0];
     let end = *missing.last().unwrap();
@@ -163,7 +147,7 @@ fn cliff_repair_canvas_left_brush_previews_cancels_and_samples_release_position(
             flat_frame(&mut view, &ctx, Some(end), Some(false), None);
             assert!(!view.editor.stroking, "{}", view.editor.status);
             for &at in &missing {
-                let v = view.editor.doc.as_ref().unwrap().terrain(at).unwrap();
+                let v = view.editor.document().unwrap().terrain(at).unwrap();
                 assert_ne!(v.tile, clear, "release missed cliff at {at:?}");
             }
             let after = snapshot(&view);

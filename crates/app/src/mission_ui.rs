@@ -106,8 +106,8 @@ pub(crate) struct MissionUi {
 impl MissionUi {
     fn mission_tools(&mut self, ui: &mut egui::Ui, editor: &mut Editor, scene: &MapScene) {
         if ui.add_enabled(!editor.stroking&&!self.dirty(),egui::Button::new(tr!("添加最小任务示例"))).on_hover_text(tr!("将当前地图设置为单人任务，添加两个所属方、增援小队、局部变量和触发器：2 秒后增援并置位 → 宣告胜利。保留原有内容，可整笔撤销。")).clicked(){
-                        let result=mission::seed(editor.doc.as_mut().unwrap());
-                        match result {Ok(id)=>{editor.commit(scene,"创建最小任务示例");self.kind=Kind::Trigger;self.selected=id;self.message="已添加：经过时间 → 小队增援 / 设置局部变量 → 宣告胜利。可修改事件时间、动作和脚本后试玩。".into();self.load(editor);},Err(e)=>self.message=format!("{e:#}")}
+                        let result=editor.edit_document(scene, "创建最小任务示例", mission::seed);
+                        match result {Ok(id)=>{self.kind=Kind::Trigger;self.selected=id;self.message="已添加：经过时间 → 小队增援 / 设置局部变量 → 宣告胜利。可修改事件时间、动作和脚本后试玩。".into();self.load(editor);},Err(e)=>self.message=format!("{e:#}")}
                     }
         if ui
             .add_enabled(
@@ -179,7 +179,7 @@ impl MissionUi {
     }
 
     fn load(&mut self, editor: &Editor) {
-        let Some(doc) = &editor.doc else { return };
+        let Some(doc) = editor.document() else { return };
         self.reset_logic_selection(doc.id);
         self.document = doc.id;
         self.state = doc.state_id;
@@ -244,8 +244,7 @@ impl MissionUi {
 
     fn apply_edit(&mut self, editor: &mut Editor, scene: &MapScene) -> anyhow::Result<()> {
         let doc = editor
-            .doc
-            .as_mut()
+            .document()
             .ok_or_else(|| anyhow::anyhow!(tr!("没有地图")))?;
         anyhow::ensure!(
             self.document == doc.id && self.state == doc.state_id,
@@ -265,7 +264,7 @@ impl MissionUi {
             .filter(|(key, value)| value.is_empty() && !self.original.contains_key(*key))
             .map(|(key, _)| (key.clone(), String::new()))
             .collect();
-        doc.atomic(|doc| {
+        editor.edit_document(scene, "修改任务字段", |doc| {
             let ordinary: Vec<_> = changes
                 .iter()
                 .filter(|(key, _)| self.kind != Kind::Trigger || !key.starts_with("Tags/"))
@@ -281,9 +280,8 @@ impl MissionUi {
             }
             Ok(())
         })?;
-        editor.commit(scene, "修改任务字段");
         // Keep UI-only IDs, filters and list state while refreshing the baseline.
-        let doc = editor.doc.as_ref().unwrap();
+        let doc = editor.document().unwrap();
         self.state = doc.state_id;
         self.original = self.read_fields(doc);
         self.draft = self
@@ -311,7 +309,7 @@ impl MissionUi {
         let Some(pick) = self.pick.clone() else {
             return;
         };
-        let Some(doc) = &editor.doc else { return };
+        let Some(doc) = editor.document() else { return };
         if (doc.id, doc.state_id) != (self.document, self.state) {
             self.message = tr!("文档已变化，请重新载入后拾取。").into();
             self.pick = None;
@@ -407,18 +405,14 @@ impl MissionUi {
         cell: Option<Cell>,
         directory: &std::path::Path,
     ) -> Option<Cell> {
-        if editor
-            .doc
-            .as_ref()
-            .is_some_and(|doc| self.document == doc.id)
-        {
+        if editor.document().is_some_and(|doc| self.document == doc.id) {
             self.finish_edit(ctx, editor, scene);
         }
         self.campaign.show(ctx, editor, directory);
         if !self.open {
             return None;
         }
-        let Some(doc) = &editor.doc else {
+        let Some(doc) = editor.document() else {
             self.open = false;
             return None;
         };
@@ -504,7 +498,7 @@ impl MissionUi {
                 }
                 if let Some(kind) = requested_kind {
                     self.kind = kind;
-                    self.selected = mission::ids(editor.doc.as_ref().unwrap(), kind).first().cloned().unwrap_or_default();
+                    self.selected = mission::ids(editor.document().unwrap(), kind).first().cloned().unwrap_or_default();
                     self.message.clear();
                     self.load(editor);
                 }
@@ -529,13 +523,13 @@ impl MissionUi {
                         });
                     }
                     ui.separator();ui.label(tr!("引用导航（点击跳转；对象/格子引用可定位地图）"));
-                    let report=self.audit.get(editor.doc.as_ref().unwrap(), &scene.mission_definitions);
+                    let report=self.audit.get(editor.document().unwrap(), &scene.mission_definitions);
                     let current=(self.kind,self.selected.clone());
                     for r in report.references.iter().filter(|r|r.from==current||r.to==current) {
                         let target=if r.from==(self.kind,self.selected.clone()){&r.to}else{&r.from};
-                        let fixed = scene.mission_definitions.contains(target.0,&target.1) && !mission::ids(editor.doc.as_ref().unwrap(),target.0).iter().any(|id| mission::same_id(target.0,id,&target.1));
+                        let fixed = scene.mission_definitions.contains(target.0,&target.1) && !mission::ids(editor.document().unwrap(),target.0).iter().any(|id| mission::same_id(target.0,id,&target.1));
                         let source=if fixed {scene.mission_definitions.source.as_str()}else{tr!("地图")};
-                        if ui.add_enabled(!self.dirty(),egui::Link::new(format!("{} {} / {} → {} {} · {source}",crate::i18n::text(r.from.0.label()),r.from.1,r.field,crate::i18n::text(r.to.0.label()),r.to.1))).clicked(){if r.cell.is_some(){jump=r.cell;}else if fixed {self.message=tr!("{arg0} {arg1} 来自 {source}，固定定义只读，可在地图新建同 ID 覆盖。", arg0 = crate::i18n::text(target.0.label()), arg1 = target.1, source = source);}else{self.kind=target.0;self.selected=mission::ids(editor.doc.as_ref().unwrap(),target.0).into_iter().find(|id|mission::same_id(target.0,id,&target.1)).unwrap_or_else(||target.1.clone());self.load(editor);}}
+                        if ui.add_enabled(!self.dirty(),egui::Link::new(format!("{} {} / {} → {} {} · {source}",crate::i18n::text(r.from.0.label()),r.from.1,r.field,crate::i18n::text(r.to.0.label()),r.to.1))).clicked(){if r.cell.is_some(){jump=r.cell;}else if fixed {self.message=tr!("{arg0} {arg1} 来自 {source}，固定定义只读，可在地图新建同 ID 覆盖。", arg0 = crate::i18n::text(target.0.label()), arg1 = target.1, source = source);}else{self.kind=target.0;self.selected=mission::ids(editor.document().unwrap(),target.0).into_iter().find(|id|mission::same_id(target.0,id,&target.1)).unwrap_or_else(||target.1.clone());self.load(editor);}}
                     }
                     ui.separator();egui::CollapsingHeader::new(tr!("引用与能力诊断")).default_open(true).show(ui,|ui| {
                         let count=|severity|report.diagnostics.iter().filter(|d|d.severity==severity).count();
@@ -568,7 +562,7 @@ impl MissionUi {
         scene: &MapScene,
         cell: Option<Cell>,
     ) {
-        let doc = editor.doc.as_ref().unwrap();
+        let doc = editor.document().unwrap();
         let ids = if self.kind == Kind::AiTrigger {
             scene
                 .mission_definitions
@@ -622,17 +616,19 @@ impl MissionUi {
                 )
                 .clicked()
             {
-                let doc = editor.doc.as_mut().unwrap();
-                let owner = mission::ids(doc, Kind::House)
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "Americans".into());
-                let result = mission::create(doc, self.kind, &self.new_id, &owner, cell);
+                let kind = self.kind;
+                let new_id = self.new_id.clone();
+                let result = editor.edit_document(scene, "新建任务记录", |doc| {
+                    let owner = mission::ids(doc, Kind::House)
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| "Americans".into());
+                    mission::create(doc, kind, &new_id, &owner, cell)
+                });
                 match result {
                     Ok(()) => {
-                        editor.commit(scene, "新建任务记录");
                         self.selected = if self.kind == Kind::CellTag {
-                            mission::cell_key(editor.doc.as_ref().unwrap(), cell.unwrap()).unwrap()
+                            mission::cell_key(editor.document().unwrap(), cell.unwrap()).unwrap()
                         } else {
                             self.new_id.clone()
                         };
@@ -664,8 +660,7 @@ impl MissionUi {
         }
         if self.kind == Kind::AiTrigger
             && editor
-                .doc
-                .as_ref()
+                .document()
                 .unwrap()
                 .ini_value("AITriggerTypes", &self.selected)
                 .is_none()
@@ -689,14 +684,13 @@ impl MissionUi {
                 )
                 .clicked()
             {
-                let result = editor.doc.as_mut().unwrap().set_ini(
-                    "AITriggerTypes",
-                    &self.selected,
-                    Some(raw.as_bytes().to_vec()),
-                );
+                let selected = self.selected.clone();
+                let raw = raw.as_bytes().to_vec();
+                let result = editor.edit_document(scene, "覆盖固定 AI 触发器", |doc| {
+                    doc.set_ini("AITriggerTypes", &selected, Some(raw))
+                });
                 match result {
                     Ok(()) => {
-                        editor.commit(scene, "覆盖固定 AI 触发器");
                         self.load(editor);
                     }
                     Err(e) => self.message = format!("{e:#}"),
@@ -734,7 +728,7 @@ impl MissionUi {
                 "重复方式：0 一次、1 等待全部关联对象、2 重复；标签绑定触发器，格子和对象绑定标签。"
             ));
         }
-        let stale = editor.doc.as_ref().unwrap().state_id != self.state;
+        let stale = editor.document().unwrap().state_id != self.state;
         if stale {
             ui.colored_label(
                 egui::Color32::YELLOW,
@@ -765,10 +759,13 @@ impl MissionUi {
                     )
                     .clicked()
             {
-                match mission::delete(editor.doc.as_mut().unwrap(), self.kind, &self.selected) {
+                let kind = self.kind;
+                let selected = self.selected.clone();
+                match editor.edit_document(scene, "删除任务记录", |doc| {
+                    mission::delete(doc, kind, &selected)
+                }) {
                     Ok(()) => {
-                        editor.commit(scene, "删除任务记录");
-                        self.selected = mission::ids(editor.doc.as_ref().unwrap(), self.kind)
+                        self.selected = mission::ids(editor.document().unwrap(), self.kind)
                             .first()
                             .cloned()
                             .unwrap_or_default();
@@ -799,15 +796,14 @@ impl MissionUi {
                     )
                     .clicked()
                 {
-                    match mission::graph::copy(
-                        editor.doc.as_mut().unwrap(),
-                        self.kind,
-                        &self.selected,
-                        &self.rename_id,
-                        self.clone_dependencies,
-                    ) {
+                    let kind = self.kind;
+                    let selected = self.selected.clone();
+                    let target = self.rename_id.clone();
+                    let clone_dependencies = self.clone_dependencies;
+                    match editor.edit_document(scene, "复制任务图", |doc| {
+                        mission::graph::copy(doc, kind, &selected, &target, clone_dependencies)
+                    }) {
                         Ok(records) => {
-                            editor.commit(scene, "复制任务图");
                             self.selected = self.rename_id.clone();
                             self.message = tr!(
                                 "已复制 {arg0} 条定义；地图对象与格子仍绑定原任务图。",
@@ -825,14 +821,15 @@ impl MissionUi {
                     )
                     .clicked()
                 {
-                    match mission::graph::rename(
-                        editor.doc.as_mut().unwrap(),
-                        self.kind,
-                        &self.selected,
-                        &self.rename_id,
+                    let kind = self.kind;
+                    let selected = self.selected.clone();
+                    let target = self.rename_id.clone();
+                    match editor.edit_document(
+                        scene,
+                        "重命名任务记录并迁移引用",
+                        |doc| mission::graph::rename(doc, kind, &selected, &target),
                     ) {
                         Ok(()) => {
-                            editor.commit(scene, "重命名任务记录并迁移引用");
                             self.selected = self.rename_id.clone();
                             self.message = tr!("已迁移跨表、格子与对象引用，可整笔撤销。").into();
                             self.load(editor);
@@ -848,7 +845,7 @@ impl MissionUi {
                 ui,
                 self.kind,
                 &mut self.draft,
-                editor.doc.as_ref().unwrap(),
+                editor.document().unwrap(),
                 scene,
                 &mut self.pick,
                 &mut self.message,
@@ -883,14 +880,14 @@ impl MissionUi {
                 } else if self.kind == Kind::AiTrigger && key == "AITriggerTypesEnable" {
                     ai_forms::enable(ui, value);
                 } else if self.kind == Kind::AiTrigger && key == "AITriggerTypes" {
-                    ai_forms::form(ui, value, editor.doc.as_ref().unwrap(), scene);
+                    ai_forms::form(ui, value, editor.document().unwrap(), scene);
                 } else if self.kind == Kind::Trigger && matches!(key.as_str(), "Events" | "Actions")
                 {
                     list_editor(
                         ui,
                         &key,
                         value,
-                        editor.doc.as_ref().unwrap(),
+                        editor.document().unwrap(),
                         scene,
                         &mut self.pick,
                     );
@@ -908,7 +905,7 @@ impl MissionUi {
                             tr!("困难"),
                             tr!("占领转移"),
                         ],
-                        editor.doc.as_ref().unwrap(),
+                        editor.document().unwrap(),
                         &scene.mission_definitions,
                     );
                 } else if self.kind == Kind::Tag {
@@ -916,7 +913,7 @@ impl MissionUi {
                         ui,
                         value,
                         &[tr!("重复方式"), tr!("名称"), "Trigger"],
-                        editor.doc.as_ref().unwrap(),
+                        editor.document().unwrap(),
                         &scene.mission_definitions,
                     );
                 } else {
@@ -926,7 +923,7 @@ impl MissionUi {
                             label: tr!("起始航点"),
                             kind: mission::schema::ParameterKind::Waypoint { letters: true },
                         };
-                        if forms::parameter(ui, p, value, editor.doc.as_ref().unwrap(), scene) {
+                        if forms::parameter(ui, p, value, editor.document().unwrap(), scene) {
                             self.pick = Some(forms::Pick {
                                 key: key.clone(),
                                 row: None,
@@ -941,7 +938,7 @@ impl MissionUi {
                                 ui,
                                 &key,
                                 value,
-                                editor.doc.as_ref().unwrap(),
+                                editor.document().unwrap(),
                                 &scene.mission_definitions,
                             );
                         });
@@ -1029,9 +1026,11 @@ impl MissionUi {
                     .on_disabled_hover_text(tr!("请先完成或取消当前任务输入，并完成当前一笔。"))
                     .clicked()
             {
-                match mission::bind_cell(editor.doc.as_mut().unwrap(), at, &self.selected) {
+                let selected = self.selected.clone();
+                match editor.edit_document(scene, "绑定格子标签", |doc| {
+                    mission::bind_cell(doc, at, &selected)
+                }) {
                     Ok(()) => {
-                        editor.commit(scene, "绑定格子标签");
                         self.load(editor);
                     }
                     Err(e) => self.message = format!("{e:#}"),
@@ -1048,8 +1047,8 @@ impl MissionUi {
                     ))
                     .clicked()
             {
-                let doc = editor.doc.as_mut().unwrap();
-                let result = (|| -> anyhow::Result<()> {
+                let selected = self.selected.clone();
+                let result = editor.edit_document(scene, "绑定对象标签", |doc| {
                     let r = doc
                         .records()
                         .get(&id)
@@ -1063,12 +1062,11 @@ impl MissionUi {
                     };
                     doc.set(
                         crate::document::Target::Record(id),
-                        Some(Value::Record(r.patched(&[(col, self.selected.clone())])?)),
+                        Some(Value::Record(r.patched(&[(col, selected)])?)),
                     )
-                })();
+                });
                 match result {
                     Ok(()) => {
-                        editor.commit(scene, "绑定对象标签");
                         self.load(editor);
                     }
                     Err(e) => self.message = format!("{e:#}"),

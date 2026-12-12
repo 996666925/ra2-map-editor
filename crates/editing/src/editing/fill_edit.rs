@@ -225,8 +225,8 @@ impl Editor {
                             self.terrain_mode,
                             TerrainMode::Template | TerrainMode::Subtile
                         )
-                        && self.brush_ctrl
-                        && !self.brush_shift)
+                        && self.gesture.brush_ctrl
+                        && !self.gesture.brush_shift)
     }
     pub(super) fn prepare_fill_material(&mut self, scene: &MapScene) {
         if !self.stroking
@@ -277,16 +277,18 @@ impl Editor {
         }
         if let Some(g) = self.fill.gesture.as_mut() {
             if down || press || release {
-                g.sample(self.doc.as_ref().unwrap(), at);
+                g.sample(self.session.document.as_ref().unwrap(), at);
             }
             if release || !down {
                 let ice = matches!(g.material, Material::Ice(_));
                 let shape = g.shape;
-                let result = self.fill.generate(self.doc.as_ref().unwrap(), scene);
+                let result = self
+                    .fill
+                    .generate(self.session.document.as_ref().unwrap(), scene);
                 self.fill.cancel();
                 self.stroking = false;
                 match result {
-                    Ok(plan) => match plan.apply(self.doc.as_mut().unwrap()) {
+                    Ok(plan) => match plan.apply(self.session.document.as_mut().unwrap()) {
                         Ok(cells) => {
                             self.feedback = cells.into_iter().collect();
                             self.commit(
@@ -333,7 +335,9 @@ impl Editor {
         if self.terrain_mode == TerrainMode::IceFill && scene.palette.bundled_ice_sets.is_none() {
             return;
         }
-        let Some(doc) = self.doc.as_ref() else { return };
+        let Some(doc) = self.session.document.as_ref() else {
+            return;
+        };
         let at = self.fill.gesture.as_ref().map(|g| g.last).or(at);
         let Some(at) = at else { return };
         let start = self.fill.gesture.as_ref().map_or(at, |g| g.start);

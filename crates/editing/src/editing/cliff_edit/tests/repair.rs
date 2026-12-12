@@ -50,7 +50,8 @@ fn height_preview_invalidates_pending_edits_and_resource_reloads() {
         })
         .unwrap();
     let at = [36, 36];
-    e.doc
+    e.session
+        .document
         .as_mut()
         .unwrap()
         .set(
@@ -63,17 +64,18 @@ fn height_preview_invalidates_pending_edits_and_resource_reloads() {
             })),
         )
         .unwrap();
-    e.doc.as_mut().unwrap().commit("old subtile");
+    e.session.document.as_mut().unwrap().commit("old subtile");
     e.activate_terrain_mode(TerrainMode::CliffHeightRepair);
     e.pointer(&scene, Some(at), true, true, false, None);
     let first = e.plateau_preview_plan(&scene, at).unwrap();
-    e.doc
+    e.session
+        .document
         .as_mut()
         .unwrap()
         .set(Target::Overlay(at), Some(Value::Overlay(1, 0)))
         .unwrap();
     assert!(e.plateau_preview_plan(&scene, at).is_err());
-    e.doc.as_mut().unwrap().cancel();
+    e.session.document.as_mut().unwrap().cancel();
     let restored = e.plateau_preview_plan(&scene, at).unwrap();
     assert!(!Arc::ptr_eq(&first, &restored));
     let alternate = self::scene();
@@ -106,7 +108,7 @@ fn cliff_height_repair_previews_only_heights_and_keeps_a_hand_assembled_partial_
         })
         .unwrap();
     let at = [36, 36];
-    let doc = e.doc.as_mut().unwrap();
+    let doc = e.session.document.as_mut().unwrap();
     doc.set(
         Target::Terrain(at),
         Some(Value::Terrain(crate::document::TerrainValue {
@@ -139,17 +141,53 @@ fn cliff_height_repair_previews_only_heights_and_keeps_a_hand_assembled_partial_
             Some([38, 38]),
         );
     });
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.pointer(&scene, Some([38, 38]), false, false, true, None);
     assert_eq!(
-        e.doc.as_ref().unwrap().terrain(at).unwrap(),
+        e.session.document.as_ref().unwrap().terrain(at).unwrap(),
         plan.edits[&at]
     );
-    assert_eq!(e.doc.as_ref().unwrap().terrain(at).unwrap().ice, 7);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain(at)
+            .unwrap()
+            .ice,
+        7
+    );
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.history(true, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().terrain(at).unwrap().level, 4);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain(at)
+            .unwrap()
+            .level,
+        4
+    );
     e.activate_terrain_mode(TerrainMode::HeightFill);
     e.pointer(&scene, Some(at), true, true, false, None);
     assert_eq!(
@@ -166,7 +204,7 @@ fn cliff_repair_brush_interpolates_drag_commits_once_cancels_and_redoes() {
     let (mut e, ctx, root) = editor();
     let scene = scene();
     e.attach(&scene);
-    let doc = e.doc.as_mut().unwrap();
+    let doc = e.session.document.as_mut().unwrap();
     let line = cliff_authoring::polyline(doc, &scene, &[[28, 28], [46, 28]], 4, false).unwrap();
     line.apply(doc).unwrap();
     doc.commit("line");
@@ -193,7 +231,14 @@ fn cliff_repair_brush_interpolates_drag_commits_once_cancels_and_redoes() {
     e.commit(&scene, "erase gaps");
     e.activate_terrain_mode(TerrainMode::CliffRepair);
     e.cliff_brush_width = 3;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     let start = *missing.first().unwrap();
     let end = *missing.last().unwrap();
     for cancel in [true, false] {
@@ -204,24 +249,67 @@ fn cliff_repair_brush_interpolates_drag_commits_once_cancels_and_redoes() {
             missing.iter().all(|at| plan.edits.contains_key(at)),
             "brush skipped a gap"
         );
-        assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+        assert_eq!(
+            e.session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
         if cancel {
             polyline_key(&mut e, &ctx, &scene, egui::Key::Escape);
             e.pointer(&scene, Some(end), false, false, true, None);
             assert!(!e.stroking);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                before
+            );
         } else {
             e.pointer(&scene, Some(end), false, false, true, None);
             assert!(!e.stroking, "{}", e.status);
             for (&at, &v) in &plan.edits {
-                assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+                assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
             }
-            let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+            let after = e
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap();
             assert_ne!(before, after);
             e.history(false, &scene);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                before
+            );
             e.history(true, &scene);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                after
+            );
         }
     }
     drop(e);
@@ -233,7 +321,7 @@ fn repair_brush_does_not_connect_across_an_off_canvas_drag() {
     let (mut e, _, root) = editor();
     let scene = scene();
     e.attach(&scene);
-    let doc = e.doc.as_ref().unwrap();
+    let doc = e.session.document.as_ref().unwrap();
     let mut brush = RepairBrush {
         width: 1,
         last: None,
@@ -254,7 +342,7 @@ fn cliff_repair_brush_connects_manually_erased_corners_on_flat_ground() {
         let (mut e, ctx, root) = editor();
         let scene = scene_at_level(0);
         e.attach(&scene);
-        let doc = e.doc.as_mut().unwrap();
+        let doc = e.session.document.as_mut().unwrap();
         let outline =
             cliff_authoring::polyline(doc, &scene, &[[28, 40], [40, 40], [40, 28]], 0, high_left)
                 .unwrap();
@@ -294,7 +382,14 @@ fn cliff_repair_brush_connects_manually_erased_corners_on_flat_ground() {
         e.commit(&scene, "erase corner");
         e.activate_terrain_mode(TerrainMode::CliffRepair);
         assert_eq!(e.cliff_brush_width, 7);
-        let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+        let before = e
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap();
         for cancel in [true, false] {
             e.pointer(&scene, Some([38, 40]), true, true, false, None);
             e.pointer(&scene, Some([42, 40]), false, true, false, None);
@@ -304,24 +399,67 @@ fn cliff_repair_brush_connects_manually_erased_corners_on_flat_ground() {
                 "manual corner still has no preview"
             );
             assert!(repaired.interior.is_empty());
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                before
+            );
             if cancel {
                 polyline_key(&mut e, &ctx, &scene, egui::Key::Escape);
                 e.pointer(&scene, Some([42, 40]), false, false, true, None);
-                assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+                assert_eq!(
+                    e.session
+                        .document
+                        .as_ref()
+                        .unwrap()
+                        .snapshot()
+                        .bytes()
+                        .unwrap(),
+                    before
+                );
             } else {
                 e.pointer(&scene, Some([42, 40]), false, false, true, None);
                 assert!(!e.stroking, "{}", e.status);
                 for (&at, &v) in &repaired.edits {
-                    assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+                    assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
                     assert!(!outline.edits.contains_key(&at) || missing.contains(&at));
                 }
-                let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+                let after = e
+                    .session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap();
                 assert_ne!(before, after);
                 e.history(false, &scene);
-                assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+                assert_eq!(
+                    e.session
+                        .document
+                        .as_ref()
+                        .unwrap()
+                        .snapshot()
+                        .bytes()
+                        .unwrap(),
+                    before
+                );
                 e.history(true, &scene);
-                assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+                assert_eq!(
+                    e.session
+                        .document
+                        .as_ref()
+                        .unwrap()
+                        .snapshot()
+                        .bytes()
+                        .unwrap(),
+                    after
+                );
             }
         }
         drop(e);
@@ -356,7 +494,8 @@ fn cliff_repair_left_brush_rebuilds_misplaced_manual_tiles_as_one_undoable_edit(
                     origin[0] + sub as u16 % template.width,
                     origin[1] + sub as u16 / template.width,
                 ];
-                e.doc
+                e.session
+                    .document
                     .as_mut()
                     .unwrap()
                     .set(
@@ -376,35 +515,89 @@ fn cliff_repair_left_brush_rebuilds_misplaced_manual_tiles_as_one_undoable_edit(
     e.activate_terrain_mode(TerrainMode::CliffRepair);
     e.cliff_brush_width = 1;
     let at = [32, 31];
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     for cancel in [true, false] {
         e.pointer(&scene, Some(at), true, true, false, None);
         let preview = e.plateau_preview_plan(&scene, at).unwrap();
         assert!(!preview.edits.is_empty());
         assert!(preview.interior.is_empty());
-        assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+        assert_eq!(
+            e.session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
         if cancel {
             polyline_key(&mut e, &ctx, &scene, egui::Key::Escape);
             e.pointer(&scene, Some(at), false, false, true, None);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                before
+            );
         } else {
             e.pointer(&scene, Some(at), false, false, true, None);
             assert!(!e.stroking, "{}", e.status);
             for (&cell, &v) in &preview.edits {
-                assert_eq!(e.doc.as_ref().unwrap().terrain(cell), Some(v));
+                assert_eq!(e.session.document.as_ref().unwrap().terrain(cell), Some(v));
             }
-            let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+            let after = e
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap();
             assert_ne!(after, before);
             assert!(
-                cliff_authoring::repair(e.doc.as_ref().unwrap(), &scene, &BTreeSet::from([at]))
-                    .unwrap()
-                    .edits
-                    .is_empty()
+                cliff_authoring::repair(
+                    e.session.document.as_ref().unwrap(),
+                    &scene,
+                    &BTreeSet::from([at])
+                )
+                .unwrap()
+                .edits
+                .is_empty()
             );
             e.history(false, &scene);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                before
+            );
             e.history(true, &scene);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                after
+            );
         }
     }
     drop(e);
@@ -417,7 +610,7 @@ fn cliff_repair_brush_reports_no_connection_without_an_empty_history_entry() {
     let scene = scene_at_level(0);
     e.attach(&scene);
     e.activate_terrain_mode(TerrainMode::CliffRepair);
-    let doc = e.doc.as_ref().unwrap();
+    let doc = e.session.document.as_ref().unwrap();
     let before = doc.snapshot().bytes().unwrap();
     assert!(doc.undo_name().is_none());
     e.pointer(&scene, Some([40, 40]), true, true, false, None);
@@ -430,7 +623,7 @@ fn cliff_repair_brush_reports_no_connection_without_an_empty_history_entry() {
     e.pointer(&scene, Some([40, 40]), false, false, true, None);
     assert!(!e.stroking);
     assert!(e.status.contains("未找到可修补的连接"), "{}", e.status);
-    let doc = e.doc.as_ref().unwrap();
+    let doc = e.session.document.as_ref().unwrap();
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
     assert!(doc.undo_name().is_none());
     assert!(doc.redo_name().is_none());

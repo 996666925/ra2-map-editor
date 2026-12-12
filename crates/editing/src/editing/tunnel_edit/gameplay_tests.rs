@@ -39,10 +39,17 @@ fn retail_tank_enters_and_exits_editor_authored_tunnel() {
     .unwrap();
     let (mut editor, _ctx, root) = crate::test_support::editor();
     editor.attach(&scene);
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     let mut state = TunnelEdit::default();
     if input.is_some() {
-        let tunnel = rows(editor.doc.as_ref().unwrap()).remove(0);
+        let tunnel = rows(editor.session.document.as_ref().unwrap()).remove(0);
         state.draft = Some(TunnelDraft {
             replace: Some(tunnel.target.clone()),
             points: route(tunnel.entry, &tunnel.steps),
@@ -57,15 +64,36 @@ fn retail_tank_enters_and_exits_editor_authored_tunnel() {
         });
         state.save_draft(&mut editor, &scene).unwrap();
     }
-    let bytes = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let bytes = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     editor.history(false, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         before
     );
     editor.history(true, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         bytes
     );
     // Persist and reload through the engine's production map construction.

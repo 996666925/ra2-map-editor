@@ -189,21 +189,17 @@ impl MapSettingsUi {
                 || ctx.input(|i| i.viewport().close_requested())
                 || self.completion.ready(ctx))
         {
-            let result = (|| -> anyhow::Result<()> {
-                let doc = editor
-                    .doc
-                    .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!(tr!("没有地图")))?;
+            let identity = self.identity;
+            let result = editor.edit_document(scene, "地图光照", |doc| {
                 anyhow::ensure!(
-                    self.identity == Some((doc.id, doc.state_id)),
+                    identity == Some((doc.id, doc.state_id)),
                     tr!("文档已变化，请关闭地图设置后重新编辑")
                 );
                 self.apply_lighting(doc)
-            })();
+            });
             match result {
                 Ok(()) => {
-                    editor.commit(scene, "地图光照");
-                    self.identity = editor.doc.as_ref().map(|doc| (doc.id, doc.state_id));
+                    self.identity = editor.document().map(|doc| (doc.id, doc.state_id));
                     self.original_light = self.light.clone();
                     self.light_editing = false;
                     self.message = tr!("光照已自动生效，可撤销。").into();
@@ -227,25 +223,20 @@ impl MapSettingsUi {
                 || ctx.input(|i| i.viewport().close_requested())
                 || self.completion.ready(ctx))
         {
-            let result = (|| -> anyhow::Result<()> {
-                let doc = editor
-                    .doc
-                    .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!(tr!("没有地图")))?;
+            let identity = self.identity;
+            let result = editor.edit_document(scene, "箱子设置", |doc| {
                 anyhow::ensure!(
-                    self.identity == Some((doc.id, doc.state_id)),
+                    identity == Some((doc.id, doc.state_id)),
                     tr!("文档已变化，请关闭地图设置后重新编辑")
                 );
                 self.crates.as_ref().unwrap().apply(doc)
-            })();
+            });
             match result {
                 Ok(()) => {
-                    editor.commit(scene, "箱子设置");
-                    self.identity = editor.doc.as_ref().map(|doc| (doc.id, doc.state_id));
+                    self.identity = editor.document().map(|doc| (doc.id, doc.state_id));
                     // Read back normalized values and removed overrides.
                     self.crates = editor
-                        .doc
-                        .as_ref()
+                        .document()
                         .map(ra2_map_document::crate_settings::Draft::read);
                     self.original_crates = self.crates.clone();
                     self.crates_editing = false;
@@ -270,13 +261,10 @@ impl MapSettingsUi {
                 || ctx.input(|i| i.viewport().close_requested())
                 || self.completion.ready(ctx))
         {
-            let result = (|| -> anyhow::Result<()> {
-                let doc = editor
-                    .doc
-                    .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!(tr!("没有地图")))?;
+            let identity = self.identity;
+            let result = editor.edit_document(scene, "修改地图信息", |doc| {
                 anyhow::ensure!(
-                    self.identity == Some((doc.id, doc.state_id)),
+                    identity == Some((doc.id, doc.state_id)),
                     tr!("文档已变化，请关闭地图设置后重新编辑")
                 );
                 doc.atomic(|doc| {
@@ -292,11 +280,10 @@ impl MapSettingsUi {
                     self.info.as_ref().unwrap().apply(doc)?;
                     Ok(())
                 })
-            })();
+            });
             match result {
                 Ok(()) => {
-                    editor.commit(scene, "修改地图信息");
-                    let doc = editor.doc.as_ref().unwrap();
+                    let doc = editor.document().unwrap();
                     self.identity = Some((doc.id, doc.state_id));
                     self.name = Some(doc.ini_text("Basic", "Name"));
                     self.original_name = self.name.clone();
@@ -338,7 +325,7 @@ impl MapSettingsUi {
         if !self.open || self.tab == 7 {
             return;
         }
-        let Some(doc) = editor.doc.as_ref() else {
+        let Some(doc) = editor.document() else {
             return;
         };
         if self.identity.is_none_or(|(id, _)| id != doc.id)
@@ -353,7 +340,7 @@ impl MapSettingsUi {
         } else {
             self.finish_edits(ctx, editor, scene);
         }
-        let doc = editor.doc.as_ref().unwrap();
+        let doc = editor.document().unwrap();
         let scene_pending = scene_pending || doc.state_id != state_before;
         let light_before = self.light.clone();
         let crates_before = self.crates.clone();
@@ -609,7 +596,7 @@ impl MapSettingsUi {
         }
         if undo || redo {
             editor.history(redo, scene);
-            self.load(editor.doc.as_ref().unwrap());
+            self.load(editor.document().unwrap());
         }
         if self.light != light_before {
             self.light_editing = true;
@@ -625,20 +612,20 @@ impl MapSettingsUi {
             self.info_editing = true;
         }
         if apply_room_options && self.room_options != self.original_room_options {
-            let doc = editor.doc.as_mut().unwrap();
-            if self.identity != Some((doc.id, doc.state_id)) {
-                self.message = tr!("文档已变化，请关闭地图设置后重新编辑").into();
-            } else {
-                match self.room_options.as_ref().unwrap().apply(doc) {
-                    Ok(()) => {
-                        editor.commit(scene, "房间选项");
-                        self.load(editor.doc.as_ref().unwrap());
-                        self.message = tr!("已应用房间选项。").into();
-                    }
-                    Err(error) => {
-                        self.message = tr!("尚未生效：{error}", error = format!("{error:#}"))
-                    }
+            let identity = self.identity;
+            let options = self.room_options.as_ref().unwrap().clone();
+            match editor.edit_document(scene, "房间选项", |doc| {
+                anyhow::ensure!(
+                    identity == Some((doc.id, doc.state_id)),
+                    tr!("文档已变化，请关闭地图设置后重新编辑")
+                );
+                options.apply(doc)
+            }) {
+                Ok(()) => {
+                    self.load(editor.document().unwrap());
+                    self.message = tr!("已应用房间选项。").into();
                 }
+                Err(error) => self.message = tr!("尚未生效：{error}", error = format!("{error:#}")),
             }
         }
         if apply_production {
@@ -664,7 +651,7 @@ impl MapSettingsUi {
         let switching_tabs = requested_tab != self.tab;
         self.finish_edits_inner(ctx, editor, scene, closing || switching_tabs);
         if closing {
-            self.load(editor.doc.as_ref().unwrap());
+            self.load(editor.document().unwrap());
             self.message.clear();
             self.open = false;
             self.due = None;
@@ -672,7 +659,7 @@ impl MapSettingsUi {
             return;
         }
         if apply_map && self.options != self.original {
-            self.start_apply(ctx, editor.doc.as_ref().unwrap(), scene);
+            self.start_apply(ctx, editor.document().unwrap(), scene);
         } else {
             self.poll_apply(ctx, editor, scene);
         }
@@ -689,7 +676,7 @@ impl MapSettingsUi {
         }
         if let Some(start) = self.due {
             if start.elapsed() >= Duration::from_millis(250) {
-                if self.preview_snapshot(editor.doc.as_ref().unwrap()).is_ok() {
+                if self.preview_snapshot(editor.document().unwrap()).is_ok() {
                     editor.refresh = true;
                 }
                 self.due = None;
@@ -761,7 +748,7 @@ impl MapSettingsUi {
         if !self.layout_workspace_active() {
             return;
         }
-        let Some(doc) = editor.doc.as_ref() else {
+        let Some(doc) = editor.document() else {
             return;
         };
         if self.identity.is_none_or(|(id, _)| id != doc.id)
@@ -772,7 +759,7 @@ impl MapSettingsUi {
         crate::map_ui_layout::art_import::publish(
             ui.ctx(),
             doc.id,
-            editor.target.as_deref(),
+            editor.target().map(|path| path.as_path()),
             self.layout_art_import.is_some(),
         );
         crate::map_ui_layout::begin_session(ui.ctx(), doc.id);
@@ -889,7 +876,7 @@ impl MapSettingsUi {
         if !self.layout_workspace_active() {
             return false;
         }
-        let Some(doc) = editor.doc.as_ref() else {
+        let Some(doc) = editor.document() else {
             return false;
         };
         if self.identity.is_none_or(|(id, _)| id != doc.id)
@@ -978,7 +965,7 @@ impl MapSettingsUi {
                     if self.ui_layout == self.original_ui_layout {
                         let previous = self.ui_layout.clone().unwrap();
                         editor.history(true, scene);
-                        self.load(editor.doc.as_ref().unwrap());
+                        self.load(editor.document().unwrap());
                         crate::map_ui_layout::restore_selection(
                             ctx,
                             &previous,
@@ -990,7 +977,7 @@ impl MapSettingsUi {
                     if self.sync_ui_layout(editor, scene) {
                         let previous = self.ui_layout.clone().unwrap();
                         editor.history(false, scene);
-                        self.load(editor.doc.as_ref().unwrap());
+                        self.load(editor.document().unwrap());
                         crate::map_ui_layout::restore_selection(
                             ctx,
                             &previous,
@@ -1060,10 +1047,9 @@ impl MapSettingsUi {
         if let Some(request) = art_import::take_request(ctx)
             && self.layout_art_import.is_none()
             && editor
-                .doc
-                .as_ref()
+                .document()
                 .is_some_and(|doc| doc.id == request.document)
-            && editor.target.as_ref() == Some(&request.map)
+            && editor.target() == Some(&request.map)
         {
             let reserved = scene
                 .mission_resources
@@ -1085,10 +1071,9 @@ impl MapSettingsUi {
         // A worker finishing after a document switch or Save As must never
         // replace an unrelated component's Art or its resource identity.
         if !editor
-            .doc
-            .as_ref()
+            .document()
             .is_some_and(|doc| doc.id == job.request.document)
-            || editor.target.as_ref() != Some(&job.request.map)
+            || editor.target() != Some(&job.request.map)
         {
             return;
         }
@@ -1116,24 +1101,20 @@ impl MapSettingsUi {
         if self.ui_layout == self.original_ui_layout {
             return true;
         }
-        let Some(doc) = editor.doc.as_mut() else {
-            return false;
-        };
-        if self.identity != Some((doc.id, doc.state_id)) {
-            self.message = tr!("文档已变化，请关闭地图设置后重新编辑").into();
-            return false;
-        }
-        match self
-            .ui_layout
-            .as_ref()
-            .unwrap()
-            .apply(self.original_ui_layout.as_ref().unwrap(), doc)
-        {
+        let identity = self.identity;
+        let layout = self.ui_layout.as_ref().unwrap().clone();
+        let original = self.original_ui_layout.as_ref().unwrap().clone();
+        match editor.edit_document(scene, "地图界面布局", |doc| {
+            anyhow::ensure!(
+                identity == Some((doc.id, doc.state_id)),
+                tr!("文档已变化，请关闭地图设置后重新编辑")
+            );
+            layout.apply(&original, doc)
+        }) {
             Ok(()) => {
-                editor.commit(scene, "地图界面布局");
                 // Re-read source names after renames; the next edit must address
                 // the section that now exists, not its pre-rename name.
-                self.load(editor.doc.as_ref().unwrap());
+                self.load(editor.document().unwrap());
                 true
             }
             Err(error) => {
@@ -1144,19 +1125,18 @@ impl MapSettingsUi {
     }
 
     fn apply_production(&mut self, editor: &mut Editor, scene: &MapScene) {
-        let doc = editor.doc.as_mut().unwrap();
-        if self.identity != Some((doc.id, doc.state_id)) {
-            self.message = tr!("文档已变化，请关闭地图设置后重新编辑").into();
-            return;
-        }
-        match production_settings::apply(
-            doc,
-            &self.production,
-            scene.catalog.production_inventory.as_deref(),
-        ) {
+        let identity = self.identity;
+        let production = self.production.clone();
+        let inventory = scene.catalog.production_inventory.clone();
+        match editor.edit_document(scene, "生产限制", |doc| {
+            anyhow::ensure!(
+                identity == Some((doc.id, doc.state_id)),
+                tr!("文档已变化，请关闭地图设置后重新编辑")
+            );
+            production_settings::apply(doc, &production, inventory.as_deref())
+        }) {
             Ok(count) => {
-                editor.commit(scene, "生产限制");
-                self.load(editor.doc.as_ref().unwrap());
+                self.load(editor.document().unwrap());
                 self.message = tr!("已应用生产限制，涉及 {count} 种类型。", count = count);
             }
             Err(error) => {
@@ -1184,7 +1164,7 @@ impl MapSettingsUi {
         };
     }
 
-    fn poll_apply(&mut self, ctx: &egui::Context, editor: &mut Editor, scene: &MapScene) {
+    fn poll_apply(&mut self, ctx: &egui::Context, editor: &mut Editor, _scene: &MapScene) {
         let Some(worker) = &self.worker else {
             return;
         };
@@ -1213,12 +1193,11 @@ impl MapSettingsUi {
                     .collect();
                 self.message.clear();
             }
-            Ok(plan) => match plan.apply(editor.doc.as_mut().unwrap()) {
-                Ok(did_change) => {
-                    if did_change {
-                        editor.structural_changed(scene);
-                    }
-                    self.load(editor.doc.as_ref().unwrap());
+            Ok(plan) => match editor
+                .replace_document_state(|doc| plan.apply(doc).map(|changed| (changed, ())))
+            {
+                Ok((did_change, ())) => {
+                    self.load(editor.document().unwrap());
                     self.message = if did_change {
                         tr!("已应用地图设置。").into()
                     } else {

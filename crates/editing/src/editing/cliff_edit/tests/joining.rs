@@ -5,7 +5,7 @@ fn height_fill_picks_cliff_top_previews_then_commits_and_cancels_as_one_edit() {
     let (mut e, ctx, root) = editor();
     let scene = scene();
     e.attach(&scene);
-    let doc = e.doc.as_mut().unwrap();
+    let doc = e.session.document.as_mut().unwrap();
     let cliffs =
         cliff_tools::plan(doc, &scene, cliff_tools::rectangle([30, 30], [42, 42]), 4).unwrap();
     cliffs.apply(doc).unwrap();
@@ -29,7 +29,16 @@ fn height_fill_picks_cliff_top_previews_then_commits_and_cancels_as_one_edit() {
     e.pointer(&scene, Some(wall), false, false, true, None);
     assert_eq!(e.flatten_level, 8);
     assert!(!e.picking_height);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.pointer(&scene, Some([36, 36]), true, true, false, None);
     let plan = e.plateau_preview_plan(&scene, [36, 36]).unwrap();
     let output = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
@@ -45,30 +54,82 @@ fn height_fill_picks_cliff_top_previews_then_commits_and_cancels_as_one_edit() {
         );
     });
     assert!(!output.shapes.is_empty());
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.flatten_level = 12; // An active gesture keeps its picked height.
     e.pointer(&scene, None, false, false, true, None);
     assert!(!e.stroking);
     for (&at, &v) in &plan.edits {
-        assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+        assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
     }
-    let after = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let after = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.history(true, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     e.flatten_level = 9;
     e.pointer(&scene, Some([36, 36]), true, true, false, None);
     assert!(e.cancel_active(&scene));
     e.pointer(&scene, Some([36, 36]), false, false, true, None);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     // The same picker is available for the existing flatten brush.
     e.activate_terrain_mode(TerrainMode::Flatten);
     e.picking_height = true;
     e.pointer(&scene, Some([36, 36]), true, true, false, None);
     e.pointer(&scene, Some([36, 36]), false, false, true, None);
     assert_eq!(e.flatten_level, 8);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -103,10 +164,23 @@ fn manual_cliff_defaults_to_low_ground_and_keeps_explicit_high_anchors() {
     let t = &scene.palette.templates[&(brush.key.tile_id, brush.key.variant)];
     assert_eq!(t.cells[usize::from(brush.key.sub_tile)].unwrap().height, 0);
     e.template_level = None;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
-    let at = [35, 35];
-    let plan = terrain_tools::template_placement(e.doc.as_ref().unwrap(), &scene, brush, at, None)
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
         .unwrap();
+    let at = [35, 35];
+    let plan = terrain_tools::template_placement(
+        e.session.document.as_ref().unwrap(),
+        &scene,
+        brush,
+        at,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         plan.iter().find(|(cell, _)| *cell == at).unwrap().1.level,
         4
@@ -114,10 +188,19 @@ fn manual_cliff_defaults_to_low_ground_and_keeps_explicit_high_anchors() {
     e.pointer(&scene, Some(at), true, true, false, None);
     e.pointer(&scene, Some(at), false, false, true, None);
     for (cell, v) in plan {
-        assert_eq!(e.doc.as_ref().unwrap().terrain(cell), Some(v));
+        assert_eq!(e.session.document.as_ref().unwrap().terrain(cell), Some(v));
     }
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     let high = scene
         .brushes
         .iter()
@@ -209,7 +292,14 @@ fn joining_gestures_cache_previews_freeze_the_mode_and_cancel_invalid_strokes() 
     ] {
         e.tool = Tool::Terrain;
         e.terrain_mode = mode;
-        let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+        let before = e
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap();
         for (i, &at) in path.iter().enumerate() {
             e.pointer(&scene, Some(at), i == 0, true, false, None);
         }
@@ -230,22 +320,38 @@ fn joining_gestures_cache_previews_freeze_the_mode_and_cancel_invalid_strokes() 
             )
         });
         assert!(!rendered.shapes.is_empty());
-        assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+        assert_eq!(
+            e.session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
         e.terrain_mode = TerrainMode::LandFill;
         e.tool = Tool::Erase;
         e.pointer(&scene, None, false, false, true, None);
         assert!(!e.status.starts_with("本笔未修改"), "{}", e.status);
         for (&at, &v) in &p.edits {
-            assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+            assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
         }
         if mode == TerrainMode::Water {
-            let lake = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+            let lake = e
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap();
             e.activate_terrain_mode(TerrainMode::CliffPolyline);
             let start = [32, 36];
             let end = [43, 36];
             assert!(ra2_map_scene::shore_tools::wet(
                 &scene,
-                e.doc.as_ref().unwrap().terrain(start).unwrap()
+                e.session.document.as_ref().unwrap().terrain(start).unwrap()
             ));
             for at in [start, end] {
                 e.pointer(&scene, Some(at), true, true, false, None);
@@ -253,18 +359,43 @@ fn joining_gestures_cache_previews_freeze_the_mode_and_cancel_invalid_strokes() 
             }
             let cliffs = e.plateau_preview_plan(&scene, end).unwrap();
             assert!(!cliffs.cliffs.is_empty());
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), lake);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                lake
+            );
             polyline_key(&mut e, &ctx, &scene, egui::Key::Enter);
             for (&at, &v) in &cliffs.edits {
-                assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+                assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
             }
             e.history(false, &scene);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), lake);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                lake
+            );
 
             e.activate_terrain_mode(TerrainMode::Plateau);
             e.pointer(&scene, Some([32, 32]), true, true, false, None);
             e.pointer(&scene, Some([43, 42]), false, false, true, None);
-            let island = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+            let island = e
+                .session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap();
             assert_ne!(island, lake);
 
             e.activate_terrain_mode(TerrainMode::RampEntrance);
@@ -272,27 +403,79 @@ fn joining_gestures_cache_previews_freeze_the_mode_and_cancel_invalid_strokes() 
             e.pointer(&scene, Some(start), true, true, false, None);
             e.pointer(&scene, Some(end), false, true, false, None);
             let entrance = e.plateau_preview_plan(&scene, end).unwrap();
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), island);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                island
+            );
             e.pointer(&scene, Some(end), false, false, true, None);
             for (&at, &v) in &entrance.edits {
-                assert_eq!(e.doc.as_ref().unwrap().terrain(at), Some(v));
+                assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
             }
             e.history(false, &scene);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), island);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                island
+            );
             e.history(false, &scene);
-            assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), lake);
+            assert_eq!(
+                e.session
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                lake
+            );
         }
         e.history(false, &scene);
-        assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+        assert_eq!(
+            e.session
+                .document
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
     }
     e.tool = Tool::Terrain;
     e.terrain_mode = TerrainMode::Water;
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.pointer(&scene, Some([28, 28]), true, true, false, None);
     assert!(e.plateau_preview_plan(&scene, [28, 28]).is_err());
     e.pointer(&scene, None, false, false, true, None);
     assert!(e.status.starts_with("本笔未修改"));
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     assert!(!e.stroking);
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
@@ -328,7 +511,7 @@ fn water_outline_repaints_ice_and_preserves_the_rest_of_the_lake() {
 
     let (mut e, _, root) = editor();
     e.attach(&scene);
-    let doc = e.doc.as_mut().unwrap();
+    let doc = e.session.document.as_mut().unwrap();
     let lake = ra2_map_scene::cliff_tools::rectangle([26, 26], [49, 49]);
     shore_tools::plan(doc, &scene, lake, Some(true))
         .unwrap()
@@ -380,17 +563,44 @@ fn water_outline_repaints_ice_and_preserves_the_rest_of_the_lake() {
             .filter(|&at| at != [35, 33])
             .all(|at| preview.edits[&at] == water)
     );
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.pointer(&scene, Some(path[3]), false, false, true, None);
-    let doc = e.doc.as_ref().unwrap();
+    let doc = e.session.document.as_ref().unwrap();
     for (&at, &after) in &preview.edits {
         assert_eq!(doc.terrain(at), Some(after));
     }
     let after = doc.snapshot().bytes().unwrap();
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     e.history(true, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), after);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        after
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -245,13 +245,13 @@ impl HeightEdit {
 impl Editor {
     pub fn nudge_flatten_height(&mut self, scene: &MapScene, at: Cell, raise: bool) {
         if self.stroking
-            || self.doc.is_none()
+            || self.session.document.is_none()
             || self.tool != Tool::Terrain
             || self.terrain_mode != TerrainMode::Flatten
         {
             return;
         }
-        let doc = self.doc.as_ref().unwrap();
+        let doc = self.session.document.as_ref().unwrap();
         let mut cells = BTreeSet::new();
         for dx in 0..self.radius {
             for dy in 0..self.radius {
@@ -276,12 +276,12 @@ impl Editor {
             lat: self.auto_lat,
             origin: Some(at),
             connected: false,
-            steep: self.brush_shift,
+            steep: self.gesture.brush_shift,
             vertices: self.height_vertices && self.smooth_heights,
             force: false,
         };
         match self.height_edit.plan(doc, scene, &cells, settings) {
-            Ok(plan) => match plan.apply(self.doc.as_mut().unwrap()) {
+            Ok(plan) => match plan.apply(self.session.document.as_mut().unwrap()) {
                 Ok(cells) => {
                     self.feedback = cells.into_iter().collect();
                     self.commit(scene, mode.name());
@@ -298,7 +298,8 @@ impl Editor {
     }
 
     pub(super) fn raise_lower_preview_active(&self) -> bool {
-        self.stroke
+        self.gesture
+            .stroke
             .as_ref()
             .filter(|_| self.stroking)
             .is_some_and(|stroke| {
@@ -315,10 +316,12 @@ impl Editor {
         at: Option<Cell>,
     ) -> std::result::Result<Arc<PlateauPlan>, String> {
         let doc = self
-            .doc
+            .session
+            .document
             .as_ref()
             .ok_or_else(|| tr!("请先打开地图").to_owned())?;
-        let (settings, cells) = if let Some(stroke) = self.stroke.as_ref().filter(|_| self.stroking)
+        let (settings, cells) = if let Some(stroke) =
+            self.gesture.stroke.as_ref().filter(|_| self.stroking)
         {
             (Settings::from(stroke.settings()), stroke.cells().clone())
         } else {
@@ -344,10 +347,12 @@ impl Editor {
                     smooth: self.smooth_heights,
                     lat: self.auto_lat,
                     origin: at,
-                    connected: self.brush_ctrl,
-                    steep: self.brush_shift,
+                    connected: self.gesture.brush_ctrl,
+                    steep: self.gesture.brush_shift,
                     vertices: self.height_vertices && self.smooth_heights,
-                    force: self.brush_ctrl && self.brush_shift && self.smooth_heights,
+                    force: self.gesture.brush_ctrl
+                        && self.gesture.brush_shift
+                        && self.smooth_heights,
                 },
                 cells,
             )
@@ -450,6 +455,7 @@ impl Editor {
                     }
                 }
                 let mode = self
+                    .gesture
                     .stroke
                     .as_ref()
                     .filter(|_| self.stroking)

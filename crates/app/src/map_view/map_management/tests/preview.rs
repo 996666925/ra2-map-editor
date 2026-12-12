@@ -436,7 +436,7 @@ fn main_canvas_gpu_preview_uses_full_terrain_and_objects_during_map_drag() {
         [0, 0],
         "exercise normalized layer camera coordinates"
     );
-    let doc = view.editor.doc.as_ref().unwrap();
+    let doc = view.editor.document().unwrap();
     let replacement =
         PreparedReplacement::prepare(doc.snapshot(), doc.edit_revision(), composition.bytes)
             .unwrap();
@@ -475,14 +475,7 @@ fn main_canvas_gpu_preview_uses_full_terrain_and_objects_during_map_drag() {
 fn layer_worker_disconnect_releases_pending_and_reentry_retries_without_losing_layout() {
     let (mut view, ctx, _fixture, root) = setup(None);
     settle(&mut view, &ctx, None);
-    let before = view
-        .editor
-        .doc
-        .as_ref()
-        .unwrap()
-        .snapshot()
-        .bytes()
-        .unwrap();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
     let layers = view.workbench.management.layers.clone();
     let (requests, pending_requests) = mpsc::channel();
     let (results, pending_results) = mpsc::channel();
@@ -545,20 +538,14 @@ fn layer_worker_disconnect_releases_pending_and_reentry_retries_without_losing_l
     view.poll_map_management(&ctx);
     assert_eq!(view.workbench.management.message, "later message");
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
 
     let management = &mut view.workbench.management;
     management.open = false;
     management
-        .prepare(view.editor.doc.as_ref().unwrap(), view.name.clone())
+        .prepare(view.editor.document().unwrap(), view.name.clone())
         .unwrap();
     assert!(!management.layer_failed);
     settle(&mut view, &ctx, None);
@@ -576,13 +563,7 @@ fn layer_worker_disconnect_releases_pending_and_reentry_retries_without_losing_l
         offsets
     );
     assert_eq!(
-        view.editor
-            .doc
-            .as_ref()
-            .unwrap()
-            .snapshot()
-            .bytes()
-            .unwrap(),
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
     drop(view);

@@ -210,8 +210,7 @@ fn document(state: &State) -> Vec<u8> {
     state
         .view
         .editor
-        .doc
-        .as_ref()
+        .document()
         .unwrap()
         .snapshot()
         .bytes()

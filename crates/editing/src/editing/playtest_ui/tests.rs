@@ -286,7 +286,7 @@ fn playtest_harness(players: u8, options: PlayOptions) -> egui_kittest::Harness<
     .bytes()
     .unwrap();
     let map = vera20k_core::map::map_file::load_from_bytes(bytes.clone()).unwrap();
-    editor.doc = Some(MapDocument::new(
+    editor.session.document = Some(MapDocument::new(
         crate::document::Baseline::parse(bytes.into(), &map).unwrap(),
     ));
     editor.executable = std::env::current_exe().unwrap().display().to_string();

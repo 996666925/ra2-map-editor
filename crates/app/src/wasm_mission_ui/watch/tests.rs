@@ -259,7 +259,7 @@ fn failed_or_stale_imports_preserve_the_last_successful_binding() {
     let missing = root.join("missing.wasm");
     state.begin(
         &ctx,
-        editor.doc.as_ref().unwrap(),
+        editor.document().unwrap(),
         ModuleKind::Rules,
         Some(missing),
     );
@@ -269,7 +269,7 @@ fn failed_or_stale_imports_preserve_the_last_successful_binding() {
     std::fs::write(&path, module(b'a')).unwrap();
     state.begin(
         &ctx,
-        editor.doc.as_ref().unwrap(),
+        editor.document().unwrap(),
         ModuleKind::Rules,
         Some(path.clone()),
     );
@@ -279,7 +279,7 @@ fn failed_or_stale_imports_preserve_the_last_successful_binding() {
     std::fs::write(&bad, b"invalid").unwrap();
     state.begin(
         &ctx,
-        editor.doc.as_ref().unwrap(),
+        editor.document().unwrap(),
         ModuleKind::Rules,
         Some(bad),
     );
@@ -289,32 +289,32 @@ fn failed_or_stale_imports_preserve_the_last_successful_binding() {
     std::fs::write(&new_path, module(b'b')).unwrap();
     state.begin(
         &ctx,
-        editor.doc.as_ref().unwrap(),
+        editor.document().unwrap(),
         ModuleKind::Rules,
         Some(new_path.clone()),
     );
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     doc.set_ini("Basic", "Name", Some(b"Keep concurrent edit".to_vec()))
         .unwrap();
     doc.commit("concurrent edit");
     finish_import(&mut state, &mut editor, &scene);
     assert_eq!(state.sources.sources[0].acknowledged.path, path);
     assert_eq!(
-        editor.doc.as_ref().unwrap().ini_text("Basic", "Name"),
+        editor.document().unwrap().ini_text("Basic", "Name"),
         "Keep concurrent edit"
     );
     // An unchanged successful import still rebinds to the newly selected path.
     std::fs::write(&new_path, module(b'a')).unwrap();
     state.begin(
         &ctx,
-        editor.doc.as_ref().unwrap(),
+        editor.document().unwrap(),
         ModuleKind::Rules,
         Some(new_path.clone()),
     );
     finish_import(&mut state, &mut editor, &scene);
     assert_eq!(state.sources.sources[0].acknowledged.path, new_path);
     // Successful removal also releases the binding.
-    state.begin(&ctx, editor.doc.as_ref().unwrap(), ModuleKind::Rules, None);
+    state.begin(&ctx, editor.document().unwrap(), ModuleKind::Rules, None);
     finish_import(&mut state, &mut editor, &scene);
     assert!(state.sources.sources.is_empty());
     drop(editor);
@@ -330,7 +330,7 @@ fn confirmed_bytes_are_used_even_if_the_file_changes_again_and_imports_are_seria
     let mut state = WasmMissionUi::default();
     let path = bind(
         &mut state.sources,
-        editor.doc.as_mut().unwrap(),
+        editor.document_mut_for_test().unwrap(),
         &root,
         ModuleKind::Rules,
     );
@@ -341,15 +341,15 @@ fn confirmed_bytes_are_used_even_if_the_file_changes_again_and_imports_are_seria
     std::fs::write(&path, module(b'c')).unwrap();
     state.begin_update(
         &ctx,
-        editor.doc.as_ref().unwrap(),
+        editor.document().unwrap(),
         ModuleKind::Rules,
         ModuleUpdate::Reload(confirmed),
     );
     // A second operation must not replace the in-flight worker.
-    state.begin(&ctx, editor.doc.as_ref().unwrap(), ModuleKind::Rules, None);
+    state.begin(&ctx, editor.document().unwrap(), ModuleKind::Rules, None);
     finish_import(&mut state, &mut editor, &scene);
     assert_eq!(
-        wasm_mission::extract(&editor.doc.as_ref().unwrap().snapshot().bytes().unwrap())
+        wasm_mission::extract(&editor.document().unwrap().snapshot().bytes().unwrap())
             .unwrap()
             .unwrap(),
         module(b'b')
@@ -373,7 +373,7 @@ fn failed_reimport_remains_pending_and_switching_maps_cannot_apply_it() {
     let mut state = WasmMissionUi::default();
     let path = bind(
         &mut state.sources,
-        editor.doc.as_mut().unwrap(),
+        editor.document_mut_for_test().unwrap(),
         &root,
         ModuleKind::Rules,
     );
@@ -383,11 +383,11 @@ fn failed_reimport_remains_pending_and_switching_maps_cannot_apply_it() {
     let confirmed = state.sources.pending().unwrap();
     state.begin_update(
         &ctx,
-        editor.doc.as_ref().unwrap(),
+        editor.document().unwrap(),
         ModuleKind::Rules,
         ModuleUpdate::Reload(confirmed.clone()),
     );
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     doc.set_ini("Basic", "Name", Some(b"Keep".to_vec()))
         .unwrap();
     doc.commit("concurrent edit");
@@ -399,18 +399,18 @@ fn failed_reimport_remains_pending_and_switching_maps_cannot_apply_it() {
     );
     state.begin_update(
         &ctx,
-        editor.doc.as_ref().unwrap(),
+        editor.document().unwrap(),
         ModuleKind::Rules,
         ModuleUpdate::Reload(confirmed),
     );
-    editor.doc = Some(ra2_map_document::test_support::document());
-    let before = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    editor.install_document_for_test(ra2_map_document::test_support::document());
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
     finish_import(&mut state, &mut editor, &scene);
     assert_eq!(
-        editor.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        editor.document().unwrap().snapshot().bytes().unwrap(),
         before
     );
-    state.sources.sync_document(editor.doc.as_ref());
+    state.sources.sync_document(editor.document());
     assert!(state.sources.sources.is_empty());
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
@@ -440,13 +440,13 @@ fn completed_build_waits_for_an_existing_import_and_watches_its_own_output() {
     std::fs::write(&ui, module(b'b')).unwrap();
     state.begin(
         &ctx,
-        editor.doc.as_ref().unwrap(),
+        editor.document().unwrap(),
         ModuleKind::Rules,
         Some(rules.clone()),
     );
     let (send, receive) = mpsc::channel();
     state.build_worker = Some(receive);
-    state.embed_after_build = Some(editor.doc.as_ref().unwrap().id);
+    state.embed_after_build = Some(editor.document().unwrap().id);
     send.send(Ok(vec![BuiltModule {
         kind: ModuleKind::Ui,
         path: ui.clone(),
@@ -460,7 +460,7 @@ fn completed_build_waits_for_an_existing_import_and_watches_its_own_output() {
     finish_import(&mut state, &mut editor, &scene);
     assert_eq!(state.sources.sources.len(), 2);
     assert_eq!(state.sources.sources[1].acknowledged.path, ui);
-    let bytes = editor.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let bytes = editor.document().unwrap().snapshot().bytes().unwrap();
     assert_eq!(
         wasm_mission::extract_kind(ModuleKind::Rules, &bytes)
             .unwrap()
@@ -484,11 +484,16 @@ fn check_closed_panel_prompt(kind: ModuleKind, other: ModuleKind) {
     let (mut editor, ctx, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
-    wasm_mission::apply_kind(other, editor.doc.as_mut().unwrap(), Some(&module(b'z'))).unwrap();
+    wasm_mission::apply_kind(
+        other,
+        editor.document_mut_for_test().unwrap(),
+        Some(&module(b'z')),
+    )
+    .unwrap();
     let mut initial = WasmMissionUi::default();
     let path = root.join(kind.file_name());
     std::fs::write(&path, module(b'a')).unwrap();
-    initial.begin(&ctx, editor.doc.as_ref().unwrap(), kind, Some(path.clone()));
+    initial.begin(&ctx, editor.document().unwrap(), kind, Some(path.clone()));
     finish_import(&mut initial, &mut editor, &scene);
     assert_eq!(initial.sources.sources.len(), 1);
     assert!(!initial.open);
@@ -529,7 +534,7 @@ fn check_closed_panel_prompt(kind: ModuleKind, other: ModuleKind) {
     assert!(state.borrow().sources.pending().is_none());
     assert!(harness.query_by_label("Reimport").is_none());
     drop(harness);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     let bytes = doc.snapshot().bytes().unwrap();
     assert_eq!(
         wasm_mission::extract_kind(kind, &bytes).unwrap().unwrap(),
@@ -569,7 +574,7 @@ fn combined_build_binds_both_outputs_and_one_undo_stops_both_watches() {
     let (send, receive) = mpsc::channel();
     let mut state = WasmMissionUi {
         build_worker: Some(receive),
-        embed_after_build: Some(editor.doc.as_ref().unwrap().id),
+        embed_after_build: Some(editor.document().unwrap().id),
         ..Default::default()
     };
     send.send(Ok(modules)).unwrap();
@@ -584,7 +589,7 @@ fn combined_build_binds_both_outputs_and_one_undo_stops_both_watches() {
     assert_eq!(state.sources.pending().unwrap().kind, ModuleKind::Rules);
     state.sources.dismiss(ModuleKind::Rules);
     assert_eq!(state.sources.pending().unwrap().kind, ModuleKind::Ui);
-    let doc = editor.doc.as_mut().unwrap();
+    let doc = editor.document_mut_for_test().unwrap();
     assert!(doc.undo());
     state.sources.sync_document(Some(doc));
     assert!(state.sources.sources.is_empty());

@@ -110,7 +110,7 @@ impl MapView {
         );
         if self.ui_smoke.index == panels.len() * 2 {
             ensure!(
-                self.editor.doc.as_ref().unwrap().snapshot().bytes()?
+                self.editor.document().unwrap().snapshot().bytes()?
                     == *self.ui_smoke.before.as_ref().unwrap(),
                 "UI capture changed the map"
             );
@@ -149,7 +149,7 @@ impl MapView {
             0 => {
                 if self.ui_smoke.before.is_none() {
                     self.ui_smoke.before =
-                        Some(self.editor.doc.as_ref().unwrap().snapshot().bytes()?);
+                        Some(self.editor.document().unwrap().snapshot().bytes()?);
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
                 egui::Popup::close_all(ctx);
@@ -220,7 +220,7 @@ impl MapView {
                         .campaign
                         .smoke_open(&output.join("ai-authoring.map")),
                     Panel::BaseNodes => {
-                        let house = mission::ids(self.editor.doc.as_ref().unwrap(), Kind::House)
+                        let house = mission::ids(self.editor.document().unwrap(), Kind::House)
                             .first()
                             .cloned()
                             .unwrap_or_default();
@@ -230,7 +230,7 @@ impl MapView {
                         self.workbench.mission.base.start(house);
                     }
                     Panel::Mission(kind) => {
-                        let id = mission::ids(self.editor.doc.as_ref().unwrap(), kind)
+                        let id = mission::ids(self.editor.document().unwrap(), kind)
                             .first()
                             .cloned()
                             .unwrap_or_default();

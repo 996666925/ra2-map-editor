@@ -23,39 +23,81 @@ fn undo_during_a_stroke_cancels_only_that_stroke_and_keeps_previous_history() {
     let (mut e, _, root) = editor();
     let scene = terrain_scene();
     e.attach(&scene);
-    let original = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
-    e.doc
+    let original = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
+    e.session
+        .document
         .as_mut()
         .unwrap()
         .set(Target::Overlay([20, 20]), Some(Value::Overlay(1, 2)))
         .unwrap();
     e.commit(&scene, "previous operation");
-    let previous = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let previous = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.tool = Tool::Erase;
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
-    assert_eq!(e.doc.as_ref().unwrap().overlay([20, 20]).0, 255);
+    assert_eq!(
+        e.session.document.as_ref().unwrap().overlay([20, 20]).0,
+        255
+    );
     e.history(false, &scene);
     assert_eq!(
-        e.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         previous
     );
     assert_eq!(
-        e.doc.as_ref().unwrap().undo_name(),
+        e.session.document.as_ref().unwrap().undo_name(),
         Some("previous operation")
     );
     e.pointer(&scene, None, false, false, true, None);
     assert_eq!(
-        e.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         previous
     );
     e.history(false, &scene);
     assert_eq!(
-        e.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         original
     );
     e.history(true, &scene);
     assert_eq!(
-        e.doc.as_ref().unwrap().snapshot().bytes().unwrap(),
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
         previous
     );
     drop(e);
@@ -67,7 +109,14 @@ fn shortcuts_switch_tools_but_text_entry_and_open_menus_do_not_edit_the_map() {
     let (mut e, ctx, root) = editor();
     let scene = terrain_scene();
     e.attach(&scene);
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     let _ = crate::test_support::run_ui(&ctx, key(egui::Key::R, egui::Modifiers::NONE), |ui| {
         e.shortcuts(ui.ctx(), &scene)
     });
@@ -91,7 +140,16 @@ fn shortcuts_switch_tools_but_text_entry_and_open_menus_do_not_edit_the_map() {
         e.shortcuts(ui.ctx(), &scene)
     });
     assert_eq!(e.tool, Tool::Region);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -233,7 +291,14 @@ fn page_keys_adjust_template_and_subtile_base_without_writing_the_map() {
     e.attach(&scene);
     e.activate_terrain_mode(TerrainMode::Template);
     e.terrain_hover = Some([20, 20]);
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     for (code, expected) in [
         (egui::Key::PageUp, 1),
         (egui::Key::PageUp, 2),
@@ -253,9 +318,27 @@ fn page_keys_adjust_template_and_subtile_base_without_writing_the_map() {
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.template_level = Some(9);
     e.pointer(&scene, None, false, false, true, None);
-    assert_eq!(e.doc.as_ref().unwrap().terrain([20, 20]).unwrap().level, 2);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .terrain([20, 20])
+            .unwrap()
+            .level,
+        2
+    );
     e.history(false, &scene);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -265,7 +348,14 @@ fn fa2_function_keys_select_height_tools_without_consuming_playtest_f5_outside_t
     let (mut e, ctx, root) = editor();
     let scene = terrain_scene();
     e.attach(&scene);
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     e.activate_tool(Tool::Select);
     let _ = crate::test_support::run_ui(&ctx, key(egui::Key::F5, egui::Modifiers::NONE), |ui| {
         e.shortcuts(ui.ctx(), &scene)
@@ -282,7 +372,16 @@ fn fa2_function_keys_select_height_tools_without_consuming_playtest_f5_outside_t
         assert_eq!(e.tool, Tool::Terrain);
         assert_eq!(e.terrain_mode, mode);
     }
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -292,7 +391,14 @@ fn terrain_shortcuts_reveal_the_workspace_and_preserve_text_entry_and_copy() {
     let (mut e, ctx, root) = editor();
     let scene = terrain_scene();
     e.attach(&scene);
-    let before = e.doc.as_ref().unwrap().snapshot().bytes().unwrap();
+    let before = e
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
     for &(key_code, mode, _) in &TERRAIN_KEYS {
         e.show_library(1, "Structures", "");
         let _ = crate::test_support::run_ui(&ctx, key(key_code, egui::Modifiers::NONE), |ui| {
@@ -316,7 +422,16 @@ fn terrain_shortcuts_reveal_the_workspace_and_preserve_text_entry_and_copy() {
         e.shortcuts(ui.ctx(), &scene);
     });
     assert_eq!(e.terrain_mode, TerrainMode::Plateau);
-    assert_eq!(e.doc.as_ref().unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -401,7 +516,7 @@ fn choosing_fill_material_keeps_fill_active_and_cannot_change_an_active_stroke()
     assert_eq!(e.terrain_mode, TerrainMode::Raise);
     assert_eq!(e.brush, 0);
     e.pointer(&scene, None, false, false, true, None);
-    assert!(e.doc.as_ref().unwrap().undo_name().is_some());
+    assert!(e.session.document.as_ref().unwrap().undo_name().is_some());
     e.activate_terrain_mode(TerrainMode::CliffOutline);
     assert_eq!(e.tool, Tool::Terrain);
     assert_eq!(e.terrain_mode, TerrainMode::CliffOutline);

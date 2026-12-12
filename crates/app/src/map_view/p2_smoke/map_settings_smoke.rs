@@ -15,7 +15,7 @@ impl MapView {
         let scene = self.scene.as_ref().context("no scene")?;
         match self.p2.stage {
             90 => {
-                let doc = self.editor.doc.as_mut().unwrap();
+                let doc = self.editor.document_mut_for_test().unwrap();
                 self.p2.settings_before = doc.snapshot().bytes()?;
                 let mut o = Options::from_document(doc);
                 o.width += 4;
@@ -35,7 +35,7 @@ impl MapView {
                 self.p2.stage = 91;
             }
             91 => {
-                let doc = self.editor.doc.as_ref().unwrap();
+                let doc = self.editor.document().unwrap();
                 ensure!(
                     scene.source.header.width == doc.base.header.width
                         && scene.playfield.off_fc == 3,
@@ -46,8 +46,7 @@ impl MapView {
             }
             92 => {
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
-                        == self.p2.settings_before,
+                    self.editor.document().unwrap().snapshot().bytes()? == self.p2.settings_before,
                     "structural undo bytes"
                 );
                 ensure!(
@@ -59,7 +58,7 @@ impl MapView {
             }
             93 => {
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()? == self.p2.settings_after,
+                    self.editor.document().unwrap().snapshot().bytes()? == self.p2.settings_after,
                     "structural redo bytes"
                 );
                 ensure!(
@@ -110,7 +109,7 @@ impl MapView {
                     output,
                     "settings-normal",
                 )?);
-                let doc = self.editor.doc.as_ref().unwrap();
+                let doc = self.editor.document().unwrap();
                 self.workbench.map_settings.smoke_preview(doc, Profile::Ion);
                 ensure!(
                     !self.workbench.map_settings.allow_leave(),
@@ -121,7 +120,7 @@ impl MapView {
             }
             95 => {
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()? == self.p2.settings_after,
+                    self.editor.document().unwrap().snapshot().bytes()? == self.p2.settings_after,
                     "preview modified live document"
                 );
                 ensure!(
@@ -159,7 +158,7 @@ impl MapView {
                 );
                 self.workbench
                     .map_settings
-                    .apply_lighting(self.editor.doc.as_mut().unwrap())?;
+                    .apply_lighting(self.editor.document_mut_for_test().unwrap())?;
                 self.editor.commit(scene, "smoke lighting");
                 self.workbench.map_settings = Default::default();
                 self.editor.refresh = true;
@@ -168,8 +167,7 @@ impl MapView {
             97 => {
                 ensure!(
                     self.editor
-                        .doc
-                        .as_ref()
+                        .document()
                         .unwrap()
                         .ini_text("Lighting", "IonAmbient")
                         == "0.45",
@@ -200,8 +198,7 @@ impl MapView {
             }
             99 => {
                 ensure!(
-                    self.editor.doc.as_ref().unwrap().snapshot().bytes()?
-                        == self.p2.settings_before,
+                    self.editor.document().unwrap().snapshot().bytes()? == self.p2.settings_before,
                     "settings smoke failed to restore map"
                 );
                 let path = output.join("report.json");
@@ -211,14 +208,14 @@ impl MapView {
                 self.p2.stage = 100;
             }
             100 => {
-                let snapshot = self.editor.doc.as_ref().unwrap().snapshot();
+                let snapshot = self.editor.document().unwrap().snapshot();
                 self.p2.p5_identity = (snapshot.document_id, snapshot.state_id);
                 self.refresh_resources(self.directory.clone());
                 ensure!(self.editor.refresh, "resource refresh was blocked");
                 self.p2.stage = 101;
             }
             101 => {
-                let doc = self.editor.doc.as_mut().unwrap();
+                let doc = self.editor.document_mut_for_test().unwrap();
                 let snapshot = doc.snapshot();
                 ensure!(
                     (snapshot.document_id, snapshot.state_id) == self.p2.p5_identity,

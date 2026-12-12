@@ -271,15 +271,14 @@ fn single_color_is_persistent_metadata_and_can_be_cleared_or_undone() {
     let trigger = h
         .state()
         .editor
-        .doc
-        .as_ref()
+        .document()
         .unwrap()
         .ini_text("Triggers", &id);
     click(&mut h, "设置与诊断");
     h.get_by_label("颜色标记").click();
     h.run();
     click(&mut h, "红色");
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     assert_eq!(
         mission::markers::color(doc, &id),
         Some(mission::markers::MarkerColor::Red)
@@ -302,7 +301,7 @@ fn single_color_is_persistent_metadata_and_can_be_cleared_or_undone() {
         .unwrap();
     click(&mut h, "清除颜色标记");
     assert_eq!(
-        mission::markers::color(h.state().editor.doc.as_ref().unwrap(), &id),
+        mission::markers::color(h.state().editor.document().unwrap(), &id),
         None
     );
     let state = h.state_mut();
@@ -319,7 +318,11 @@ fn batch_colors_use_the_full_selection_and_one_undo() {
     let second;
     {
         let state = h.state_mut();
-        second = authoring::create(state.editor.doc.as_mut().unwrap(), Template::Empty).unwrap();
+        second = authoring::create(
+            state.editor.document_mut_for_test().unwrap(),
+            Template::Empty,
+        )
+        .unwrap();
         state.editor.commit(&state.scene, "second");
         state.form.load(&state.editor);
     }
@@ -335,7 +338,7 @@ fn batch_colors_use_the_full_selection_and_one_undo() {
     h.get_by_label("批量颜色标记").click();
     h.run();
     click(&mut h, "绿色");
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     for id in [first, second] {
         assert_eq!(
             mission::markers::color(doc, &id),
@@ -367,7 +370,7 @@ fn difficulty_mapping_flow(size: [f32; 2]) {
         let mut row = mission::schema::row(false, 28).unwrap();
         row[2] = "7".into();
         put_rows(
-            state.editor.doc.as_mut().unwrap(),
+            state.editor.document_mut_for_test().unwrap(),
             &root,
             "Actions",
             vec![row],
@@ -426,7 +429,7 @@ fn difficulty_mapping_flow(size: [f32; 2]) {
         )
         .unwrap();
     click_visible(&mut h, "确认并创建迁移副本");
-    let doc = h.state().editor.doc.as_ref().unwrap();
+    let doc = h.state().editor.document().unwrap();
     let copied = h.state().form.selected.clone();
     assert_ne!(copied, root, "{}", h.state().form.message);
     assert_eq!(
@@ -478,7 +481,7 @@ fn map_local_names_do_not_certify_globals_and_whitespace_targets_require_declara
         let mut row = mission::schema::row(false, 28).unwrap();
         row[2] = "0".into();
         put_rows(
-            state.editor.doc.as_mut().unwrap(),
+            state.editor.document_mut_for_test().unwrap(),
             &state.form.selected,
             "Actions",
             vec![row],
