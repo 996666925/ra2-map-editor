@@ -521,8 +521,7 @@ impl eframe::App for EditorApp {
                 .frame(
                     egui::Frame::new()
                         .fill(theme::PANEL)
-                        .inner_margin(egui::Margin::symmetric(12, 6))
-                        .stroke(egui::Stroke::new(1., theme::BORDER)),
+                        .inner_margin(egui::Margin::symmetric(12, 6)),
                 )
                 .show(ui, |ui| {
                     if layout_workspace {
@@ -538,8 +537,7 @@ impl eframe::App for EditorApp {
                     .frame(
                         egui::Frame::new()
                             .fill(theme::PANEL)
-                            .inner_margin(egui::Margin::symmetric(12, 5))
-                            .stroke(egui::Stroke::new(1., theme::BORDER)),
+                            .inner_margin(egui::Margin::symmetric(12, 5)),
                     )
                     .show(ui, |ui| self.map.quick_tools(ui, toolbar_button_height));
             }
