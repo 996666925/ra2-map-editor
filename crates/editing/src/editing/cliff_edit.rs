@@ -7,6 +7,7 @@ use ra2_map_scene::cliff_tools::{self, PlateauPlan};
 use ra2_map_scene::road_tools::{self, RoadStyle};
 use ra2_map_scene::shore_tools;
 use std::sync::Weak;
+mod road_route;
 
 fn click_polyline(mode: TerrainMode) -> bool {
     matches!(
@@ -50,7 +51,7 @@ pub(super) struct PlateauEdit {
     committed_cut: Option<CommittedCut>,
     preview: Option<Preview>,
     draw_order: PreviewDrawOrder,
-    road_draft: RoadDraft,
+    road_draft: road_route::Draft,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -254,118 +255,6 @@ impl PreviewDrawOrder {
     }
 }
 
-#[derive(PartialEq, Eq)]
-struct RoadDraftKey {
-    document: u64,
-    palette: usize,
-    state: u64,
-    style: RoadStyle,
-}
-
-struct RoadCandidate {
-    route: road_tools::RoadRoute,
-    plan: Arc<PlateauPlan>,
-}
-type RoadResult = std::result::Result<RoadCandidate, String>;
-
-#[derive(Default)]
-struct RoadDraft {
-    key: Option<RoadDraftKey>,
-    // One checkpoint per placed endpoint after the start, including invalid
-    // ones. A later segment can finish a pending connection (e.g. off a slope).
-    confirmed: Vec<RoadResult>,
-    hover: Option<(Cell, RoadResult)>,
-}
-impl RoadDraft {
-    fn last_valid(&self) -> Option<(usize, &RoadCandidate)> {
-        self.confirmed
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(index, result)| result.as_ref().ok().map(|plan| (index + 2, plan)))
-    }
-
-    fn truncate(&mut self, vertices: usize) {
-        self.confirmed.truncate(vertices.saturating_sub(1));
-        self.hover = None;
-    }
-
-    fn candidate(
-        &self,
-        doc: &MapDocument,
-        scene: &MapScene,
-        vertices: &[Cell],
-        end: Cell,
-        style: RoadStyle,
-        mirror: road_tools::RoadMirror<'_>,
-    ) -> RoadResult {
-        let (resolved, previous) = self.last_valid().unzip();
-        let mut ends = vertices[resolved.unwrap_or(0)..].to_vec();
-        ends.push(end);
-        let (route, plan) = match previous {
-            Some(previous) => previous.route.extend_with_mirror(doc, scene, &ends, mirror),
-            None => road_tools::plan_route_with_mirror(doc, scene, &ends, style, mirror),
-        }
-        .map_err(|e| format!("{e:#}"))?;
-        Ok(RoadCandidate {
-            route,
-            plan: Arc::new(plan),
-        })
-    }
-
-    fn generate(
-        &mut self,
-        doc: &MapDocument,
-        scene: &MapScene,
-        vertices: &[Cell],
-        end: Cell,
-        style: RoadStyle,
-        mirror: road_tools::RoadMirror<'_>,
-    ) -> std::result::Result<Arc<PlateauPlan>, String> {
-        let key = RoadDraftKey {
-            document: doc.id,
-            palette: Arc::as_ptr(&scene.palette) as usize,
-            state: doc.edit_revision(),
-            style,
-        };
-        if self.key.as_ref() != Some(&key) {
-            *self = Self {
-                key: Some(key),
-                ..Self::default()
-            };
-        }
-        while self.confirmed.len() + 1 < vertices.len() {
-            let index = self.confirmed.len() + 1;
-            let placed = vertices[index];
-            let result = self
-                .hover
-                .take()
-                .filter(|(at, _)| *at == placed)
-                .map_or_else(
-                    || self.candidate(doc, scene, &vertices[..index], placed, style, mirror),
-                    |(_, result)| result,
-                );
-            self.confirmed.push(result);
-        }
-        let result = if vertices.last() == Some(&end) {
-            self.confirmed
-                .last()
-                .ok_or_else(|| tr!("连续道路至少需要两个不同的点").to_owned())?
-        } else {
-            if self.hover.as_ref().is_none_or(|(at, _)| *at != end) {
-                self.hover = Some((
-                    end,
-                    self.candidate(doc, scene, vertices, end, style, mirror),
-                ));
-            }
-            &self.hover.as_ref().unwrap().1
-        };
-        result
-            .as_ref()
-            .map(|candidate| Arc::clone(&candidate.plan))
-            .map_err(Clone::clone)
-    }
-}
 impl PlateauEdit {
     pub fn cancel(&mut self) {
         *self = Self::default();
@@ -381,9 +270,7 @@ impl PlateauEdit {
     ) -> Option<Arc<PlateauPlan>> {
         result.ok().or_else(|| {
             if self.road_draft_end().is_some() {
-                self.road_draft
-                    .last_valid()
-                    .map(|(_, draft)| Arc::clone(&draft.plan))
+                self.road_draft.last_valid_plan()
             } else {
                 self.preview.as_ref()?.bridge_draft.clone()
             }
