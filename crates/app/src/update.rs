@@ -19,7 +19,7 @@ use crate::ui_theme as theme;
 
 const VERSION: &str = self_update::cargo_crate_version!();
 #[cfg(any(windows, test))]
-const WINDOWS_UPDATE_BASE_URL: &str = "http://3bbs.top/download/";
+const WINDOWS_UPDATE_BASE_URL: &str = "http://download.3bbs.top:59999/";
 #[cfg(not(windows))]
 const GITHUB_API: &str = "https://api.github.com";
 

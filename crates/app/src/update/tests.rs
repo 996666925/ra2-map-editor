@@ -252,6 +252,7 @@ fn requires_sha256_and_restricts_http_update_urls() {
         .is_ok()
     );
     assert!(parse_url("http://3bbs.top/manifest.json").is_err());
+    assert!(parse_url("http://3bbs.top/download/manifest.json").is_err());
     assert!(parse_url("http://3bbs.top:8080/download/manifest.json").is_err());
     assert!(parse_url("http://3bbs.top.example.com/download/manifest.json").is_err());
     assert!(parse_url("http://127.0.0.1:8080/manifest.json").is_ok());
