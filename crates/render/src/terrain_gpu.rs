@@ -12,7 +12,7 @@ use vera20k_core::map::theater::{TileImage, TileKey};
 use wgpu::util::DeviceExt;
 
 fn pack_pixels(
-    images: &HashMap<TileKey, TileImage>,
+    images: &HashMap<TileKey, Arc<TileImage>>,
     placements: &HashMap<TileKey, [u32; 2]>,
     width: u32,
     height: u32,
@@ -42,7 +42,7 @@ fn pack_pixels(
 }
 
 fn atlas_layout(
-    images: &HashMap<TileKey, TileImage>,
+    images: &HashMap<TileKey, Arc<TileImage>>,
     keys: &[TileKey],
     width: u32,
     limit: u32,
@@ -688,25 +688,25 @@ mod tests {
         let images = HashMap::from([
             (
                 key(1),
-                TileImage {
+                Arc::new(TileImage {
                     rgba: vec![1, 2, 3, 255, 4, 5, 6, 0, 7, 8, 9, 255, 10, 11, 12, 255],
                     depth: vec![1, 29, 0, 255],
                     width: 2,
                     height: 2,
                     offset_x: -30,
                     offset_y: -45,
-                },
+                }),
             ),
             (
                 key(2),
-                TileImage {
+                Arc::new(TileImage {
                     rgba: vec![50, 60, 70, 255],
                     depth: vec![91],
                     width: 1,
                     height: 1,
                     offset_x: 0,
                     offset_y: 0,
-                },
+                }),
             ),
         ]);
         let placements = HashMap::from([(key(1), [1, 1]), (key(2), [0, 3])]);
@@ -727,14 +727,14 @@ mod tests {
     fn truncated_depth_plane_is_an_error_instead_of_invalid_texture_upload() {
         let images = HashMap::from([(
             key(1),
-            TileImage {
+            Arc::new(TileImage {
                 rgba: vec![1, 2, 3, 255],
                 depth: vec![],
                 width: 1,
                 height: 1,
                 offset_x: 0,
                 offset_y: 0,
-            },
+            }),
         )]);
         assert!(pack_pixels(&images, &HashMap::from([(key(1), [0, 0])]), 1, 1).is_err());
     }

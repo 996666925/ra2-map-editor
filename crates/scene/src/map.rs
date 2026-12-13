@@ -7,6 +7,7 @@ use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     io::Read,
+    ops::{Deref, DerefMut},
     path::Path,
     sync::Arc,
     time::Instant,
@@ -25,8 +26,78 @@ pub struct Diagnostic {
     pub cell: Option<[u16; 2]>,
 }
 
+/// Immutable terrain projection shared by scene revisions that do not change
+/// terrain. Large buffers stay behind `Arc` so replacing a scene never copies
+/// the previous revision's cells, pick index, or decoded TMP pixels.
+#[derive(Clone)]
+pub struct SharedCells(Arc<[TerrainCell]>);
+
+impl SharedCells {
+    pub fn make_mut(&mut self) -> &mut [TerrainCell] {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl Default for SharedCells {
+    fn default() -> Self {
+        Self(Arc::from([]))
+    }
+}
+
+impl From<Vec<TerrainCell>> for SharedCells {
+    fn from(cells: Vec<TerrainCell>) -> Self {
+        Self(Arc::from(cells))
+    }
+}
+
+impl Deref for SharedCells {
+    type Target = [TerrainCell];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<'a> IntoIterator for &'a SharedCells {
+    type Item = &'a TerrainCell;
+    type IntoIter = std::slice::Iter<'a, TerrainCell>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut SharedCells {
+    type Item = &'a mut TerrainCell;
+    type IntoIter = std::slice::IterMut<'a, TerrainCell>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.make_mut().iter_mut()
+    }
+}
+
+#[derive(Clone)]
+pub struct TerrainLayer {
+    pub cells: SharedCells,
+    pub images: Arc<HashMap<TileKey, Arc<TileImage>>>,
+    pub bounds: egui::Rect,
+    buckets: Arc<HashMap<(i32, i32), Vec<usize>>>,
+}
+
+impl Default for TerrainLayer {
+    fn default() -> Self {
+        Self {
+            cells: SharedCells::default(),
+            images: Arc::new(HashMap::new()),
+            bounds: egui::Rect::NOTHING,
+            buckets: Arc::new(HashMap::new()),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct MapScene {
+    pub(crate) terrain: Arc<TerrainLayer>,
     pub(crate) resolved: Option<Arc<ResolvedTerrainGrid>>,
     pub(crate) authored_bridge_decks: Arc<BTreeMap<[u16; 2], (u8, i16)>>,
     pub(crate) high_bridge_overlay_ids: Vec<u8>,
@@ -39,9 +110,6 @@ pub struct MapScene {
     /// rendered as read-only previews because their bytes are not in the root
     /// document's editable source.
     pub(crate) included_entities: Vec<(u64, ra2_map_document::document::Record)>,
-    pub cells: Vec<TerrainCell>,
-    pub images: Arc<HashMap<TileKey, TileImage>>,
-    pub bounds: egui::Rect,
     pub diagnostics: Vec<Diagnostic>,
     pub elapsed_ms: u128,
     pub playfield: PlayfieldBounds,
@@ -49,8 +117,24 @@ pub struct MapScene {
     pub brushes: Vec<catalog::TerrainBrush>,
     pub palette: Arc<catalog::TerrainPalette>,
     pub sprites: Arc<ra2_map_assets::sprites::SpritePalette>,
-    buckets: HashMap<(i32, i32), Vec<usize>>,
 }
+
+// Preserve the existing read-facing `scene.cells`, `scene.images`, and
+// `scene.bounds` API while keeping their ownership in one copy-on-write layer.
+impl Deref for MapScene {
+    type Target = TerrainLayer;
+
+    fn deref(&self) -> &Self::Target {
+        &self.terrain
+    }
+}
+
+impl DerefMut for MapScene {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.terrain)
+    }
+}
+
 impl MapScene {
     /// Static Unit water art follows Ares' cell-land test and OnBridge gate.
     /// All consumers (canvas, picking, selection and ghosts) share this choice.
@@ -201,7 +285,7 @@ impl MapScene {
         }
     }
     pub fn image(&self, cell: &TerrainCell) -> Option<&TileImage> {
-        self.images.get(&Self::key(cell))
+        self.images.get(&Self::key(cell)).map(Arc::as_ref)
     }
     pub fn cell_rect(&self, cell: &TerrainCell) -> Option<egui::Rect> {
         let image = self.image(cell)?;
@@ -250,17 +334,18 @@ impl MapScene {
         winner
     }
     fn index_pixels(&mut self) {
-        self.buckets.clear();
+        let mut buckets = HashMap::<(i32, i32), Vec<usize>>::new();
         for (index, cell) in self.cells.iter().enumerate() {
             let Some(rect) = self.cell_rect(cell) else {
                 continue;
             };
             for by in (rect.min.y / 128.).floor() as i32..=(rect.max.y / 128.).floor() as i32 {
                 for bx in (rect.min.x / 128.).floor() as i32..=(rect.max.x / 128.).floor() as i32 {
-                    self.buckets.entry((bx, by)).or_default().push(index);
+                    buckets.entry((bx, by)).or_default().push(index);
                 }
             }
         }
+        self.buckets = Arc::new(buckets);
     }
     pub fn is_playable(&self, cell: &TerrainCell) -> bool {
         self.playfield
@@ -430,13 +515,13 @@ pub fn load_scene_bytes_controlled(
             visual: Default::default(),
             source,
             included_entities: vec![],
-            cells: vec![],
-            images: Default::default(),
-            bounds: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(60., 30.)),
+            terrain: Arc::new(TerrainLayer {
+                bounds: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(60., 30.)),
+                ..Default::default()
+            }),
             diagnostics,
             elapsed_ms: started.elapsed().as_millis(),
             playfield,
-            buckets: HashMap::new(),
             catalog: install.catalog.clone(),
             brushes: vec![],
             palette: Default::default(),
@@ -545,13 +630,10 @@ pub fn load_scene_bytes_controlled(
         visual: Default::default(),
         source,
         included_entities,
-        cells: vec![],
-        images: Default::default(),
-        bounds: egui::Rect::NOTHING,
+        terrain: Arc::new(TerrainLayer::default()),
         diagnostics,
         elapsed_ms: 0,
         playfield,
-        buckets: HashMap::new(),
         catalog,
         sprites,
         brushes: palette.brushes.clone(),
@@ -784,6 +866,12 @@ impl MapScene {
                 (c.rx as i16, c.ry as i16),
             )
         });
+        let terrain_heights_unchanged = previous.is_some_and(|old| {
+            old.cells.len() == grid.cells.len()
+                && old.cells.iter().zip(&grid.cells).all(|(before, after)| {
+                    before.rx == after.rx && before.ry == after.ry && before.z == after.z
+                })
+        });
         let mut needed: HashSet<_> = grid.cells.iter().map(MapScene::key).collect();
         needed.extend(install.catalog.defaults.iter().copied());
         // Diagnose authored choices before core's ClearTile fallback hides them.
@@ -821,30 +909,21 @@ impl MapScene {
             .filter(|key| !previous.is_some_and(|old| old.images.contains_key(key)))
             .copied()
             .collect();
-        let mut images = theater::load_tile_images(
+        let mut images: HashMap<TileKey, Arc<TileImage>> = theater::load_tile_images(
             &install.manager,
             &install.theater.lookup,
             &install.theater.iso_palette,
             &missing,
-        );
+        )
+        .into_iter()
+        .map(|(key, image)| (key, Arc::new(image)))
+        .collect();
         if let Some(old) = previous {
             images.extend(
                 old.images
                     .iter()
                     .filter(|(key, _)| all_needed.contains(key))
-                    .map(|(&key, image)| {
-                        (
-                            key,
-                            TileImage {
-                                rgba: image.rgba.clone(),
-                                depth: image.depth.clone(),
-                                width: image.width,
-                                height: image.height,
-                                offset_x: image.offset_x,
-                                offset_y: image.offset_y,
-                            },
-                        )
-                    }),
+                    .map(|(&key, image)| (key, image.clone())),
             );
         }
         for key in all_needed
@@ -895,7 +974,7 @@ impl MapScene {
             });
             bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(60., 30.));
         }
-        self.cells = grid.cells;
+        self.cells = grid.cells.into();
         self.images = images;
         self.bounds = bounds;
         self.index_pixels();
@@ -925,7 +1004,13 @@ impl MapScene {
             install,
             &resolved,
             profile,
-            previous.map(|old| crate::visual::SceneReuse::Terrain(&old.visual)),
+            previous.map(|old| {
+                if terrain_heights_unchanged {
+                    crate::visual::SceneReuse::TerrainSameHeights(&old.visual)
+                } else {
+                    crate::visual::SceneReuse::Terrain(&old.visual)
+                }
+            }),
             cancelled,
         )?);
         Ok(())

@@ -440,30 +440,32 @@ fn scene() -> MapScene {
         visual: Default::default(),
         source,
         included_entities: Vec::new(),
-        cells: vec![back, front],
-        images: std::sync::Arc::new(HashMap::from([
-            (
-                TileKey {
-                    tile_id: 0,
-                    sub_tile: 0,
-                    variant: 0,
-                },
-                image(),
-            ),
-            (
-                TileKey {
-                    tile_id: 1,
-                    sub_tile: 0,
-                    variant: 0,
-                },
-                fg,
-            ),
-        ])),
-        bounds: egui::Rect::from_min_max(egui::pos2(-2., -2.), egui::pos2(2., 2.)),
+        terrain: std::sync::Arc::new(TerrainLayer {
+            cells: vec![back, front].into(),
+            images: std::sync::Arc::new(HashMap::from([
+                (
+                    TileKey {
+                        tile_id: 0,
+                        sub_tile: 0,
+                        variant: 0,
+                    },
+                    std::sync::Arc::new(image()),
+                ),
+                (
+                    TileKey {
+                        tile_id: 1,
+                        sub_tile: 0,
+                        variant: 0,
+                    },
+                    std::sync::Arc::new(fg),
+                ),
+            ])),
+            bounds: egui::Rect::from_min_max(egui::pos2(-2., -2.), egui::pos2(2., 2.)),
+            buckets: std::sync::Arc::new(HashMap::new()),
+        }),
         diagnostics: vec![],
         elapsed_ms: 0,
         playfield,
-        buckets: HashMap::new(),
         catalog: Default::default(),
         brushes: vec![],
         palette: Default::default(),
@@ -499,7 +501,7 @@ fn picking_obeys_depth_alpha_negative_buckets_and_half_open_edges() {
 #[test]
 fn equal_depth_last_pixel_wins_and_raw_height_is_signed() {
     let mut scene = scene();
-    scene.cells[1].z = 0;
+    scene.cells.make_mut()[1].z = 0;
     std::sync::Arc::get_mut(&mut scene.images)
         .unwrap()
         .get_mut(&TileKey {
@@ -507,6 +509,7 @@ fn equal_depth_last_pixel_wins_and_raw_height_is_signed() {
             sub_tile: 0,
             variant: 0,
         })
+        .and_then(std::sync::Arc::get_mut)
         .unwrap()
         .depth
         .fill(0);

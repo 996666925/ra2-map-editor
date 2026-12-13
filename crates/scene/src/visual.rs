@@ -166,10 +166,12 @@ pub struct TerrainPreview {
     pub replaced: Vec<u32>,
 }
 
-/// Terrain changes retain materials but rebuild heights, lighting and draws.
+/// Terrain changes retain materials. Lighting can also be retained when the
+/// projected cell coordinates and heights are unchanged.
 pub(crate) enum SceneReuse<'a> {
     Records(&'a VisualScene),
     Terrain(&'a VisualScene),
+    TerrainSameHeights(&'a VisualScene),
 }
 impl VisualScene {
     pub fn build(
@@ -204,9 +206,18 @@ impl VisualScene {
         cancelled: &dyn Fn() -> bool,
     ) -> anyhow::Result<Self> {
         crate::work::checkpoint(cancelled)?;
-        let terrain_changed = matches!(previous, Some(SceneReuse::Terrain(_)));
+        let terrain_changed = matches!(
+            previous,
+            Some(SceneReuse::Terrain(_) | SceneReuse::TerrainSameHeights(_))
+        );
+        let reuse_light = matches!(
+            previous,
+            Some(SceneReuse::Records(_) | SceneReuse::TerrainSameHeights(_))
+        );
         let previous = previous.map(|reuse| match reuse {
-            SceneReuse::Records(old) | SceneReuse::Terrain(old) => old,
+            SceneReuse::Records(old)
+            | SceneReuse::Terrain(old)
+            | SceneReuse::TerrainSameHeights(old) => old,
         });
         // Bound retained materials. A changed resource/catalog owner never calls
         // this with an old cache; unused historical materials are periodically dropped.
@@ -224,7 +235,7 @@ impl VisualScene {
         }
         let ini = IniFile::from_bytes(scene.source.bytes()).unwrap_or_else(|_| IniFile::empty());
         let light = previous
-            .filter(|_| !terrain_changed)
+            .filter(|_| reuse_light)
             .and_then(|s| s.light.clone())
             .unwrap_or_else(|| {
                 Arc::new(
@@ -740,6 +751,14 @@ impl VisualScene {
         out.surface_cache = cache;
         out.index_from(previous);
         Ok(out)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn light_is_shared(&self, other: &Self) -> bool {
+        self.light
+            .as_ref()
+            .zip(other.light.as_ref())
+            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
     }
     #[allow(clippy::too_many_arguments)]
     fn add_sprite(

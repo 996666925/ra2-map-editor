@@ -87,6 +87,8 @@ fn mission_edits_reuse_visuals_and_match_full_projection_through_history() {
             scene.resolved.as_ref().unwrap()
         ));
         assert!(Arc::ptr_eq(&updated.images, &scene.images));
+        assert!(Arc::ptr_eq(&updated.terrain, &scene.terrain));
+        assert_eq!(updated.cells.as_ptr(), scene.cells.as_ptr());
         assert!(Arc::ptr_eq(&updated.catalog, &scene.catalog));
         assert!(Arc::ptr_eq(&updated.sprites, &scene.sprites));
         assert_eq!(updated.source.bytes(), after.bytes().unwrap());
@@ -311,11 +313,49 @@ fn mission_and_object_edits_rebuild_objects_without_reusing_the_whole_visual() {
     .unwrap();
     assert!(!Arc::ptr_eq(&updated.visual, &scene.visual));
     assert!(Arc::ptr_eq(&updated.images, &scene.images));
+    assert!(Arc::ptr_eq(&updated.terrain, &scene.terrain));
     let full = crate::map::load_scene_bytes(
         &mut install,
         "test.map",
         "full".into(),
         doc.snapshot().bytes().unwrap(),
+        Instant::now(),
+    )
+    .unwrap();
+    assert_eq!(
+        updated
+            .visual
+            .raster(scene.bounds, [80, 80], Default::default())
+            .unwrap(),
+        full.visual
+            .raster(scene.bounds, [80, 80], Default::default())
+            .unwrap()
+    );
+}
+
+#[test]
+fn terrain_refresh_reuses_light_only_when_projected_heights_match() {
+    let (_fixture, mut install, scene, mut doc) = setup();
+    let before = doc.snapshot();
+    doc.set(Target::Overlay([20, 20]), Some(Value::Overlay(1, 0)))
+        .unwrap();
+    doc.commit("overlay without height change");
+    let after = doc.snapshot();
+    let updated = update_records(&scene, &before, &after, &install, Profile::Normal, &|| {
+        false
+    })
+    .unwrap()
+    .unwrap();
+
+    assert!(updated.visual.light_is_shared(&scene.visual));
+    assert!(!Arc::ptr_eq(&updated.visual, &scene.visual));
+    assert!(!Arc::ptr_eq(&updated.terrain, &scene.terrain));
+
+    let full = crate::map::load_scene_bytes(
+        &mut install,
+        "test.map",
+        "full".into(),
+        after.bytes().unwrap(),
         Instant::now(),
     )
     .unwrap();
@@ -383,6 +423,11 @@ fn terrain_refresh_matches_full_load_through_cliff_history_and_object_heights() 
         })
         .unwrap()
         .unwrap();
+        assert_eq!(
+            updated.visual.light_is_shared(&scene.visual),
+            step == 3,
+            "light reuse follows the projected cell heights"
+        );
         assert!(Arc::ptr_eq(&updated.catalog, &initial.catalog));
         assert!(Arc::ptr_eq(&updated.sprites, &initial.sprites));
         assert!(Arc::ptr_eq(
@@ -390,6 +435,19 @@ fn terrain_refresh_matches_full_load_through_cliff_history_and_object_heights() 
             &initial.mission_definitions
         ));
         assert!(!updated.resolved_terrain_is_shared(&scene));
+        assert!(!Arc::ptr_eq(&updated.terrain, &scene.terrain));
+        assert_ne!(updated.cells.as_ptr(), scene.cells.as_ptr());
+        let mut shared_images = 0;
+        for (key, image) in updated.images.iter() {
+            if let Some(previous_image) = scene.images.get(key) {
+                assert!(
+                    Arc::ptr_eq(image, previous_image),
+                    "unchanged decoded TMP image {key:?} should be shared"
+                );
+                shared_images += 1;
+            }
+        }
+        assert!(shared_images > 0, "fixture must exercise TMP pixel reuse");
         assert!(updated.visual.reused_surfaces > 0);
         let full = crate::map::load_scene_bytes(
             &mut install,
