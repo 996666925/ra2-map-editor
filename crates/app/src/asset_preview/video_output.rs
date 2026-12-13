@@ -10,7 +10,7 @@ use std::{
         Arc, Condvar, Mutex, TryLockError,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const MAX_QUEUE_BYTES: usize = 8 * 1024 * 1024;
@@ -476,18 +476,32 @@ impl QueueSamples {
 
     fn read_frames(&mut self, mut count: u64, capture: bool) -> bool {
         self.frame = [0.; 2];
-        let mut queue = match self.stream.queue.try_lock() {
-            Ok(queue) => queue,
-            Err(TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(TryLockError::WouldBlock) => {
-                if self.stream.end.load(Ordering::Acquire)
-                    && self.stream.pending_frames.load(Ordering::Acquire) == 0
-                {
-                    self.exhausted = Exhausted::Eof;
-                    return false;
+        // Publication holds this lock only while moving one bounded packet
+        // into the queue. A callback that observes that short critical
+        // section must not turn valid PCM into a silent frame; otherwise the
+        // next successful read resumes at the same source frame and leaves a
+        // one-frame hole in the output. Keep the callback non-blocking by
+        // bounding the retry window, then report genuine contention as before.
+        let mut retry_until = None;
+        let mut queue = loop {
+            match self.stream.queue.try_lock() {
+                Ok(queue) => break queue,
+                Err(TryLockError::Poisoned(error)) => break error.into_inner(),
+                Err(TryLockError::WouldBlock) => {
+                    if self.stream.end.load(Ordering::Acquire)
+                        && self.stream.pending_frames.load(Ordering::Acquire) == 0
+                    {
+                        self.exhausted = Exhausted::Eof;
+                        return false;
+                    }
+                    let deadline = retry_until
+                        .get_or_insert_with(|| Instant::now() + Duration::from_millis(2));
+                    if Instant::now() >= *deadline {
+                        self.exhausted = Exhausted::Contended;
+                        return false;
+                    }
+                    std::thread::yield_now();
                 }
-                self.exhausted = Exhausted::Contended;
-                return false;
             }
         };
         let channels = usize::from(self.stream.channels.get());
