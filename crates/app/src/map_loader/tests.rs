@@ -51,6 +51,18 @@ fn mission_refreshes_reuse_the_worker_visual_across_history_and_then_reload_ligh
         assert_eq!(result.preview, Some((doc.id, doc.state_id)));
         assert!(result.timings.incremental_scene);
         assert!(result.timings.visual_reused);
+        assert_eq!(
+            result.timings.update_plan.as_ref().unwrap().kind,
+            ra2_map_scene::work::SceneUpdateKind::MissionOnly
+        );
+        assert!(
+            result
+                .timings
+                .scene_refresh
+                .snapshot_serialize_ms
+                .is_finite()
+        );
+        assert!(result.timings.scene_refresh.source_parse_ms.is_finite());
         assert!(Arc::ptr_eq(
             &result.result.as_ref().unwrap().visual,
             &initial.visual
@@ -111,6 +123,25 @@ fn worker_error_keeps_latest_generation() {
         .unwrap();
     assert_eq!(result.generation, 92);
     assert!(result.result.is_err());
+}
+
+#[test]
+fn failed_map_decode_still_reports_elapsed_refresh_time() {
+    let fixture = crate::test_support::map_loader_fixture();
+    let path = fixture.0.join("malformed.map");
+    std::fs::write(&path, b"[Basic]\nName=broken\n").unwrap();
+    let loader = MapLoader::new(egui::Context::default()).unwrap();
+    loader
+        .request(93, fixture.0.clone(), path.to_string_lossy().into_owned())
+        .unwrap();
+    let result = loader
+        .results
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .unwrap();
+    assert!(result.result.is_err());
+    assert!(result.timings.decode_ms.is_finite());
+    assert!(result.timings.decode_ms > 0.);
+    assert!(result.timings.total_ms >= result.timings.decode_ms);
 }
 
 #[test]
@@ -224,6 +255,18 @@ fn terrain_refreshes_reuse_worker_resources_and_rebuild_geometry_across_history(
         assert_eq!(result.preview, Some((doc.id, doc.state_id)));
         assert!(result.timings.incremental_scene);
         assert!(!result.timings.visual_reused);
+        let update_plan = result.timings.update_plan.as_ref().unwrap();
+        assert_eq!(
+            update_plan.kind,
+            ra2_map_scene::work::SceneUpdateKind::TerrainDelta
+        );
+        assert_eq!(update_plan.terrain_targets, 1);
+        assert_eq!(update_plan.fallback_reason, None);
+        assert!(update_plan.changed_projection_cells > 0);
+        assert!(result.timings.scene_refresh.resolved_cells > 0);
+        assert!(result.timings.scene_refresh.projected_cells > 0);
+        assert!(result.timings.scene_refresh.pick_buckets > 0);
+        assert!(result.timings.scene_refresh.changed_projection_cells > 0);
         let scene = result.result.unwrap();
         assert!(Arc::ptr_eq(&scene.catalog, &initial.catalog));
         assert!(Arc::ptr_eq(&scene.sprites, &initial.sprites));

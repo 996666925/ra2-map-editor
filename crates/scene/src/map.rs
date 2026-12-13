@@ -26,6 +26,35 @@ pub struct Diagnostic {
     pub cell: Option<[u16; 2]>,
 }
 
+/// Measurements for one scene build/update. Durations are diagnostic only;
+/// tests should assert counters and reuse decisions rather than wall-clock limits.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct SceneRefreshMetrics {
+    pub snapshot_serialize_ms: f64,
+    pub source_parse_ms: f64,
+    pub resolved_terrain_ms: f64,
+    pub terrain_grid_ms: f64,
+    pub tile_image_decode_ms: f64,
+    pub bounds_ms: f64,
+    pub pick_index_ms: f64,
+    pub visual_projection_ms: f64,
+    pub terrain_diff_ms: f64,
+    pub terrain_layer_reused: bool,
+    pub light_grid_reused: bool,
+    pub resolved_cells: usize,
+    pub projected_cells: usize,
+    pub changed_projection_cells: usize,
+    pub image_keys: usize,
+    pub decoded_images: usize,
+    pub reused_images: usize,
+    pub pick_buckets: usize,
+    pub reused_pick_buckets: usize,
+    pub rebuilt_pick_buckets: usize,
+    pub visual_surfaces: usize,
+    pub reused_visual_surfaces: usize,
+    pub visual_draws: usize,
+}
+
 /// Immutable terrain projection shared by scene revisions that do not change
 /// terrain. Large buffers stay behind `Arc` so replacing a scene never copies
 /// the previous revision's cells, pick index, or decoded TMP pixels.
@@ -76,12 +105,15 @@ impl<'a> IntoIterator for &'a mut SharedCells {
     }
 }
 
+type PixelBucketKey = (i32, i32);
+type PixelBuckets = Arc<HashMap<PixelBucketKey, Arc<[usize]>>>;
+
 #[derive(Clone)]
 pub struct TerrainLayer {
     pub cells: SharedCells,
     pub images: Arc<HashMap<TileKey, Arc<TileImage>>>,
     pub bounds: egui::Rect,
-    buckets: Arc<HashMap<(i32, i32), Vec<usize>>>,
+    buckets: PixelBuckets,
 }
 
 impl Default for TerrainLayer {
@@ -112,6 +144,7 @@ pub struct MapScene {
     pub(crate) included_entities: Vec<(u64, ra2_map_document::document::Record)>,
     pub diagnostics: Vec<Diagnostic>,
     pub elapsed_ms: u128,
+    pub refresh_metrics: SceneRefreshMetrics,
     pub playfield: PlayfieldBounds,
     pub catalog: Arc<catalog::Catalog>,
     pub brushes: Vec<catalog::TerrainBrush>,
@@ -136,6 +169,29 @@ impl DerefMut for MapScene {
 }
 
 impl MapScene {
+    pub(crate) fn capture_shared_terrain_metrics(&mut self) {
+        self.refresh_metrics.terrain_layer_reused = true;
+        self.refresh_metrics.resolved_cells = self.resolved.as_ref().map_or(0, |v| v.cells().len());
+        self.refresh_metrics.projected_cells = self.cells.len();
+        self.refresh_metrics.image_keys = self.images.len();
+        self.refresh_metrics.reused_images = self.images.len();
+        self.refresh_metrics.pick_buckets = self.buckets.len();
+        self.refresh_metrics.reused_pick_buckets = self.buckets.len();
+    }
+
+    pub(crate) fn capture_visual_metrics(&mut self, previous: Option<&Self>) {
+        self.refresh_metrics.visual_surfaces = self.visual.surfaces.len();
+        self.refresh_metrics.visual_draws = self.visual.draws.len();
+        self.refresh_metrics.reused_visual_surfaces =
+            if previous.is_some_and(|old| Arc::ptr_eq(&old.visual, &self.visual)) {
+                self.visual.surfaces.len()
+            } else {
+                self.visual.reused_surfaces
+            };
+        self.refresh_metrics.light_grid_reused =
+            previous.is_some_and(|old| self.visual.light_is_shared(&old.visual));
+    }
+
     /// Static Unit water art follows Ares' cell-land test and OnBridge gate.
     /// All consumers (canvas, picking, selection and ghosts) share this choice.
     pub fn object_sprite(
@@ -306,7 +362,7 @@ impl MapScene {
             (world.x / 128.).floor() as i32,
             (world.y / 128.).floor() as i32,
         );
-        for &index in self.buckets.get(&bucket)? {
+        for &index in self.buckets.get(&bucket)?.iter() {
             let cell = &self.cells[index];
             let Some(rect) = self.cell_rect(cell) else {
                 continue;
@@ -333,18 +389,117 @@ impl MapScene {
         }
         winner
     }
-    fn index_pixels(&mut self) {
-        let mut buckets = HashMap::<(i32, i32), Vec<usize>>::new();
+    fn index_pixels(&mut self, previous: Option<&Self>) {
+        if let Some(old) = previous {
+            self.index_changed_pixels(old);
+            return;
+        }
+        let mut buckets = HashMap::<PixelBucketKey, Vec<usize>>::new();
         for (index, cell) in self.cells.iter().enumerate() {
             let Some(rect) = self.cell_rect(cell) else {
                 continue;
             };
-            for by in (rect.min.y / 128.).floor() as i32..=(rect.max.y / 128.).floor() as i32 {
-                for bx in (rect.min.x / 128.).floor() as i32..=(rect.max.x / 128.).floor() as i32 {
-                    buckets.entry((bx, by)).or_default().push(index);
+            for bucket in pixel_bucket_keys(rect) {
+                buckets.entry(bucket).or_default().push(index);
+            }
+        }
+        self.refresh_metrics.rebuilt_pick_buckets = buckets.len();
+        self.buckets = Arc::new(
+            buckets
+                .into_iter()
+                .map(|(key, indices)| (key, Arc::<[usize]>::from(indices)))
+                .collect(),
+        );
+    }
+
+    fn index_changed_pixels(&mut self, old: &Self) {
+        let old_indices: HashMap<_, _> = old
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(index, cell)| ((cell.rx, cell.ry), index))
+            .collect();
+        let new_indices: HashMap<_, _> = self
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(index, cell)| ((cell.rx, cell.ry), index))
+            .collect();
+        let mut affected = HashSet::new();
+        let mut additions = HashMap::<PixelBucketKey, Vec<usize>>::new();
+        for (index, cell) in self.cells.iter().enumerate() {
+            let coord = (cell.rx, cell.ry);
+            let unchanged = old_indices.get(&coord).is_some_and(|&old_index| {
+                let previous = &old.cells[old_index];
+                old_index == index
+                    && same_projection_cell(previous, cell)
+                    && same_cell_image(old, self, previous, cell)
+            });
+            if unchanged {
+                continue;
+            }
+            if let Some(old_index) = old_indices.get(&coord)
+                && let Some(rect) = old.cell_rect(&old.cells[*old_index])
+            {
+                affected.extend(pixel_bucket_keys(rect));
+            }
+            if let Some(rect) = self.cell_rect(cell) {
+                for bucket in pixel_bucket_keys(rect) {
+                    affected.insert(bucket);
+                    additions.entry(bucket).or_default().push(index);
                 }
             }
         }
+        for (coord, &old_index) in &old_indices {
+            if new_indices.contains_key(coord) {
+                continue;
+            }
+            if let Some(rect) = old.cell_rect(&old.cells[old_index]) {
+                affected.extend(pixel_bucket_keys(rect));
+            }
+        }
+        if affected.is_empty() {
+            self.buckets = old.buckets.clone();
+            self.refresh_metrics.reused_pick_buckets = old.buckets.len();
+            self.refresh_metrics.rebuilt_pick_buckets = 0;
+            return;
+        }
+        // Clone only the small bucket directory; unchanged bucket membership
+        // arrays remain shared with the previous scene revision.
+        let mut buckets = (*old.buckets).clone();
+        for bucket in &affected {
+            let mut indices = Vec::new();
+            if let Some(previous_indices) = old.buckets.get(bucket) {
+                for &old_index in previous_indices.iter() {
+                    let cell = &old.cells[old_index];
+                    let coord = (cell.rx, cell.ry);
+                    if let Some(&new_index) = new_indices.get(&coord)
+                        && self
+                            .cell_rect(&self.cells[new_index])
+                            .is_some_and(|rect| pixel_bucket_keys(rect).contains(bucket))
+                    {
+                        indices.push(new_index);
+                    }
+                }
+            }
+            indices.extend(additions.remove(bucket).unwrap_or_default());
+            indices.sort_unstable();
+            indices.dedup();
+            if indices.is_empty() {
+                buckets.remove(bucket);
+            } else {
+                buckets.insert(*bucket, Arc::from(indices));
+            }
+        }
+        self.refresh_metrics.rebuilt_pick_buckets = affected.len();
+        self.refresh_metrics.reused_pick_buckets = buckets
+            .iter()
+            .filter(|(key, members)| {
+                old.buckets
+                    .get(key)
+                    .is_some_and(|previous| Arc::ptr_eq(previous, members))
+            })
+            .count();
         self.buckets = Arc::new(buckets);
     }
     pub fn is_playable(&self, cell: &TerrainCell) -> bool {
@@ -487,6 +642,7 @@ pub fn load_scene_bytes_controlled(
 ) -> Result<MapScene> {
     crate::work::checkpoint(cancelled)?;
     let _dialect = vera20k_core::rules::ares_switch::read_ares_way(install.manager.ships_ares());
+    let parsing = Instant::now();
     let (source, map) = SourceMap::parse_with_assets(
         name.into(),
         origin,
@@ -494,6 +650,7 @@ pub fn load_scene_bytes_controlled(
         install.manager.ships_ares(),
         &install.manager,
     )?;
+    let source_parse_ms = parsing.elapsed().as_secs_f64() * 1000.;
     let mut diagnostics = vec![Diagnostic { code:"EDITOR_PREVIEW", message:"静态编辑预览：SHP/VXL、Picture/WebP、Model 与地形共享像素深度，支持 House 换色、基础地图光照和建筑阴影；尚未覆盖模型/损伤动画、局部光源、全部桥梁及对象阴影。地形工具支持局部 LAT、连续坡面、标准陆地悬崖、高台改形、坡道及高低桥梁联动；自动道路布线、水岸与水悬崖生成尚未实现。".into(),cell:None }];
     let playfield = PlayfieldBounds::from_map_header(&map.header);
     if let Err(error) = install.activate_scenario_theater(&map) {
@@ -521,6 +678,10 @@ pub fn load_scene_bytes_controlled(
             }),
             diagnostics,
             elapsed_ms: started.elapsed().as_millis(),
+            refresh_metrics: SceneRefreshMetrics {
+                source_parse_ms,
+                ..Default::default()
+            },
             playfield,
             catalog: install.catalog.clone(),
             brushes: vec![],
@@ -633,6 +794,10 @@ pub fn load_scene_bytes_controlled(
         terrain: Arc::new(TerrainLayer::default()),
         diagnostics,
         elapsed_ms: 0,
+        refresh_metrics: SceneRefreshMetrics {
+            source_parse_ms,
+            ..Default::default()
+        },
         playfield,
         catalog,
         sprites,
@@ -845,6 +1010,7 @@ impl MapScene {
                     })
             })
             .collect();
+        let resolving = Instant::now();
         let resolved = ResolvedTerrainGrid::build_with_variant_selector(
             map,
             Some(&install.theater),
@@ -857,7 +1023,10 @@ impl MapScene {
             &mut fill,
             &mut selector,
         );
+        self.refresh_metrics.resolved_terrain_ms = resolving.elapsed().as_secs_f64() * 1000.;
+        self.refresh_metrics.resolved_cells = resolved.cells().len();
         crate::work::checkpoint(cancelled)?;
+        let projecting = Instant::now();
         let mut grid = terrain::build_terrain_grid_from_resolved(&resolved, None);
         grid.cells.retain(|c| {
             playfield::size_diamond_contains(
@@ -866,6 +1035,8 @@ impl MapScene {
                 (c.rx as i16, c.ry as i16),
             )
         });
+        self.refresh_metrics.terrain_grid_ms = projecting.elapsed().as_secs_f64() * 1000.;
+        self.refresh_metrics.projected_cells = grid.cells.len();
         let terrain_heights_unchanged = previous.is_some_and(|old| {
             old.cells.len() == grid.cells.len()
                 && old.cells.iter().zip(&grid.cells).all(|(before, after)| {
@@ -909,15 +1080,19 @@ impl MapScene {
             .filter(|key| !previous.is_some_and(|old| old.images.contains_key(key)))
             .copied()
             .collect();
-        let mut images: HashMap<TileKey, Arc<TileImage>> = theater::load_tile_images(
+        let decoding_images = Instant::now();
+        let decoded_images = theater::load_tile_images(
             &install.manager,
             &install.theater.lookup,
             &install.theater.iso_palette,
             &missing,
-        )
-        .into_iter()
-        .map(|(key, image)| (key, Arc::new(image)))
-        .collect();
+        );
+        self.refresh_metrics.tile_image_decode_ms = decoding_images.elapsed().as_secs_f64() * 1000.;
+        self.refresh_metrics.decoded_images = decoded_images.len();
+        let mut images: HashMap<TileKey, Arc<TileImage>> = decoded_images
+            .into_iter()
+            .map(|(key, image)| (key, Arc::new(image)))
+            .collect();
         if let Some(old) = previous {
             images.extend(
                 old.images
@@ -953,7 +1128,19 @@ impl MapScene {
             });
         }
         images.retain(|key, _| needed.contains(key));
+        self.refresh_metrics.reused_images = previous.map_or(0, |old| {
+            images
+                .iter()
+                .filter(|(key, image)| {
+                    old.images
+                        .get(key)
+                        .is_some_and(|prior| Arc::ptr_eq(prior, image))
+                })
+                .count()
+        });
         let images = Arc::new(images);
+        self.refresh_metrics.image_keys = images.len();
+        let measuring_bounds = Instant::now();
         let mut bounds = egui::Rect::NOTHING;
         for c in &grid.cells {
             if let Some(image) = images.get(&MapScene::key(c)) {
@@ -974,10 +1161,19 @@ impl MapScene {
             });
             bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(60., 30.));
         }
+        self.refresh_metrics.bounds_ms = measuring_bounds.elapsed().as_secs_f64() * 1000.;
+        let diff_started = Instant::now();
+        self.refresh_metrics.changed_projection_cells = previous
+            .map(|old| changed_projection_cells(&old.cells, &grid.cells))
+            .unwrap_or(grid.cells.len());
+        self.refresh_metrics.terrain_diff_ms = diff_started.elapsed().as_secs_f64() * 1000.;
         self.cells = grid.cells.into();
         self.images = images;
         self.bounds = bounds;
-        self.index_pixels();
+        let indexing = Instant::now();
+        self.index_pixels(previous);
+        self.refresh_metrics.pick_index_ms = indexing.elapsed().as_secs_f64() * 1000.;
+        self.refresh_metrics.pick_buckets = self.buckets.len();
         // Terrain-dependent appearances must see this grid during the initial
         // visual build and after a terrain edit, before the scene is published.
         let resolved = Arc::new(resolved);
@@ -999,6 +1195,7 @@ impl MapScene {
                 .collect(),
         );
         self.resolved = Some(resolved.clone());
+        let projecting_visuals = Instant::now();
         self.visual = Arc::new(crate::visual::VisualScene::build_cached(
             self,
             install,
@@ -1013,8 +1210,57 @@ impl MapScene {
             }),
             cancelled,
         )?);
+        self.refresh_metrics.visual_projection_ms =
+            projecting_visuals.elapsed().as_secs_f64() * 1000.;
+        self.capture_visual_metrics(previous);
         Ok(())
     }
+}
+
+fn changed_projection_cells(old: &[TerrainCell], new: &[TerrainCell]) -> usize {
+    let mut previous: HashMap<_, _> = old.iter().map(|cell| ((cell.rx, cell.ry), cell)).collect();
+    let mut changed = 0;
+    for cell in new {
+        match previous.remove(&(cell.rx, cell.ry)) {
+            Some(before) if same_projection_cell(before, cell) => {}
+            _ => changed += 1,
+        }
+    }
+    changed + previous.len()
+}
+
+fn pixel_bucket_keys(rect: egui::Rect) -> Vec<PixelBucketKey> {
+    let min_x = (rect.min.x / 128.).floor() as i32;
+    let max_x = (rect.max.x / 128.).floor() as i32;
+    let min_y = (rect.min.y / 128.).floor() as i32;
+    let max_y = (rect.max.y / 128.).floor() as i32;
+    (min_y..=max_y)
+        .flat_map(|y| (min_x..=max_x).map(move |x| (x, y)))
+        .collect()
+}
+
+fn same_cell_image(old: &MapScene, new: &MapScene, a: &TerrainCell, b: &TerrainCell) -> bool {
+    let old_image = old.images.get(&MapScene::key(a));
+    let new_image = new.images.get(&MapScene::key(b));
+    match (old_image, new_image) {
+        (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn same_projection_cell(a: &TerrainCell, b: &TerrainCell) -> bool {
+    a.screen_x.to_bits() == b.screen_x.to_bits()
+        && a.screen_y.to_bits() == b.screen_y.to_bits()
+        && a.tile_id == b.tile_id
+        && a.sub_tile == b.sub_tile
+        && a.z == b.z
+        && a.rx == b.rx
+        && a.ry == b.ry
+        && a.variant == b.variant
+        && a.tint.map(f32::to_bits) == b.tint.map(f32::to_bits)
+        && a.radar_left == b.radar_left
+        && a.radar_right == b.radar_right
 }
 
 #[cfg(test)]

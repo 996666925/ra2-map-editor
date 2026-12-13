@@ -3,8 +3,84 @@ use anyhow::{Context, Result, ensure};
 use ra2_map_assets::assets::Install;
 use ra2_map_document::{document::MapDocument, lighting::Profile, new_map::NewMapOptions};
 use ra2_map_render::terrain_gpu::TerrainGpu;
-use ra2_map_scene::{cliff_authoring, cliff_tools, map::load_scene_bytes, work::update_records};
+use ra2_map_scene::{
+    cliff_authoring, cliff_tools, map::load_scene_bytes, work::update_records_planned,
+};
 use std::{path::PathBuf, sync::Arc, time::Instant};
+
+fn assert_scene_matches_full(
+    incremental: &ra2_map_scene::map::MapScene,
+    full: &ra2_map_scene::map::MapScene,
+) -> Result<()> {
+    ensure!(
+        incremental.source.bytes() == full.source.bytes(),
+        "source bytes changed"
+    );
+    ensure!(incremental.bounds == full.bounds, "terrain bounds changed");
+    ensure!(
+        incremental.cells.len() == full.cells.len(),
+        "terrain cell count changed"
+    );
+    for (index, (a, b)) in incremental.cells.iter().zip(&full.cells).enumerate() {
+        ensure!(
+            (a.rx, a.ry, a.z, a.tile_id, a.sub_tile, a.variant)
+                == (b.rx, b.ry, b.z, b.tile_id, b.sub_tile, b.variant),
+            "terrain identity differs at cell {index}"
+        );
+        ensure!(
+            a.screen_x.to_bits() == b.screen_x.to_bits()
+                && a.screen_y.to_bits() == b.screen_y.to_bits()
+                && a.tint.map(f32::to_bits) == b.tint.map(f32::to_bits)
+                && a.radar_left == b.radar_left
+                && a.radar_right == b.radar_right,
+            "terrain projection differs at cell {index}"
+        );
+        for point in [
+            egui::pos2(a.screen_x + 2., a.screen_y + 0.5),
+            egui::pos2(a.screen_x + 30., a.screen_y + 15.),
+        ] {
+            ensure!(
+                incremental.pick(point) == full.pick(point),
+                "terrain picking differs at cell {index}"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn assert_gpu_readbacks_match(
+    incremental: &serde_json::Value,
+    full: &serde_json::Value,
+    incremental_dir: &std::path::Path,
+    full_dir: &std::path::Path,
+) -> Result<usize> {
+    let incremental_checks = incremental["checks"]
+        .as_array()
+        .context("incremental GPU readback checks missing")?;
+    let full_checks = full["checks"]
+        .as_array()
+        .context("full GPU readback checks missing")?;
+    ensure!(
+        incremental_checks.len() == full_checks.len(),
+        "incremental/full GPU probe counts differ"
+    );
+    for (index, (a, b)) in incremental_checks.iter().zip(full_checks).enumerate() {
+        ensure!(
+            a["probe"] == b["probe"] && a["mode"] == b["mode"],
+            "incremental/full GPU probe order differs at {index}"
+        );
+        let probe = a["probe"].as_u64().context("probe index missing")?;
+        let mode = a["mode"].as_str().context("probe mode missing")?;
+        let relative = format!("scene-{probe}-{mode}.png");
+        let incremental_pixels = image::open(incremental_dir.join(&relative))?.to_rgba8();
+        let full_pixels = image::open(full_dir.join(&relative))?.to_rgba8();
+        ensure!(
+            incremental_pixels.as_raw() == full_pixels.as_raw(),
+            "incremental/full GPU pixels differ at probe {probe} ({mode})"
+        );
+    }
+    Ok(incremental_checks.len())
+}
 
 fn main() -> Result<()> {
     struct Wake(std::thread::Thread);
@@ -103,11 +179,16 @@ async fn run() -> Result<()> {
             }
             let next = doc.snapshot();
             let started = Instant::now();
-            let updated =
-                update_records(&scene, &previous, &next, &install, Profile::Normal, &|| {
-                    false
-                })?
-                .context("incremental scene")?;
+            let attempt = update_records_planned(
+                &scene,
+                &previous,
+                &next,
+                &install,
+                Profile::Normal,
+                &|| false,
+            )?;
+            let update_plan = attempt.plan;
+            let updated = attempt.scene.context("incremental scene")?;
             let scene_ms = started.elapsed().as_secs_f64() * 1000.;
             let started = Instant::now();
             let replacement = TerrainGpu::new_cached(
@@ -134,7 +215,7 @@ async fn run() -> Result<()> {
             )?;
             let full_scene_ms = started.elapsed().as_secs_f64() * 1000.;
             let started = Instant::now();
-            let _full_gpu = TerrainGpu::new(
+            let full_gpu = TerrainGpu::new(
                 &device,
                 &queue,
                 wgpu::TextureFormat::Rgba8Unorm,
@@ -143,6 +224,7 @@ async fn run() -> Result<()> {
             )?;
             queue.submit([]);
             let full_gpu_ms = started.elapsed().as_secs_f64() * 1000.;
+            assert_scene_matches_full(&updated, &full)?;
             let rect =
                 egui::Rect::from_center_size(full.bounds.center().floor(), egui::vec2(800., 600.));
             for options in [
@@ -158,17 +240,23 @@ async fn run() -> Result<()> {
                     "CPU pixels changed"
                 );
             }
-            let pixels = if side == 80 {
-                std::fs::create_dir_all(output.join(format!("{side}-{step}")))?;
-                Some(replacement.verify_scene(
-                    &device,
-                    &queue,
-                    &updated,
-                    &output.join(format!("{side}-{step}")),
-                )?)
-            } else {
-                None
-            };
+            let incremental_dir = output.join(format!("{side}-{step}"));
+            let full_dir = output.join(format!("{side}-{step}-full"));
+            std::fs::create_dir_all(&incremental_dir)?;
+            std::fs::create_dir_all(&full_dir)?;
+            let incremental_pixels =
+                replacement.verify_scene(&device, &queue, &updated, &incremental_dir)?;
+            let full_pixels = full_gpu.verify_scene(&device, &queue, &full, &full_dir)?;
+            let equal_gpu_probes = assert_gpu_readbacks_match(
+                &incremental_pixels,
+                &full_pixels,
+                &incremental_dir,
+                &full_dir,
+            )?;
+            let pixels = serde_json::json!({
+                "passed": true,
+                "exact_incremental_full_probes": equal_gpu_probes
+            });
             // The old GPU must remain usable after appending atlas materials.
             if side == 80 && step == 0 {
                 std::fs::create_dir_all(output.join("previous-scene"))?;
@@ -179,7 +267,22 @@ async fn run() -> Result<()> {
                     &output.join("previous-scene"),
                 )?;
             }
-            let report = serde_json::json!({"side":side,"step":step,"plan_ms":plan_ms,"scene_ms":scene_ms,"gpu_ms":gpu_ms,"total_ms":scene_ms+gpu_ms,"full_scene_ms":full_scene_ms,"full_gpu_ms":full_gpu_ms,"full_total_ms":full_scene_ms+full_gpu_ms,"gpu_update":replacement.update_stats(),"cpu_pixels_equal":true,"gpu_pixels":pixels});
+            let report = serde_json::json!({
+                "side": side,
+                "step": step,
+                "plan_ms": plan_ms,
+                "scene_ms": scene_ms,
+                "gpu_ms": gpu_ms,
+                "total_ms": scene_ms + gpu_ms,
+                "full_scene_ms": full_scene_ms,
+                "full_gpu_ms": full_gpu_ms,
+                "full_total_ms": full_scene_ms + full_gpu_ms,
+                "update_plan": update_plan,
+                "scene_refresh": updated.refresh_metrics,
+                "gpu_update": replacement.update_stats(),
+                "scene_equal": true,
+                "gpu_pixels": pixels
+            });
             println!(
                 "{side}x{side} step {step}: cached {:.1} ms, full {:.1} ms",
                 scene_ms + gpu_ms,

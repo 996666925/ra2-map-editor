@@ -4,7 +4,10 @@ use eframe::{egui, egui_wgpu};
 use ra2_map_assets::assets::Install;
 use ra2_map_assets::map_resources::MapResources;
 use ra2_map_render::terrain_gpu::{TerrainGpu, TerrainPipelines};
-use ra2_map_scene::map::{MapScene, load_scene_bytes_controlled, load_scene_controlled};
+use ra2_map_scene::{
+    map::{MapScene, SceneRefreshMetrics, load_scene_bytes_controlled, load_scene_controlled},
+    work::{SceneUpdatePlan, update_records_planned},
+};
 use serde::Serialize;
 use std::{
     path::PathBuf,
@@ -54,16 +57,68 @@ pub struct LoadTimings {
     pub decode_ms: f64,
     pub gpu_prepare_ms: f64,
     pub total_ms: f64,
+    pub scene_refresh: SceneRefreshMetrics,
+    pub update_plan: Option<SceneUpdatePlan>,
     pub pipelines_reused: bool,
     pub incremental_scene: bool,
     pub incremental_gpu: bool,
     pub visual_reused: bool,
     pub uploaded_instance_bytes: usize,
+    pub terrain_atlas_reused: bool,
+    pub uploaded_terrain_texture_bytes: usize,
+    pub terrain_atlas_bytes: usize,
+    pub terrain_instance_count: usize,
+    pub uploaded_terrain_instance_bytes: usize,
+    pub copied_terrain_instance_bytes: usize,
+    pub reused_terrain_instance_chunks: usize,
+    pub uploaded_terrain_instance_chunks: usize,
+    pub terrain_atlas_layout_ms: f64,
+    pub terrain_atlas_pack_ms: f64,
+    pub terrain_texture_upload_ms: f64,
+    pub terrain_instance_prepare_ms: f64,
 }
 pub struct LoadProgress {
     pub generation: u64,
     pub stage: &'static str,
 }
+
+fn capture_gpu_stats(timings: &mut LoadTimings, gpu: &TerrainGpu, fully_shared: bool) {
+    let stats = gpu.update_stats();
+    timings.terrain_atlas_bytes = stats["terrain_atlas_bytes"].as_u64().unwrap_or(0) as usize;
+    timings.terrain_instance_count = stats["terrain_instance_count"].as_u64().unwrap_or(0) as usize;
+    if fully_shared {
+        // The GPU object still carries the statistics of its original build.
+        // This request performs no writes or copies; report only retained data.
+        timings.incremental_gpu = true;
+        timings.terrain_atlas_reused = true;
+        timings.reused_terrain_instance_chunks = timings.terrain_instance_count.div_ceil(256);
+        return;
+    }
+    timings.incremental_gpu |= stats["incremental"].as_bool().unwrap_or(false);
+    timings.uploaded_instance_bytes =
+        stats["uploaded_world_instance_bytes"].as_u64().unwrap_or(0) as usize;
+    timings.terrain_atlas_reused = stats["terrain_atlas_reused"].as_bool().unwrap_or(false);
+    timings.uploaded_terrain_texture_bytes = stats["uploaded_terrain_texture_bytes"]
+        .as_u64()
+        .unwrap_or(0) as usize;
+    timings.uploaded_terrain_instance_bytes = stats["uploaded_terrain_instance_bytes"]
+        .as_u64()
+        .unwrap_or(0) as usize;
+    timings.copied_terrain_instance_bytes =
+        stats["copied_terrain_instance_bytes"].as_u64().unwrap_or(0) as usize;
+    timings.reused_terrain_instance_chunks = stats["reused_terrain_instance_chunks"]
+        .as_u64()
+        .unwrap_or(0) as usize;
+    timings.uploaded_terrain_instance_chunks = stats["uploaded_terrain_instance_chunks"]
+        .as_u64()
+        .unwrap_or(0) as usize;
+    timings.terrain_atlas_layout_ms = stats["terrain_atlas_layout_ms"].as_f64().unwrap_or(0.);
+    timings.terrain_atlas_pack_ms = stats["terrain_atlas_pack_ms"].as_f64().unwrap_or(0.);
+    timings.terrain_texture_upload_ms = stats["terrain_texture_upload_ms"].as_f64().unwrap_or(0.);
+    timings.terrain_instance_prepare_ms =
+        stats["terrain_instance_prepare_ms"].as_f64().unwrap_or(0.);
+}
+
 pub struct MapLoader {
     refresh: Arc<AtomicU8>,
     requests: mpsc::Sender<MapRequest>,
@@ -121,6 +176,7 @@ impl MapLoader {
                     };
                     stage("读取游戏资源…");
                     let mut applied_resources = None;
+                    let mut decoding = None;
                     let result = (|| {
                         let invalidation = refresh_worker.swap(0, Ordering::AcqRel);
                         if invalidation == 2 { cached = None; previous=None; previous_gpu=None; }
@@ -153,8 +209,8 @@ impl MapLoader {
                             previous=None; previous_gpu=None;
                         }
                         timings.resources_ms = started.elapsed().as_secs_f64()*1000.;
+                        decoding = Some(Instant::now());
                         stage("解析地图与地形图像…");
-                        let decoding = Instant::now();
                         let install=&mut cached.as_mut().unwrap().1;
                         let scene = if let Some(options) = new_map {
                             let bytes = match options {
@@ -166,20 +222,57 @@ impl MapLoader {
                             };
                             load_scene_bytes_controlled(install, &name, "新建地图".into(), bytes, Instant::now(),profile,&cancelled)?
                         } else if let Some(snapshot)=snapshot {
-                            let incremental = if let Some((old,before,old_profile))=&previous {
-                                if *old_profile==profile {ra2_map_scene::work::update_records(old,before,&snapshot,install,profile,&cancelled)?} else {None}
-                            } else {None};
-                            if let Some(scene)=incremental {
+                            let attempt = if let Some((old,before,old_profile))=&previous {
+                                if *old_profile==profile {
+                                    update_records_planned(old,before,&snapshot,install,profile,&cancelled)?
+                                } else {
+                                    let plan = SceneUpdatePlan {
+                                        fallback_reason: Some("lighting_profile_changed"),
+                                        ..Default::default()
+                                    };
+                                    ra2_map_scene::work::PlannedSceneUpdate {
+                                        plan,
+                                        scene: None,
+                                        serialized_bytes: None,
+                                        snapshot_serialize_ms: 0.,
+                                    }
+                                }
+                            } else {
+                                ra2_map_scene::work::PlannedSceneUpdate {
+                                    plan: SceneUpdatePlan::default(),
+                                    scene: None,
+                                    serialized_bytes: None,
+                                    snapshot_serialize_ms: 0.,
+                                }
+                            };
+                            timings.update_plan = Some(attempt.plan.clone());
+                            if let Some(scene)=attempt.scene {
                                 timings.incremental_scene=true;
                                 timings.visual_reused=previous.as_ref().is_some_and(|(old,_,_)|Arc::ptr_eq(&old.visual,&scene.visual));
                                 scene
                             } else {
-                                ra2_map_scene::map::load_scene_bytes_controlled(install,&name,"编辑快照".into(),snapshot.bytes()?,Instant::now(),profile,&cancelled)?
+                                let mut snapshot_serialize_ms = attempt.snapshot_serialize_ms;
+                                let bytes = if let Some(bytes) = attempt.serialized_bytes {
+                                    bytes
+                                } else {
+                                    let serializing = Instant::now();
+                                    let bytes = snapshot.bytes()?;
+                                    snapshot_serialize_ms = serializing.elapsed().as_secs_f64() * 1000.;
+                                    bytes
+                                };
+                                let mut scene = load_scene_bytes_controlled(install,&name,"编辑快照".into(),bytes,Instant::now(),profile,&cancelled)?;
+                                scene.refresh_metrics.snapshot_serialize_ms = snapshot_serialize_ms;
+                                scene
                             }
                         }else{load_scene_controlled(install, &name,&cancelled)?};
-                        timings.decode_ms = decoding.elapsed().as_secs_f64()*1000.;
+                        timings.scene_refresh = scene.refresh_metrics;
                         Ok(scene)
                     })();
+                    // Keep elapsed decode time for failed loads too; there is
+                    // no scene object to carry per-stage detail on this path.
+                    timings.decode_ms = decoding.map_or(0., |started: Instant| {
+                        started.elapsed().as_secs_f64() * 1000.
+                    });
                     // A newer request cancels publication and expensive GPU work
                     // at this seam; an in-progress core decode is allowed to finish.
                     if current.load(Ordering::Acquire) != generation {continue;}
@@ -187,7 +280,7 @@ impl MapLoader {
                         let state = gpu.as_ref()?;
                         timings.pipelines_reused = pipelines.is_some();
                         if timings.visual_reused && let Some(gpu)=&previous_gpu {
-                            timings.incremental_gpu=true;
+                            capture_gpu_stats(&mut timings, gpu, true);
                             return Some(Ok(gpu.clone()));
                         }
                         stage("准备地形图集与 GPU 管线…");
@@ -196,7 +289,7 @@ impl MapLoader {
                         let prepared = if let Some(gpu)=updated {
                             timings.incremental_gpu=true; Ok(gpu)
                         } else { TerrainGpu::new_cached(&state.device,&state.queue,state.target_format,scene,&mut pipelines,previous_gpu.as_deref().filter(|_|timings.incremental_scene)) };
-                        if let Ok(gpu)=&prepared {timings.incremental_gpu |= gpu.update_stats()["incremental"].as_bool().unwrap_or(false); timings.uploaded_instance_bytes=gpu.update_stats()["uploaded_instance_bytes"].as_u64().unwrap_or(0) as usize;}
+                        if let Ok(gpu)=&prepared {capture_gpu_stats(&mut timings, gpu, false);}
                         // Flush staging on this worker instead of deferring all
                         // allocations/copies to the first UI render submission.
                         state.queue.submit([]);

@@ -9,7 +9,6 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 use vera20k_core::map::theater::{TileImage, TileKey};
-use wgpu::util::DeviceExt;
 
 fn pack_pixels(
     images: &HashMap<TileKey, Arc<TileImage>>,
@@ -94,11 +93,35 @@ pub struct TerrainGpu {
     pipelines: Arc<TerrainPipelines>,
     atlas: wgpu::Texture,
     zatlas: wgpu::Texture,
+    atlas_size: [u32; 2],
+    placements: Arc<HashMap<TileKey, [u32; 2]>>,
+    atlas_images: Arc<[(TileKey, Arc<TileImage>)]>,
     instances: wgpu::Buffer,
+    terrain_instances: Arc<[Instance]>,
     count: u32,
+    atlas_bytes: usize,
+    atlas_reused: bool,
+    uploaded_texture_bytes: usize,
+    uploaded_terrain_instance_bytes: usize,
+    copied_terrain_instance_bytes: usize,
+    reused_terrain_instance_chunks: usize,
+    uploaded_terrain_instance_chunks: usize,
+    atlas_layout_ms: f64,
+    atlas_pack_ms: f64,
+    texture_upload_ms: f64,
+    instance_prepare_ms: f64,
     pub paints: AtomicUsize,
 }
 impl TerrainGpu {
+    fn atlas_matches(&self, images: &HashMap<TileKey, Arc<TileImage>>) -> bool {
+        self.atlas_images.len() == images.len()
+            && self.atlas_images.iter().all(|(key, image)| {
+                images
+                    .get(key)
+                    .is_some_and(|current| Arc::ptr_eq(image, current))
+            })
+    }
+
     /// Prepare a replacement without changing resources used by live callbacks.
     /// Record-only scenes can share the immutable terrain and world atlases.
     pub fn updated_records(
@@ -107,18 +130,53 @@ impl TerrainGpu {
         queue: &wgpu::Queue,
         scene: &MapScene,
     ) -> Option<Arc<Self>> {
+        if !self.atlas_matches(&scene.images) {
+            return None;
+        }
         Some(Arc::new(Self {
             world: self.world.updated(device, queue, &scene.visual)?,
             pipelines: self.pipelines.clone(),
             atlas: self.atlas.clone(),
             zatlas: self.zatlas.clone(),
+            atlas_size: self.atlas_size,
+            placements: self.placements.clone(),
+            atlas_images: self.atlas_images.clone(),
             instances: self.instances.clone(),
+            terrain_instances: self.terrain_instances.clone(),
             count: self.count,
+            atlas_bytes: self.atlas_bytes,
+            atlas_reused: true,
+            uploaded_texture_bytes: 0,
+            uploaded_terrain_instance_bytes: 0,
+            copied_terrain_instance_bytes: 0,
+            reused_terrain_instance_chunks: self.terrain_instances.len().div_ceil(256),
+            uploaded_terrain_instance_chunks: 0,
+            atlas_layout_ms: 0.,
+            atlas_pack_ms: 0.,
+            texture_upload_ms: 0.,
+            instance_prepare_ms: 0.,
             paints: AtomicUsize::new(0),
         }))
     }
     pub fn update_stats(&self) -> serde_json::Value {
-        serde_json::json!({"incremental":self.world.incremental,"uploaded_instance_bytes":self.world.uploaded_bytes})
+        serde_json::json!({
+            "incremental": self.world.incremental || self.atlas_reused || self.reused_terrain_instance_chunks > 0,
+            "world_incremental": self.world.incremental,
+            "uploaded_instance_bytes": self.world.uploaded_bytes,
+            "uploaded_world_instance_bytes": self.world.uploaded_bytes,
+            "uploaded_terrain_texture_bytes": self.uploaded_texture_bytes,
+            "uploaded_terrain_instance_bytes": self.uploaded_terrain_instance_bytes,
+            "copied_terrain_instance_bytes": self.copied_terrain_instance_bytes,
+            "reused_terrain_instance_chunks": self.reused_terrain_instance_chunks,
+            "uploaded_terrain_instance_chunks": self.uploaded_terrain_instance_chunks,
+            "terrain_atlas_reused": self.atlas_reused,
+            "terrain_atlas_bytes": self.atlas_bytes,
+            "terrain_instance_count": self.count,
+            "terrain_atlas_layout_ms": self.atlas_layout_ms,
+            "terrain_atlas_pack_ms": self.atlas_pack_ms,
+            "terrain_texture_upload_ms": self.texture_upload_ms,
+            "terrain_instance_prepare_ms": self.instance_prepare_ms,
+        })
     }
 }
 pub struct Target {
@@ -240,79 +298,164 @@ impl TerrainGpu {
         let pipelines = pipelines
             .get_or_insert_with(|| Arc::new(TerrainPipelines::new(device, format)))
             .clone();
+        let previous = previous.filter(|old| Arc::ptr_eq(&old.pipelines, &pipelines));
         let limit = device.limits().max_texture_dimension_2d.min(8192);
         let mut keys: Vec<_> = scene.images.keys().copied().collect();
         keys.sort_by_key(|k| (k.tile_id, k.sub_tile, k.variant));
-        let (width, placements, height) = [2048, 4096, 8192]
-            .into_iter()
-            .filter(|&width| width <= limit)
-            .chain(std::iter::once(limit))
-            .find_map(|width| {
-                atlas_layout(&scene.images, &keys, width, limit)
-                    .map(|(placements, height)| (width, placements, height))
-            })
-            .ok_or_else(|| anyhow::anyhow!("地形图集超过 {limit}×{limit} 预算"))?;
-        let texture = |label, format| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
+        let atlas_images: Arc<[(TileKey, Arc<TileImage>)]> = keys
+            .iter()
+            .map(|key| (*key, scene.images[key].clone()))
+            .collect::<Vec<_>>()
+            .into();
+        let atlas_reused = previous.is_some_and(|old| old.atlas_matches(&scene.images));
+        let (
+            atlas,
+            zatlas,
+            atlas_size,
+            placements,
+            atlas_images,
+            uploaded_texture_bytes,
+            atlas_layout_ms,
+            atlas_pack_ms,
+            texture_upload_ms,
+        ) = if let Some(old) = previous.filter(|_| atlas_reused) {
+            (
+                old.atlas.clone(),
+                old.zatlas.clone(),
+                old.atlas_size,
+                old.placements.clone(),
+                old.atlas_images.clone(),
+                0,
+                0.,
+                0.,
+                0.,
+            )
+        } else {
+            let layout = std::time::Instant::now();
+            let (width, placements, height) = [2048, 4096, 8192]
+                .into_iter()
+                .filter(|&width| width <= limit)
+                .chain(std::iter::once(limit))
+                .find_map(|width| {
+                    atlas_layout(&scene.images, &keys, width, limit)
+                        .map(|(placements, height)| (width, placements, height))
+                })
+                .ok_or_else(|| anyhow::anyhow!("地形图集超过 {limit}×{limit} 预算"))?;
+            let atlas_layout_ms = layout.elapsed().as_secs_f64() * 1000.;
+            let texture = |label, format| {
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+            };
+            let atlas = texture("TMP color atlas", wgpu::TextureFormat::Rgba8Unorm);
+            let zatlas = texture("TMP depth atlas", wgpu::TextureFormat::R8Uint);
+            let packing = std::time::Instant::now();
+            let (rgba, depth) = pack_pixels(&scene.images, &placements, width, height)?;
+            let atlas_pack_ms = packing.elapsed().as_secs_f64() * 1000.;
+            // Two contiguous transfers instead of per-image staging work.
+            let uploading = std::time::Instant::now();
+            for (tex, bytes, bpp) in [(&atlas, &rgba, 4), (&zatlas, &depth, 1)] {
+                queue.write_texture(
+                    tex.as_image_copy(),
+                    bytes,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * bpp),
+                        rows_per_image: Some(height),
+                    },
+                    tex.size(),
+                );
+            }
+            let texture_upload_ms = uploading.elapsed().as_secs_f64() * 1000.;
+            (
+                atlas,
+                zatlas,
+                [width, height],
+                Arc::new(placements),
+                atlas_images,
+                width as usize * height as usize * 5,
+                atlas_layout_ms,
+                atlas_pack_ms,
+                texture_upload_ms,
+            )
         };
-        let atlas = texture("TMP color atlas", wgpu::TextureFormat::Rgba8Unorm);
-        let zatlas = texture("TMP depth atlas", wgpu::TextureFormat::R8Uint);
-        let (rgba, depth) = pack_pixels(&scene.images, &placements, width, height)?;
-        // Two contiguous transfers instead of two driver/staging allocations
-        // for each of the thousands of small TMP images.
-        for (tex, bytes, bpp) in [(&atlas, &rgba, 4), (&zatlas, &depth, 1)] {
-            queue.write_texture(
-                tex.as_image_copy(),
-                bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(width * bpp),
-                    rows_per_image: Some(height),
-                },
-                tex.size(),
-            );
-        }
-        let instances: Vec<_> = scene
+        let preparing_instances = std::time::Instant::now();
+        let terrain_instances: Arc<[Instance]> = scene
             .cells
             .iter()
             .filter_map(|cell| {
                 let image = scene.image(cell)?;
+                let atlas = *placements.get(&MapScene::key(cell))?;
                 Some(Instance {
                     position: [
                         cell.screen_x + image.offset_x as f32,
                         cell.screen_y + image.offset_y as f32,
                     ],
                     size: [image.width as f32, image.height as f32],
-                    atlas: placements[&MapScene::key(cell)],
+                    atlas,
                     base: i32::from(pixel_depth(cell, 0)),
                     padding: 0,
                 })
             })
-            .collect();
-        let count = instances.len() as u32;
-        let instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("P1 immutable terrain instances"),
-            contents: if instances.is_empty() {
-                &[0; 32]
-            } else {
-                bytemuck::cast_slice(&instances)
-            },
-            usage: wgpu::BufferUsages::STORAGE,
+            .collect::<Vec<_>>()
+            .into();
+        let count = terrain_instances.len() as u32;
+        let atlas_bytes = atlas_size[0] as usize * atlas_size[1] as usize * 5;
+        let stride = std::mem::size_of::<Instance>();
+        let instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Replacement terrain instances"),
+            size: (terrain_instances.len().max(1) * stride) as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
         });
+        let mut copied_terrain_instance_bytes = 0;
+        let mut uploaded_terrain_instance_bytes = 0;
+        let mut reused_terrain_instance_chunks = 0;
+        let mut uploaded_terrain_instance_chunks = 0;
+        let mut encoder = device.create_command_encoder(&Default::default());
+        for (chunk, data) in terrain_instances.chunks(256).enumerate() {
+            let start = chunk * 256;
+            let bytes = bytemuck::cast_slice::<_, u8>(data);
+            if let Some(old) = previous
+                && old
+                    .terrain_instances
+                    .get(start..start + data.len())
+                    .is_some_and(|prior| bytemuck::cast_slice::<_, u8>(prior) == bytes)
+            {
+                let offset = (start * stride) as u64;
+                encoder.copy_buffer_to_buffer(
+                    &old.instances,
+                    offset,
+                    &instances,
+                    offset,
+                    bytes.len() as u64,
+                );
+                copied_terrain_instance_bytes += bytes.len();
+                reused_terrain_instance_chunks += 1;
+            } else {
+                queue.write_buffer(&instances, (start * stride) as u64, bytes);
+                uploaded_terrain_instance_bytes += bytes.len();
+                uploaded_terrain_instance_chunks += 1;
+            }
+        }
+        if reused_terrain_instance_chunks > 0 {
+            queue.submit([encoder.finish()]);
+        }
+        let instance_prepare_ms = preparing_instances.elapsed().as_secs_f64() * 1000.;
         Ok(Arc::new(Self {
             world: if let Some(world) =
                 previous.and_then(|old| old.world.updated(device, queue, &scene.visual))
@@ -329,8 +472,23 @@ impl TerrainGpu {
             pipelines,
             atlas,
             zatlas,
+            atlas_size,
+            placements,
+            atlas_images,
             instances,
+            terrain_instances,
             count,
+            atlas_bytes,
+            atlas_reused,
+            uploaded_texture_bytes,
+            uploaded_terrain_instance_bytes,
+            copied_terrain_instance_bytes,
+            reused_terrain_instance_chunks,
+            uploaded_terrain_instance_chunks,
+            atlas_layout_ms,
+            atlas_pack_ms,
+            texture_upload_ms,
+            instance_prepare_ms,
             paints: AtomicUsize::new(0),
         }))
     }

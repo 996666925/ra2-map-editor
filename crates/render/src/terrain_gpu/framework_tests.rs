@@ -25,6 +25,189 @@ fn gpu_device() -> (wgpu::Device, wgpu::Queue) {
 }
 
 #[test]
+#[ignore = "requires a GPU adapter; compares incremental and full terrain publication"]
+fn terrain_refresh_reuses_atlas_and_only_uploads_changed_instance_chunks() {
+    use ra2_map_document::{
+        document::{MapDocument, Target, TerrainValue, Value},
+        lighting::Profile,
+        new_map::NewMapOptions,
+    };
+    use ra2_map_scene::{map::load_scene_bytes, work::update_records};
+
+    let (device, queue) = gpu_device();
+    let fixture = ra2_map_assets::test_support::Fixture::new();
+    let mut install = fixture.install();
+    install.catalog = ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
+    let bytes = NewMapOptions {
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let initial = load_scene_bytes(
+        &mut install,
+        "terrain-incremental.map",
+        "test".into(),
+        bytes.clone(),
+        std::time::Instant::now(),
+    )
+    .unwrap();
+    let mut doc = MapDocument::new(initial.source.edit_base.as_ref().unwrap().clone());
+    let before = doc.snapshot();
+    let value = doc.terrain([20, 20]).unwrap();
+    doc.set(
+        Target::Terrain([20, 20]),
+        Some(Value::Terrain(TerrainValue {
+            level: value.level.saturating_add(1),
+            ..value
+        })),
+    )
+    .unwrap();
+    doc.commit("raise one cell");
+    let incremental_scene = update_records(
+        &initial,
+        &before,
+        &doc.snapshot(),
+        &install,
+        Profile::Normal,
+        &|| false,
+    )
+    .unwrap()
+    .unwrap();
+    let full_scene = load_scene_bytes(
+        &mut install,
+        "terrain-incremental.map",
+        "full".into(),
+        doc.snapshot().bytes().unwrap(),
+        std::time::Instant::now(),
+    )
+    .unwrap();
+    assert_eq!(incremental_scene.bounds, full_scene.bounds);
+    assert_eq!(incremental_scene.cells.len(), full_scene.cells.len());
+    for (incremental, full) in incremental_scene.cells.iter().zip(&full_scene.cells) {
+        assert_eq!(
+            (
+                incremental.rx,
+                incremental.ry,
+                incremental.z,
+                incremental.tile_id,
+                incremental.sub_tile,
+                incremental.variant
+            ),
+            (
+                full.rx,
+                full.ry,
+                full.z,
+                full.tile_id,
+                full.sub_tile,
+                full.variant
+            )
+        );
+        let point = egui::pos2(incremental.screen_x + 2., incremental.screen_y + 0.5);
+        assert_eq!(incremental_scene.pick(point), full_scene.pick(point));
+    }
+
+    let mut pipelines = None;
+    let initial_gpu = TerrainGpu::new_cached(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &initial,
+        &mut pipelines,
+        None,
+    )
+    .unwrap();
+    let incremental_gpu = TerrainGpu::new_cached(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &incremental_scene,
+        &mut pipelines,
+        Some(&initial_gpu),
+    )
+    .unwrap();
+    let full_gpu = TerrainGpu::new_cached(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &full_scene,
+        &mut pipelines,
+        None,
+    )
+    .unwrap();
+    let stats = incremental_gpu.update_stats();
+    assert!(stats["terrain_atlas_reused"].as_bool().unwrap());
+    assert_eq!(stats["uploaded_terrain_texture_bytes"].as_u64(), Some(0));
+    let instance_count = stats["terrain_instance_count"].as_u64().unwrap();
+    let uploaded_chunks = stats["uploaded_terrain_instance_chunks"].as_u64().unwrap();
+    let reused_chunks = stats["reused_terrain_instance_chunks"].as_u64().unwrap();
+    assert!(uploaded_chunks >= 1);
+    assert!(reused_chunks >= 1);
+    assert_eq!(
+        uploaded_chunks + reused_chunks,
+        instance_count.div_ceil(256)
+    );
+    assert_eq!(
+        stats["uploaded_terrain_instance_bytes"].as_u64().unwrap()
+            + stats["copied_terrain_instance_bytes"].as_u64().unwrap(),
+        instance_count * 32
+    );
+    assert!(
+        stats["uploaded_terrain_instance_bytes"].as_u64().unwrap()
+            < stats["terrain_instance_count"].as_u64().unwrap() * 32,
+        "single-cell edit should upload fewer bytes than a full terrain instance rebuild"
+    );
+
+    let world = full_scene.bounds;
+    let size = [512, 512];
+    let render = |gpu: &TerrainGpu| {
+        let target = gpu.target(&device, size);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        gpu.render(&mut encoder, &queue, &target, world);
+        queue.submit([encoder.finish()]);
+        target.read_region(&device, &queue, [0, 0], size).unwrap()
+    };
+    let old_scene_pixels = render(&initial_gpu);
+    let incremental_pixels = render(&incremental_gpu);
+    let full_pixels = render(&full_gpu);
+    assert_eq!(incremental_pixels, full_pixels);
+    assert_eq!(render(&initial_gpu), old_scene_pixels);
+
+    // A changed image owner must invalidate the atlas even if the replacement
+    // happens to contain byte-identical pixels; the conservative full upload is
+    // the reference path for resource changes that cannot be proven local.
+    let mut alternate_scene = incremental_scene.clone();
+    let key = *alternate_scene.images.keys().next().unwrap();
+    let image = &alternate_scene.images[&key];
+    let duplicate = Arc::new(TileImage {
+        rgba: image.rgba.clone(),
+        depth: image.depth.clone(),
+        width: image.width,
+        height: image.height,
+        offset_x: image.offset_x,
+        offset_y: image.offset_y,
+    });
+    Arc::make_mut(&mut alternate_scene.images).insert(key, duplicate);
+    let fallback_gpu = TerrainGpu::new_cached(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &alternate_scene,
+        &mut pipelines,
+        Some(&initial_gpu),
+    )
+    .unwrap();
+    let fallback_stats = fallback_gpu.update_stats();
+    assert!(!fallback_stats["terrain_atlas_reused"].as_bool().unwrap());
+    assert_eq!(
+        fallback_stats["uploaded_terrain_texture_bytes"].as_u64(),
+        fallback_stats["terrain_atlas_bytes"].as_u64()
+    );
+    assert_eq!(render(&fallback_gpu), incremental_pixels);
+}
+
+#[test]
 #[ignore = "requires a GPU adapter; uses synthetic assets only"]
 fn framework_digit_magnification_matches_cpu_coverage() {
     let (device, queue) = gpu_device();

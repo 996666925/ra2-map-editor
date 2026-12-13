@@ -52,6 +52,69 @@ fn setup_with(fixture: Fixture) -> (Fixture, Install, MapScene, MapDocument) {
     (fixture, install, scene, doc)
 }
 
+fn assert_incremental_matches_full(updated: &MapScene, full: &MapScene) {
+    assert_eq!(updated.source.bytes(), full.source.bytes());
+    assert_eq!(updated.bounds, full.bounds);
+    assert_eq!(updated.cells.len(), full.cells.len());
+    for (incremental, complete) in updated.cells.iter().zip(&full.cells) {
+        assert_eq!(
+            (
+                incremental.rx,
+                incremental.ry,
+                incremental.z,
+                incremental.tile_id,
+                incremental.sub_tile,
+                incremental.variant,
+                incremental.screen_x,
+                incremental.screen_y,
+                incremental.tint,
+                incremental.radar_left,
+                incremental.radar_right,
+            ),
+            (
+                complete.rx,
+                complete.ry,
+                complete.z,
+                complete.tile_id,
+                complete.sub_tile,
+                complete.variant,
+                complete.screen_x,
+                complete.screen_y,
+                complete.tint,
+                complete.radar_left,
+                complete.radar_right,
+            )
+        );
+        for point in [
+            egui::pos2(incremental.screen_x + 2., incremental.screen_y + 0.5),
+            egui::pos2(incremental.screen_x + 30., incremental.screen_y + 15.),
+        ] {
+            assert_eq!(updated.pick(point), full.pick(point));
+        }
+    }
+    for options in [
+        crate::visual::ViewOptions::default(),
+        crate::visual::ViewOptions {
+            framework: true,
+            ..Default::default()
+        },
+        crate::visual::ViewOptions {
+            lighting: false,
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            updated
+                .visual
+                .raster(full.bounds, [160, 160], options)
+                .unwrap(),
+            full.visual
+                .raster(full.bounds, [160, 160], options)
+                .unwrap()
+        );
+    }
+}
+
 #[test]
 fn mission_edits_reuse_visuals_and_match_full_projection_through_history() {
     let (_fixture, mut install, mut scene, mut doc) = setup();
@@ -145,7 +208,7 @@ fn mission_edits_reuse_visuals_and_match_full_projection_through_history() {
 
 #[test]
 fn visual_unknown_and_mixed_changes_keep_the_full_refresh_path() {
-    let (_fixture, install, scene, mut doc) = setup();
+    let (_fixture, mut install, scene, mut doc) = setup();
     let before = doc.snapshot();
     for (section, key, value) in [
         ("Lighting", "Ambient", "0.5"),
@@ -186,33 +249,39 @@ fn visual_unknown_and_mixed_changes_keep_the_full_refresh_path() {
         })),
     )
     .unwrap();
-    assert!(
-        update_records(
-            &scene,
-            &before,
-            &doc.snapshot(),
-            &install,
-            Profile::Normal,
-            &|| false
-        )
-        .unwrap()
-        .is_some()
-    );
+    let after = doc.snapshot();
+    let updated = update_records(&scene, &before, &after, &install, Profile::Normal, &|| {
+        false
+    })
+    .unwrap()
+    .unwrap();
+    let full = crate::map::load_scene_bytes(
+        &mut install,
+        "test.map",
+        "full".into(),
+        after.bytes().unwrap(),
+        Instant::now(),
+    )
+    .unwrap();
+    assert_incremental_matches_full(&updated, &full);
     doc.cancel();
     doc.set(Target::Overlay([20, 20]), Some(Value::Overlay(1, 0)))
         .unwrap();
-    assert!(
-        update_records(
-            &scene,
-            &before,
-            &doc.snapshot(),
-            &install,
-            Profile::Normal,
-            &|| false
-        )
-        .unwrap()
-        .is_some()
-    );
+    let after = doc.snapshot();
+    let updated = update_records(&scene, &before, &after, &install, Profile::Normal, &|| {
+        false
+    })
+    .unwrap()
+    .unwrap();
+    let full = crate::map::load_scene_bytes(
+        &mut install,
+        "test.map",
+        "full".into(),
+        after.bytes().unwrap(),
+        Instant::now(),
+    )
+    .unwrap();
+    assert_incremental_matches_full(&updated, &full);
     doc.cancel();
     assert!(
         update_records(
@@ -301,7 +370,7 @@ fn mission_and_object_edits_rebuild_objects_without_reusing_the_whole_visual() {
     doc.set_ini("Events", "TRIGGER", Some(b"1,13,0,2".to_vec()))
         .unwrap();
     doc.commit("mixed edit");
-    let updated = update_records(
+    let attempt = update_records_planned(
         &scene,
         &before,
         &doc.snapshot(),
@@ -309,8 +378,12 @@ fn mission_and_object_edits_rebuild_objects_without_reusing_the_whole_visual() {
         Profile::Normal,
         &|| false,
     )
-    .unwrap()
     .unwrap();
+    assert_eq!(attempt.plan.kind, SceneUpdateKind::RecordsOnly);
+    assert_eq!(attempt.plan.record_targets, 1);
+    assert_eq!(attempt.plan.other_targets, 1);
+    assert_eq!(attempt.plan.fallback_reason, None);
+    let updated = attempt.scene.unwrap();
     assert!(!Arc::ptr_eq(&updated.visual, &scene.visual));
     assert!(Arc::ptr_eq(&updated.images, &scene.images));
     assert!(Arc::ptr_eq(&updated.terrain, &scene.terrain));
@@ -334,6 +407,73 @@ fn mission_and_object_edits_rebuild_objects_without_reusing_the_whole_visual() {
 }
 
 #[test]
+fn explicit_update_plan_reports_scope_and_rejects_unknown_mixed_targets() {
+    let (_fixture, install, scene, mut doc) = setup();
+    let before = doc.snapshot();
+    let (id, record) = doc
+        .records()
+        .into_iter()
+        .find(|(_, record)| record.section == "Units")
+        .unwrap();
+    doc.set(
+        Target::Record(id),
+        Some(Value::Record(record.moved([21, 20]).unwrap())),
+    )
+    .unwrap();
+    doc.set_ini("UnknownExtension", "Opaque", Some(b"kept".to_vec()))
+        .unwrap();
+    doc.commit("record and unknown field");
+    let attempt = update_records_planned(
+        &scene,
+        &before,
+        &doc.snapshot(),
+        &install,
+        Profile::Normal,
+        &|| false,
+    )
+    .unwrap();
+    assert!(attempt.scene.is_none());
+    assert_eq!(attempt.plan.kind, SceneUpdateKind::FullReload);
+    assert_eq!(attempt.plan.record_targets, 1);
+    assert_eq!(attempt.plan.other_targets, 1);
+    assert_eq!(
+        attempt.plan.fallback_reason,
+        Some("unknown_or_unsafe_ini_target")
+    );
+    assert!(attempt.serialized_bytes.is_some());
+
+    let mut doc = MapDocument::new(scene.source.edit_base.as_ref().unwrap().clone());
+    let before = doc.snapshot();
+    let terrain = doc.terrain([20, 20]).unwrap();
+    doc.set(
+        Target::Terrain([20, 20]),
+        Some(Value::Terrain(ra2_map_document::document::TerrainValue {
+            level: terrain.level.saturating_add(1),
+            ..terrain
+        })),
+    )
+    .unwrap();
+    doc.set_ini("UnknownExtension", "Opaque", Some(b"kept".to_vec()))
+        .unwrap();
+    doc.commit("terrain and unknown field");
+    let attempt = update_records_planned(
+        &scene,
+        &before,
+        &doc.snapshot(),
+        &install,
+        Profile::Normal,
+        &|| false,
+    )
+    .unwrap();
+    assert!(attempt.scene.is_none());
+    assert_eq!(attempt.plan.kind, SceneUpdateKind::FullReload);
+    assert_eq!(
+        attempt.plan.fallback_reason,
+        Some("terrain_mixed_with_ini_or_unknown_target")
+    );
+}
+
+#[test]
 fn terrain_refresh_reuses_light_only_when_projected_heights_match() {
     let (_fixture, mut install, scene, mut doc) = setup();
     let before = doc.snapshot();
@@ -341,11 +481,33 @@ fn terrain_refresh_reuses_light_only_when_projected_heights_match() {
         .unwrap();
     doc.commit("overlay without height change");
     let after = doc.snapshot();
-    let updated = update_records(&scene, &before, &after, &install, Profile::Normal, &|| {
-        false
-    })
-    .unwrap()
-    .unwrap();
+    let attempt =
+        update_records_planned(&scene, &before, &after, &install, Profile::Normal, &|| {
+            false
+        })
+        .unwrap();
+    assert_eq!(attempt.plan.kind, SceneUpdateKind::TerrainDelta);
+    assert_eq!(attempt.plan.overlay_targets, 1);
+    assert_eq!(attempt.plan.candidate_bounds, Some([[20, 20], [20, 20]]));
+    let updated = attempt.scene.unwrap();
+    assert!(updated.refresh_metrics.source_parse_ms >= 0.);
+    assert_eq!(
+        updated.refresh_metrics.resolved_cells,
+        scene.refresh_metrics.resolved_cells
+    );
+    assert_eq!(
+        updated.refresh_metrics.projected_cells,
+        scene.refresh_metrics.projected_cells
+    );
+    assert_eq!(
+        updated.refresh_metrics.reused_pick_buckets,
+        updated.refresh_metrics.pick_buckets
+    );
+    assert_eq!(updated.refresh_metrics.rebuilt_pick_buckets, 0);
+    assert_eq!(
+        attempt.plan.changed_projection_cells,
+        updated.refresh_metrics.changed_projection_cells
+    );
 
     assert!(updated.visual.light_is_shared(&scene.visual));
     assert!(!Arc::ptr_eq(&updated.visual, &scene.visual));
@@ -437,6 +599,10 @@ fn terrain_refresh_matches_full_load_through_cliff_history_and_object_heights() 
         assert!(!updated.resolved_terrain_is_shared(&scene));
         assert!(!Arc::ptr_eq(&updated.terrain, &scene.terrain));
         assert_ne!(updated.cells.as_ptr(), scene.cells.as_ptr());
+        if step == 0 {
+            assert!(updated.refresh_metrics.rebuilt_pick_buckets > 0);
+            assert!(updated.refresh_metrics.reused_pick_buckets > 0);
+        }
         let mut shared_images = 0;
         for (key, image) in updated.images.iter() {
             if let Some(previous_image) = scene.images.get(key) {

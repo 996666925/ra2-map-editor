@@ -465,13 +465,14 @@ fn scene() -> MapScene {
         }),
         diagnostics: vec![],
         elapsed_ms: 0,
+        refresh_metrics: Default::default(),
         playfield,
         catalog: Default::default(),
         brushes: vec![],
         palette: Default::default(),
         sprites: Default::default(),
     };
-    scene.index_pixels();
+    scene.index_pixels(None);
     scene
 }
 #[test]
@@ -498,6 +499,44 @@ fn picking_obeys_depth_alpha_negative_buckets_and_half_open_edges() {
     assert_eq!(scene.pick(egui::pos2(-2.01, 0.)), None);
     assert_eq!(scene.pick(egui::pos2(500., 500.)), None);
 }
+
+#[test]
+fn changed_pick_index_rebuilds_old_and_new_buckets_and_shares_distant_members() {
+    let mut previous = scene();
+    let mut distant = cell(0, 0);
+    distant.rx = 50;
+    distant.ry = 50;
+    distant.screen_x = 1024.;
+    distant.screen_y = 512.;
+    let mut cells = previous.cells.iter().cloned().collect::<Vec<_>>();
+    cells.push(distant);
+    Arc::make_mut(&mut previous.terrain).cells = cells.into();
+    previous.index_pixels(None);
+    let distant_bucket = (8, 4);
+    let distant_members = previous.buckets.get(&distant_bucket).unwrap().clone();
+
+    let mut updated = previous.clone();
+    updated.cells.make_mut()[0].screen_x += 300.;
+    updated.index_pixels(Some(&previous));
+    assert!(Arc::ptr_eq(
+        updated.buckets.get(&distant_bucket).unwrap(),
+        &distant_members
+    ));
+    assert!(updated.refresh_metrics.rebuilt_pick_buckets > 0);
+    assert!(updated.refresh_metrics.reused_pick_buckets > 0);
+
+    let mut fully_rebuilt = updated.clone();
+    fully_rebuilt.index_pixels(None);
+    for point in [
+        egui::pos2(1., -1.5),
+        egui::pos2(301., -1.5),
+        egui::pos2(1025., 512.),
+    ] {
+        assert_eq!(updated.pick(point), fully_rebuilt.pick(point));
+    }
+    assert_eq!(previous.pick(egui::pos2(1., -1.5)), Some(1));
+}
+
 #[test]
 fn equal_depth_last_pixel_wins_and_raw_height_is_signed() {
     let mut scene = scene();

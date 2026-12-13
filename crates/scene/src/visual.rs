@@ -753,7 +753,6 @@ impl VisualScene {
         Ok(out)
     }
 
-    #[cfg(test)]
     pub(crate) fn light_is_shared(&self, other: &Self) -> bool {
         self.light
             .as_ref()
