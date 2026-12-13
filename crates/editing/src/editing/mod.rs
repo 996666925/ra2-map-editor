@@ -103,15 +103,8 @@ pub struct Editor {
     pub radius: u16,
     erase_layers: EraseLayers,
     erase_brush_size: u16,
-    region: region_edit::RegionEdit,
-    tunnel_edit: tunnel_edit::TunnelEdit,
-    plateau: cliff_edit::PlateauEdit,
-    fill: fill_edit::FillEdit,
     fill_style: fill_edit::FillStyle,
     fill_brush_size: u16,
-    flatten: flatten_edit::FlattenEdit,
-    height_edit: height_edit::HeightEdit,
-    object_brush: object_brush::ObjectBrush,
     pub allow_overlap: bool,
     pub infantry_subcell: u8,
     property_draft: object_edit::Draft,
@@ -126,9 +119,7 @@ pub struct Editor {
     pub height_target: u8,
     pub height_vertices: bool,
     pub flatten_fixed: bool,
-    picking_height: bool,
     pub template_level: Option<u8>,
-    terrain_hover: Option<Cell>,
     cliff_repair_base: u8,
     cliff_brush_width: u16,
     shore_brush_width: u16,
@@ -150,8 +141,6 @@ pub struct Editor {
     pub(super) marker_cache: object_markers::MarkerCache,
     pub(crate) visual_revision: u64,
     pub(crate) overlays: HashMap<Cell, (u8, u8)>,
-    pub stroking: bool,
-    pub feedback: BTreeSet<Cell>,
     pub refresh: bool,
     pub(crate) structural_refresh: bool,
     pub status: String,
@@ -267,15 +256,8 @@ impl Editor {
             radius: 1,
             erase_layers: EraseLayers::default(),
             erase_brush_size: 5,
-            region: Default::default(),
-            tunnel_edit: Default::default(),
-            plateau: Default::default(),
-            fill: Default::default(),
             fill_style: Default::default(),
             fill_brush_size: 3,
-            flatten: Default::default(),
-            height_edit: Default::default(),
-            object_brush: Default::default(),
             allow_overlap: false,
             infantry_subcell: 0,
             property_draft: Default::default(),
@@ -293,9 +275,7 @@ impl Editor {
             height_target: 4,
             height_vertices: false,
             flatten_fixed: false,
-            picking_height: false,
             template_level: None,
-            terrain_hover: None,
             cliff_repair_base: 0,
             cliff_brush_width: 7,
             shore_brush_width: 7,
@@ -317,8 +297,6 @@ impl Editor {
             marker_cache: Default::default(),
             visual_revision: 0,
             overlays: HashMap::new(),
-            stroking: false,
-            feedback: BTreeSet::new(),
             refresh: false,
             structural_refresh: false,
             status: String::new(),
@@ -333,19 +311,11 @@ impl Editor {
         })
     }
     pub fn attach(&mut self, scene: &MapScene) {
-        self.height_edit.cancel();
-        self.flatten.cancel();
-        self.picking_height = false;
-        self.plateau.cancel();
-        self.fill.cancel();
-        self.object_brush.cancel();
-        self.region = Default::default();
-        self.tunnel_edit = Default::default();
+        self.gesture.reset_document();
         self.ui_state.textures.clear();
         self.ui_state.template_textures.clear();
         self.ui_state.terrain_group = None;
         self.template_level = None;
-        self.terrain_hover = None;
         self.cliff_repair_base = 0;
         self.plateau_cut_method = Default::default();
         self.cliff_cut = Default::default();
@@ -373,11 +343,7 @@ impl Editor {
             .map(|_| Stamp::bytes(scene.source.bytes()));
         self.selected = None;
         self.tool = Tool::Select;
-        self.gesture.move_press = None;
         self.brush = 0;
-        self.stroking = false;
-        self.feedback.clear();
-        self.gesture.stroke = None;
         self.refresh = false;
         self.status.clear();
         self.session.lifecycle.attached();
@@ -402,11 +368,7 @@ impl Editor {
         meta: RecoveryMeta,
         path: PathBuf,
     ) {
-        self.plateau.cancel();
-        self.fill.cancel();
-        self.object_brush.cancel();
-        self.region = Default::default();
-        self.tunnel_edit = Default::default();
+        self.gesture.reset_document();
         self.session.name = meta.name.clone();
         let mut doc = MapDocument::new(base);
         doc.saved_state = None;
@@ -420,11 +382,9 @@ impl Editor {
         self.session.lifecycle.restored();
         self.selected = None;
         self.records.clear();
-        self.gesture.move_press = None;
         self.marker_cache = Default::default();
         self.overlays.clear();
-        self.stroking = false;
-        self.feedback.clear();
+
         self.refresh = true;
         self.session.lifecycle.edited();
         self.status = tr!("已恢复快照；请确认后保存。恢复不包含崩溃前的撤销历史。").into();
@@ -439,7 +399,7 @@ impl Editor {
         self.status = tr!("已新建地图；Ctrl+S 选择保存位置。").into();
     }
     pub fn cache(&mut self, scene: &MapScene) {
-        self.region.invalidate_preview();
+        self.gesture.region.invalidate_preview();
         self.visual_revision = self.visual_revision.wrapping_add(1);
         if self
             .ui_state
@@ -507,6 +467,10 @@ impl Editor {
         name: &str,
         edit: impl FnOnce(&mut MapDocument) -> Result<R>,
     ) -> Result<R> {
+        anyhow::ensure!(
+            !self.gesture_active(),
+            "请先完成或取消当前手势，再执行文档编辑"
+        );
         let document = self
             .session
             .document
@@ -523,6 +487,10 @@ impl Editor {
         &mut self,
         replace: impl FnOnce(&mut MapDocument) -> Result<(bool, R)>,
     ) -> Result<(bool, R)> {
+        anyhow::ensure!(
+            !self.gesture_active(),
+            "请先完成或取消当前手势，再替换文档状态"
+        );
         let (changed, value) = {
             let document = self
                 .session
@@ -546,6 +514,7 @@ impl Editor {
 
     /// Reset document identity and derived selections before an asynchronous map load.
     pub fn prepare_document_load(&mut self, directory: PathBuf) {
+        self.gesture.reset_document();
         self.session.begin_load(directory);
         self.selected = None;
         self.records.clear();
@@ -724,7 +693,7 @@ impl Editor {
                 doc.id,
                 doc.state_id,
                 self.dirty(),
-                self.stroking,
+                self.gesture_active(),
                 self.io.is_disconnected(),
                 Instant::now(),
             )
@@ -759,7 +728,7 @@ impl Editor {
         }
     }
     pub fn save(&mut self, as_new: bool) {
-        if !self.check_property_draft() || self.saving || self.stroking {
+        if !self.check_property_draft() || self.saving || self.gesture_active() {
             return;
         }
         let ask = as_new || self.session.target.is_none();
@@ -785,7 +754,7 @@ impl Editor {
     }
 
     pub fn save_to(&mut self, path: PathBuf) {
-        if !self.check_property_draft() || self.saving || self.stroking {
+        if !self.check_property_draft() || self.saving || self.gesture_active() {
             return;
         }
         let Some(doc) = &self.session.document else {
@@ -815,7 +784,7 @@ impl Editor {
         if !self.check_property_draft() {
             return;
         }
-        if self.launching || self.process.is_some() || self.stroking {
+        if self.launching || self.process.is_some() || self.gesture_active() {
             return;
         }
         if let Some(doc) = &self.session.document {
@@ -861,7 +830,7 @@ impl Editor {
         self.polyline_shortcuts(ctx, scene);
         self.tool_shortcuts(ctx);
         self.terrain_placement_shortcuts(ctx, scene);
-        if self.stroking {
+        if self.gesture_active() {
             if delete {
                 self.status = tr!("请先完成或取消当前一笔，再删除选择。").into();
             }
@@ -908,7 +877,7 @@ impl Editor {
             }
         }
         if delete {
-            if self.tool == Tool::Region && !self.region.cells.is_empty() {
+            if self.tool == Tool::Region && !self.gesture.region.cells.is_empty() {
                 self.region_action(scene, region_edit::Action::Delete);
             } else {
                 self.delete(scene);
@@ -916,8 +885,6 @@ impl Editor {
         }
     }
     pub fn history(&mut self, redo: bool, scene: &MapScene) {
-        self.gesture.pending_symmetry = None;
-        self.gesture.move_press = None;
         if self.cancel_active(scene) {
             return;
         }
@@ -926,14 +893,7 @@ impl Editor {
             self.status = tr!("已取消当前属性输入；地图历史未改变。").into();
             return;
         }
-        self.plateau.cancel();
-        self.fill.cancel();
-        self.object_brush.cancel();
-        self.region.cancel();
-        self.tunnel_edit.cancel_draft();
-        self.stroking = false;
-        self.feedback.clear();
-        self.gesture.stroke = None;
+        self.gesture.cancel();
         if let Some(doc) = &mut self.session.document {
             let name = if redo {
                 doc.redo_name()
@@ -988,11 +948,7 @@ impl Editor {
     /// Let that publication rebuild caches against the matching geometry once.
     pub fn queue_structural_refresh(&mut self) {
         self.structural_refresh = true;
-        self.region = Default::default();
-        self.plateau.cancel();
-        self.fill.cancel();
-        self.object_brush.cancel();
-        self.tunnel_edit = Default::default();
+        self.gesture.reset_document();
         self.select(None);
         self.refresh = true;
         self.session.lifecycle.edited();
@@ -1071,7 +1027,7 @@ impl Editor {
         if !self.check_property_draft() {
             return;
         }
-        if self.exporting || self.stroking {
+        if self.exporting || self.gesture_active() {
             return;
         }
         let Some(doc) = &self.session.document else {
@@ -1118,7 +1074,7 @@ impl Editor {
             );
             rect.min + (p - world.min) * zoom
         };
-        for &at in &self.feedback {
+        for &at in &self.gesture.feedback {
             let p = project(at);
             if rect.expand(50.).contains(p) {
                 let points = vec![

@@ -2,6 +2,84 @@ use super::*;
 use crate::document::cell_line;
 
 #[test]
+fn completed_feedback_is_read_only_and_independent_of_gesture_activity() {
+    let (mut editor, _, root) = editor();
+    let mut scene = terrain_scene();
+    scene.brushes[0].raw = 1;
+    editor.attach(&scene);
+    editor.tool = Tool::Terrain;
+    editor.terrain_mode = TerrainMode::Subtile;
+    editor.auto_lat = false;
+    editor.pointer(&scene, Some([20, 20]), true, true, false, None);
+    // Once captured, the gesture keeps its owner through later pointer samples.
+    editor.tool = Tool::Select;
+    assert!(editor.tracks_projected_drag());
+    editor.pointer(&scene, Some([20, 20]), false, false, true, None);
+
+    assert!(!editor.gesture_active());
+    assert!(!editor.feedback().is_empty());
+    editor.clear_completed_feedback();
+    assert!(editor.feedback().is_empty());
+
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cancel_rolls_back_a_captured_brush_after_the_current_tool_changes_to_move() {
+    let (mut editor, _, root) = editor();
+    let mut scene = terrain_scene();
+    scene.brushes[0].raw = 1;
+    editor.attach(&scene);
+    editor.tool = Tool::Terrain;
+    editor.terrain_mode = TerrainMode::Subtile;
+    editor.auto_lat = false;
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
+
+    editor.pointer(&scene, Some([20, 20]), true, true, false, None);
+    assert!(editor.gesture_active());
+    assert_ne!(
+        editor.document().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    editor.tool = Tool::Move;
+
+    assert!(editor.cancel_active(&scene));
+    assert!(!editor.gesture_active());
+    assert_eq!(
+        editor.document().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    assert!(editor.document().unwrap().undo_name().is_none());
+
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn active_height_brush_keeps_its_shift_semantics_after_the_tool_changes() {
+    let (mut editor, _, root) = editor();
+    let scene = terrain_scene();
+    editor.attach(&scene);
+    editor.tool = Tool::Terrain;
+    editor.terrain_mode = TerrainMode::Raise;
+    editor.smooth_heights = true;
+    editor.pointer(&scene, Some([20, 20]), true, true, false, None);
+    assert!(editor.gesture_active());
+
+    editor.tool = Tool::Select;
+    editor.brush_modifiers(egui::Modifiers::SHIFT);
+    editor.pointer(&scene, Some([24, 22]), false, true, false, None);
+
+    assert_eq!(editor.gesture.brush_direction.line_origin(), None);
+    editor.pointer(&scene, Some([24, 22]), false, false, true, None);
+    assert!(!editor.gesture_active());
+
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn ini_commits_and_history_keep_spatial_caches_until_the_scene_changes() {
     let (mut editor, ctx, root) = editor();
     let scene = terrain_scene();
@@ -89,7 +167,7 @@ fn alt_line_retracts_the_previous_diagonal_segment_and_freezes_no_lat_on_press()
     e.pointer(&scene, Some([25, 23]), false, true, false, None);
     e.pointer(&scene, Some([22, 25]), false, false, true, None);
     let expected: BTreeSet<_> = cell_line([20, 20], [22, 25]).into_iter().collect();
-    assert_eq!(e.feedback, expected);
+    assert_eq!(e.gesture.feedback, expected);
     for at in cell_line([20, 20], [25, 23]) {
         if !expected.contains(&at) {
             assert_eq!(
@@ -147,7 +225,7 @@ fn shift_locks_terrain_brushes_to_one_axis_including_preview_release_and_history
         e.brush_modifiers(egui::Modifiers::SHIFT);
         e.pointer(&scene, Some([20, 20]), true, true, false, None);
         e.pointer(&scene, Some([24, 21]), false, true, false, None);
-        assert_eq!(e.feedback, (20..=24).map(|x| [x, 20]).collect());
+        assert_eq!(e.gesture.feedback, (20..=24).map(|x| [x, 20]).collect());
 
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.));
         let camera = crate::camera::MapCamera {
@@ -166,7 +244,7 @@ fn shift_locks_terrain_brushes_to_one_axis_including_preview_release_and_history
             "the preview must follow the locked axis even when the cursor crosses the other axis"
         );
         e.pointer(&scene, Some([21, 27]), false, true, false, None);
-        assert_eq!(e.feedback, BTreeSet::from([[20, 20], [21, 20]]));
+        assert_eq!(e.gesture.feedback, BTreeSet::from([[20, 20], [21, 20]]));
         assert_eq!(
             e.session
                 .document
@@ -178,14 +256,14 @@ fn shift_locks_terrain_brushes_to_one_axis_including_preview_release_and_history
             0
         );
         e.pointer(&scene, Some([18, 27]), false, true, false, None);
-        assert_eq!(e.feedback, (18..=20).map(|x| [x, 20]).collect());
+        assert_eq!(e.gesture.feedback, (18..=20).map(|x| [x, 20]).collect());
         e.pointer(&scene, Some([20, 27]), false, true, false, None);
-        assert_eq!(e.feedback, BTreeSet::from([[20, 20]]));
+        assert_eq!(e.gesture.feedback, BTreeSet::from([[20, 20]]));
         e.pointer(&scene, Some([26, 25]), false, true, false, None);
         // Shrink again in the release frame: commit only the final line.
         e.pointer(&scene, Some([23, 25]), false, false, true, None);
-        assert!(!e.stroking);
-        assert_eq!(e.feedback, (20..=23).map(|x| [x, 20]).collect());
+        assert!(!e.gesture_active());
+        assert_eq!(e.gesture.feedback, (20..=23).map(|x| [x, 20]).collect());
         let doc = e.session.document.as_ref().unwrap();
         for x in 20..=23 {
             let value = doc.terrain([x, 20]).unwrap();
@@ -239,31 +317,31 @@ fn shift_can_toggle_during_a_brush_stroke_and_reentry_starts_a_new_constraint() 
     e.pointer(&scene, Some([21, 21]), false, true, false, None);
     e.brush_modifiers(egui::Modifiers::SHIFT);
     e.pointer(&scene, Some([22, 24]), false, true, false, None);
-    assert!(e.feedback.contains(&[21, 24]));
-    assert!(!e.feedback.contains(&[22, 24]));
+    assert!(e.gesture.feedback.contains(&[21, 24]));
+    assert!(!e.gesture.feedback.contains(&[22, 24]));
     e.brush_modifiers(egui::Modifiers::NONE);
     e.pointer(&scene, Some([23, 24]), false, true, false, None);
-    assert!(e.feedback.contains(&[23, 24]));
+    assert!(e.gesture.feedback.contains(&[23, 24]));
     e.brush_modifiers(egui::Modifiers::SHIFT);
     e.pointer(&scene, Some([26, 25]), false, true, false, None);
-    assert!(e.feedback.contains(&[26, 24]));
-    assert!(!e.feedback.contains(&[26, 25]));
+    assert!(e.gesture.feedback.contains(&[26, 24]));
+    assert!(!e.gesture.feedback.contains(&[26, 25]));
     e.pointer(&scene, Some([24, 26]), false, true, false, None);
-    assert!(e.feedback.contains(&[21, 21]));
-    assert!(e.feedback.contains(&[21, 24]));
-    assert!(e.feedback.contains(&[24, 24]));
-    assert!(!e.feedback.contains(&[26, 24]));
+    assert!(e.gesture.feedback.contains(&[21, 21]));
+    assert!(e.gesture.feedback.contains(&[21, 24]));
+    assert!(e.gesture.feedback.contains(&[24, 24]));
+    assert!(!e.gesture.feedback.contains(&[26, 24]));
     assert_eq!(
         e.session.document.as_ref().unwrap().overlay([26, 24]).0,
         255
     );
     assert!(!e.overlays.contains_key(&[26, 24]));
-    let painted = e.feedback.clone();
+    let painted = e.gesture.feedback.clone();
     e.pointer(&scene, None, false, true, false, None);
     e.pointer(&scene, Some([28, 20]), false, true, false, None);
     e.pointer(&scene, Some([29, 23]), false, false, true, None);
     assert_eq!(
-        e.feedback,
+        e.gesture.feedback,
         painted
             .into_iter()
             .chain((20..=23).map(|y| [28, y]))
@@ -277,7 +355,7 @@ fn shift_can_toggle_during_a_brush_stroke_and_reentry_starts_a_new_constraint() 
     // A new stroke with Shift still held must choose its own origin and axis.
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, Some([24, 21]), false, false, true, None);
-    assert_eq!(e.feedback, (20..=24).map(|x| [x, 20]).collect());
+    assert_eq!(e.gesture.feedback, (20..=24).map(|x| [x, 20]).collect());
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -698,7 +776,7 @@ fn invalid_fill_cancels_the_stroke_and_keeps_document_and_history_unchanged() {
     editor.tool = Tool::Terrain;
     editor.terrain_mode = TerrainMode::Fill;
     editor.pointer(&scene, Some([20, 20]), true, false, true, None);
-    assert!(!editor.stroking);
+    assert!(!editor.gesture_active());
     assert!(editor.status.contains("1×1"));
     assert_eq!(
         editor

@@ -67,7 +67,10 @@ fn polyline_clicks_keep_a_draft_enter_commits_confirmed_vertices_and_history_is_
     for at in [[30, 30], [44, 30], [44, 44]] {
         e.pointer(&scene, Some(at), true, true, false, None);
         e.pointer(&scene, Some(at), false, false, true, None);
-        assert!(e.stroking, "releasing a click must keep the polyline draft");
+        assert!(
+            e.gesture_active(),
+            "releasing a click must keep the polyline draft"
+        );
         assert_eq!(
             e.session
                 .document
@@ -89,7 +92,7 @@ fn polyline_clicks_keep_a_draft_enter_commits_confirmed_vertices_and_history_is_
     let _ = e.plateau_preview_plan(&scene, [30, 44]);
     e.cliff_high_left = true;
     polyline_key(&mut e, &ctx, &scene, egui::Key::Enter);
-    assert!(!e.stroking, "{}", e.status);
+    assert!(!e.gesture_active(), "{}", e.status);
     for (&at, &v) in &p.edits {
         assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
     }
@@ -143,10 +146,13 @@ fn polyline_closes_on_first_vertex_and_can_retract_invalid_or_cancelled_drafts()
         .unwrap();
     e.pointer(&scene, Some([30, 30]), true, true, false, None);
     polyline_key(&mut e, &ctx, &scene, egui::Key::Enter);
-    assert!(e.stroking, "invalid draft remains editable");
+    assert!(e.gesture_active(), "invalid draft remains editable");
     e.pointer(&scene, Some([44, 30]), true, true, false, None);
     polyline_key(&mut e, &ctx, &scene, egui::Key::Backspace);
-    assert_eq!(e.plateau.gesture.as_ref().unwrap().path, vec![[30, 30]]);
+    assert_eq!(
+        e.gesture.plateau.gesture.as_ref().unwrap().path,
+        vec![[30, 30]]
+    );
     for at in [[44, 30], [44, 44], [30, 44]] {
         e.pointer(&scene, Some(at), true, true, false, None);
         e.pointer(&scene, Some(at), false, false, true, None);
@@ -160,7 +166,7 @@ fn polyline_closes_on_first_vertex_and_can_retract_invalid_or_cancelled_drafts()
     );
     e.pointer(&scene, Some([30, 30]), true, true, false, None);
     e.pointer(&scene, Some([30, 30]), false, false, true, None);
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     for (&at, &v) in &p.edits {
         assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
     }
@@ -178,7 +184,7 @@ fn polyline_closes_on_first_vertex_and_can_retract_invalid_or_cancelled_drafts()
     e.pointer(&scene, Some([30, 30]), true, true, false, None);
     e.pointer(&scene, Some([44, 30]), true, true, false, None);
     polyline_key(&mut e, &ctx, &scene, egui::Key::Escape);
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     e.pointer(&scene, Some([44, 30]), false, false, true, None);
     assert_eq!(
         e.session
@@ -214,7 +220,7 @@ fn polyline_zero_ground_pit_prompts_to_raise_ground_and_keeps_an_editable_draft(
         e.pointer(&scene, Some(at), false, false, true, None);
     }
     assert!(e.status.contains("请先抬高地面"), "{}", e.status);
-    assert!(e.stroking);
+    assert!(e.gesture_active());
     assert_eq!(
         e.session
             .document
@@ -226,9 +232,9 @@ fn polyline_zero_ground_pit_prompts_to_raise_ground_and_keeps_an_editable_draft(
         before
     );
     polyline_key(&mut e, &ctx, &scene, egui::Key::Backspace);
-    assert_eq!(e.plateau.gesture.as_ref().unwrap().path.len(), 4);
+    assert_eq!(e.gesture.plateau.gesture.as_ref().unwrap().path.len(), 4);
     polyline_key(&mut e, &ctx, &scene, egui::Key::Escape);
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     assert_eq!(
         e.session
             .document

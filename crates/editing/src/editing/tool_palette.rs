@@ -85,11 +85,11 @@ impl TerrainPage {
 
 impl Editor {
     pub fn activate_terrain_mode(&mut self, mode: TerrainMode) {
-        if self.session.document.is_none() || self.stroking {
+        if self.session.document.is_none() || self.gesture_active() {
             return;
         }
         if self.tool != Tool::Terrain || self.terrain_mode != mode {
-            self.picking_height = mode == TerrainMode::HeightFill;
+            self.gesture.picking_height = mode == TerrainMode::HeightFill;
         }
         if mode == TerrainMode::Fill && (self.tool != Tool::Terrain || self.terrain_mode != mode) {
             self.show_library(0, "", "");
@@ -101,10 +101,10 @@ impl Editor {
             self.ui_state.terrain_subtiles = mode == TerrainMode::Subtile;
         }
         self.activate_tool(Tool::Terrain);
-        self.plateau.cancel();
-        self.flatten.cancel();
-        self.fill.cancel();
-        self.object_brush.cancel();
+        self.gesture.plateau.cancel();
+        self.gesture.flatten.cancel();
+        self.gesture.fill.cancel();
+        self.gesture.object_brush.cancel();
         self.terrain_mode = mode;
         self.ui_state.terrain_page = TerrainPage::for_mode(mode);
         self.status = tr!(
@@ -115,7 +115,7 @@ impl Editor {
 
     /// Selecting a fill material keeps rectangular ground painting active.
     pub(super) fn select_terrain_material(&mut self, index: usize, subtiles: bool) {
-        if self.session.document.is_none() || self.stroking {
+        if self.session.document.is_none() || self.gesture_active() {
             return;
         }
         let mode = if self.tool == Tool::Terrain && self.terrain_mode == TerrainMode::Fill {
@@ -130,70 +130,74 @@ impl Editor {
     }
 
     pub fn quick_tools(&mut self, ui: &mut egui::Ui, button_height: f32) {
-        ui.add_enabled_ui(self.session.document.is_some() && !self.stroking, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new(tr!("工具")).color(theme::MUTED));
-                for (tool, icon, label) in [
-                    (Tool::Select, Icon::Select, tr!("选择")),
-                    (Tool::Region, Icon::Select, tr!("框选")),
-                    (Tool::Move, Icon::Move, tr!("移动")),
-                    (Tool::Terrain, Icon::Terrain, tr!("地形")),
-                    (Tool::Pick, Icon::Pick, tr!("吸管")),
-                    (Tool::Place, Icon::Building, tr!("对象")),
-                    (Tool::Ore, Icon::Ore, tr!("矿石")),
-                    (Tool::Gems, Icon::Gem, tr!("宝石")),
-                    (Tool::Waypoint, Icon::Flag, tr!("航点")),
-                    (Tool::Tunnel, Icon::Move, tr!("隧道")),
-                    (Tool::Erase, Icon::Erase, tr!("擦除")),
-                ] {
-                    if theme::button_with_height(
-                        ui,
-                        icon,
-                        label,
-                        72.,
-                        button_height,
-                        self.tool == tool,
-                    )
-                    .on_hover_text(format!(
-                        "{}  {}\n{}",
-                        tool.name(),
-                        tool.shortcut(),
-                        tool.hint()
-                    ))
-                    .clicked()
-                    {
-                        self.activate_tool(tool);
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new(tr!("地形")).color(theme::MUTED));
-                for (mode, label) in [
-                    (TerrainMode::Subtile, tr!("画笔")),
-                    (TerrainMode::Fill, tr!("铺地 G")),
-                    (TerrainMode::CliffOutline, tr!("围合悬崖 C")),
-                    (TerrainMode::CliffPolyline, tr!("折线悬崖")),
-                    (TerrainMode::Plateau, tr!("高台 H")),
-                    (TerrainMode::PlateauCut, tr!("切除高台")),
-                    (TerrainMode::HeightFill, tr!("填高地")),
-                    (TerrainMode::RampEntrance, tr!("坡道")),
-                    (TerrainMode::WaterOutline, tr!("水域")),
-                    (TerrainMode::WaterPolyline, tr!("折线水域")),
-                    (TerrainMode::Road, tr!("道路")),
-                ] {
-                    if ui
-                        .add(
-                            egui::Button::new(label)
-                                .selected(self.tool == Tool::Terrain && self.terrain_mode == mode),
+        ui.add_enabled_ui(
+            self.session.document.is_some() && !self.gesture_active(),
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(tr!("工具")).color(theme::MUTED));
+                    for (tool, icon, label) in [
+                        (Tool::Select, Icon::Select, tr!("选择")),
+                        (Tool::Region, Icon::Select, tr!("框选")),
+                        (Tool::Move, Icon::Move, tr!("移动")),
+                        (Tool::Terrain, Icon::Terrain, tr!("地形")),
+                        (Tool::Pick, Icon::Pick, tr!("吸管")),
+                        (Tool::Place, Icon::Building, tr!("对象")),
+                        (Tool::Ore, Icon::Ore, tr!("矿石")),
+                        (Tool::Gems, Icon::Gem, tr!("宝石")),
+                        (Tool::Waypoint, Icon::Flag, tr!("航点")),
+                        (Tool::Tunnel, Icon::Move, tr!("隧道")),
+                        (Tool::Erase, Icon::Erase, tr!("擦除")),
+                    ] {
+                        if theme::button_with_height(
+                            ui,
+                            icon,
+                            label,
+                            72.,
+                            button_height,
+                            self.tool == tool,
                         )
-                        .on_hover_text(crate::i18n::text(mode.name()))
+                        .on_hover_text(format!(
+                            "{}  {}\n{}",
+                            tool.name(),
+                            tool.shortcut(),
+                            tool.hint()
+                        ))
                         .clicked()
-                    {
-                        self.activate_terrain_mode(mode);
+                        {
+                            self.activate_tool(tool);
+                        }
                     }
-                }
-            });
-        });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(tr!("地形")).color(theme::MUTED));
+                    for (mode, label) in [
+                        (TerrainMode::Subtile, tr!("画笔")),
+                        (TerrainMode::Fill, tr!("铺地 G")),
+                        (TerrainMode::CliffOutline, tr!("围合悬崖 C")),
+                        (TerrainMode::CliffPolyline, tr!("折线悬崖")),
+                        (TerrainMode::Plateau, tr!("高台 H")),
+                        (TerrainMode::PlateauCut, tr!("切除高台")),
+                        (TerrainMode::HeightFill, tr!("填高地")),
+                        (TerrainMode::RampEntrance, tr!("坡道")),
+                        (TerrainMode::WaterOutline, tr!("水域")),
+                        (TerrainMode::WaterPolyline, tr!("折线水域")),
+                        (TerrainMode::Road, tr!("道路")),
+                    ] {
+                        if ui
+                            .add(
+                                egui::Button::new(label).selected(
+                                    self.tool == Tool::Terrain && self.terrain_mode == mode,
+                                ),
+                            )
+                            .on_hover_text(crate::i18n::text(mode.name()))
+                            .clicked()
+                        {
+                            self.activate_terrain_mode(mode);
+                        }
+                    }
+                });
+            },
+        );
     }
 
     pub(super) fn terrain_tools(&mut self, ui: &mut egui::Ui, ice_available: bool) {
@@ -223,36 +227,39 @@ impl Editor {
 
     fn terrain_mode_buttons(&mut self, ui: &mut egui::Ui, ice_available: bool) {
         let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
-        ui.add_enabled_ui(self.session.document.is_some() && !self.stroking, |ui| {
-            for pair in self.ui_state.terrain_page.modes().chunks(2) {
-                let visible = |mode| mode != TerrainMode::IceFill || ice_available;
-                if !pair.iter().any(|&(mode, _)| visible(mode)) {
-                    continue;
-                }
-                ui.horizontal(|ui| {
-                    for &(mode, label) in pair {
-                        if !visible(mode) {
-                            continue;
-                        }
-                        if ui
-                            .add_sized(
-                                [width, 28.],
-                                egui::Button::new(crate::i18n::text(label)).wrap().selected(
-                                    self.tool == Tool::Terrain && self.terrain_mode == mode,
-                                ),
-                            )
-                            .on_hover_text(if mode == TerrainMode::IceFill {
-                                tr!("框选或涂抹冻结平坦水面，自动拼接冰缘。橙色格会保留。")
-                            } else {
-                                crate::i18n::text(mode.name())
-                            })
-                            .clicked()
-                        {
-                            self.activate_terrain_mode(mode);
-                        }
+        ui.add_enabled_ui(
+            self.session.document.is_some() && !self.gesture_active(),
+            |ui| {
+                for pair in self.ui_state.terrain_page.modes().chunks(2) {
+                    let visible = |mode| mode != TerrainMode::IceFill || ice_available;
+                    if !pair.iter().any(|&(mode, _)| visible(mode)) {
+                        continue;
                     }
-                });
-            }
-        });
+                    ui.horizontal(|ui| {
+                        for &(mode, label) in pair {
+                            if !visible(mode) {
+                                continue;
+                            }
+                            if ui
+                                .add_sized(
+                                    [width, 28.],
+                                    egui::Button::new(crate::i18n::text(label)).wrap().selected(
+                                        self.tool == Tool::Terrain && self.terrain_mode == mode,
+                                    ),
+                                )
+                                .on_hover_text(if mode == TerrainMode::IceFill {
+                                    tr!("框选或涂抹冻结平坦水面，自动拼接冰缘。橙色格会保留。")
+                                } else {
+                                    crate::i18n::text(mode.name())
+                                })
+                                .clicked()
+                            {
+                                self.activate_terrain_mode(mode);
+                            }
+                        }
+                    });
+                }
+            },
+        );
     }
 }

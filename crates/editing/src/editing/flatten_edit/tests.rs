@@ -57,6 +57,7 @@ fn default_flatten_samples_on_press_and_keeps_that_height_until_the_whole_stroke
     e.pointer(&scene, Some([45, 46]), false, true, false, None);
     e.pointer(&scene, Some([46, 46]), false, true, false, None);
     let plan = e
+        .gesture
         .flatten
         .plan(e.session.document.as_ref().unwrap(), &scene)
         .unwrap();
@@ -210,6 +211,7 @@ fn wide_flatten_brush_preserves_the_far_side_and_cliff_until_the_cursor_crosses(
     e.auto_lat = false;
     e.pointer(&scene, Some([45, 46]), true, true, false, None);
     let plan = e
+        .gesture
         .flatten
         .plan(e.session.document.as_ref().unwrap(), &scene)
         .unwrap();
@@ -290,6 +292,7 @@ fn default_smooth_brush_can_sample_a_cliff_and_drag_into_its_unraised_interior()
     assert_eq!(e.flatten_level, 8);
     e.pointer(&scene, Some([46, 46]), false, true, false, None);
     let plan = e
+        .gesture
         .flatten
         .plan(e.session.document.as_ref().unwrap(), &scene)
         .unwrap();
@@ -329,6 +332,7 @@ fn fixed_height_and_shift_retraction_keep_the_preview_and_commit_in_sync() {
     e.pointer(&scene, Some([48, 47]), false, true, false, None);
     e.pointer(&scene, Some([44, 47]), false, true, false, None);
     let plan = e
+        .gesture
         .flatten
         .plan(e.session.document.as_ref().unwrap(), &scene)
         .unwrap();

@@ -135,6 +135,7 @@ fn bridge_gesture_freezes_type_previews_and_commits_all_rows_once() {
         .unwrap();
     e.pointer(&scene, Some([30, 30]), true, true, false, None);
     let p = e
+        .gesture
         .plateau
         .generate(
             e.session.document.as_ref().unwrap(),
@@ -145,6 +146,7 @@ fn bridge_gesture_freezes_type_previews_and_commits_all_rows_once() {
         .unwrap();
     assert_eq!(p.overlays.len(), 39);
     let same = e
+        .gesture
         .plateau
         .generate(
             e.session.document.as_ref().unwrap(),
@@ -221,6 +223,7 @@ fn bridge_option_adds_two_neutral_repair_huts_in_the_same_undo_step() {
     let plan = editor.plateau_preview_plan(&scene, [42, 30]).unwrap();
     assert_eq!(
         editor
+            .gesture
             .plateau
             .preview
             .as_ref()

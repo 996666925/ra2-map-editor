@@ -702,7 +702,7 @@ fn crossing_the_axis_paints_both_halves_during_drag_and_undoes_once() {
         editor.symmetry = SymmetryMode::Horizontal;
         editor.pointer(&scene, Some(a), true, true, false, None);
         editor.pointer(&scene, Some(b), false, true, false, None);
-        assert_eq!(editor.feedback, expected, "{tool:?}/{mode:?}");
+        assert_eq!(editor.gesture.feedback, expected, "{tool:?}/{mode:?}");
         let doc = editor.session.document.as_ref().unwrap();
         assert!(expected.iter().all(|&at| match tool {
             Tool::Overlay => editor.overlays().get(&at) == Some(&(1, 3)),

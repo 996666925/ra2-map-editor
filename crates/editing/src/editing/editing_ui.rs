@@ -99,7 +99,7 @@ impl Editor {
         toolbar_button_height: f32,
     ) {
         ui.add_enabled_ui(
-            self.session.document.is_some() && !self.saving && !self.stroking,
+            self.session.document.is_some() && !self.saving && !self.gesture_active(),
             |ui| {
                 if theme::button_with_height(
                     ui,
@@ -128,10 +128,10 @@ impl Editor {
             })
             .unwrap_or_default();
         ui.add_enabled_ui(
-            undo.is_some() || self.stroking || self.object_properties_dirty(),
+            undo.is_some() || self.gesture_active() || self.object_properties_dirty(),
             |ui| {
                 if theme::button_with_height(ui, Icon::Undo, "", 34., toolbar_button_height, false)
-                    .on_hover_text(if self.stroking {
+                    .on_hover_text(if self.gesture_active() {
                         tr!("取消当前一笔  Ctrl+Z / Esc").into()
                     } else if self.object_properties_dirty() {
                         tr!("取消当前属性输入  Ctrl+Z").into()
@@ -196,7 +196,7 @@ impl Editor {
 
     pub fn toolbox(&mut self, ui: &mut egui::Ui, scene: Option<&MapScene>) {
         theme::section(ui, tr!("创作面板"), "");
-        ui.horizontal_wrapped(|ui| self.library_tabs(ui, !self.stroking));
+        ui.horizontal_wrapped(|ui| self.library_tabs(ui, !self.gesture_active()));
         if self.ui_state.tab == 0 {
             self.terrain_tools(
                 ui,
@@ -211,7 +211,7 @@ impl Editor {
         };
         ui.add_space(4.);
         theme::section(ui, tr!("对称绘制"), "");
-        ui.add_enabled_ui(!self.stroking, |ui| {
+        ui.add_enabled_ui(!self.gesture_active(), |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut self.symmetry, SymmetryMode::Off, tr!("关闭"));
                 ui.selectable_value(&mut self.symmetry, SymmetryMode::Horizontal, tr!("水平轴"));
@@ -242,7 +242,7 @@ impl Editor {
         });
         if self.tool != Tool::Select {
             ui.add_space(4.);
-            ui.add_enabled_ui(!self.stroking, |ui| {
+            ui.add_enabled_ui(!self.gesture_active(), |ui| {
                 if self.tool == Tool::Terrain && self.terrain_mode == TerrainMode::Fill {
                     self.fill_controls(ui);
                 }
@@ -273,7 +273,10 @@ impl Editor {
                 ui.small(tr!("此工具自动选用当前环境的地形，无需挑选素材。"));
             }
             if ui
-                .add_enabled(!self.stroking, egui::Button::new(tr!("手工拼贴地形…")))
+                .add_enabled(
+                    !self.gesture_active(),
+                    egui::Button::new(tr!("手工拼贴地形…")),
+                )
                 .on_hover_text(tr!("切换到完整模板模式，自行选择悬崖、坡面等素材"))
                 .clicked()
             {
@@ -283,7 +286,9 @@ impl Editor {
         }
         if !self.terrain_library_active() {
             theme::section(ui, tr!("素材库"), "");
-            ui.add_enabled_ui(!self.stroking, |ui| self.asset_library(ui, Some(scene)));
+            ui.add_enabled_ui(!self.gesture_active(), |ui| {
+                self.asset_library(ui, Some(scene))
+            });
         }
     }
 
@@ -610,7 +615,7 @@ impl Editor {
                 .changed()
                 && !self.flatten_fixed
             {
-                self.picking_height = false;
+                self.gesture.picking_height = false;
             }
             if !self.flatten_fixed {
                 ui.small(tr!("每笔从按下处取高，按住拖刷；松手提交，Esc 取消。"));
@@ -628,17 +633,17 @@ impl Editor {
             )
             .changed()
         {
-            self.picking_height = false;
+            self.gesture.picking_height = false;
         }
         if ui
-            .toggle_value(&mut self.picking_height, tr!("拾取高度"))
+            .toggle_value(&mut self.gesture.picking_height, tr!("拾取高度"))
             .clicked()
             && flatten
-            && self.picking_height
+            && self.gesture.picking_height
         {
             self.flatten_fixed = true;
         }
-        if self.picking_height {
+        if self.gesture.picking_height {
             ui.small(tr!("点击崖顶或地面拾取高度；此次点击不会修改地图。"));
         }
     }
@@ -894,7 +899,7 @@ impl Editor {
                 ui.small(tr!("点击地图吸取地形，并切换到地形画笔。"));
             }
             Tool::Erase => {
-                ui.add_enabled_ui(!self.stroking, |ui| {
+                ui.add_enabled_ui(!self.gesture_active(), |ui| {
                     let layers = &mut self.erase_layers;
                     ui.checkbox(&mut layers.overlays, tr!("擦除覆盖物"))
                         .on_hover_text(tr!(

@@ -64,8 +64,8 @@ fn eraser_hover_previews_the_cells_erased_at_each_brush_size_and_view() {
                 before
             );
             e.pointer(&scene, Some(center), true, true, false, None);
-            assert_eq!(paths.len(), e.feedback.len());
-            for cell in &e.feedback {
+            assert_eq!(paths.len(), e.gesture.feedback.len());
+            for cell in &e.gesture.feedback {
                 let points = if flat {
                     crate::flat_view::points(*cell, rect, &camera)
                 } else {
@@ -84,11 +84,11 @@ fn eraser_hover_previews_the_cells_erased_at_each_brush_size_and_view() {
                     "no preview for erased cell {cell:?}"
                 );
             }
-            let initial_feedback = e.feedback.clone();
+            let initial_feedback = e.gesture.feedback.clone();
             let drag_to = [center[0] + 1, center[1]];
             e.pointer(&scene, Some(drag_to), false, true, false, None);
-            assert!(e.feedback.len() > initial_feedback.len());
-            assert!(initial_feedback.is_subset(&e.feedback));
+            assert!(e.gesture.feedback.len() > initial_feedback.len());
+            assert!(initial_feedback.is_subset(&e.gesture.feedback));
             let feedback = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
                 e.markers(ui.painter(), &scene, rect, &camera, None);
             });
@@ -101,7 +101,7 @@ fn eraser_hover_previews_the_cells_erased_at_each_brush_size_and_view() {
             );
             e.pointer(&scene, Some(drag_to), false, false, true, None);
             assert!(
-                e.feedback.is_empty(),
+                e.gesture.feedback.is_empty(),
                 "release must clear the erased-cell feedback"
             );
             let released = crate::test_support::run_ui(&ctx, Default::default(), |ui| {

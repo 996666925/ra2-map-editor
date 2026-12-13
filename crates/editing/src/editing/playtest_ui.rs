@@ -423,7 +423,10 @@ impl Editor {
         ui.separator();
         if ui
             .add_enabled(
-                invalid.is_none() && !self.launching && self.process.is_none() && !self.stroking,
+                invalid.is_none()
+                    && !self.launching
+                    && self.process.is_none()
+                    && !self.gesture_active(),
                 theme::primary(if self.launching {
                     tr!("正在准备试玩…")
                 } else {

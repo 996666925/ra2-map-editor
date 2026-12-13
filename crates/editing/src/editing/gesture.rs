@@ -3,6 +3,16 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct GestureState {
+    pub(super) plateau: cliff_edit::PlateauEdit,
+    pub(super) fill: fill_edit::FillEdit,
+    pub(super) flatten: flatten_edit::FlattenEdit,
+    pub(super) height_edit: height_edit::HeightEdit,
+    pub(super) object_brush: object_brush::ObjectBrush,
+    pub(super) region: region_edit::RegionEdit,
+    pub(super) tunnel_edit: tunnel_edit::TunnelEdit,
+    pub(super) picking_height: bool,
+    pub(super) terrain_hover: Option<Cell>,
+    pub(super) feedback: BTreeSet<Cell>,
     pub(super) stroke: Option<super::BrushStroke>,
     pub(super) brush_direction: crate::brush_direction::BrushDirection,
     pub(super) brush_ctrl: bool,
@@ -11,33 +21,125 @@ pub(super) struct GestureState {
     pub(super) move_press: Option<super::Cell>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GestureKind {
+    Brush,
+    Object,
+    Fill,
+    Flatten,
+    Plateau,
+    Region,
+}
+
+impl GestureState {
+    /// Tool payloads are the source of truth; no parallel busy flag is maintained.
+    fn kind(&self) -> Option<GestureKind> {
+        let owners = [
+            (
+                self.stroke
+                    .as_ref()
+                    .is_some_and(|stroke| stroke.settings().tool.brush()),
+                GestureKind::Brush,
+            ),
+            (self.object_brush.active(), GestureKind::Object),
+            (self.fill.active(), GestureKind::Fill),
+            (self.flatten.active(), GestureKind::Flatten),
+            (self.plateau.active(), GestureKind::Plateau),
+            (self.region.active(), GestureKind::Region),
+        ];
+        debug_assert!(owners.iter().filter(|(active, _)| *active).count() <= 1);
+        owners
+            .into_iter()
+            .find_map(|(active, kind)| active.then_some(kind))
+    }
+
+    /// Cancel transient work but preserve the region selection, clipboard and preferences.
+    pub(super) fn cancel(&mut self) {
+        self.stroke = None;
+        self.object_brush.cancel();
+        self.fill.cancel();
+        self.flatten.cancel();
+        self.height_edit.cancel();
+        self.plateau.cancel();
+        self.region.cancel();
+        self.tunnel_edit.cancel_draft();
+        self.feedback.clear();
+        self.brush_direction.reset();
+        self.pending_symmetry = None;
+        self.move_press = None;
+        self.picking_height = false;
+        self.terrain_hover = None;
+    }
+
+    /// A different document cannot reuse selections, drafts or input constraints.
+    pub(super) fn reset_document(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn scene_published(&mut self) {
+        if self.kind().is_none() {
+            self.feedback.clear();
+        }
+    }
+}
+
 impl Editor {
+    /// Includes multi-click drafts that remain active between pointer releases.
+    pub fn gesture_active(&self) -> bool {
+        self.gesture.kind().is_some()
+    }
+
+    /// Preview or completed-stroke cells; nonempty feedback does not imply an active gesture.
+    pub fn feedback(&self) -> &BTreeSet<Cell> {
+        &self.gesture.feedback
+    }
+
+    /// Scene publication may discard completed feedback, but never active preview cells.
+    pub fn clear_completed_feedback(&mut self) {
+        self.gesture.scene_published();
+    }
+
     pub fn brush_modifiers(&mut self, modifiers: egui::Modifiers) {
         self.gesture.brush_ctrl = modifiers.ctrl || modifiers.command;
         self.gesture.brush_shift = modifiers.shift;
-        let height =
-            self.tool == Tool::Terrain && self.terrain_mode.edits_height() && self.smooth_heights;
+        let height = match self.gesture.kind() {
+            Some(GestureKind::Brush) => self
+                .gesture
+                .stroke
+                .as_ref()
+                .map(BrushStroke::settings)
+                .is_some_and(|settings| {
+                    settings.tool == Tool::Terrain
+                        && settings.mode.edits_height()
+                        && settings.smooth
+                }),
+            _ => {
+                self.tool == Tool::Terrain
+                    && self.terrain_mode.edits_height()
+                    && self.smooth_heights
+            }
+        };
         let axis_shift = modifiers.shift && (!height || modifiers.alt);
         self.gesture
             .brush_direction
             .set_modifiers(axis_shift, modifiers.alt);
         if !axis_shift && !modifiers.alt {
-            self.flatten.finish_segment();
+            self.gesture.flatten.finish_segment();
             if let Some(stroke) = &mut self.gesture.stroke {
                 stroke.clear_line_segment();
             }
-            self.object_brush.finish_segment();
+            self.gesture.object_brush.finish_segment();
         }
     }
 
     fn uses_brush_direction(&self) -> bool {
-        if self.flatten.active() {
+        if self.gesture.flatten.active() {
             return true;
         }
-        if self.object_brush.active() {
+        if self.gesture.object_brush.active() {
             return true;
         }
-        let (tool, mode) = if self.stroking {
+        let (tool, mode) = if self.gesture_active() {
             let Some(stroke) = self.gesture.stroke.as_ref().map(BrushStroke::settings) else {
                 return false;
             };
@@ -51,7 +153,16 @@ impl Editor {
     }
 
     pub fn tracks_projected_drag(&self) -> bool {
-        self.stroking && (self.tool.brush() || self.tool == Tool::Region)
+        matches!(
+            self.gesture.kind(),
+            Some(
+                GestureKind::Brush
+                    | GestureKind::Fill
+                    | GestureKind::Flatten
+                    | GestureKind::Plateau
+                    | GestureKind::Region
+            )
+        )
     }
 
     pub fn projected_drag_cell(&self, world: egui::Pos2) -> Option<Cell> {
@@ -77,36 +188,68 @@ impl Editor {
         if self.session.document.is_none() {
             return;
         }
-        if press
-            && matches!(
-                self.tool,
-                Tool::Terrain
-                    | Tool::Ore
-                    | Tool::Gems
-                    | Tool::Overlay
-                    | Tool::Erase
-                    | Tool::Place
-                    | Tool::Move
-                    | Tool::Clone
-                    | Tool::Paste
-                    | Tool::RegionMove
-                    | Tool::Waypoint
-                    | Tool::Tunnel
-            )
-        {
-            if self.gesture.pending_symmetry.is_none() {
-                self.gesture.pending_symmetry =
-                    Some((self.symmetry, self.symmetry_offset(scene), self.tool));
+        let active = self.gesture.kind();
+        let at = if active.is_some() && self.uses_brush_direction() && (press || down || release) {
+            self.gesture.brush_direction.constrain(at, press)
+        } else {
+            at
+        };
+        match active {
+            Some(GestureKind::Object) => {
+                self.object_pointer(scene, at, press, down, release);
+                return;
             }
-        } else if press {
-            self.gesture.pending_symmetry = None;
+            Some(GestureKind::Fill) => {
+                self.fill_pointer(scene, at, press, down, release);
+                return;
+            }
+            Some(GestureKind::Flatten) => {
+                self.flatten_pointer(scene, at, press, down, release);
+                return;
+            }
+            Some(GestureKind::Plateau) => {
+                self.plateau_pointer(scene, at, press, down, release);
+                return;
+            }
+            Some(GestureKind::Region) => {
+                self.region_pointer(scene, at, press, down, release);
+                return;
+            }
+            Some(GestureKind::Brush) | None => {}
         }
-        if self.tool == Tool::Terrain
+        if active.is_none() {
+            if press
+                && matches!(
+                    self.tool,
+                    Tool::Terrain
+                        | Tool::Ore
+                        | Tool::Gems
+                        | Tool::Overlay
+                        | Tool::Erase
+                        | Tool::Place
+                        | Tool::Move
+                        | Tool::Clone
+                        | Tool::Paste
+                        | Tool::RegionMove
+                        | Tool::Waypoint
+                        | Tool::Tunnel
+                )
+            {
+                if self.gesture.pending_symmetry.is_none() {
+                    self.gesture.pending_symmetry =
+                        Some((self.symmetry, self.symmetry_offset(scene), self.tool));
+                }
+            } else if press {
+                self.gesture.pending_symmetry = None;
+            }
+        }
+        if active.is_none()
+            && self.tool == Tool::Terrain
             && matches!(
                 self.terrain_mode,
                 TerrainMode::Flatten | TerrainMode::HeightFill
             )
-            && self.picking_height
+            && self.gesture.picking_height
         {
             if press && let Some(at) = at {
                 match ra2_map_scene::height_tools::sample(
@@ -123,7 +266,7 @@ impl Editor {
                         if self.terrain_mode == TerrainMode::Flatten {
                             self.flatten_fixed = true;
                         }
-                        self.picking_height = false;
+                        self.gesture.picking_height = false;
                         self.status = tr!(
                             "已拾取 {arg0} 层；点击目标地表，按住预览，松开提交。",
                             arg0 = level
@@ -138,16 +281,17 @@ impl Editor {
             }
             return;
         }
-        if self.tool == Tool::Tunnel {
+        if active.is_none() && self.tool == Tool::Tunnel {
             if press && !self.check_property_draft() {
                 return;
             }
-            if press && !self.tunnel_edit.has_draft() {
-                self.tunnel_edit.begin_new();
+            if press && !self.gesture.tunnel_edit.has_draft() {
+                self.gesture.tunnel_edit.begin_new();
             }
             if (press || down || release)
                 && let Some(at) = at
                 && let Err(error) = self
+                    .gesture
                     .tunnel_edit
                     .append_pointer(self.session.document.as_ref().unwrap(), at)
             {
@@ -155,40 +299,41 @@ impl Editor {
             }
             return;
         }
-        if press && self.tool != Tool::Select && !self.check_property_draft() {
+        if active.is_none() && press && self.tool != Tool::Select && !self.check_property_draft() {
             return;
         }
-        let at = if self.uses_brush_direction() && (press || down || release) {
+        let at = if active.is_none() && self.uses_brush_direction() && (press || down || release) {
             self.gesture.brush_direction.constrain(at, press)
         } else {
             at
         };
-        if self.object_pointer(scene, at, press, down, release) {
+        if active.is_none() && self.object_pointer(scene, at, press, down, release) {
             return;
         }
-        if self.fill_pointer(scene, at, press, down, release) {
+        if active.is_none() && self.fill_pointer(scene, at, press, down, release) {
             return;
         }
-        if self.plateau_pointer(scene, at, press, down, release) {
+        if active.is_none() && self.plateau_pointer(scene, at, press, down, release) {
             return;
         }
-        if self.flatten_pointer(scene, at, press, down, release) {
+        if active.is_none() && self.flatten_pointer(scene, at, press, down, release) {
             return;
         }
-        if self.region_pointer(scene, at, press, down, release) {
+        if active.is_none() && self.region_pointer(scene, at, press, down, release) {
             return;
         }
         // A click picks up the object; dragging can also place it on release.
         // Releasing the initial click in the same cell keeps click-to-place active.
-        let finish_move = release
+        let finish_move = active.is_none()
+            && release
             && self.tool == Tool::Move
             && self
                 .gesture
                 .move_press
                 .take()
                 .is_some_and(|start| at.is_some_and(|at| at != start));
-        if press || finish_move {
-            self.feedback.clear();
+        if active.is_none() && (press || finish_move) {
+            self.gesture.feedback.clear();
             self.gesture.stroke = Some(BrushStroke::new(StrokeSettings {
                 tool: self.tool,
                 mode: self.terrain_mode,
@@ -249,7 +394,7 @@ impl Editor {
                     self.select_terrain_material(index, true);
                 }
             } else if self.tool.brush() && at.is_some() {
-                self.stroking = true;
+                // The brush writes below from the press-time settings snapshot.
             } else if let Some(at) = at {
                 let result = (|| -> Result<()> {
                     let doc = self.session.document.as_mut().unwrap();
@@ -336,7 +481,7 @@ impl Editor {
         }
         // Capture settings on press: releasing over a sidebar must still finish
         // the original tool's transaction. Deduplicate cells for height strokes.
-        if self.stroking && (down || press || release) {
+        if self.gesture_active() && (down || press || release) {
             let stroke = self
                 .gesture
                 .stroke
@@ -348,7 +493,7 @@ impl Editor {
                     let (stroke, document, feedback) = (
                         &mut self.gesture.stroke,
                         &mut self.session.document,
-                        &mut self.feedback,
+                        &mut self.gesture.feedback,
                     );
                     let stroke = stroke.as_mut().expect("active stroke settings");
                     stroke.remember_line_segment(document.as_ref().unwrap(), feedback);
@@ -407,7 +552,7 @@ impl Editor {
                                         .as_mut()
                                         .expect("active stroke settings")
                                         .record(cell);
-                                    self.feedback.insert(cell);
+                                    self.gesture.feedback.insert(cell);
                                 } else if let Err(e) = self.stamp_terrain_brush(scene, stroke, cell)
                                 {
                                     self.abort_stroke(scene, e);
@@ -431,7 +576,7 @@ impl Editor {
                                     continue;
                                 }
                                 if stroke.tool == Tool::Erase && !stroke.erase_layers.overlays {
-                                    self.feedback.insert(cell);
+                                    self.gesture.feedback.insert(cell);
                                     continue;
                                 }
                                 let result = (|| -> Result<Vec<Cell>> {
@@ -478,7 +623,7 @@ impl Editor {
                                 match result {
                                     Ok(cells) => {
                                         for changed in cells {
-                                            self.feedback.insert(changed);
+                                            self.gesture.feedback.insert(changed);
                                             let v = doc.overlay(changed);
                                             if v.0 == 255 {
                                                 self.overlays.remove(&changed);
@@ -504,14 +649,14 @@ impl Editor {
                     .sample_line(None);
             }
         }
-        if self.stroking && (release || !down) {
+        if self.gesture_active() && (release || !down) {
             let stroke = self.gesture.stroke.take().expect("active stroke settings");
-            self.stroking = false;
+
             let result = stroke.finish(
                 self.session.document.as_mut().unwrap(),
                 scene,
-                &mut self.height_edit,
-                &mut self.feedback,
+                &mut self.gesture.height_edit,
+                &mut self.gesture.feedback,
             );
             match result {
                 Ok(summary) => {
@@ -527,7 +672,7 @@ impl Editor {
                         arg1 = summary.feedback_count
                     );
                     if summary.clear_feedback {
-                        self.feedback.clear();
+                        self.gesture.feedback.clear();
                     }
                 }
                 Err(e) => self.abort_stroke(scene, e),
@@ -610,7 +755,7 @@ impl Editor {
             }
             if doc.terrain(at) != Some(value) {
                 doc.set(Target::Terrain(at), Some(Value::Terrain(value)))?;
-                self.feedback.insert(at);
+                self.gesture.feedback.insert(at);
             }
         }
         Ok(())
@@ -673,18 +818,11 @@ impl Editor {
         }
     }
     pub(super) fn abort_stroke(&mut self, scene: &MapScene, error: anyhow::Error) {
-        self.height_edit.cancel();
-        self.flatten.cancel();
-        self.plateau.cancel();
-        self.fill.cancel();
-        self.object_brush.cancel();
+        self.gesture.cancel();
         if let Some(doc) = &mut self.session.document {
             doc.cancel();
         }
-        self.stroking = false;
-        self.gesture.stroke = None;
-        self.feedback.clear();
-        self.gesture.pending_symmetry = None;
+
         self.cache(scene);
         self.status = tr!("本笔未修改：{error}", error = format!("{:#}", error));
     }
@@ -708,7 +846,7 @@ impl Editor {
         rect: egui::Rect,
         camera: &crate::camera::MapCamera,
     ) {
-        let (mode, offset) = if self.stroking {
+        let (mode, offset) = if self.gesture_active() {
             self.gesture
                 .pending_symmetry
                 .map(|(mode, offset, _)| (mode, offset))
@@ -747,7 +885,7 @@ impl Editor {
         replaces_terrain: bool,
     ) {
         self.set_framework(self.framework);
-        self.terrain_hover = at;
+        self.gesture.terrain_hover = at;
         self.paint_symmetry_axis(painter, scene, rect, camera);
         if self.session.document.is_some() && self.raise_lower_preview_active() {
             self.raise_lower_preview(painter, scene, rect, camera, at);
@@ -760,7 +898,7 @@ impl Editor {
         if self.tool != Tool::Terrain {
             return;
         }
-        if self.flatten.active() {
+        if self.gesture.flatten.active() {
             self.flatten_preview(painter, scene, rect, camera);
             return;
         }
@@ -768,13 +906,13 @@ impl Editor {
             self.fill_preview(painter, scene, rect, camera, at);
             return;
         }
-        let at = if self.stroking && self.uses_brush_direction() {
+        let at = if self.gesture_active() && self.uses_brush_direction() {
             self.gesture.brush_direction.preview(at)
         } else {
             at
         };
         let (Some(at), Some(doc)) = (
-            at.or_else(|| self.plateau.road_draft_end()),
+            at.or_else(|| self.gesture.plateau.road_draft_end()),
             self.session.document.as_ref(),
         ) else {
             return;
@@ -959,10 +1097,10 @@ impl Editor {
         camera: &crate::camera::MapCamera,
         at: Option<Cell>,
     ) {
-        if !self.stroking && !self.erase_layers.any() {
+        if !self.gesture_active() && !self.erase_layers.any() {
             return;
         }
-        let at = if self.stroking {
+        let at = if self.gesture_active() {
             self.gesture.brush_direction.preview(at)
         } else {
             at
@@ -974,7 +1112,7 @@ impl Editor {
             .gesture
             .stroke
             .as_ref()
-            .filter(|_| self.stroking)
+            .filter(|_| self.gesture_active())
             .map_or(self.erase_brush_size, |stroke| stroke.settings().radius);
         let color = Color32::from_rgb(245, 150, 80);
         let world = camera.world_rect(rect);

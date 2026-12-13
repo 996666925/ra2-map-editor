@@ -231,7 +231,7 @@ impl MissionUi {
         label: &str,
         command: impl FnOnce(&mut MapDocument) -> anyhow::Result<String>,
     ) {
-        if editor.stroking || !self.settle_trigger(editor, scene) {
+        if editor.gesture_active() || !self.settle_trigger(editor, scene) {
             return;
         }
         // A record commit refreshes Editor::records, not the property form.
@@ -497,7 +497,7 @@ impl MissionUi {
                         }
                     });
                 ui.add_enabled(
-                    !editor.stroking,
+                    !editor.gesture_active(),
                     egui::Button::new(tr!("＋ 新建触发器"))
                         .min_size(egui::vec2(create_width, CONTROL_HEIGHT)),
                 )

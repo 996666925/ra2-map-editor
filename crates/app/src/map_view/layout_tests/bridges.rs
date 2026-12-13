@@ -17,7 +17,7 @@ fn bridge_canvas_release_outside_size_does_not_use_the_last_valid_endpoint() {
     flat_frame(&mut view, &ctx, Some(valid), None, None);
     assert!(view.editor.plateau_preview_plan(&scene, valid).is_ok());
     flat_frame(&mut view, &ctx, Some(outside), Some(false), None);
-    assert!(!view.editor.stroking);
+    assert!(!view.editor.gesture_active());
     let doc = view.editor.document().unwrap();
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
     assert_eq!(doc.undo_name(), None);

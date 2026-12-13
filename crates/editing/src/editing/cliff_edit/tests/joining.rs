@@ -23,12 +23,12 @@ fn height_fill_picks_cliff_top_previews_then_commits_and_cancels_as_one_edit() {
     doc.commit("hollow");
     let before = doc.snapshot().bytes().unwrap();
     e.activate_terrain_mode(TerrainMode::HeightFill);
-    assert!(e.picking_height);
+    assert!(e.gesture.picking_height);
     let wall = cliffs.cliffs[0].origin;
     e.pointer(&scene, Some(wall), true, true, false, None);
     e.pointer(&scene, Some(wall), false, false, true, None);
     assert_eq!(e.flatten_level, 8);
-    assert!(!e.picking_height);
+    assert!(!e.gesture.picking_height);
     assert_eq!(
         e.session
             .document
@@ -66,7 +66,7 @@ fn height_fill_picks_cliff_top_previews_then_commits_and_cancels_as_one_edit() {
     );
     e.flatten_level = 12; // An active gesture keeps its picked height.
     e.pointer(&scene, None, false, false, true, None);
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     for (&at, &v) in &plan.edits {
         assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
     }
@@ -116,7 +116,7 @@ fn height_fill_picks_cliff_top_previews_then_commits_and_cancels_as_one_edit() {
     );
     // The same picker is available for the existing flatten brush.
     e.activate_terrain_mode(TerrainMode::Flatten);
-    e.picking_height = true;
+    e.gesture.picking_height = true;
     e.pointer(&scene, Some([36, 36]), true, true, false, None);
     e.pointer(&scene, Some([36, 36]), false, false, true, None);
     assert_eq!(e.flatten_level, 8);
@@ -476,7 +476,7 @@ fn joining_gestures_cache_previews_freeze_the_mode_and_cancel_invalid_strokes() 
             .unwrap(),
         before
     );
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }

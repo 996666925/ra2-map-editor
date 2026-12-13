@@ -64,6 +64,10 @@ fn clear_tile(scene: &MapScene) -> i32 {
 }
 
 impl RegionEdit {
+    pub fn active(&self) -> bool {
+        self.drag.is_some()
+    }
+
     fn dimensions(&self) -> Option<[usize; 2]> {
         let mut cells = self.cells.iter();
         let &[x, y] = cells.next()?;
@@ -104,7 +108,7 @@ pub(super) enum Action {
 }
 impl Editor {
     pub fn region_modifiers(&mut self, modifiers: egui::Modifiers) {
-        self.region.input_op = if modifiers.alt {
+        self.gesture.region.input_op = if modifiers.alt {
             Some(SelectionOp::Subtract)
         } else if modifiers.shift {
             Some(SelectionOp::Add)
@@ -116,7 +120,7 @@ impl Editor {
         if !self.check_property_draft() {
             return;
         }
-        if self.stroking {
+        if self.gesture_active() {
             self.status = tr!("请先完成当前操作").into();
             return;
         }
@@ -127,17 +131,18 @@ impl Editor {
                 return Ok(());
             }
             if matches!(action, Action::Paste) {
-                ensure!(self.region.clipboard.is_some(), tr!("请先复制区域"));
+                ensure!(self.gesture.region.clipboard.is_some(), tr!("请先复制区域"));
                 self.tool = Tool::Paste;
                 return Ok(());
             }
-            ensure!(!self.region.cells.is_empty(), tr!("请先框选区域"));
+            ensure!(!self.gesture.region.cells.is_empty(), tr!("请先框选区域"));
             if matches!(action, Action::Move) {
                 self.tool = Tool::RegionMove;
                 return Ok(());
             }
             let offset = self.symmetry_offset(scene);
             let layers = self
+                .gesture
                 .region
                 .layers
                 .visible(self.layers)
@@ -147,11 +152,11 @@ impl Editor {
                     .document
                     .as_ref()
                     .context(tr!("没有可编辑地图"))?,
-                &self.region.cells,
+                &self.gesture.region.cells,
                 layers,
             )?;
             if matches!(action, Action::Copy | Action::Cut) {
-                self.region.clipboard = Some(clip.clone());
+                self.gesture.region.clipboard = Some(clip.clone());
             }
             if matches!(action, Action::Cut | Action::Delete) {
                 self.gesture.pending_symmetry = Some((self.symmetry, offset, Tool::Erase));
@@ -162,7 +167,7 @@ impl Editor {
                         .context(tr!("没有可编辑地图"))?,
                     scene,
                     &clip,
-                    &self.region.cells,
+                    &self.gesture.region.cells,
                     &transfer::Options {
                         auto_lat: self.auto_lat,
                         auto_walls: self.auto_walls,
@@ -194,11 +199,12 @@ impl Editor {
             self.gesture.pending_symmetry = None;
             self.status = format!("{e:#}");
         }
-        self.region.preview = None;
-        self.region.revision += 1;
+        self.gesture.region.preview = None;
+        self.gesture.region.revision += 1;
     }
     fn paste_region(&mut self, scene: &MapScene, at: Cell, moving: bool) -> Result<()> {
         let layers = self
+            .gesture
             .region
             .layers
             .visible(self.layers)
@@ -209,11 +215,12 @@ impl Editor {
                     .document
                     .as_ref()
                     .context(tr!("没有可编辑地图"))?,
-                &self.region.cells,
+                &self.gesture.region.cells,
                 layers,
             )?
         } else {
-            self.region
+            self.gesture
+                .region
                 .clipboard
                 .as_ref()
                 .context(tr!("请先复制区域"))?
@@ -235,9 +242,9 @@ impl Editor {
                 allow_overlap: self.allow_overlap,
             },
         )?;
-        self.feedback = result.touched;
+        self.gesture.feedback = result.touched;
         if moving {
-            self.region.cells = result.cells;
+            self.gesture.region.cells = result.cells;
             self.tool = Tool::Region;
         }
         self.selected = None;
@@ -249,8 +256,8 @@ impl Editor {
                 tr!("粘贴区域")
             },
         );
-        self.region.preview = None;
-        self.region.revision += 1;
+        self.gesture.region.preview = None;
+        self.gesture.region.revision += 1;
         self.status = tr!("区域操作完成，可整笔撤销").into();
         Ok(())
     }
@@ -262,7 +269,8 @@ impl Editor {
         down: bool,
         release: bool,
     ) -> bool {
-        if matches!(self.tool, Tool::Paste | Tool::RegionMove) && self.region.drag.is_none() {
+        if matches!(self.tool, Tool::Paste | Tool::RegionMove) && self.gesture.region.drag.is_none()
+        {
             if press
                 && let Some(at) = at
                 && let Err(e) = self.paste_region(scene, at, self.tool == Tool::RegionMove)
@@ -271,23 +279,27 @@ impl Editor {
             }
             return true;
         }
-        if self.tool != Tool::Region && self.region.drag.is_none() {
+        if self.tool != Tool::Region && self.gesture.region.drag.is_none() {
             return false;
         }
         if press && let Some(at) = at {
             self.select(None);
-            let op = self.region.input_op.take().unwrap_or(self.region.op);
-            self.region.drag = Some(SelectionDrag {
+            let op = self
+                .gesture
+                .region
+                .input_op
+                .take()
+                .unwrap_or(self.gesture.region.op);
+            self.gesture.region.drag = Some(SelectionDrag {
                 start: at,
                 last: at,
-                before: self.region.cells.clone(),
+                before: self.gesture.region.cells.clone(),
                 op,
-                custom: self.region.custom,
+                custom: self.gesture.region.custom,
             });
             if op == SelectionOp::Replace {
-                self.region.cells.clear();
+                self.gesture.region.cells.clear();
             }
-            self.stroking = true;
         }
         if let Some(SelectionDrag {
             start,
@@ -295,13 +307,13 @@ impl Editor {
             before,
             op,
             custom,
-        }) = self.region.drag.as_mut()
+        }) = self.gesture.region.drag.as_mut()
             && let Some(at) = at
             && let Some(doc) = self.session.document.as_ref()
             && (press || *last != at)
         {
             if !*custom {
-                self.region.cells = if *op == SelectionOp::Replace {
+                self.gesture.region.cells = if *op == SelectionOp::Replace {
                     BTreeSet::new()
                 } else {
                     before.clone()
@@ -310,9 +322,9 @@ impl Editor {
             let mut select = |cell| {
                 if doc.contains_cell(cell) {
                     if *op == SelectionOp::Subtract {
-                        self.region.cells.remove(&cell);
+                        self.gesture.region.cells.remove(&cell);
                     } else {
-                        self.region.cells.insert(cell);
+                        self.gesture.region.cells.insert(cell);
                     }
                 }
             };
@@ -326,21 +338,21 @@ impl Editor {
                 }
             }
             *last = at;
-            self.region.revision += 1;
+            self.gesture.region.revision += 1;
         }
-        if self.region.drag.is_some() && (release || !down) {
-            self.region.drag = None;
-            self.stroking = false;
+        if self.gesture.region.drag.is_some() && (release || !down) {
+            self.gesture.region.drag = None;
+
             self.status = tr!(
                 "已选 {arg0} 格；Ctrl+C 复制，Ctrl+X 剪切，Delete 删除所选层",
-                arg0 = self.region.cells.len()
+                arg0 = self.gesture.region.cells.len()
             );
         }
         true
     }
     pub(super) fn region_options(&mut self, ui: &mut egui::Ui, scene: &MapScene) {
-        let count = self.region.cells.len();
-        if let Some([length, width]) = self.region.dimensions() {
+        let count = self.gesture.region.cells.len();
+        if let Some([length, width]) = self.gesture.region.dimensions() {
             ui.label(tr!(
                 "选区：{count} 格（长 {length} × 宽 {width}）",
                 count = count,
@@ -358,11 +370,11 @@ impl Editor {
                 (tr!("移动"), Action::Move),
                 (tr!("删除"), Action::Delete),
             ] {
-                let enabled = !self.stroking
+                let enabled = !self.gesture_active()
                     && if matches!(action, Action::Paste) {
-                        self.region.clipboard.is_some()
+                        self.gesture.region.clipboard.is_some()
                     } else {
-                        !self.region.cells.is_empty()
+                        !self.gesture.region.cells.is_empty()
                     };
                 if ui
                     .add_enabled(enabled, egui::Button::new(label))
@@ -386,12 +398,15 @@ impl Editor {
                         (false, tr!("清除冰层生长标记")),
                     ] {
                         if ui
-                            .add_enabled(!self.stroking && count > 0, egui::Button::new(label))
+                            .add_enabled(
+                                !self.gesture_active() && count > 0,
+                                egui::Button::new(label),
+                            )
                             .clicked()
                             && self.check_property_draft()
                             && let Some(doc) = &mut self.session.document
                         {
-                            match region::set_ice_growth(doc, &self.region.cells, enabled) {
+                            match region::set_ice_growth(doc, &self.gesture.region.cells, enabled) {
                                 Ok(()) => self.commit(scene, label),
                                 Err(error) => self.status = error.to_string(),
                             }
@@ -402,9 +417,12 @@ impl Editor {
             ui.small(tr!(
                 "按住 Shift 添加选区，Alt 减选；松开后恢复下方选择方式。"
             ));
-            ui.checkbox(&mut self.region.custom, tr!("自定义选区（拖动涂选）"));
+            ui.checkbox(
+                &mut self.gesture.region.custom,
+                tr!("自定义选区（拖动涂选）"),
+            );
             egui::ComboBox::from_id_salt("selection-op")
-                .selected_text(match self.region.op {
+                .selected_text(match self.gesture.region.op {
                     SelectionOp::Replace => tr!("重新选择"),
                     SelectionOp::Add => tr!("添加选区"),
                     SelectionOp::Subtract => tr!("减去选区"),
@@ -415,7 +433,7 @@ impl Editor {
                         (SelectionOp::Add, tr!("添加选区")),
                         (SelectionOp::Subtract, tr!("减去选区")),
                     ] {
-                        ui.selectable_value(&mut self.region.op, op, name);
+                        ui.selectable_value(&mut self.gesture.region.op, op, name);
                     }
                 });
         }
@@ -423,13 +441,16 @@ impl Editor {
             .default_open(true)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.region.layers.terrain, tr!("地形与高度"));
+                    ui.checkbox(&mut self.gesture.region.layers.terrain, tr!("地形与高度"));
                     ui.add_enabled(
                         self.layers[0],
-                        egui::Checkbox::new(&mut self.region.layers.overlays, tr!("覆盖物 / 资源")),
+                        egui::Checkbox::new(
+                            &mut self.gesture.region.layers.overlays,
+                            tr!("覆盖物 / 资源"),
+                        ),
                     );
                 });
-                for (flags, names) in self.region.layers.objects.chunks_mut(2).zip([
+                for (flags, names) in self.gesture.region.layers.objects.chunks_mut(2).zip([
                     [tr!("建筑"), tr!("车辆")],
                     [tr!("步兵"), tr!("飞机")],
                     [tr!("树木"), tr!("污迹")],
@@ -443,7 +464,7 @@ impl Editor {
                 ui.add_enabled(
                     self.task_labels,
                     egui::Checkbox::new(
-                        &mut self.region.layers.cell_tags,
+                        &mut self.gesture.region.layers.cell_tags,
                         tr!("格子标签（共享标签引用）"),
                     ),
                 );
@@ -453,21 +474,27 @@ impl Editor {
                 ui.add_enabled(
                     self.layers[2],
                     egui::Checkbox::new(
-                        &mut self.region.layers.waypoints,
+                        &mut self.gesture.region.layers.waypoints,
                         tr!("航点（复制时生成新编号）"),
                     ),
                 );
             });
         ui.small(tr!("隐藏图层不参与选区操作。对象按锚点归入选区。"));
         ui.checkbox(&mut self.allow_overlap, tr!("允许对象重叠"));
-        if let Some(clip) = &self.region.clipboard {
+        if let Some(clip) = &self.gesture.region.clipboard {
             ui.small(tr!(
                 "剪贴板：{arg0} 格 / {arg1} 个对象",
                 arg0 = clip.cells.len(),
                 arg1 = clip.records.len()
             ));
         }
-        if let Some(error) = self.region.preview.as_ref().and_then(|p| p.error.as_ref()) {
+        if let Some(error) = self
+            .gesture
+            .region
+            .preview
+            .as_ref()
+            .and_then(|p| p.error.as_ref())
+        {
             ui.colored_label(Color32::LIGHT_RED, error);
         }
         if matches!(self.tool, Tool::Paste | Tool::RegionMove) {
@@ -480,14 +507,16 @@ impl Editor {
             let mut clip = if self.tool == Tool::RegionMove {
                 Clipboard::capture(
                     doc,
-                    &self.region.cells,
-                    self.region
+                    &self.gesture.region.cells,
+                    self.gesture
+                        .region
                         .layers
                         .visible(self.layers)
                         .with_cell_tags_visible(self.task_labels),
                 )?
             } else {
-                self.region
+                self.gesture
+                    .region
                     .clipboard
                     .as_ref()
                     .context(tr!("请先复制区域"))?
@@ -683,7 +712,7 @@ impl Editor {
         at: Option<Cell>,
     ) {
         self.object_brush_preview(painter, rect, camera);
-        if self.object_brush.active() {
+        if self.gesture.object_brush.active() {
             return;
         }
         let Some(doc) = self.session.document.as_ref() else {
@@ -705,7 +734,7 @@ impl Editor {
             ));
         };
         if matches!(self.tool, Tool::Region | Tool::RegionMove) {
-            for &cell in &self.region.cells {
+            for &cell in &self.gesture.region.cells {
                 outline(
                     cell,
                     terrain_tools::value(doc, scene, cell).level,
@@ -727,15 +756,21 @@ impl Editor {
             self.tool,
             self.allow_overlap,
             self.infantry_subcell,
-            self.region.revision,
+            self.gesture.region.revision,
             self.section,
             self.type_id,
             self.owner,
             self.selected,
-            (self.layers, self.region.layers, self.task_labels)
+            (self.layers, self.gesture.region.layers, self.task_labels)
         );
-        if self.region.preview.as_ref().is_none_or(|p| p.key != key) {
-            self.region.preview = Some(match self.make_preview(scene, at) {
+        if self
+            .gesture
+            .region
+            .preview
+            .as_ref()
+            .is_none_or(|p| p.key != key)
+        {
+            self.gesture.region.preview = Some(match self.make_preview(scene, at) {
                 Ok((cells, records, ground)) => Preview {
                     key,
                     cells,
@@ -749,15 +784,16 @@ impl Editor {
                         let clip = if self.tool == Tool::RegionMove {
                             Clipboard::capture(
                                 doc,
-                                &self.region.cells,
-                                self.region
+                                &self.gesture.region.cells,
+                                self.gesture
+                                    .region
                                     .layers
                                     .visible(self.layers)
                                     .with_cell_tags_visible(self.task_labels),
                             )
                             .ok()
                         } else {
-                            self.region.clipboard.clone()
+                            self.gesture.region.clipboard.clone()
                         };
                         clip.map(|clip| {
                             clip.cells
@@ -810,7 +846,7 @@ impl Editor {
                 }
             });
         }
-        let preview = self.region.preview.as_ref().unwrap();
+        let preview = self.gesture.region.preview.as_ref().unwrap();
         let color = if preview.error.is_some() {
             Color32::LIGHT_RED
         } else {
@@ -936,7 +972,7 @@ impl Editor {
 const CLIPBOARD_PREFIX: &str = "RA2MAP_REGION_V1\n";
 impl Editor {
     pub(super) fn export_region_clipboard(&mut self, ctx: &egui::Context) {
-        if let Some(clip) = &self.region.clipboard {
+        if let Some(clip) = &self.gesture.region.clipboard {
             match serde_json::to_string(clip) {
                 Ok(text) => ctx.copy_text(format!("{CLIPBOARD_PREFIX}{text}")),
                 Err(e) => self.status = e.to_string(),
@@ -978,9 +1014,9 @@ impl Editor {
                 .is_some_and(|doc| doc.resource_profile == clip.resource_profile),
             tr!("剪贴板来自不同 Mod 或旧版未知来源，请在当前资源中重新复制")
         );
-        self.region.clipboard = Some(clip);
-        self.region.preview = None;
-        self.region.revision += 1;
+        self.gesture.region.clipboard = Some(clip);
+        self.gesture.region.preview = None;
+        self.gesture.region.revision += 1;
         Ok(())
     }
 }

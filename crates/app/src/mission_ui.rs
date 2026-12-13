@@ -105,13 +105,13 @@ pub(crate) struct MissionUi {
 }
 impl MissionUi {
     fn mission_tools(&mut self, ui: &mut egui::Ui, editor: &mut Editor, scene: &MapScene) {
-        if ui.add_enabled(!editor.stroking&&!self.dirty(),egui::Button::new(tr!("添加最小任务示例"))).on_hover_text(tr!("将当前地图设置为单人任务，添加两个所属方、增援小队、局部变量和触发器：2 秒后增援并置位 → 宣告胜利。保留原有内容，可整笔撤销。")).clicked(){
+        if ui.add_enabled(!editor.gesture_active()&&!self.dirty(),egui::Button::new(tr!("添加最小任务示例"))).on_hover_text(tr!("将当前地图设置为单人任务，添加两个所属方、增援小队、局部变量和触发器：2 秒后增援并置位 → 宣告胜利。保留原有内容，可整笔撤销。")).clicked(){
                         let result=editor.edit_document(scene, "创建最小任务示例", mission::seed);
                         match result {Ok(id)=>{self.kind=Kind::Trigger;self.selected=id;self.message="已添加：经过时间 → 小队增援 / 设置局部变量 → 宣告胜利。可修改事件时间、动作和脚本后试玩。".into();self.load(editor);},Err(e)=>self.message=format!("{e:#}")}
                     }
         if ui
             .add_enabled(
-                !self.dirty() && !editor.stroking,
+                !self.dirty() && !editor.gesture_active(),
                 egui::Button::new(tr!("撤销")),
             )
             .clicked()
@@ -121,7 +121,7 @@ impl MissionUi {
         }
         if ui
             .add_enabled(
-                !self.dirty() && !editor.stroking,
+                !self.dirty() && !editor.gesture_active(),
                 egui::Button::new(tr!("重做")),
             )
             .clicked()
@@ -223,7 +223,7 @@ impl MissionUi {
         save: bool,
     ) {
         if self.dirty()
-            && !editor.stroking
+            && !editor.gesture_active()
             && self.pick.is_none()
             && self.trigger.binding.is_none()
             && (save
@@ -611,7 +611,7 @@ impl MissionUi {
             ui.add(egui::TextEdit::singleline(&mut self.new_id).desired_width(f32::INFINITY));
             if ui
                 .add_enabled(
-                    !editor.stroking && !self.dirty(),
+                    !editor.gesture_active() && !self.dirty(),
                     egui::Button::new(tr!("新建")),
                 )
                 .clicked()
@@ -679,7 +679,7 @@ impl MissionUi {
             });
             if ui
                 .add_enabled(
-                    !self.dirty() && !editor.stroking,
+                    !self.dirty() && !editor.gesture_active(),
                     egui::Button::new(tr!("复制固定定义为地图覆盖")),
                 )
                 .clicked()
@@ -703,7 +703,7 @@ impl MissionUi {
             ));
             if ui
                 .add_enabled(
-                    !self.dirty() && !editor.stroking,
+                    !self.dirty() && !editor.gesture_active(),
                     egui::Button::new(tr!("图形编辑基地节点…")),
                 )
                 .clicked()
@@ -754,7 +754,7 @@ impl MissionUi {
             if !matches!(self.kind, Kind::Basic | Kind::Global)
                 && ui
                     .add_enabled(
-                        !editor.stroking && !self.dirty(),
+                        !editor.gesture_active() && !self.dirty(),
                         egui::Button::new(tr!("删除记录")),
                     )
                     .clicked()
@@ -791,7 +791,7 @@ impl MissionUi {
                 ui.checkbox(&mut self.clone_dependencies, tr!("复制本地图依赖"));
                 if ui
                     .add_enabled(
-                        !self.dirty() && !editor.stroking,
+                        !self.dirty() && !editor.gesture_active(),
                         egui::Button::new(tr!("复制记录")),
                     )
                     .clicked()
@@ -816,7 +816,7 @@ impl MissionUi {
                 }
                 if ui
                     .add_enabled(
-                        !self.dirty() && !editor.stroking,
+                        !self.dirty() && !editor.gesture_active(),
                         egui::Button::new(tr!("重命名并迁移引用")),
                     )
                     .clicked()
@@ -1016,7 +1016,7 @@ impl MissionUi {
             if let Some(at) = cell
                 && ui
                     .add_enabled(
-                        !self.dirty() && !editor.stroking,
+                        !self.dirty() && !editor.gesture_active(),
                         egui::Button::new(tr!(
                             "绑定当前格 {arg0},{arg1}",
                             arg0 = at[0],
@@ -1039,7 +1039,9 @@ impl MissionUi {
             if let Some(id) = editor.selected
                 && ui
                     .add_enabled(
-                        !self.dirty() && !editor.stroking && !editor.object_properties_dirty(),
+                        !self.dirty()
+                            && !editor.gesture_active()
+                            && !editor.object_properties_dirty(),
                         egui::Button::new(tr!("绑定当前选中对象")),
                     )
                     .on_disabled_hover_text(tr!(

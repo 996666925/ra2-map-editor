@@ -172,9 +172,15 @@ impl Editor {
         self.tool = Tool::Region;
         self.pointer(scene, Some([60, 90]), true, true, false, None);
         self.pointer(scene, Some([69, 94]), false, false, true, None);
-        ensure!(self.region.cells.len() == 50, "框选末帧漏格");
+        ensure!(self.gesture.region.cells.len() == 50, "框选末帧漏格");
         self.region_action(scene, Action::Copy);
-        let clip = self.region.clipboard.as_ref().context("复制失败")?.clone();
+        let clip = self
+            .gesture
+            .region
+            .clipboard
+            .as_ref()
+            .context("复制失败")?
+            .clone();
         ensure!(clip.records.len() >= 7, "混合对象未复制完整");
         ensure!(
             clip.cells
@@ -232,7 +238,7 @@ impl Editor {
         );
         undo_redo(self, scene, before)?;
         self.history(false, scene); // Keep the unmoved source for the visual preview.
-        self.region.cells = clip.cells.iter().map(|c| c.at).collect();
+        self.gesture.region.cells = clip.cells.iter().map(|c| c.at).collect();
         self.tool = Tool::Region;
         self.region_action(scene, Action::Cut);
         ensure!(
@@ -306,13 +312,14 @@ impl Editor {
         )
     }
     pub fn region_preview_is_valid(&self) -> bool {
-        self.region
+        self.gesture
+            .region
             .preview
             .as_ref()
             .is_some_and(|p| p.error.is_none() && !p.ground.is_empty() && !p.records.is_empty())
     }
     pub fn prepare_region_smoke_preview(&mut self, scene: &MapScene) {
-        self.region.cells = (60..=69)
+        self.gesture.region.cells = (60..=69)
             .flat_map(|x| (90..=94).map(move |y| [x, y]))
             .collect();
         self.region_action(scene, Action::Copy);

@@ -50,7 +50,7 @@ impl Editor {
         self.finish_property_edit_inner(ctx, scene, true);
     }
     fn finish_property_edit_inner(&mut self, ctx: &egui::Context, scene: &MapScene, save: bool) {
-        if !self.stroking
+        if !self.gesture_active()
             && self.object_properties_dirty()
             && (save
                 || ctx.input(|i| i.viewport().close_requested())

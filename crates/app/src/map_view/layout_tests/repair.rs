@@ -67,7 +67,7 @@ fn shore_repair_canvas_brush_follows_the_drag_and_undoes_as_one_edit() {
             let expected = shore_tools::plan(doc, &scene, cells, None).unwrap();
             assert!(expected.edits.contains_key(&distant_shore));
             flat_frame(&mut view, &ctx, Some(release), Some(false), None);
-            assert!(!view.editor.stroking, "{}", view.editor.status);
+            assert!(!view.editor.gesture_active(), "{}", view.editor.status);
             for (&at, &v) in &expected.edits {
                 assert_eq!(view.editor.document().unwrap().terrain(at), Some(v));
             }
@@ -122,7 +122,7 @@ fn cliff_repair_canvas_left_brush_previews_cancels_and_samples_release_position(
     for cancel in [true, false] {
         flat_frame(&mut view, &ctx, Some(start), Some(true), None);
         flat_frame(&mut view, &ctx, Some(start), None, None);
-        assert!(view.editor.stroking);
+        assert!(view.editor.gesture_active());
         assert_eq!(snapshot(&view), before, "press and preview must not write");
         if cancel {
             flat_frame_button(
@@ -141,11 +141,11 @@ fn cliff_repair_canvas_left_brush_previews_cancels_and_samples_release_position(
             );
             flat_frame(&mut view, &ctx, Some(start), Some(false), None);
             assert_eq!(snapshot(&view), before);
-            assert!(!view.editor.stroking);
+            assert!(!view.editor.gesture_active());
         } else {
             // No intervening mouse-move frame: the release must paint the end too.
             flat_frame(&mut view, &ctx, Some(end), Some(false), None);
-            assert!(!view.editor.stroking, "{}", view.editor.status);
+            assert!(!view.editor.gesture_active(), "{}", view.editor.status);
             for &at in &missing {
                 let v = view.editor.document().unwrap().terrain(at).unwrap();
                 assert_ne!(v.tile, clear, "release missed cliff at {at:?}");

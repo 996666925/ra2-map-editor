@@ -244,7 +244,7 @@ impl HeightEdit {
 }
 impl Editor {
     pub fn nudge_flatten_height(&mut self, scene: &MapScene, at: Cell, raise: bool) {
-        if self.stroking
+        if self.gesture_active()
             || self.session.document.is_none()
             || self.tool != Tool::Terrain
             || self.terrain_mode != TerrainMode::Flatten
@@ -280,15 +280,15 @@ impl Editor {
             vertices: self.height_vertices && self.smooth_heights,
             force: false,
         };
-        match self.height_edit.plan(doc, scene, &cells, settings) {
+        match self.gesture.height_edit.plan(doc, scene, &cells, settings) {
             Ok(plan) => match plan.apply(self.session.document.as_mut().unwrap()) {
                 Ok(cells) => {
-                    self.feedback = cells.into_iter().collect();
+                    self.gesture.feedback = cells.into_iter().collect();
                     self.commit(scene, mode.name());
                     self.status = tr!(
                         "{arg0} · {arg1} 格",
                         arg0 = mode.name(),
-                        arg1 = self.feedback.len()
+                        arg1 = self.gesture.feedback.len()
                     );
                 }
                 Err(error) => self.abort_stroke(scene, error),
@@ -301,7 +301,7 @@ impl Editor {
         self.gesture
             .stroke
             .as_ref()
-            .filter(|_| self.stroking)
+            .filter(|_| self.gesture_active())
             .is_some_and(|stroke| {
                 let s = stroke.settings();
                 s.tool == Tool::Terrain && matches!(s.mode, TerrainMode::Raise | TerrainMode::Lower)
@@ -320,8 +320,11 @@ impl Editor {
             .document
             .as_ref()
             .ok_or_else(|| tr!("请先打开地图").to_owned())?;
-        let (settings, cells) = if let Some(stroke) =
-            self.gesture.stroke.as_ref().filter(|_| self.stroking)
+        let (settings, cells) = if let Some(stroke) = self
+            .gesture
+            .stroke
+            .as_ref()
+            .filter(|_| self.gesture_active())
         {
             (Settings::from(stroke.settings()), stroke.cells().clone())
         } else {
@@ -357,7 +360,7 @@ impl Editor {
                 cells,
             )
         };
-        self.height_edit.plan(doc, scene, &cells, settings)
+        self.gesture.height_edit.plan(doc, scene, &cells, settings)
     }
 
     pub(super) fn raise_lower_preview(
@@ -368,7 +371,7 @@ impl Editor {
         camera: &crate::camera::MapCamera,
         at: Option<Cell>,
     ) {
-        if !self.stroking && at.is_none() {
+        if !self.gesture_active() && at.is_none() {
             return;
         }
         let result = self.raise_lower_plan(scene, at);
@@ -458,7 +461,7 @@ impl Editor {
                     .gesture
                     .stroke
                     .as_ref()
-                    .filter(|_| self.stroking)
+                    .filter(|_| self.gesture_active())
                     .map_or(self.terrain_mode, |stroke| stroke.settings().mode);
                 (
                     tr!(

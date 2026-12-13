@@ -18,7 +18,7 @@ fn cliff_polyline_canvas_clicks_preview_close_enter_and_cancel_use_one_transacti
         for &at in &path {
             flat_frame(&mut view, &ctx, Some(at), Some(true), None);
             flat_frame(&mut view, &ctx, Some(at), Some(false), None);
-            assert!(view.editor.stroking);
+            assert!(view.editor.gesture_active());
             assert_eq!(
                 view.editor.document().unwrap().snapshot().bytes().unwrap(),
                 before
@@ -38,7 +38,7 @@ fn cliff_polyline_canvas_clicks_preview_close_enter_and_cancel_use_one_transacti
         } else {
             flat_frame(&mut view, &ctx, Some(end), None, Some(egui::Key::Enter));
         }
-        assert!(!view.editor.stroking, "{}", view.editor.status);
+        assert!(!view.editor.gesture_active(), "{}", view.editor.status);
         for (&at, &v) in &p.edits {
             assert_eq!(view.editor.document().unwrap().terrain(at), Some(v));
         }
@@ -57,7 +57,7 @@ fn cliff_polyline_canvas_clicks_preview_close_enter_and_cancel_use_one_transacti
         None,
         Some(egui::Key::Escape),
     );
-    assert!(!view.editor.stroking);
+    assert!(!view.editor.gesture_active());
     assert_eq!(
         view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
@@ -126,12 +126,15 @@ fn polyline_canvas_accepts_off_map_vertices_and_commits_the_cropped_preview() {
         let starts_outside = !doc.contains_cell(start);
         if mode != TerrainMode::CliffPolyline {
             click(&mut view, outside);
-            assert!(!view.editor.stroking);
+            assert!(!view.editor.gesture_active());
             assert!(view.hover.is_none());
         }
         for &at in &path {
             click(&mut view, at);
-            assert!(view.editor.stroking, "{mode:?} did not accept {at:?}");
+            assert!(
+                view.editor.gesture_active(),
+                "{mode:?} did not accept {at:?}"
+            );
             assert_eq!(bytes(&view), before);
             if at == start && starts_outside {
                 assert!(view.hover.is_none());
@@ -165,7 +168,7 @@ fn polyline_canvas_accepts_off_map_vertices_and_commits_the_cropped_preview() {
         } else {
             flat_frame(&mut view, &ctx, Some(end), None, Some(egui::Key::Enter));
         }
-        assert!(!view.editor.stroking, "{}", view.editor.status);
+        assert!(!view.editor.gesture_active(), "{}", view.editor.status);
         for (&at, &value) in &preview.edits {
             assert_eq!(view.editor.document().unwrap().terrain(at), Some(value));
         }
@@ -182,14 +185,14 @@ fn polyline_canvas_accepts_off_map_vertices_and_commits_the_cropped_preview() {
     let outside = [[52, 5], [57, 5]];
     for at in outside {
         click(&mut view, at);
-        assert!(view.editor.stroking);
+        assert!(view.editor.gesture_active());
     }
     flat_frame(&mut view, &ctx, None, None, Some(egui::Key::Enter));
-    assert!(view.editor.stroking);
+    assert!(view.editor.gesture_active());
     assert!(view.editor.status.contains("地图内没有可生成的悬崖地形"));
     assert_eq!(bytes(&view), before);
     flat_frame(&mut view, &ctx, None, None, Some(egui::Key::Escape));
-    assert!(!view.editor.stroking);
+    assert!(!view.editor.gesture_active());
     drop(view);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -224,10 +227,14 @@ fn elevated_cliff_polyline_can_start_and_close_outside_size() {
             );
         }
     }
-    assert!(!view.editor.stroking, "{}", view.editor.status);
+    assert!(!view.editor.gesture_active(), "{}", view.editor.status);
     assert_eq!(
-        view.editor.feedback,
-        expected.edits.keys().copied().collect()
+        view.editor.feedback().clone(),
+        expected
+            .edits
+            .keys()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
     );
     let doc = view.editor.document().unwrap();
     for (&at, &value) in &expected.edits {
@@ -260,7 +267,7 @@ fn water_polyline_canvas_closes_fills_and_keeps_invalid_drafts_editable() {
     for click_start in [true, false] {
         for at in path {
             click(&mut view, at);
-            assert!(view.editor.stroking);
+            assert!(view.editor.gesture_active());
             assert_eq!(bytes(&view), before);
         }
         let hover = [34, 28];
@@ -270,7 +277,7 @@ fn water_polyline_canvas_closes_fills_and_keeps_invalid_drafts_editable() {
         } else {
             flat_frame(&mut view, &ctx, None, None, Some(egui::Key::Enter));
         }
-        assert!(view.editor.stroking);
+        assert!(view.editor.gesture_active());
         assert!(
             view.editor.status.contains("自交"),
             "{}",
@@ -285,7 +292,7 @@ fn water_polyline_canvas_closes_fills_and_keeps_invalid_drafts_editable() {
         } else {
             flat_frame(&mut view, &ctx, Some(hover), None, Some(egui::Key::Enter));
         }
-        assert!(!view.editor.stroking, "{}", view.editor.status);
+        assert!(!view.editor.gesture_active(), "{}", view.editor.status);
         for (&at, &v) in &plan.edits {
             assert_eq!(view.editor.document().unwrap().terrain(at), Some(v));
         }
@@ -299,7 +306,7 @@ fn water_polyline_canvas_closes_fills_and_keeps_invalid_drafts_editable() {
     }
     click(&mut view, path[0]);
     flat_frame(&mut view, &ctx, None, None, Some(egui::Key::Escape));
-    assert!(!view.editor.stroking);
+    assert!(!view.editor.gesture_active());
     assert_eq!(bytes(&view), before);
     drop(view);
     std::fs::remove_dir_all(root).unwrap();

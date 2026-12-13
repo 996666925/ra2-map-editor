@@ -164,10 +164,10 @@ fn tunnel_shortcut_enters_route_tool_and_escape_discards_the_draft() {
     });
     assert_eq!(editor.tool, Tool::Tunnel);
     assert_eq!(editor.ui_state.tab, 2);
-    assert!(editor.tunnel_edit.has_draft());
+    assert!(editor.gesture.tunnel_edit.has_draft());
     editor.cancel_operation(&scene);
     assert_eq!(editor.tool, Tool::Select);
-    assert!(!editor.tunnel_edit.has_draft());
+    assert!(!editor.gesture.tunnel_edit.has_draft());
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -290,7 +290,7 @@ fn page_keys_adjust_template_and_subtile_base_without_writing_the_map() {
     let scene = terrain_scene();
     e.attach(&scene);
     e.activate_terrain_mode(TerrainMode::Template);
-    e.terrain_hover = Some([20, 20]);
+    e.gesture.terrain_hover = Some([20, 20]);
     let before = e
         .session
         .document
@@ -509,7 +509,7 @@ fn choosing_fill_material_keeps_fill_active_and_cannot_change_an_active_stroke()
     e.activate_terrain_mode(TerrainMode::Raise);
     e.smooth_heights = false;
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
-    assert!(e.stroking);
+    assert!(e.gesture_active());
     e.activate_terrain_mode(TerrainMode::CliffOutline);
     e.select_terrain_material(1, false);
     assert_eq!(e.tool, Tool::Terrain);

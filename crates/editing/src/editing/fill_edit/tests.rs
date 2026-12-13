@@ -180,10 +180,12 @@ fn fill_drag_previews_without_writing_and_freezes_material_and_lat_until_sidebar
     e.pointer(&scene, Some([22, 22]), true, true, false, None);
     e.pointer(&scene, Some([20, 20]), false, true, false, None);
     let plan = e
+        .gesture
         .fill
         .generate(e.session.document.as_ref().unwrap(), &scene)
         .unwrap();
     let cached = e
+        .gesture
         .fill
         .generate(e.session.document.as_ref().unwrap(), &scene)
         .unwrap();
@@ -219,7 +221,7 @@ fn fill_drag_previews_without_writing_and_freezes_material_and_lat_until_sidebar
     for (&at, &v) in &plan.edits {
         assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
     }
-    assert_eq!(e.feedback.len(), 9);
+    assert_eq!(e.gesture.feedback.len(), 9);
     assert_eq!(
         e.session
             .document
@@ -297,9 +299,9 @@ fn fill_cancel_does_not_write_and_release_samples_the_final_endpoint() {
     assert!(e.session.document.as_ref().unwrap().undo_name().is_none());
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, Some([22, 21]), false, false, true, None);
-    assert_eq!(e.feedback.len(), 6);
+    assert_eq!(e.gesture.feedback.len(), 6);
     e.pointer(&scene, Some([25, 25]), true, false, true, None);
-    assert_eq!(e.feedback, BTreeSet::from([[25, 25]]));
+    assert_eq!(e.gesture.feedback, BTreeSet::from([[25, 25]]));
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -329,7 +331,8 @@ fn fill_brush_interpolates_a_bent_stroke_and_commits_the_exact_plan() {
         );
     });
     assert_eq!(
-        e.fill
+        e.gesture
+            .fill
             .preview
             .as_ref()
             .unwrap()
@@ -351,6 +354,7 @@ fn fill_brush_interpolates_a_bent_stroke_and_commits_the_exact_plan() {
     );
     e.pointer(&scene, Some([23, 24]), false, true, false, None);
     let plan = e
+        .gesture
         .fill
         .generate(e.session.document.as_ref().unwrap(), &scene)
         .unwrap();
@@ -373,6 +377,7 @@ fn fill_brush_interpolates_a_bent_stroke_and_commits_the_exact_plan() {
     );
     e.pointer(&scene, Some([23, 20]), false, true, false, None);
     let revisited = e
+        .gesture
         .fill
         .generate(e.session.document.as_ref().unwrap(), &scene)
         .unwrap();
@@ -434,7 +439,8 @@ fn fill_brush_does_not_bridge_a_gap_and_cancel_keeps_the_map_unchanged() {
     e.pointer(&scene, None, false, true, false, None);
     e.pointer(&scene, Some(second), false, true, false, None);
     assert_eq!(
-        e.fill
+        e.gesture
+            .fill
             .generate(e.session.document.as_ref().unwrap(), &scene)
             .unwrap()
             .cells,
@@ -456,7 +462,7 @@ fn fill_brush_does_not_bridge_a_gap_and_cancel_keeps_the_map_unchanged() {
 
     e.pointer(&scene, Some(first), true, true, false, None);
     e.pointer(&scene, Some([21, 20]), false, false, true, None);
-    assert_eq!(e.feedback, (17..=21).map(|x| [x, 20]).collect());
+    assert_eq!(e.gesture.feedback, (17..=21).map(|x| [x, 20]).collect());
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -677,6 +683,7 @@ fn ice_fill_captures_the_gesture_and_skips_protected_cells() {
     editor.brush = 1;
     editor.pointer(&scene, Some([21, 21]), false, true, false, None);
     let plan = editor
+        .gesture
         .fill
         .generate(editor.session.document.as_ref().unwrap(), &scene)
         .unwrap();
@@ -744,6 +751,7 @@ fn ice_fill_captures_the_gesture_and_skips_protected_cells() {
     editor.ice_fill_growth = true;
     editor.pointer(&scene, Some([20, 20]), true, true, false, None);
     let plan = editor
+        .gesture
         .fill
         .generate(editor.session.document.as_ref().unwrap(), &scene)
         .unwrap();
@@ -788,12 +796,12 @@ fn ice_fill_captures_the_gesture_and_skips_protected_cells() {
     // A resource refresh that disables ice cancels the current gesture without
     // reverting the previous stroke or falling through to the ground brush.
     editor.pointer(&scene, Some([22, 20]), true, true, false, None);
-    assert!(editor.stroking);
+    assert!(editor.gesture_active());
     let refreshed = setup();
     editor.sync_ice_tool(&refreshed);
     assert_eq!(editor.tool, Tool::Select);
     assert_ne!(editor.terrain_mode, TerrainMode::IceFill);
-    assert!(!editor.stroking);
+    assert!(!editor.gesture_active());
     editor.pointer(&refreshed, Some([22, 20]), false, false, true, None);
     assert_eq!(
         editor
@@ -954,6 +962,7 @@ fn ice_bank_rebrush_rounds_the_shore_and_can_restore_direct_contact() {
     editor.ice_soften_shore = false;
     editor.pointer(&scene, Some([26, 23]), false, true, false, None);
     let preview = editor
+        .gesture
         .fill
         .generate(editor.session.document.as_ref().unwrap(), &scene)
         .unwrap();

@@ -167,7 +167,7 @@ impl MapView {
         {
             return;
         }
-        if self.editor.stroking
+        if self.editor.gesture_active()
             && let Some(scene) = &self.scene
         {
             self.editor.pointer(scene, None, false, false, true, None);
@@ -187,7 +187,7 @@ impl MapView {
     }
     fn refresh_resources_with_mode(&mut self, directory: PathBuf, map_resources_only: bool) {
         if self.loading
-            || self.editor.stroking
+            || self.editor.gesture_active()
             || !self.workbench.map_settings.allow_leave()
             || !self.workbench.mission.allow_leave()
             || !self.editor.check_property_draft()
@@ -251,7 +251,7 @@ impl MapView {
             self.status = e.to_string();
             return;
         }
-        if self.editor.stroking
+        if self.editor.gesture_active()
             && let Some(scene) = &self.scene
         {
             self.editor.pointer(scene, None, false, false, true, None);
@@ -380,7 +380,7 @@ impl MapView {
             && mission_can_leave
             && (self.editor.dirty() || self.editor.saving)
         {
-            if self.editor.stroking
+            if self.editor.gesture_active()
                 && let Some(scene) = &self.scene
             {
                 self.editor.pointer(scene, None, false, false, true, None);
@@ -403,7 +403,7 @@ impl MapView {
                 }
             }
         }
-        if self.editor.refresh && !self.workbench.management.open && !self.editor.stroking {
+        if self.editor.refresh && !self.workbench.management.open && !self.editor.gesture_active() {
             self.editor.refresh = false;
             self.generation += 1;
             self.loading = true;
@@ -547,9 +547,7 @@ impl MapView {
                         self.center = scene.bounds.center();
                         self.fit = true;
                     } else {
-                        if !self.editor.stroking {
-                            self.editor.feedback.clear();
-                        }
+                        self.editor.clear_completed_feedback();
                         self.editor
                             .update_resource_profile(Some(scene.revision.id()));
                         if !visual_reused {
@@ -687,14 +685,14 @@ impl MapView {
                             } else {
                                 start_management = ui
                                     .add_enabled(
-                                        editing && !self.loading && !self.editor.stroking,
+                                        editing && !self.loading && !self.editor.gesture_active(),
                                         egui::Button::new(tr!("多地图模式")),
                                     )
                                     .clicked();
                                 if ui.available_width() > 600. {
                                     theme::badge(ui, &scene.source.header.theater, theme::BLUE);
                                 }
-                                ui.add_enabled_ui(editing && !self.editor.stroking, |ui| {
+                                ui.add_enabled_ui(editing && !self.editor.gesture_active(), |ui| {
                                     if ui
                                         .toggle_value(&mut framework, tr!("框架"))
                                         .on_hover_text(tr!("Ctrl+F：框架模式，简化悬崖与坡道外观；开启时关闭 2D 地形。"))
@@ -802,7 +800,7 @@ impl MapView {
             && !crate::form_edit::popup_open(ui.ctx());
         if keyboard
             && !self.workbench.management.open
-            && !self.editor.stroking
+            && !self.editor.gesture_active()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
         {
             framework = !framework;
@@ -812,7 +810,7 @@ impl MapView {
         }
         if keyboard
             && !self.workbench.management.open
-            && !self.editor.stroking
+            && !self.editor.gesture_active()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2))
         {
             flat = !flat;
@@ -891,7 +889,7 @@ impl MapView {
         });
         if primary_press && response.contains_pointer() {
             response.request_focus();
-            if keyboard && space && !self.editor.stroking {
+            if keyboard && space && !self.editor.gesture_active() {
                 self.workbench.canvas_pan = true;
             }
         }
@@ -899,7 +897,7 @@ impl MapView {
         if secondary_press
             && response.contains_pointer()
             && editing
-            && (self.editor.stroking
+            && (self.editor.gesture_active()
                 || matches!(
                     self.editor.tool,
                     crate::editing::Tool::Paste
@@ -1098,7 +1096,7 @@ impl MapView {
             drag_pos.and_then(pick)
         };
         let cliff_polyline = self.editor.cliff_polyline_selected();
-        let projected_cliff_start = cliff_polyline && !self.editor.stroking;
+        let projected_cliff_start = cliff_polyline && !self.editor.gesture_active();
         // Keep the projection plane fixed for off-map cliff vertices so
         // returning to the first point still closes a draft over uneven land.
         if let Some(index) = drag_hit
@@ -1145,7 +1143,7 @@ impl MapView {
         if keyboard
             && !panning
             && response.hovered()
-            && !self.editor.stroking
+            && !self.editor.gesture_active()
             && self.editor.tool == crate::editing::Tool::Terrain
             && self.editor.terrain_mode == ra2_map_scene::terrain_tools::TerrainMode::Flatten
             && let Some(at) = at
@@ -1190,7 +1188,7 @@ impl MapView {
                     }
                     cut_preview.as_ref().map(|cached| cached.gpu.clone())
                 } else {
-                    if !editor.stroking {
+                    if !editor.gesture_active() {
                         *cut_preview = None;
                     }
                     None
@@ -1222,7 +1220,7 @@ impl MapView {
                 draw_terrain_preview(&mut self.editor);
             }
             self.editor.tunnel_preview(&painter, scene, rect, &camera);
-            for &cell in &self.editor.feedback {
+            for &cell in self.editor.feedback() {
                 painter.add(egui::Shape::closed_line(
                     crate::flat_view::points(cell, rect, &camera).to_vec(),
                     egui::Stroke::new(1., egui::Color32::LIGHT_GREEN),
@@ -1312,7 +1310,7 @@ impl MapView {
         }
         let task_navigation = !self.workbench.mission.picking()
             && editing
-            && !self.editor.stroking
+            && !self.editor.gesture_active()
             && task_hit.is_some()
             && response.contains_pointer()
             && ui.input(|i| i.modifiers.ctrl);
@@ -1374,7 +1372,8 @@ impl MapView {
         if preview_after_pointer {
             draw_terrain_preview(&mut self.editor);
         }
-        if editing && !panning && !self.workbench.cancel_secondary && !self.editor.stroking {
+        if editing && !panning && !self.workbench.cancel_secondary && !self.editor.gesture_active()
+        {
             if response.secondary_clicked() && marker.is_some() {
                 self.editor.select_from_canvas(marker);
             }

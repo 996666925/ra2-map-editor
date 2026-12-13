@@ -259,6 +259,10 @@ impl PreviewDrawOrder {
 }
 
 impl PlateauEdit {
+    pub fn active(&self) -> bool {
+        self.gesture.is_some()
+    }
+
     pub fn cancel(&mut self) {
         *self = Self::default();
     }
@@ -590,7 +594,8 @@ impl Editor {
     }
 
     pub(crate) fn has_polyline_draft(&self) -> bool {
-        self.plateau
+        self.gesture
+            .plateau
             .gesture
             .as_ref()
             .is_some_and(|g| click_polyline(g.mode))
@@ -601,7 +606,8 @@ impl Editor {
     }
 
     pub fn tracks_projected_hover(&self) -> bool {
-        self.plateau
+        self.gesture
+            .plateau
             .gesture
             .as_ref()
             .is_some_and(|g| g.cut.is_some() || click_polyline(g.mode))
@@ -614,11 +620,11 @@ impl Editor {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
             self.finish_plateau(scene);
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)) {
-            let g = self.plateau.gesture.as_mut().unwrap();
+            let g = self.gesture.plateau.gesture.as_mut().unwrap();
             if g.path.len() > 1 {
                 g.path.pop();
-                self.plateau.preview = None;
-                self.plateau.road_draft.truncate(g.path.len());
+                self.gesture.plateau.preview = None;
+                self.gesture.plateau.road_draft.truncate(g.path.len());
             } else {
                 self.cancel_active(scene);
             }
@@ -626,21 +632,22 @@ impl Editor {
     }
 
     fn finish_plateau(&mut self, scene: &MapScene) {
-        let Some(g) = self.plateau.gesture.as_ref() else {
+        let Some(g) = self.gesture.plateau.gesture.as_ref() else {
             return;
         };
         let last = *g.path.last().unwrap();
         let mode = g.mode;
         let two_point_cut = g.cut.is_some();
         let closed_cliff_polyline = closed_high_cliff(mode, &g.path, g.high_left);
-        let result = self.plateau.generate(
+        let result = self.gesture.plateau.generate(
             self.session.document.as_ref().unwrap(),
             scene,
             last,
             self.cliff_cut,
         );
         let bridge_repair_huts = if mode == TerrainMode::Bridge {
-            self.plateau
+            self.gesture
+                .plateau
                 .preview
                 .as_ref()
                 .map(|preview| preview.bridge_repair_huts.clone())
@@ -653,13 +660,19 @@ impl Editor {
             && let Err(ref e) = result
         {
             if two_point_cut {
-                self.plateau.gesture.as_mut().unwrap().path.truncate(1);
+                self.gesture
+                    .plateau
+                    .gesture
+                    .as_mut()
+                    .unwrap()
+                    .path
+                    .truncate(1);
             }
             self.status = crate::i18n::text(e).to_owned();
             return;
         }
-        self.plateau.cancel();
-        self.stroking = false;
+        self.gesture.plateau.cancel();
+
         match result {
             Ok(plan) => {
                 let hut_count = bridge_repair_huts.len();
@@ -678,11 +691,11 @@ impl Editor {
                             // Do not re-mirror the fitted subtiles or bridge overlays.
                             self.gesture.pending_symmetry = None;
                         }
-                        self.feedback = cells.into_iter().collect();
+                        self.gesture.feedback = cells.into_iter().collect();
                         self.commit(scene, mode.name());
                         if mode == TerrainMode::PlateauCut {
                             let doc = self.session.document.as_ref().unwrap();
-                            self.plateau.committed_cut = Some(CommittedCut {
+                            self.gesture.plateau.committed_cut = Some(CommittedCut {
                                 plan: plan.clone(),
                                 document: doc.id,
                                 revision: doc.edit_revision(),
@@ -692,7 +705,7 @@ impl Editor {
                         self.status = tr!(
                             "{arg0} · {arg1} 格 · {arg2} 个地形模板 · {arg3} 个桥面格",
                             arg0 = mode.name(),
-                            arg1 = self.feedback.len(),
+                            arg1 = self.gesture.feedback.len(),
                             arg2 = plan.cliffs.len(),
                             arg3 = plan.overlays.len()
                         );
@@ -712,7 +725,8 @@ impl Editor {
     }
 
     pub fn plateau_preview_plan(&mut self, scene: &MapScene, at: Cell) -> Result<Arc<PlateauPlan>> {
-        self.plateau
+        self.gesture
+            .plateau
             .generate(
                 self.session
                     .document
@@ -730,7 +744,7 @@ impl Editor {
         scene: &MapScene,
         at: Option<Cell>,
     ) -> Option<Arc<PlateauPlan>> {
-        if let Some(gesture) = &self.plateau.gesture {
+        if let Some(gesture) = &self.gesture.plateau.gesture {
             let at = at?;
             if gesture.mode != TerrainMode::PlateauCut
                 || gesture.cut.is_some() && at == gesture.start
@@ -739,14 +753,14 @@ impl Editor {
             }
             return self.plateau_preview_plan(scene, at).ok();
         }
-        let committed = self.plateau.committed_cut.as_ref()?;
+        let committed = self.gesture.plateau.committed_cut.as_ref()?;
         if self.session.document.as_ref().is_some_and(|doc| {
             doc.id == committed.document && doc.edit_revision() == committed.revision
         }) && committed.previous_scene.as_ptr() == Arc::as_ptr(&scene.visual)
         {
             Some(committed.plan.clone())
         } else {
-            self.plateau.committed_cut = None;
+            self.gesture.plateau.committed_cut = None;
             None
         }
     }
@@ -759,12 +773,12 @@ impl Editor {
         down: bool,
         release: bool,
     ) -> bool {
-        if self.plateau.gesture.is_none()
+        if self.gesture.plateau.gesture.is_none()
             && !(self.tool == Tool::Terrain && self.terrain_mode.planned())
         {
             return false;
         }
-        if let Some(g) = self.plateau.gesture.as_mut()
+        if let Some(g) = self.gesture.plateau.gesture.as_mut()
             && g.cut.is_some()
         {
             if press && let Some(at) = at {
@@ -773,7 +787,7 @@ impl Editor {
             }
             return true;
         }
-        if let Some(g) = self.plateau.gesture.as_mut()
+        if let Some(g) = self.gesture.plateau.gesture.as_mut()
             && click_polyline(g.mode)
         {
             if g.mode == TerrainMode::RoadPolyline {
@@ -828,10 +842,10 @@ impl Editor {
             } else {
                 None
             };
-            self.plateau.cancel();
-            self.feedback.clear();
-            self.stroking = true;
-            self.plateau.gesture = Some(Gesture {
+            self.gesture.plateau.cancel();
+            self.gesture.feedback.clear();
+
+            self.gesture.plateau.gesture = Some(Gesture {
                 mode: self.terrain_mode,
                 symmetry: (self.symmetry, self.symmetry_offset(scene)),
                 base: if two_point_cut {
@@ -875,7 +889,7 @@ impl Editor {
                 return true;
             }
         }
-        if let Some(g) = self.plateau.gesture.as_mut() {
+        if let Some(g) = self.gesture.plateau.gesture.as_mut() {
             if g.mode == TerrainMode::Road {
                 g.road_axis_lock = self.gesture.brush_shift;
             }
@@ -883,7 +897,7 @@ impl Editor {
                 if (down || press || release)
                     && brush.sample(self.session.document.as_ref().unwrap(), at)
                 {
-                    self.plateau.preview = None;
+                    self.gesture.plateau.preview = None;
                 }
             } else if (down || press || release)
                 && let Some(at) = at
@@ -985,7 +999,7 @@ impl Editor {
             }
         };
         let valid_color = Color32::from_rgb(80, 220, 170);
-        if self.plateau.gesture.is_none() {
+        if self.gesture.plateau.gesture.is_none() {
             if matches!(
                 self.terrain_mode,
                 TerrainMode::ShoreRepair | TerrainMode::CliffRepair
@@ -1002,7 +1016,7 @@ impl Editor {
             painter.text(
                 rect.left_top() + egui::vec2(12., 12.),
                 egui::Align2::LEFT_TOP,
-                if self.picking_height {
+                if self.gesture.picking_height {
                     tr!("点击崖顶或地面拾取高度；此次点击不会修改地图。")
                 } else if self.two_point_cut_selected() {
                     tr!("第一点请点在悬崖下方的低地")
@@ -1020,7 +1034,7 @@ impl Editor {
             );
             return;
         }
-        let gesture = self.plateau.gesture.as_ref().unwrap();
+        let gesture = self.gesture.plateau.gesture.as_ref().unwrap();
         let mode = gesture.mode;
         if at == gesture.start
             && gesture
@@ -1039,19 +1053,22 @@ impl Editor {
             );
             return;
         }
-        let starting_road = self.plateau.gesture.as_ref().is_some_and(|g| {
+        let starting_road = self.gesture.plateau.gesture.as_ref().is_some_and(|g| {
             g.mode == TerrainMode::RoadPolyline
                 && g.path.len() == 1
                 && g.road_endpoint(at) == g.start
         });
-        let result = self.plateau.generate(doc, scene, at, self.cliff_cut);
+        let result = self
+            .gesture
+            .plateau
+            .generate(doc, scene, at, self.cliff_cut);
         let error = result
             .as_ref()
             .err()
             .filter(|_| !starting_road)
             .map(|e| crate::i18n::text(e).to_owned());
-        let plan = self.plateau.displayed_plan(result);
-        let road_draft = self.plateau.road_draft_end().is_some();
+        let plan = self.gesture.plateau.displayed_plan(result);
+        let road_draft = self.gesture.plateau.road_draft_end().is_some();
         let guide_color = if error.is_none() {
             valid_color
         } else {
@@ -1059,6 +1076,7 @@ impl Editor {
         };
         let color = if road_draft { valid_color } else { guide_color };
         if let Some(brush) = self
+            .gesture
             .plateau
             .gesture
             .as_ref()
@@ -1098,7 +1116,7 @@ impl Editor {
                     TerrainMode::HeightFill | TerrainMode::CliffHeightRepair
                 ) || plan.cliffs.iter().any(|stamp| !stamp.fits(doc, scene));
                 if self.framework && !replaces_terrain {
-                    for &(at, value) in self.plateau.draw_order.edits(&plan) {
+                    for &(at, value) in self.gesture.plateau.draw_order.edits(&plan) {
                         self.ui_state.framework_textures.draw(
                             painter,
                             scene,
@@ -1116,7 +1134,7 @@ impl Editor {
                     // Filled water and restored ground are part of the ghost too.
                     let stamped: BTreeSet<_> =
                         plan.cliffs.iter().map(|s| (s.tile, s.origin)).collect();
-                    for &(at, v) in self.plateau.draw_order.edits(&plan) {
+                    for &(at, v) in self.gesture.plateau.draw_order.edits(&plan) {
                         let Some(&tile) = scene.palette.raw_ids.get(&v.tile) else {
                             continue;
                         };
@@ -1249,7 +1267,8 @@ impl Editor {
                 for (&at, &(id, frame)) in overlays {
                     let high = vera20k_core::rules::overlay_types::is_high_bridge_index(id);
                     let level = if high || error.is_some() {
-                        self.plateau
+                        self.gesture
+                            .plateau
                             .preview
                             .as_ref()
                             .and_then(|p| p.bridge_levels.get(&at).copied())
@@ -1300,7 +1319,7 @@ impl Editor {
                         }
                     }
                 }
-                if let Some(preview) = &self.plateau.preview {
+                if let Some(preview) = &self.gesture.plateau.preview {
                     for record in &preview.bridge_repair_huts {
                         let Some(at) = record.cell() else { continue };
                         let level = plan
@@ -1328,7 +1347,7 @@ impl Editor {
                         }
                     }
                 }
-                let g = self.plateau.gesture.as_ref().unwrap();
+                let g = self.gesture.plateau.gesture.as_ref().unwrap();
                 let heights = if g.mode == TerrainMode::CliffHeightRepair {
                     tr!("低地基准 {arg0} 层；保留原悬崖子块", arg0 = plan.base)
                 } else if g.mode == TerrainMode::HeightFill {
@@ -1412,7 +1431,7 @@ impl Editor {
                 );
             }
             None => {
-                let g = self.plateau.gesture.as_ref().unwrap();
+                let g = self.gesture.plateau.gesture.as_ref().unwrap();
                 match g.mode {
                     // The cut tools draw their own guide on the original terrain below.
                     TerrainMode::PlateauCut => {}
@@ -1460,7 +1479,7 @@ impl Editor {
                 );
             }
         }
-        if let Some(g) = self.plateau.gesture.as_ref()
+        if let Some(g) = self.gesture.plateau.gesture.as_ref()
             && g.mode == TerrainMode::Road
         {
             let point = |at: Cell| {
@@ -1484,7 +1503,7 @@ impl Editor {
                 4.,
             ));
         }
-        if let Some(g) = self.plateau.gesture.as_ref()
+        if let Some(g) = self.gesture.plateau.gesture.as_ref()
             && click_polyline(g.mode)
         {
             let water = g.mode == TerrainMode::WaterPolyline;
@@ -1548,7 +1567,7 @@ impl Editor {
             }
         }
         if let Some(rectangle_start) =
-            self.plateau.gesture.as_ref().and_then(|g| {
+            self.gesture.plateau.gesture.as_ref().and_then(|g| {
                 (g.mode == TerrainMode::PlateauCut && g.cut.is_none()).then_some(g.start)
             })
         {
@@ -1577,7 +1596,7 @@ impl Editor {
                 painter.circle_filled(center, 3., stroke.color);
             }
         }
-        if let Some(g) = self.plateau.gesture.as_ref()
+        if let Some(g) = self.gesture.plateau.gesture.as_ref()
             && let Some(draft) = &g.cut
         {
             let level = draft.base().map_or(g.base, |base| base + 4);
@@ -1621,7 +1640,7 @@ impl Editor {
 
     pub(super) fn plateau_options(&mut self, ui: &mut egui::Ui, scene: &MapScene) {
         if self.terrain_mode == TerrainMode::PlateauCut {
-            ui.add_enabled_ui(!self.stroking, |ui| {
+            ui.add_enabled_ui(!self.gesture_active(), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(tr!("切除方式"));
                     ui.selectable_value(
@@ -1644,6 +1663,7 @@ impl Editor {
                 ui.selectable_value(&mut self.cliff_cut.side, CutSide::Right, tr!("右侧"));
             });
             let base = self
+                .gesture
                 .plateau
                 .gesture
                 .as_ref()
@@ -1674,7 +1694,7 @@ impl Editor {
             return;
         }
         if self.terrain_mode == TerrainMode::CliffPolyline {
-            ui.add_enabled_ui(!self.stroking, |ui| {
+            ui.add_enabled_ui(!self.gesture_active(), |ui| {
                 let label = ui.label(tr!("高侧方向"));
                 egui::ComboBox::from_id_salt("cliff-polyline-high-side")
                     .selected_text(if self.cliff_high_left {
@@ -1696,7 +1716,7 @@ impl Editor {
         }
         if self.terrain_mode == TerrainMode::CliffRepair {
             ui.add_enabled(
-                !self.stroking,
+                !self.gesture_active(),
                 egui::Slider::new(&mut self.cliff_brush_width, 1..=MAX_BRUSH_SIZE)
                     .text(tr!("画笔宽度（格）")),
             );
@@ -1741,7 +1761,7 @@ impl Editor {
                     RoadStyle::Paved => tr!("铺装公路（3 格宽）"),
                     RoadStyle::Dirt => tr!("土路（2 格宽）"),
                 };
-                ui.add_enabled_ui(self.plateau.road_draft_end().is_none(), |ui| {
+                ui.add_enabled_ui(self.gesture.plateau.road_draft_end().is_none(), |ui| {
                     egui::ComboBox::from_id_salt("road_style")
                         .selected_text(label(self.road_style))
                         .show_ui(ui, |ui| {
@@ -1768,7 +1788,7 @@ impl Editor {
                 }
                 TerrainMode::ShoreRepair => {
                     ui.add_enabled(
-                        !self.stroking,
+                        !self.gesture_active(),
                         egui::Slider::new(&mut self.shore_brush_width, 1..=MAX_BRUSH_SIZE)
                             .text(tr!("画笔宽度（格）")),
                     );
@@ -1799,6 +1819,7 @@ impl Editor {
             if self.terrain_mode == TerrainMode::RoadPolyline {
                 ui.small(tr!("按住 Shift 锁定下一段的轴向。"));
                 let ready = self
+                    .gesture
                     .plateau
                     .gesture
                     .as_ref()

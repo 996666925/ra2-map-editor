@@ -102,10 +102,17 @@ impl Editor {
     /// The brush follows the ground image under the cursor while a raised or
     /// lowered preview is being drawn over the committed terrain.
     pub fn flatten_hover(&self, scene: &MapScene, world: egui::Pos2) -> Option<Cell> {
-        if !self.flatten.active() {
+        if !self.gesture.flatten.active() {
             return None;
         }
-        let plan = self.flatten.preview.as_ref()?.result.as_ref().ok()?;
+        let plan = self
+            .gesture
+            .flatten
+            .preview
+            .as_ref()?
+            .result
+            .as_ref()
+            .ok()?;
         let mut cells: Vec<_> = plan.edits.iter().collect();
         cells.sort_by_key(|(at, _)| (u32::from(at[0]) + u32::from(at[1]), at[0]));
         for (&at, v) in cells.into_iter().rev() {
@@ -144,7 +151,7 @@ impl Editor {
         down: bool,
         release: bool,
     ) -> bool {
-        if !self.flatten.active()
+        if !self.gesture.flatten.active()
             && !(self.tool == Tool::Terrain && self.terrain_mode == TerrainMode::Flatten)
         {
             return false;
@@ -170,8 +177,8 @@ impl Editor {
             };
             self.flatten_level = level;
             self.gesture.stroke = None;
-            self.flatten.cancel();
-            self.flatten.gesture = Some(Gesture {
+            self.gesture.flatten.cancel();
+            self.gesture.flatten.gesture = Some(Gesture {
                 last: None,
                 cells: BTreeSet::new(),
                 segment: None,
@@ -181,10 +188,9 @@ impl Editor {
                 lat: self.auto_lat,
                 options,
             });
-            self.feedback.clear();
-            self.stroking = true;
+            self.gesture.feedback.clear();
         }
-        if let Some(g) = &mut self.flatten.gesture {
+        if let Some(g) = &mut self.gesture.flatten.gesture {
             if let Some(origin) = self.gesture.brush_direction.line_origin() {
                 let saved = g.segment.get_or_insert_with(|| g.cells.clone());
                 if at.is_some() && g.last != at {
@@ -219,23 +225,24 @@ impl Editor {
                 g.last = None;
             }
             let result = self
+                .gesture
                 .flatten
                 .plan(self.session.document.as_ref().unwrap(), scene);
             if let Ok(plan) = &result {
-                self.feedback = plan.edits.keys().copied().collect();
+                self.gesture.feedback = plan.edits.keys().copied().collect();
             }
             if release || !down {
-                self.flatten.cancel();
-                self.stroking = false;
+                self.gesture.flatten.cancel();
+
                 match result {
                     Ok(plan) => match plan.apply(self.session.document.as_mut().unwrap()) {
                         Ok(cells) => {
-                            self.feedback = cells.into_iter().collect();
+                            self.gesture.feedback = cells.into_iter().collect();
                             self.commit(scene, TerrainMode::Flatten.name());
                             self.status = tr!(
                                 "平整至 {arg0} 层 · {arg1} 格",
                                 arg0 = plan.base,
-                                arg1 = self.feedback.len()
+                                arg1 = self.gesture.feedback.len()
                             );
                         }
                         Err(e) => self.abort_stroke(scene, e),
@@ -255,6 +262,7 @@ impl Editor {
         camera: &crate::camera::MapCamera,
     ) {
         let result = self
+            .gesture
             .flatten
             .plan(self.session.document.as_ref().unwrap(), scene);
         match result {

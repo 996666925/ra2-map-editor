@@ -48,6 +48,49 @@ fn document_edit_rolls_back_failures_and_commits_success_once() {
 }
 
 #[test]
+fn document_edits_cannot_interleave_with_an_active_region_gesture() {
+    let (mut editor, _, root) = editor();
+    let scene = terrain_scene();
+    editor.attach(&scene);
+    editor.tool = Tool::Region;
+    editor.pointer(&scene, Some([20, 20]), true, true, false, None);
+    assert!(editor.gesture_active());
+
+    let mut edit_called = false;
+    let result = editor.edit_document(&scene, "interleaved edit", |_| {
+        edit_called = true;
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert!(!edit_called);
+
+    let mut replace_called = false;
+    let result = editor.replace_document_state(|_| {
+        replace_called = true;
+        Ok((false, ()))
+    });
+    assert!(result.is_err());
+    assert!(!replace_called);
+
+    editor.cancel_active(&scene);
+    assert!(!editor.gesture_active());
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn selecting_without_a_brush_does_not_create_an_active_gesture() {
+    let (mut editor, _, root) = editor();
+    let scene = terrain_scene();
+    editor.attach(&scene);
+    editor.pointer(&scene, Some([20, 20]), true, false, true, None);
+
+    assert!(!editor.gesture_active());
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn document_replacement_and_load_preparation_own_lifecycle_transitions() {
     let (mut editor, _, root) = editor();
     let scene = terrain_scene();

@@ -1656,9 +1656,9 @@ impl TunnelEdit {
 
 impl Editor {
     pub(super) fn tunnel_options(&mut self, ui: &mut egui::Ui, scene: &MapScene) {
-        let mut state = std::mem::take(&mut self.tunnel_edit);
+        let mut state = std::mem::take(&mut self.gesture.tunnel_edit);
         state.options(ui, scene, self);
-        self.tunnel_edit = state;
+        self.gesture.tunnel_edit = state;
     }
 
     pub fn tunnel_preview(
@@ -1668,7 +1668,9 @@ impl Editor {
         rect: egui::Rect,
         camera: &MapCamera,
     ) {
-        self.tunnel_edit.draw(painter, scene, rect, camera, self);
+        self.gesture
+            .tunnel_edit
+            .draw(painter, scene, rect, camera, self);
     }
 }
 

@@ -95,7 +95,7 @@ fn shift_object_brush_locks_both_axes_and_preserves_undo_and_cancel() {
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, Some([24, 21]), false, true, false, None);
     e.pointer(&scene, Some([21, 27]), false, true, false, None);
-    assert_eq!(e.feedback, BTreeSet::from([[20, 20], [21, 20]]));
+    assert_eq!(e.gesture.feedback, BTreeSet::from([[20, 20], [21, 20]]));
     assert_eq!(
         e.records.values().filter(|r| r.section == "Units").count(),
         2
@@ -142,9 +142,9 @@ fn shift_object_brush_locks_both_axes_and_preserves_undo_and_cancel() {
     e.pointer(&scene, Some([20, 22]), true, true, false, None);
     e.pointer(&scene, Some([21, 26]), false, true, false, None);
     e.pointer(&scene, Some([26, 28]), false, true, false, None);
-    assert_eq!(e.feedback, (22..=28).map(|y| [20, y]).collect());
+    assert_eq!(e.gesture.feedback, (22..=28).map(|y| [20, y]).collect());
     e.pointer(&scene, Some([26, 24]), false, true, false, None);
-    assert_eq!(e.feedback, (22..=24).map(|y| [20, y]).collect());
+    assert_eq!(e.gesture.feedback, (22..=24).map(|y| [20, y]).collect());
     e.cancel_operation(&scene);
     assert_eq!(
         e.session
@@ -160,7 +160,7 @@ fn shift_object_brush_locks_both_axes_and_preserves_undo_and_cancel() {
     e.pointer(&scene, Some([22, 22]), true, true, false, None);
     e.pointer(&scene, Some([26, 23]), false, true, false, None);
     e.pointer(&scene, Some([24, 23]), false, false, true, None);
-    assert_eq!(e.feedback, (22..=24).map(|x| [x, 22]).collect());
+    assert_eq!(e.gesture.feedback, (22..=24).map(|x| [x, 22]).collect());
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -173,15 +173,22 @@ fn occupancy_is_shared_during_retraction_and_rebuilt_for_each_new_stroke() {
     start(&mut e, "Units", "HTNK");
     e.brush_modifiers(egui::Modifiers::SHIFT);
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
-    let occupancy = e.object_brush.gesture.as_ref().unwrap().occupancy.clone();
+    let occupancy = e
+        .gesture
+        .object_brush
+        .gesture
+        .as_ref()
+        .unwrap()
+        .occupancy
+        .clone();
     e.pointer(&scene, Some([24, 20]), false, true, false, None);
     e.pointer(&scene, Some([21, 20]), false, true, false, None);
     assert!(Arc::ptr_eq(
         &occupancy,
-        &e.object_brush.gesture.as_ref().unwrap().occupancy
+        &e.gesture.object_brush.gesture.as_ref().unwrap().occupancy
     ));
     e.pointer(&scene, Some([21, 20]), false, false, true, None);
-    assert!(e.object_brush.gesture.is_none());
+    assert!(e.gesture.object_brush.gesture.is_none());
     let after = e
         .session
         .document
@@ -194,17 +201,29 @@ fn occupancy_is_shared_during_retraction_and_rebuilt_for_each_new_stroke() {
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     assert!(!Arc::ptr_eq(
         &occupancy,
-        &e.object_brush.gesture.as_ref().unwrap().occupancy
+        &e.gesture.object_brush.gesture.as_ref().unwrap().occupancy
     ));
     assert!(
-        e.object_brush.gesture.as_ref().unwrap().created.is_empty(),
+        e.gesture
+            .object_brush
+            .gesture
+            .as_ref()
+            .unwrap()
+            .created
+            .is_empty(),
         "last stroke is now a pre-existing obstacle"
     );
     e.pointer(&scene, Some([20, 20]), false, false, true, None);
     e.history(false, &scene);
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     assert_eq!(
-        e.object_brush.gesture.as_ref().unwrap().created.len(),
+        e.gesture
+            .object_brush
+            .gesture
+            .as_ref()
+            .unwrap()
+            .created
+            .len(),
         1,
         "undo releases the obstacle for the next stroke"
     );
@@ -222,13 +241,28 @@ fn occupancy_is_shared_during_retraction_and_rebuilt_for_each_new_stroke() {
     );
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     assert!(
-        e.object_brush.gesture.as_ref().unwrap().created.is_empty(),
+        e.gesture
+            .object_brush
+            .gesture
+            .as_ref()
+            .unwrap()
+            .created
+            .is_empty(),
         "redo restores the obstacle"
     );
     e.cancel_active(&scene);
     e.allow_overlap = true;
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
-    assert_eq!(e.object_brush.gesture.as_ref().unwrap().created.len(), 1);
+    assert_eq!(
+        e.gesture
+            .object_brush
+            .gesture
+            .as_ref()
+            .unwrap()
+            .created
+            .len(),
+        1
+    );
     e.cancel_active(&scene);
     assert_eq!(
         e.session
@@ -281,7 +315,7 @@ fn shift_building_line_shrinks_without_losing_prefix_or_existing_objects() {
     };
     assert_eq!(anchors(&e), BTreeSet::from([[20, 20], [23, 20]]));
     assert!(e.records.contains_key(&existing));
-    assert_eq!(e.object_brush.gesture.as_ref().unwrap().skipped, 0);
+    assert_eq!(e.gesture.object_brush.gesture.as_ref().unwrap().skipped, 0);
     // Releasing Shift fixes this shortened segment before choosing a new one,
     // including when there is no pointer sample between modifier changes.
     e.brush_modifiers(egui::Modifiers::NONE);
@@ -379,14 +413,14 @@ fn object_drag_interpolates_deduplicates_freezes_settings_and_undoes_once() {
         e.records.values().filter(|r| r.section == "Units").count(),
         5
     );
-    assert!(e.stroking);
+    assert!(e.gesture_active());
     assert!(e.session.document.as_ref().unwrap().undo_name().is_none());
     e.tool = Tool::Erase;
     e.section = "Infantry".into();
     e.type_id = "E1".into();
     e.owner = "GDI".into();
     e.pointer(&scene, Some([26, 20]), false, false, true, None);
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     let records: Vec<_> = e
         .records
         .values()
@@ -529,7 +563,7 @@ fn object_drag_cancel_preserves_previous_history_and_reentry_does_not_bridge_the
     };
     let _ = crate::test_support::run_ui(&ctx, input, |ui| e.shortcuts(ui.ctx(), &scene));
     e.pointer(&scene, None, false, false, true, None);
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     assert_eq!(
         e.session
             .document

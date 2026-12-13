@@ -17,10 +17,10 @@ fn repair_options_do_not_change_plateau_or_manual_template_height_settings() {
     assert_eq!(e.template_level, Some(9));
     assert_eq!(e.cliff_repair_base, 3);
     e.activate_terrain_mode(TerrainMode::HeightFill);
-    assert!(e.picking_height);
+    assert!(e.gesture.picking_height);
     e.activate_terrain_mode(TerrainMode::HeightFill);
     assert!(
-        e.picking_height,
+        e.gesture.picking_height,
         "clicking the active tool should not turn off its pending height pick"
     );
     drop(e);
@@ -262,7 +262,7 @@ fn cliff_repair_brush_interpolates_drag_commits_once_cancels_and_redoes() {
         if cancel {
             polyline_key(&mut e, &ctx, &scene, egui::Key::Escape);
             e.pointer(&scene, Some(end), false, false, true, None);
-            assert!(!e.stroking);
+            assert!(!e.gesture_active());
             assert_eq!(
                 e.session
                     .document
@@ -275,7 +275,7 @@ fn cliff_repair_brush_interpolates_drag_commits_once_cancels_and_redoes() {
             );
         } else {
             e.pointer(&scene, Some(end), false, false, true, None);
-            assert!(!e.stroking, "{}", e.status);
+            assert!(!e.gesture_active(), "{}", e.status);
             for (&at, &v) in &plan.edits {
                 assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
             }
@@ -424,7 +424,7 @@ fn cliff_repair_brush_connects_manually_erased_corners_on_flat_ground() {
                 );
             } else {
                 e.pointer(&scene, Some([42, 40]), false, false, true, None);
-                assert!(!e.stroking, "{}", e.status);
+                assert!(!e.gesture_active(), "{}", e.status);
                 for (&at, &v) in &repaired.edits {
                     assert_eq!(e.session.document.as_ref().unwrap().terrain(at), Some(v));
                     assert!(!outline.edits.contains_key(&at) || missing.contains(&at));
@@ -553,7 +553,7 @@ fn cliff_repair_left_brush_rebuilds_misplaced_manual_tiles_as_one_undoable_edit(
             );
         } else {
             e.pointer(&scene, Some(at), false, false, true, None);
-            assert!(!e.stroking, "{}", e.status);
+            assert!(!e.gesture_active(), "{}", e.status);
             for (&cell, &v) in &preview.edits {
                 assert_eq!(e.session.document.as_ref().unwrap().terrain(cell), Some(v));
             }
@@ -621,7 +621,7 @@ fn cliff_repair_brush_reports_no_connection_without_an_empty_history_entry() {
         .to_string();
     assert!(error.contains("未找到可修补的连接"), "{error}");
     e.pointer(&scene, Some([40, 40]), false, false, true, None);
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     assert!(e.status.contains("未找到可修补的连接"), "{}", e.status);
     let doc = e.session.document.as_ref().unwrap();
     assert_eq!(doc.snapshot().bytes().unwrap(), before);

@@ -16,6 +16,12 @@ struct AxisLock {
 }
 
 impl BrushDirection {
+    /// End interpolation and axis locking while retaining the held modifiers.
+    pub fn reset(&mut self) {
+        self.last = None;
+        self.lock = None;
+    }
+
     pub fn set_modifiers(&mut self, shift: bool, line: bool) {
         if self.shift != shift || self.line != line {
             self.lock = None;

@@ -16,14 +16,14 @@ fn reopen(doc: &MapDocument) -> MapDocument {
 }
 
 fn draw_test_tunnel(editor: &mut Editor, scene: &MapScene, points: Vec<Cell>) {
-    let mut state = std::mem::take(&mut editor.tunnel_edit);
+    let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     state.draft = Some(TunnelDraft {
         replace: None,
         points,
         direction: 2,
     });
     state.save_draft(editor, scene).unwrap();
-    editor.tunnel_edit = state;
+    editor.gesture.tunnel_edit = state;
 }
 
 #[test]
@@ -54,11 +54,11 @@ fn reopened_portal_backups_survive_repeated_overlapping_redraws() {
         editor.session.document = Some(reopen(editor.session.document.as_ref().unwrap()));
         let tunnel = rows(editor.session.document.as_ref().unwrap()).remove(0);
         assert!(matches!(tunnel.target, Target::IniLine(_)));
-        let mut state = std::mem::take(&mut editor.tunnel_edit);
+        let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
         state.begin_redraw(&tunnel);
         state.draft.as_mut().unwrap().points = (20..=28).map(|x| [x, 20 + offset]).collect();
         state.save_draft(&mut editor, &scene).unwrap();
-        editor.tunnel_edit = state;
+        editor.gesture.tunnel_edit = state;
         let doc = editor.session.document.as_ref().unwrap();
         assert_eq!(rows(doc).len(), 1);
         let entries = doc.ini_entries(PORTAL_BACKUP_SECTION);
@@ -159,7 +159,7 @@ fn deleting_or_moving_a_tunnel_cannot_strand_a_route_using_its_portal() {
     assert!(delete_tunnel(doc, &scene, owner, None).is_err());
     assert_eq!(doc.snapshot().bytes().unwrap(), original);
 
-    let mut state = std::mem::take(&mut editor.tunnel_edit);
+    let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     state.draft = Some(TunnelDraft {
         replace: Some(owner.target.clone()),
         points: vec![[20, 20], [21, 20]],
@@ -345,7 +345,16 @@ fn redraw_button_and_canvas_replace_the_selected_physical_record() {
         harness.get_by_label("重绘所选").click();
         harness.run();
     }
-    assert!(editor.tunnel_edit.draft.as_ref().unwrap().replace.is_some());
+    assert!(
+        editor
+            .gesture
+            .tunnel_edit
+            .draft
+            .as_ref()
+            .unwrap()
+            .replace
+            .is_some()
+    );
     for at in [[20, 24], [28, 24]] {
         editor.pointer(&scene, Some(at), true, true, false, None);
         editor.pointer(&scene, Some(at), false, false, true, None);
@@ -392,11 +401,11 @@ fn direction_change_updates_art_preserves_raw_tail_and_undoes_together() {
     .unwrap();
     doc.commit("tail");
     let before = doc.snapshot().bytes().unwrap();
-    let mut state = std::mem::take(&mut editor.tunnel_edit);
+    let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     state
         .change_direction(&mut editor, &scene, before_tunnel.target, 6)
         .unwrap();
-    editor.tunnel_edit = state;
+    editor.gesture.tunnel_edit = state;
     let doc = editor.session.document.as_ref().unwrap();
     assert_eq!(doc.ini_value("Tubes", "0").unwrap(), bytes);
     assert_eq!(doc.terrain([28, 20]).unwrap().tile, 2200);
@@ -508,7 +517,7 @@ fn portal_collision_checks_building_foundations_and_direction_failures_are_atomi
     doc.commit("obstacle");
     let tunnel = rows(doc).remove(0);
     let before = doc.snapshot().bytes().unwrap();
-    let mut state = std::mem::take(&mut editor.tunnel_edit);
+    let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     assert!(
         state
             .change_direction(&mut editor, &scene, tunnel.target.clone(), 6)
@@ -540,7 +549,7 @@ fn portal_collision_checks_building_foundations_and_direction_failures_are_atomi
             .tile,
         2201
     );
-    editor.tunnel_edit = state;
+    editor.gesture.tunnel_edit = state;
 
     std::sync::Arc::make_mut(&mut scene.catalog).art =
         std::sync::Arc::new(vera20k_core::rules::art_data::ArtRegistry::from_ini(
@@ -577,17 +586,27 @@ fn release_includes_final_cell_and_history_cancels_stale_redraws() {
     editor.activate_tool(Tool::Tunnel);
     editor.pointer(&scene, Some([20, 20]), true, true, false, None);
     editor.pointer(&scene, Some([28, 20]), false, false, true, None);
-    assert_eq!(editor.tunnel_edit.draft.as_ref().unwrap().points.len(), 9);
-    let mut state = std::mem::take(&mut editor.tunnel_edit);
+    assert_eq!(
+        editor
+            .gesture
+            .tunnel_edit
+            .draft
+            .as_ref()
+            .unwrap()
+            .points
+            .len(),
+        9
+    );
+    let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     state.save_draft(&mut editor, &scene).unwrap();
     let existing = rows(editor.session.document.as_ref().unwrap()).remove(0);
     state.begin_redraw(&existing);
-    editor.tunnel_edit = state;
+    editor.gesture.tunnel_edit = state;
     editor.history(false, &scene);
-    assert!(!editor.tunnel_edit.has_draft());
+    assert!(!editor.gesture.tunnel_edit.has_draft());
     assert!(rows(editor.session.document.as_ref().unwrap()).is_empty());
     // A retained stale command must not silently resurrect an undone row.
-    let mut state = std::mem::take(&mut editor.tunnel_edit);
+    let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     state.begin_redraw(&existing);
     state.draft.as_mut().unwrap().points = (20..=28).map(|x| [x, 24]).collect();
     assert!(state.save_draft(&mut editor, &scene).is_err());
@@ -729,10 +748,10 @@ fn authored_tunnel_is_undoable_redrawable_and_deleted_as_an_ini_record() {
     editor.pointer(&scene, Some([20, 20]), true, true, false, None);
     editor.pointer(&scene, Some([22, 20]), false, true, false, None);
     editor.pointer(&scene, Some([22, 20]), false, false, true, None);
-    editor.tunnel_edit.draft.as_mut().unwrap().direction = 2;
-    let mut state = std::mem::take(&mut editor.tunnel_edit);
+    editor.gesture.tunnel_edit.draft.as_mut().unwrap().direction = 2;
+    let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     state.save_draft(&mut editor, &scene).unwrap();
-    editor.tunnel_edit = state;
+    editor.gesture.tunnel_edit = state;
     let entries = rows(editor.session.document.as_ref().unwrap());
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].entry, [20, 20]);
@@ -767,7 +786,7 @@ fn authored_tunnel_is_undoable_redrawable_and_deleted_as_an_ini_record() {
     let target = rows(editor.session.document.as_ref().unwrap())[0]
         .target
         .clone();
-    let mut state = std::mem::take(&mut editor.tunnel_edit);
+    let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     let existing = rows(editor.session.document.as_ref().unwrap()).remove(0);
     state.begin_redraw(&existing);
     assert_eq!(state.draft.as_ref().unwrap().replace, Some(target.clone()));
@@ -777,7 +796,7 @@ fn authored_tunnel_is_undoable_redrawable_and_deleted_as_an_ini_record() {
             .unwrap();
     }
     state.save_draft(&mut editor, &scene).unwrap();
-    editor.tunnel_edit = state;
+    editor.gesture.tunnel_edit = state;
     let redrawn = rows(editor.session.document.as_ref().unwrap());
     assert_eq!(redrawn.len(), 1);
     assert_eq!(redrawn[0].target, target);
@@ -827,7 +846,7 @@ fn tunnel_assets_are_added_for_a_declared_tunnels_group_and_undo_with_the_route(
     editor.attach(&scene);
     let before_entry = editor.session.document.as_ref().unwrap().terrain([20, 20]);
     let before_exit = editor.session.document.as_ref().unwrap().terrain([28, 20]);
-    let mut state = std::mem::take(&mut editor.tunnel_edit);
+    let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     state.art_family = Some(42);
     state.draft = Some(TunnelDraft {
         replace: None,
@@ -835,7 +854,7 @@ fn tunnel_assets_are_added_for_a_declared_tunnels_group_and_undo_with_the_route(
         direction: 2,
     });
     state.save_draft(&mut editor, &scene).unwrap();
-    editor.tunnel_edit = state;
+    editor.gesture.tunnel_edit = state;
 
     let doc = editor.session.document.as_ref().unwrap();
     assert_eq!(rows(doc).len(), 1);
@@ -847,7 +866,7 @@ fn tunnel_assets_are_added_for_a_declared_tunnels_group_and_undo_with_the_route(
     let old_tunnel = rows(doc).remove(0);
     let before_redraw_entry = doc.terrain([20, 26]);
     let before_redraw_exit = doc.terrain([28, 26]);
-    let mut state = std::mem::take(&mut editor.tunnel_edit);
+    let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     state.begin_redraw(&old_tunnel);
     for at in [[20, 26], [28, 26]] {
         state
@@ -856,7 +875,7 @@ fn tunnel_assets_are_added_for_a_declared_tunnels_group_and_undo_with_the_route(
     }
     state.draft.as_mut().unwrap().direction = 2;
     state.save_draft(&mut editor, &scene).unwrap();
-    editor.tunnel_edit = state;
+    editor.gesture.tunnel_edit = state;
 
     let doc = editor.session.document.as_ref().unwrap();
     let redrawn = rows(doc);

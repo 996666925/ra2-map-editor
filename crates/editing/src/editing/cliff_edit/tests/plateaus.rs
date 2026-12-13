@@ -19,6 +19,7 @@ fn plateau_preview_is_cached_and_matches_release_even_after_tool_and_height_chan
     e.pointer(&scene, Some([30, 30]), true, true, false, None);
     e.pointer(&scene, Some([38, 38]), false, true, false, None);
     let plan = e
+        .gesture
         .plateau
         .generate(
             e.session.document.as_ref().unwrap(),
@@ -28,6 +29,7 @@ fn plateau_preview_is_cached_and_matches_release_even_after_tool_and_height_chan
         )
         .unwrap();
     let same = e
+        .gesture
         .plateau
         .generate(
             e.session.document.as_ref().unwrap(),
@@ -146,8 +148,8 @@ fn outline_release_includes_final_point_and_escape_cancels_without_history() {
         ..Default::default()
     };
     let _ = crate::test_support::run_ui(&ctx, input, |ui| e.shortcuts(ui.ctx(), &scene));
-    assert!(!e.stroking);
-    assert!(e.plateau.gesture.is_none());
+    assert!(!e.gesture_active());
+    assert!(e.gesture.plateau.gesture.is_none());
     e.pointer(&scene, Some([38, 38]), false, false, true, None);
     assert_eq!(
         e.session
@@ -297,7 +299,7 @@ fn plateau_cut_defaults_to_rectangle_and_can_remove_the_whole_plateau() {
 
     e.pointer(&scene, Some(end), false, false, true, None);
     let doc = e.session.document.as_ref().unwrap();
-    assert!(!e.stroking, "{}", e.status);
+    assert!(!e.gesture_active(), "{}", e.status);
     assert_eq!(doc.undo_name(), Some(TerrainMode::PlateauCut.name()));
     for (&at, &v) in &plan.edits {
         assert_eq!(doc.terrain(at), Some(v));
@@ -412,12 +414,15 @@ fn plateau_cut_two_click_draft_updates_settings_and_is_one_history_entry() {
         egui::Shape::Text(t) if t.galley.text().contains("点击第二点提交")
     )));
     assert!(
-        e.plateau.preview.is_none(),
+        e.gesture.plateau.preview.is_none(),
         "a stationary first point needs no plan"
     );
     e.pointer(&scene, Some(end), false, true, false, None);
     e.pointer(&scene, Some(end), false, false, true, None);
-    assert!(e.stroking, "drag and release don't place the second point");
+    assert!(
+        e.gesture_active(),
+        "drag and release don't place the second point"
+    );
     let assert_cut_guide = |e: &mut Editor, side| {
         let frame = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
             e.terrain_preview(ui.painter(), &scene, ui.max_rect(), &camera, Some(end));
@@ -454,7 +459,7 @@ fn plateau_cut_two_click_draft_updates_settings_and_is_one_history_entry() {
     assert!(e.plateau_preview_plan(&scene, short).is_err());
     e.pointer(&scene, Some(short), true, false, true, None);
     assert!(
-        e.stroking,
+        e.gesture_active(),
         "a line stopping short of the cliff keeps the anchor active"
     );
     assert!(e.status.contains("切线尚未穿过悬崖"));
@@ -475,7 +480,10 @@ fn plateau_cut_two_click_draft_updates_settings_and_is_one_history_entry() {
     );
 
     e.pointer(&scene, Some(start), true, false, true, None);
-    assert!(e.stroking, "a duplicate endpoint keeps the anchor active");
+    assert!(
+        e.gesture_active(),
+        "a duplicate endpoint keeps the anchor active"
+    );
     assert!(e.status.contains("切线需要两个不同的点"));
     e.plateau_preview_plan(&scene, end).unwrap();
     harness.run();
@@ -532,7 +540,7 @@ fn plateau_cut_two_click_draft_updates_settings_and_is_one_history_entry() {
     let error = e.plateau_preview_plan(&alternate, end).err().unwrap();
     assert!(error.to_string().contains("地图或地形资源已变化"));
     e.pointer(&alternate, Some(end), true, false, true, None);
-    assert!(e.stroking);
+    assert!(e.gesture_active());
     assert_eq!(
         e.session
             .document
@@ -545,8 +553,8 @@ fn plateau_cut_two_click_draft_updates_settings_and_is_one_history_entry() {
     );
 
     polyline_key(&mut e, &ctx, &scene, egui::Key::Escape);
-    assert!(!e.stroking);
-    assert!(e.plateau.gesture.is_none());
+    assert!(!e.gesture_active());
+    assert!(e.gesture.plateau.gesture.is_none());
     assert_eq!(
         e.session
             .document
@@ -560,7 +568,7 @@ fn plateau_cut_two_click_draft_updates_settings_and_is_one_history_entry() {
     e.pointer(&scene, Some(start), true, false, true, None);
     e.pointer(&scene, Some(end), true, false, true, None);
     let doc = e.session.document.as_ref().unwrap();
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     assert_eq!(doc.undo_name(), Some(TerrainMode::PlateauCut.name()));
     for (&at, &v) in &right.edits {
         assert_eq!(doc.terrain(at), Some(v));
@@ -647,7 +655,7 @@ fn rectangle_cut_respects_explicit_base_and_freezes_it_for_the_gesture() {
     let error = e.plateau_preview_plan(&scene, end).err().unwrap();
     assert!(error.to_string().contains("一次只能切除一层"), "{error:#}");
     e.pointer(&scene, Some(end), false, false, true, None);
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     assert_eq!(
         e.session
             .document
@@ -707,7 +715,7 @@ fn rectangle_cut_respects_explicit_base_and_freezes_it_for_the_gesture() {
         before
     );
     e.pointer(&scene, Some(end), false, false, true, None);
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     let doc = e.session.document.as_ref().unwrap();
     for (&at, &terrain) in &plan.edits {
         assert_eq!(terrain_tools::value(doc, &scene, at), terrain, "{at:?}");
@@ -804,7 +812,7 @@ fn rectangle_cut_options_panel_controls_the_cut_tier() {
     let plan = e.plateau_preview_plan(&scene, end).unwrap();
     assert_eq!(plan.base, 4);
     e.pointer(&scene, Some(end), false, false, true, None);
-    assert!(!e.stroking);
+    assert!(!e.gesture_active());
     let doc = e.session.document.as_ref().unwrap();
     for (&at, &terrain) in &plan.edits {
         assert_eq!(terrain_tools::value(doc, &scene, at), terrain, "{at:?}");

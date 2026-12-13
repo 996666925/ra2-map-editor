@@ -29,7 +29,7 @@ fn mirrored_road_routes_reflect_the_resolved_staircase_and_commit_it_once() {
     );
     polyline_key(&mut editor, &ctx, &scene, egui::Key::Enter);
     let doc = editor.session.document.as_ref().unwrap();
-    assert!(!editor.stroking, "{}", editor.status);
+    assert!(!editor.gesture_active(), "{}", editor.status);
     assert!(
         preview
             .edits
@@ -147,7 +147,7 @@ fn road_line_respects_shift_and_commits_the_rendered_plan_in_one_edit() {
         before
     );
     editor.pointer(&scene, Some(end), false, false, true, None);
-    assert!(!editor.stroking, "{}", editor.status);
+    assert!(!editor.gesture_active(), "{}", editor.status);
     for (&at, &v) in &diagonal.edits {
         assert_eq!(
             editor.session.document.as_ref().unwrap().terrain(at),
@@ -190,10 +190,13 @@ fn road_route_start_clicked_in_one_frame_does_not_confirm_a_hover_leg() {
     // A complete click can arrive between two canvas frames.
     editor.pointer(&scene, Some(start), true, false, true, None);
     editor.pointer(&scene, Some(hover), false, false, false, None);
-    assert_eq!(editor.plateau.gesture.as_ref().unwrap().path, [start]);
+    assert_eq!(
+        editor.gesture.plateau.gesture.as_ref().unwrap().path,
+        [start]
+    );
     assert!(editor.plateau_preview_plan(&scene, hover).is_ok());
     polyline_key(&mut editor, &ctx, &scene, egui::Key::Enter);
-    assert!(editor.stroking);
+    assert!(editor.gesture_active());
     assert_eq!(
         editor
             .session
@@ -208,11 +211,11 @@ fn road_route_start_clicked_in_one_frame_does_not_confirm_a_hover_leg() {
 
     editor.pointer(&scene, Some(hover), true, false, true, None);
     assert_eq!(
-        editor.plateau.gesture.as_ref().unwrap().path,
+        editor.gesture.plateau.gesture.as_ref().unwrap().path,
         [start, hover]
     );
     polyline_key(&mut editor, &ctx, &scene, egui::Key::Enter);
-    assert!(!editor.stroking, "{}", editor.status);
+    assert!(!editor.gesture_active(), "{}", editor.status);
     assert_ne!(
         editor
             .session
@@ -268,7 +271,7 @@ fn road_route_hover_keeps_confirmed_diagonal_and_displays_it_behind_an_error() {
                 .collect::<Vec<_>>()
         );
     }
-    let result = editor.plateau.generate(
+    let result = editor.gesture.plateau.generate(
         editor.session.document.as_ref().unwrap(),
         &scene,
         blocked,
@@ -277,7 +280,7 @@ fn road_route_hover_keeps_confirmed_diagonal_and_displays_it_behind_an_error() {
     assert!(result.is_err());
     assert!(Arc::ptr_eq(
         &confirmed,
-        &editor.plateau.displayed_plan(result).unwrap()
+        &editor.gesture.plateau.displayed_plan(result).unwrap()
     ));
 
     // A blocked click stays editable. Removing it restores the exact draft
@@ -325,9 +328,9 @@ fn road_route_connects_dragged_and_clicked_legs_and_commits_confirmed_points() {
     let third = [49, 39];
     editor.pointer(&scene, Some(start), true, true, false, None);
     editor.pointer(&scene, Some(first), false, false, true, None);
-    assert!(editor.stroking);
+    assert!(editor.gesture_active());
     assert_eq!(
-        editor.plateau.gesture.as_ref().unwrap().path,
+        editor.gesture.plateau.gesture.as_ref().unwrap().path,
         [start, first]
     );
 
@@ -336,7 +339,7 @@ fn road_route_connects_dragged_and_clicked_legs_and_commits_confirmed_points() {
     editor.pointer(&scene, Some([40, 39]), false, false, true, None);
     editor.brush_modifiers(egui::Modifiers::NONE);
     assert_eq!(
-        editor.plateau.gesture.as_ref().unwrap().path,
+        editor.gesture.plateau.gesture.as_ref().unwrap().path,
         [start, first, second]
     );
 
@@ -344,7 +347,7 @@ fn road_route_connects_dragged_and_clicked_legs_and_commits_confirmed_points() {
     editor.pointer(&scene, Some(third), false, false, true, None);
     polyline_key(&mut editor, &ctx, &scene, egui::Key::Backspace);
     assert_eq!(
-        editor.plateau.gesture.as_ref().unwrap().path,
+        editor.gesture.plateau.gesture.as_ref().unwrap().path,
         [start, first, second]
     );
     editor.pointer(&scene, Some(third), true, true, false, None);
@@ -367,7 +370,7 @@ fn road_route_connects_dragged_and_clicked_legs_and_commits_confirmed_points() {
         before
     );
     polyline_key(&mut editor, &ctx, &scene, egui::Key::Enter);
-    assert!(!editor.stroking, "{}", editor.status);
+    assert!(!editor.gesture_active(), "{}", editor.status);
     for (&at, &v) in &confirmed.edits {
         assert_eq!(
             editor.session.document.as_ref().unwrap().terrain(at),
@@ -414,7 +417,7 @@ fn road_route_connects_dragged_and_clicked_legs_and_commits_confirmed_points() {
     editor.pointer(&scene, Some(third), true, true, false, None);
     editor.pointer(&scene, Some(hover), false, false, true, None);
     polyline_key(&mut editor, &ctx, &scene, egui::Key::Escape);
-    assert!(!editor.stroking);
+    assert!(!editor.gesture_active());
     assert_eq!(
         editor
             .session

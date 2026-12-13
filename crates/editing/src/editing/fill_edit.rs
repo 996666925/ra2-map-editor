@@ -94,6 +94,10 @@ impl Gesture {
 }
 
 impl FillEdit {
+    pub fn active(&self) -> bool {
+        self.gesture.is_some()
+    }
+
     pub fn cancel(&mut self) {
         *self = Self::default();
     }
@@ -163,7 +167,7 @@ impl Editor {
     }
 
     pub fn fill_brushing(&self) -> bool {
-        if let Some(g) = &self.fill.gesture {
+        if let Some(g) = &self.gesture.fill.gesture {
             matches!(g.shape, Shape::Brush(_))
         } else {
             self.tool == Tool::Terrain && matches!(self.fill_shape(), Shape::Brush(_))
@@ -217,10 +221,10 @@ impl Editor {
     }
 
     pub(super) fn fill_active_or_requested(&self) -> bool {
-        self.fill.gesture.is_some()
+        self.gesture.fill.gesture.is_some()
             || self.tool == Tool::Terrain
                 && (self.terrain_mode.uses_fill_gesture()
-                    || !self.stroking
+                    || !self.gesture_active()
                         && matches!(
                             self.terrain_mode,
                             TerrainMode::Template | TerrainMode::Subtile
@@ -229,7 +233,7 @@ impl Editor {
                         && !self.gesture.brush_shift)
     }
     pub(super) fn prepare_fill_material(&mut self, scene: &MapScene) {
-        if !self.stroking
+        if !self.gesture_active()
             && scene
                 .brushes
                 .get(self.brush)
@@ -263,9 +267,9 @@ impl Editor {
             if self.terrain_mode == TerrainMode::Fill {
                 self.prepare_fill_material(scene);
             }
-            self.fill.cancel();
-            self.feedback.clear();
-            self.fill.gesture = Some(Gesture {
+            self.gesture.fill.cancel();
+            self.gesture.feedback.clear();
+            self.gesture.fill.gesture = Some(Gesture {
                 start: at,
                 last: at,
                 material: self.fill_material(),
@@ -273,9 +277,8 @@ impl Editor {
                 previous: None,
                 brushed: BTreeSet::new(),
             });
-            self.stroking = true;
         }
-        if let Some(g) = self.fill.gesture.as_mut() {
+        if let Some(g) = self.gesture.fill.gesture.as_mut() {
             if down || press || release {
                 g.sample(self.session.document.as_ref().unwrap(), at);
             }
@@ -283,14 +286,15 @@ impl Editor {
                 let ice = matches!(g.material, Material::Ice(_));
                 let shape = g.shape;
                 let result = self
+                    .gesture
                     .fill
                     .generate(self.session.document.as_ref().unwrap(), scene);
-                self.fill.cancel();
-                self.stroking = false;
+                self.gesture.fill.cancel();
+
                 match result {
                     Ok(plan) => match plan.apply(self.session.document.as_mut().unwrap()) {
                         Ok(cells) => {
-                            self.feedback = cells.into_iter().collect();
+                            self.gesture.feedback = cells.into_iter().collect();
                             self.commit(
                                 scene,
                                 if ice {
@@ -304,13 +308,13 @@ impl Editor {
                             self.status = if ice {
                                 tr!(
                                     "冰面铺设 · {arg0} 格修改 · 跳过 {arg1} 格",
-                                    arg0 = self.feedback.len(),
+                                    arg0 = self.gesture.feedback.len(),
                                     arg1 = plan.skipped.len()
                                 )
                             } else {
                                 tr!(
                                     "地表填充 · {arg0} 格修改 · 保留 {arg1} 格结构地形",
-                                    arg0 = self.feedback.len(),
+                                    arg0 = self.gesture.feedback.len(),
                                     arg1 = plan.skipped.len()
                                 )
                             };
@@ -338,20 +342,21 @@ impl Editor {
         let Some(doc) = self.session.document.as_ref() else {
             return;
         };
-        let at = self.fill.gesture.as_ref().map(|g| g.last).or(at);
+        let at = self.gesture.fill.gesture.as_ref().map(|g| g.last).or(at);
         let Some(at) = at else { return };
-        let start = self.fill.gesture.as_ref().map_or(at, |g| g.start);
+        let start = self.gesture.fill.gesture.as_ref().map_or(at, |g| g.start);
         let shape = self
+            .gesture
             .fill
             .gesture
             .as_ref()
             .map_or_else(|| self.fill_shape(), |g| g.shape);
-        let result = if self.fill.gesture.is_some() {
-            self.fill.generate(doc, scene)
+        let result = if self.gesture.fill.gesture.is_some() {
+            self.gesture.fill.generate(doc, scene)
         } else {
             let material = self.fill_material();
             FillEdit::plan(
-                &mut self.fill.preview,
+                &mut self.gesture.fill.preview,
                 doc,
                 scene,
                 Key {

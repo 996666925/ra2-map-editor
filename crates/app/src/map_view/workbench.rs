@@ -239,7 +239,7 @@ impl MapView {
                 self.pick_map(directory);
             }
             if self.editor.document().is_some()
-                && !self.editor.stroking
+                && !self.editor.gesture_active()
                 && self.editor.tool != Tool::Terrain
                 && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5))
             {
@@ -260,7 +260,7 @@ impl MapView {
                 ui.close();
             }
             for (label, import) in [(tr!("多地图模式"), false), (tr!("导入地图到当前地图…"), true)] {
-                if ui.add_enabled(self.editor.document().is_some() && !self.loading && !self.editor.stroking && !self.editing_blocked(), egui::Button::new(label)).clicked() {
+                if ui.add_enabled(self.editor.document().is_some() && !self.loading && !self.editor.gesture_active() && !self.editing_blocked(), egui::Button::new(label)).clicked() {
                     self.open_map_management(ui.ctx(), import);
                     ui.close();
                 }
@@ -269,7 +269,7 @@ impl MapView {
                 .add_enabled(
                     self.editor.document().is_some()
                         && !self.editor.saving
-                        && !self.editor.stroking
+                        && !self.editor.gesture_active()
                         && !self.workbench.mission.has_draft()
                         && !self.workbench.map_settings.open,
                     egui::Button::new(tr!("另存为…   Ctrl+Shift+S")),
@@ -303,7 +303,7 @@ impl MapView {
                     self.editor.document().is_some()
                         && !self.loading
                         && !self.editor.exporting
-                        && !self.editor.stroking
+                        && !self.editor.gesture_active()
                         && !self.workbench.mission.has_draft()
                         && !self.workbench.map_settings.open,
                     egui::Button::new(tr!("导出高清地图预览图 PNG…")),
@@ -360,7 +360,7 @@ impl MapView {
                     .add_enabled(
                         self.editor.document().is_some()
                             && !self.loading
-                            && !self.editor.stroking
+                            && !self.editor.gesture_active()
                             && !self.workbench.mission.has_draft()
                             && !self.workbench.map_settings.open,
                         egui::Button::new(label),
@@ -390,7 +390,7 @@ impl MapView {
         if ui
             .add_enabled(
                 self.editor.document().is_some()
-                    && !self.editor.stroking
+                    && !self.editor.gesture_active()
                     && !self.workbench.map_settings.open,
                 egui::Button::new(tr!("任务制作")),
             )
@@ -401,7 +401,7 @@ impl MapView {
         }
         if ui
             .add_enabled(
-                !self.editor.stroking
+                !self.editor.gesture_active()
                     && !self.workbench.mission.has_draft()
                     && !self.workbench.map_settings.open,
                 egui::Button::new(tr!("扩展系统")),
@@ -502,7 +502,7 @@ impl MapView {
             |ui| {
                 if ui
                     .add_enabled_ui(
-                        self.editor.document().is_some() && !self.editor.stroking,
+                        self.editor.document().is_some() && !self.editor.gesture_active(),
                         |ui| {
                             theme::button_with_height(
                                 ui,
@@ -560,7 +560,7 @@ impl MapView {
     }
 
     pub(crate) fn terrain_materials(&mut self, ui: &mut egui::Ui) {
-        let enabled = !self.editing_blocked() && !self.editor.stroking;
+        let enabled = !self.editing_blocked() && !self.editor.gesture_active();
         if let Some(scene) = self.scene.as_ref() {
             self.editor
                 .terrain_library_with_header(ui, scene, enabled, |_| {});
@@ -568,7 +568,7 @@ impl MapView {
     }
 
     pub(crate) fn workspace_locked(&self) -> bool {
-        self.editor.stroking || self.editor.object_properties_dirty()
+        self.editor.gesture_active() || self.editor.object_properties_dirty()
     }
 
     #[cfg(test)]
@@ -586,7 +586,7 @@ impl MapView {
     pub(crate) fn finish_workspace_frame(&mut self) {
         if self.workbench.canvas_rect.is_none() {
             self.workbench.canvas_extent = None;
-            if self.editor.stroking
+            if self.editor.gesture_active()
                 && let Some(scene) = &self.scene
             {
                 self.editor.cancel_active(scene);

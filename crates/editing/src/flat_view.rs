@@ -40,7 +40,7 @@ pub fn set_enabled(
     center: &mut Pos2,
     enabled: bool,
 ) {
-    if editor.flat_view == enabled || editor.stroking {
+    if editor.flat_view == enabled || editor.gesture_active() {
         return;
     }
     *center = if enabled {

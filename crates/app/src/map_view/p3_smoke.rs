@@ -124,7 +124,7 @@ pub(super) fn check(
     let before = editor.document().unwrap().snapshot().bytes()?;
     editor.pointer(scene, Some([79, 79]), true, true, false, None);
     editor.pointer(scene, Some([81, 81]), false, false, true, None);
-    ensure!(editor.feedback.len() >= 9, "框选铺地未覆盖拖框区域");
+    ensure!(editor.feedback().len() >= 9, "框选铺地未覆盖拖框区域");
     undo_redo(&mut editor, scene, before)?;
 
     editor.terrain_mode = TerrainMode::Raise;
@@ -145,7 +145,7 @@ pub(super) fn check(
             "升高重复或漏格"
         );
     }
-    let plateau: BTreeSet<_> = editor.feedback.clone();
+    let plateau: BTreeSet<_> = editor.feedback().clone();
     ensure!(plateau.len() > 15, "没有生成外围坡道");
     undo_redo(&mut editor, scene, before)?;
     editor.terrain_mode = TerrainMode::Flatten;

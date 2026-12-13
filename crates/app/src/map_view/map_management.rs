@@ -826,7 +826,7 @@ impl MapManagement {
 impl MapView {
     pub(super) fn open_map_management(&mut self, _ctx: &egui::Context, import: bool) {
         if (!self.workbench.management.open && (self.loading || self.editing_blocked()))
-            || self.editor.stroking
+            || self.editor.gesture_active()
             || !self.editor.check_property_draft()
         {
             return;

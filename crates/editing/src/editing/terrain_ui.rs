@@ -162,7 +162,7 @@ fn fill_choices(scene: &MapScene) -> Vec<usize> {
 
 impl Editor {
     pub(super) fn terrain_placement_shortcuts(&mut self, ctx: &egui::Context, scene: &MapScene) {
-        if self.stroking || self.tool != Tool::Terrain || self.session.document.is_none() {
+        if self.gesture_active() || self.tool != Tool::Terrain || self.session.document.is_none() {
             return;
         }
         let delta = ctx.input_mut(|i| {
@@ -212,7 +212,8 @@ impl Editor {
                     .max()
                     .unwrap_or(0)
                     .min(127);
-            self.terrain_hover
+            self.gesture
+                .terrain_hover
                 .map(|at| {
                     let old = terrain_tools::value(doc, scene, at);
                     if self.terrain_mode == TerrainMode::Template {
@@ -247,7 +248,7 @@ impl Editor {
                 })
                 .unwrap_or(0)
         } else {
-            self.terrain_hover.map_or(0, |at| {
+            self.gesture.terrain_hover.map_or(0, |at| {
                 if self.terrain_mode == TerrainMode::CliffPolyline {
                     self.cliff_polyline_reference_level(scene, at)
                 } else {
@@ -262,7 +263,7 @@ impl Editor {
     }
 
     pub fn set_framework(&mut self, enabled: bool) {
-        if self.stroking {
+        if self.gesture_active() {
             return;
         }
         self.framework = enabled;

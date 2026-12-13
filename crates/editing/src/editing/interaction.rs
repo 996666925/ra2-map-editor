@@ -62,7 +62,7 @@ impl Tool {
 
 impl Editor {
     pub fn activate_tool(&mut self, tool: Tool) {
-        if self.stroking {
+        if self.gesture_active() {
             return;
         }
         if matches!(tool, Tool::Move | Tool::Clone) && self.selected.is_none() {
@@ -78,11 +78,11 @@ impl Editor {
             self.status = tr!("航点请使用航点工具新建，或随区域复制。").into();
             return;
         }
-        if tool == Tool::Paste && self.region.clipboard.is_none() {
+        if tool == Tool::Paste && self.gesture.region.clipboard.is_none() {
             self.status = tr!("请先框选区域，再按 Ctrl+C 复制。").into();
             return;
         }
-        if tool == Tool::RegionMove && self.region.cells.is_empty() {
+        if tool == Tool::RegionMove && self.gesture.region.cells.is_empty() {
             self.status = tr!("请先框选需要移动的区域。").into();
             return;
         }
@@ -94,10 +94,10 @@ impl Editor {
         self.tool = tool;
         self.gesture.pending_symmetry = None;
         self.gesture.move_press = None;
-        if tool == Tool::Tunnel && !self.tunnel_edit.has_draft() {
-            self.tunnel_edit.begin_new();
+        if tool == Tool::Tunnel && !self.gesture.tunnel_edit.has_draft() {
+            self.gesture.tunnel_edit.begin_new();
         }
-        self.feedback.clear();
+        self.gesture.feedback.clear();
         self.status = tool.hint().into();
         self.ui_state.tab = match tool {
             Tool::Terrain | Tool::Pick => 0,
@@ -110,57 +110,35 @@ impl Editor {
 
     /// Cancel just the in-progress transaction; never pop committed history.
     pub fn cancel_active(&mut self, scene: &MapScene) -> bool {
+        if self.gesture_active() {
+            self.gesture.cancel();
+            if let Some(doc) = &mut self.session.document {
+                doc.cancel();
+            }
+            self.cache(scene);
+            self.status = tr!("已取消当前操作；之前完成的修改已保留。").into();
+            return true;
+        }
         if self.tool == Tool::Move {
-            self.gesture.pending_symmetry = None;
-            self.gesture.move_press = None;
-            self.region.cancel();
-            self.feedback.clear();
+            self.gesture.cancel();
             self.tool = Tool::Select;
             self.status = tr!("已取消当前操作；之前完成的修改已保留。").into();
             return true;
         }
-        if !self.stroking {
-            return false;
-        }
-        self.plateau.cancel();
-        self.flatten.cancel();
-        self.height_edit.cancel();
-        self.fill.cancel();
-        self.object_brush.cancel();
-        self.region.cancel();
-        self.tunnel_edit.cancel_draft();
-        if let Some(doc) = &mut self.session.document {
-            doc.cancel();
-        }
-        self.gesture.pending_symmetry = None;
-        self.stroking = false;
-        self.feedback.clear();
-        self.gesture.stroke = None;
-        self.cache(scene);
-        self.status = tr!("已取消当前操作；之前完成的修改已保留。").into();
-        true
+        false
     }
 
     pub fn cancel_operation(&mut self, scene: &MapScene) {
-        self.gesture.pending_symmetry = None;
-        self.gesture.move_press = None;
         if self.cancel_active(scene) {
             return;
         }
-        self.plateau.cancel();
-        self.flatten.cancel();
-        self.height_edit.cancel();
-        self.fill.cancel();
-        self.object_brush.cancel();
-        self.region.cancel();
-        self.tunnel_edit.cancel_draft();
-        self.feedback.clear();
+        self.gesture.cancel();
         self.tool = Tool::Select;
         self.status = tr!("已返回选择工具。").into();
     }
 
     pub(crate) fn tool_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.stroking {
+        if self.gesture_active() {
             return;
         }
         if self.tool == Tool::Terrain
@@ -255,22 +233,22 @@ impl Editor {
             (
                 super::region_edit::Action::Copy,
                 tr!("复制所选区域   Ctrl+C"),
-                !self.region.cells.is_empty(),
+                !self.gesture.region.cells.is_empty(),
             ),
             (
                 super::region_edit::Action::Cut,
                 tr!("剪切所选区域   Ctrl+X"),
-                !self.region.cells.is_empty(),
+                !self.gesture.region.cells.is_empty(),
             ),
             (
                 super::region_edit::Action::Move,
                 tr!("移动所选区域"),
-                !self.region.cells.is_empty(),
+                !self.gesture.region.cells.is_empty(),
             ),
             (
                 super::region_edit::Action::Paste,
                 tr!("粘贴已复制区域   Ctrl+V"),
-                self.region.clipboard.is_some(),
+                self.gesture.region.clipboard.is_some(),
             ),
         ] {
             if ui

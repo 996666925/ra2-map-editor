@@ -79,10 +79,12 @@ impl Editor {
         down: bool,
         release: bool,
     ) -> bool {
-        if self.object_brush.gesture.is_none() && (self.tool != Tool::Place || self.stroking) {
+        if self.gesture.object_brush.gesture.is_none()
+            && (self.tool != Tool::Place || self.gesture_active())
+        {
             return false;
         }
-        if press && at.is_some() && self.object_brush.gesture.is_none() {
+        if press && at.is_some() && self.gesture.object_brush.gesture.is_none() {
             if !scene
                 .catalog
                 .object_types
@@ -92,10 +94,10 @@ impl Editor {
                 self.status = "对象类型不在当前 rulesmd.ini 注册表中".into();
                 return true;
             }
-            self.feedback.clear();
-            self.object_brush.segment = None;
-            self.stroking = true;
-            self.object_brush.gesture = Some(Gesture {
+            self.gesture.feedback.clear();
+            self.gesture.object_brush.segment = None;
+
+            self.gesture.object_brush.gesture = Some(Gesture {
                 occupancy: Arc::new(placement::Occupancy::new(
                     self.session.document.as_ref().unwrap(),
                     scene,
@@ -118,22 +120,22 @@ impl Editor {
                 error: None,
             });
         }
-        if self.object_brush.gesture.is_none() {
+        if self.gesture.object_brush.gesture.is_none() {
             return true;
         }
         let mut changed = false;
         if down || press || release {
             if let Some(origin) = self.gesture.brush_direction.line_origin() {
-                let segment = self.object_brush.segment.get_or_insert_with(|| {
-                    let mut gesture = self.object_brush.gesture.as_ref().unwrap().clone();
+                let segment = self.gesture.object_brush.segment.get_or_insert_with(|| {
+                    let mut gesture = self.gesture.object_brush.gesture.as_ref().unwrap().clone();
                     gesture.last = Some(origin);
                     ObjectSegment {
                         document: self.session.document.as_ref().unwrap().edit_checkpoint(),
                         gesture,
-                        feedback: self.feedback.clone(),
+                        feedback: self.gesture.feedback.clone(),
                     }
                 });
-                if at.is_some() && self.object_brush.gesture.as_ref().unwrap().last != at {
+                if at.is_some() && self.gesture.object_brush.gesture.as_ref().unwrap().last != at {
                     if let Err(e) = self
                         .session
                         .document
@@ -144,15 +146,15 @@ impl Editor {
                         self.abort_stroke(scene, e);
                         return true;
                     }
-                    self.object_brush.gesture = Some(segment.gesture.clone());
-                    self.feedback = segment.feedback.clone();
+                    self.gesture.object_brush.gesture = Some(segment.gesture.clone());
+                    self.gesture.feedback = segment.feedback.clone();
                     changed = true;
                 }
             } else {
-                self.object_brush.segment = None;
+                self.gesture.object_brush.segment = None;
             }
         }
-        let g = self.object_brush.gesture.as_mut().unwrap();
+        let g = self.gesture.object_brush.gesture.as_mut().unwrap();
         let symmetry = self.gesture.pending_symmetry;
         if down || press || release {
             if let Some(at) = at {
@@ -205,7 +207,7 @@ impl Editor {
                             if !reflected || g.selected.is_none() {
                                 g.selected = Some(id);
                             }
-                            self.feedback.extend(cells.iter().copied());
+                            self.gesture.feedback.extend(cells.iter().copied());
                             g.occupied.extend(cells);
                             changed = true;
                         }
@@ -226,9 +228,9 @@ impl Editor {
             g.skipped
         );
         if release || !down {
-            let g = self.object_brush.gesture.take().unwrap();
-            self.object_brush.segment = None;
-            self.stroking = false;
+            let g = self.gesture.object_brush.gesture.take().unwrap();
+            self.gesture.object_brush.segment = None;
+
             // A fully retracted line may leave no transaction to commit, so
             // commit() would not refresh sprites removed in the release frame.
             if changed && g.created.is_empty() {
@@ -238,7 +240,7 @@ impl Editor {
                 let result = terrain_tools::connect_walls(
                     self.session.document.as_mut().unwrap(),
                     scene,
-                    &self.feedback,
+                    &self.gesture.feedback,
                 );
                 if let Err(error) = result {
                     self.abort_stroke(scene, error);
@@ -272,7 +274,7 @@ impl Editor {
         rect: egui::Rect,
         camera: &crate::camera::MapCamera,
     ) {
-        let Some(g) = self.object_brush.gesture.as_ref() else {
+        let Some(g) = self.gesture.object_brush.gesture.as_ref() else {
             return;
         };
         if !self.layers[1] {

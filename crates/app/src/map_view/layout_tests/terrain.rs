@@ -202,7 +202,7 @@ fn overlay_canvas_drag_keeps_tracking_outside_the_map() {
     frame(&mut view, vec![button(start_pos, true)]);
     frame(&mut view, vec![egui::Event::PointerMoved(end_pos)]);
     assert!(view.hover.is_none());
-    assert!(view.editor.stroking);
+    assert!(view.editor.gesture_active());
     frame(&mut view, vec![button(end_pos, false)]);
     for at in path {
         assert_eq!(view.editor.document().unwrap().overlay(at), (255, 0));

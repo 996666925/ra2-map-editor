@@ -11,21 +11,30 @@ fn region_drag_crops_outside_size_and_tracks_reentry_in_both_selection_modes() {
     let doc = e.session.document.as_ref().unwrap();
     assert!(doc.contains_cell(end) && !doc.contains_cell(outside));
     let before = doc.snapshot().bytes().unwrap();
-    assert_eq!(e.region.dimensions(), None);
+    assert_eq!(e.gesture.region.dimensions(), None);
     for custom in [false, true] {
-        e.region.custom = custom;
+        e.gesture.region.custom = custom;
         e.pointer(&scene, Some(start), true, true, false, None);
-        assert_eq!(e.region.cells, BTreeSet::from([start]));
-        assert_eq!(e.region.dimensions(), Some([1, 1]));
+        assert_eq!(e.gesture.region.cells, BTreeSet::from([start]));
+        assert_eq!(e.gesture.region.dimensions(), Some([1, 1]));
         e.pointer(&scene, Some(outside), false, true, false, None);
-        assert_eq!(e.region.cells, cell_line(start, edge).into_iter().collect());
-        assert_eq!(e.region.dimensions(), Some([5, 1]));
+        assert_eq!(
+            e.gesture.region.cells,
+            cell_line(start, edge).into_iter().collect()
+        );
+        assert_eq!(e.gesture.region.dimensions(), Some([5, 1]));
         e.pointer(&scene, Some(end), false, false, true, None);
-        assert!(!e.stroking);
+        assert!(!e.gesture_active());
         let doc = e.session.document.as_ref().unwrap();
-        assert!(e.region.cells.contains(&start) && e.region.cells.contains(&end));
-        assert!(e.region.cells.iter().all(|&at| doc.contains_cell(at)));
-        assert_eq!(e.region.dimensions(), Some([8, 6]));
+        assert!(e.gesture.region.cells.contains(&start) && e.gesture.region.cells.contains(&end));
+        assert!(
+            e.gesture
+                .region
+                .cells
+                .iter()
+                .all(|&at| doc.contains_cell(at))
+        );
+        assert_eq!(e.gesture.region.dimensions(), Some([8, 6]));
         assert_eq!(doc.snapshot().bytes().unwrap(), before);
     }
     drop(e);
@@ -79,7 +88,7 @@ fn water_vehicle_paste_ghost_uses_the_pasted_terrain_and_overlay() {
         editor.attach(&scene);
         editor.auto_lat = false;
         editor.auto_walls = false;
-        editor.region.cells = BTreeSet::from([[20, 20]]);
+        editor.gesture.region.cells = BTreeSet::from([[20, 20]]);
         editor.region_action(&scene, Action::Copy);
         editor.region_action(&scene, Action::Paste);
         let at = [21, 20];
@@ -91,7 +100,16 @@ fn water_vehicle_paste_ghost_uses_the_pasted_terrain_and_overlay() {
         let _ = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
             editor.region_preview(ui.painter(), &scene, rect, &camera, Some(at));
         });
-        assert!(editor.region.preview.as_ref().unwrap().error.is_none());
+        assert!(
+            editor
+                .gesture
+                .region
+                .preview
+                .as_ref()
+                .unwrap()
+                .error
+                .is_none()
+        );
         editor.pointer(&scene, Some(at), true, false, true, None);
         let placed = ra2_map_scene::map::load_scene_bytes(
             &mut install,
@@ -259,10 +277,10 @@ fn high_bridge_region_ghost_matches_the_reloaded_unit() {
             editor.attach(&scene);
             editor.auto_lat = false;
             editor.auto_walls = false;
-            editor.region.cells = selected.iter().map(|&x| orient(x)).collect();
+            editor.gesture.region.cells = selected.iter().map(|&x| orient(x)).collect();
             let origin = orient(selected[0]);
             let (at, target) = if moving {
-                editor.region.layers.overlays = false;
+                editor.gesture.region.layers.overlays = false;
                 editor.region_action(&scene, Action::Move);
                 (orient(selected[0] - 1), orient(39))
             } else {
@@ -282,7 +300,7 @@ fn high_bridge_region_ghost_matches_the_reloaded_unit() {
             let _ = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
                 editor.region_preview(ui.painter(), &scene, rect, &camera, Some(at));
             });
-            let preview = editor.region.preview.as_ref().unwrap();
+            let preview = editor.gesture.region.preview.as_ref().unwrap();
             assert!(preview.error.is_none(), "{:?}", preview.error);
             let [ghost] = preview.records.as_slice() else {
                 panic!("expected one ghost")
@@ -437,17 +455,17 @@ fn selection_modifiers_are_temporary_and_frozen_on_mouse_down() {
     e.region_modifiers(egui::Modifiers::ALT);
     e.pointer(&scene, Some([23, 20]), false, false, true, None);
     assert_eq!(
-        e.region.cells,
+        e.gesture.region.cells,
         BTreeSet::from([[20, 20], [22, 20], [23, 20]])
     );
     e.region_modifiers(egui::Modifiers::ALT);
     e.pointer(&scene, Some([22, 20]), true, false, true, None);
-    assert_eq!(e.region.cells, BTreeSet::from([[20, 20], [23, 20]]));
-    assert_eq!(e.region.dimensions(), Some([4, 1]));
-    assert!(e.region.op == SelectionOp::Replace);
+    assert_eq!(e.gesture.region.cells, BTreeSet::from([[20, 20], [23, 20]]));
+    assert_eq!(e.gesture.region.dimensions(), Some([4, 1]));
+    assert!(e.gesture.region.op == SelectionOp::Replace);
     e.region_modifiers(egui::Modifiers::NONE);
     e.pointer(&scene, Some([21, 21]), true, false, true, None);
-    assert_eq!(e.region.cells, BTreeSet::from([[21, 21]]));
+    assert_eq!(e.gesture.region.cells, BTreeSet::from([[21, 21]]));
     assert!(!e.session.document.as_ref().unwrap().dirty());
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
@@ -692,7 +710,16 @@ fn building_ghost_matches_placed_pixels_across_foundations_height_and_zoom() {
                 let output = crate::test_support::run_ui(&ctx, egui::RawInput::default(), |ui| {
                     editor.region_preview(ui.painter(), &scene, rect, &camera, Some(at));
                 });
-                assert!(editor.region.preview.as_ref().unwrap().error.is_none());
+                assert!(
+                    editor
+                        .gesture
+                        .region
+                        .preview
+                        .as_ref()
+                        .unwrap()
+                        .error
+                        .is_none()
+                );
                 let mesh = output
                     .shapes
                     .iter()
@@ -796,21 +823,21 @@ fn selection_samples_release_custom_add_subtract_and_cancel_restores_previous_se
     editor.tool = Tool::Region;
     editor.pointer(&scene, Some([20, 20]), true, true, false, None);
     editor.pointer(&scene, Some([22, 21]), false, false, true, None);
-    assert_eq!(editor.region.cells.len(), 6);
-    let selected = editor.region.cells.clone();
+    assert_eq!(editor.gesture.region.cells.len(), 6);
+    let selected = editor.gesture.region.cells.clone();
     editor.pointer(&scene, Some([24, 24]), true, true, false, None);
-    editor.region.cancel();
-    editor.stroking = false;
-    assert_eq!(editor.region.cells, selected);
-    editor.region.custom = true;
-    editor.region.op = SelectionOp::Add;
+    editor.gesture.region.cancel();
+
+    assert_eq!(editor.gesture.region.cells, selected);
+    editor.gesture.region.custom = true;
+    editor.gesture.region.op = SelectionOp::Add;
     editor.pointer(&scene, Some([23, 22]), true, true, false, None);
     editor.pointer(&scene, Some([25, 22]), false, false, true, None);
-    assert_eq!(editor.region.cells.len(), 9);
-    editor.region.op = SelectionOp::Subtract;
+    assert_eq!(editor.gesture.region.cells.len(), 9);
+    editor.gesture.region.op = SelectionOp::Subtract;
     editor.pointer(&scene, Some([24, 22]), true, false, true, None);
-    assert!(!editor.region.cells.contains(&[24, 22]));
-    assert_eq!(editor.region.cells.len(), 8);
+    assert!(!editor.gesture.region.cells.contains(&[24, 22]));
+    assert_eq!(editor.gesture.region.cells.len(), 8);
     assert!(
         !editor.session.document.as_ref().unwrap().dirty(),
         "selection creates no edits"
@@ -829,11 +856,20 @@ fn hidden_object_layers_are_not_copied_or_cut_and_boundary_failure_is_atomic() {
         .unwrap();
     doc.commit("fixture");
     editor.cache(&scene);
-    editor.region.cells = BTreeSet::from([[20, 20], [21, 20]]);
+    editor.gesture.region.cells = BTreeSet::from([[20, 20], [21, 20]]);
     editor.layers[1] = false;
     editor.auto_lat = false;
     editor.region_action(&scene, Action::Cut);
-    assert!(editor.region.clipboard.as_ref().unwrap().records.is_empty());
+    assert!(
+        editor
+            .gesture
+            .region
+            .clipboard
+            .as_ref()
+            .unwrap()
+            .records
+            .is_empty()
+    );
     assert!(
         editor
             .session
@@ -876,7 +912,7 @@ fn native_clipboard_events_copy_and_paste_complete_region_data_and_focus_protect
     let scene = terrain_scene();
     editor.attach(&scene);
     editor.tool = Tool::Region;
-    editor.region.cells = BTreeSet::from([[20, 20]]);
+    editor.gesture.region.cells = BTreeSet::from([[20, 20]]);
     let output = crate::test_support::run_ui(
         &ctx,
         egui::RawInput {
@@ -898,7 +934,7 @@ fn native_clipboard_events_copy_and_paste_complete_region_data_and_focus_protect
         })
         .unwrap();
     assert!(text.starts_with(CLIPBOARD_PREFIX));
-    editor.region.clipboard = None;
+    editor.gesture.region.clipboard = None;
     let _ = crate::test_support::run_ui(
         &ctx,
         egui::RawInput {
@@ -908,7 +944,17 @@ fn native_clipboard_events_copy_and_paste_complete_region_data_and_focus_protect
         |ui| editor.shortcuts(ui.ctx(), &scene),
     );
     assert_eq!(editor.tool, Tool::Paste);
-    assert_eq!(editor.region.clipboard.as_ref().unwrap().cells.len(), 1);
+    assert_eq!(
+        editor
+            .gesture
+            .region
+            .clipboard
+            .as_ref()
+            .unwrap()
+            .cells
+            .len(),
+        1
+    );
     editor.tool = Tool::Region;
     let mut value = String::from("text");
     let _ = crate::test_support::run_ui(
@@ -1101,9 +1147,9 @@ fn cell_tag_clipboards_preserve_legacy_payloads_and_respect_hidden_layer_on_past
         .set_ini("CellTags", "20020", Some(b"TAG_SHARED".to_vec()))
         .unwrap();
     editor.commit(&scene, "tag fixture");
-    editor.region.cells.insert([20, 20]);
+    editor.gesture.region.cells.insert([20, 20]);
     editor.region_action(&scene, Action::Copy);
-    let clip = editor.region.clipboard.as_ref().unwrap();
+    let clip = editor.gesture.region.clipboard.as_ref().unwrap();
     assert_eq!(
         clip.cells[0].cell_tag.as_deref(),
         Some(b"TAG_SHARED".as_slice())

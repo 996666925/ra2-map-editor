@@ -39,7 +39,7 @@ fn plateau_canvas_release_beyond_map_and_viewport_crops_the_full_stroke() {
     flat_frame(&mut view, &ctx, Some(start), None, None);
     flat_frame(&mut view, &ctx, Some(start), Some(true), None);
     flat_frame(&mut view, &ctx, Some(last_visible), None, None);
-    assert!(view.editor.stroking);
+    assert!(view.editor.gesture_active());
     assert_eq!(
         view.editor.document().unwrap().snapshot().bytes().unwrap(),
         before
@@ -47,10 +47,14 @@ fn plateau_canvas_release_beyond_map_and_viewport_crops_the_full_stroke() {
     flat_frame(&mut view, &ctx, Some(end), Some(false), None);
 
     assert!(view.hover.is_none());
-    assert!(!view.editor.stroking);
+    assert!(!view.editor.gesture_active());
     assert_eq!(
-        view.editor.feedback,
-        expected.edits.keys().copied().collect()
+        view.editor.feedback().clone(),
+        expected
+            .edits
+            .keys()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
     );
     let doc = view.editor.document().unwrap();
     for (&at, &value) in &expected.edits {
@@ -114,7 +118,7 @@ fn whole_template_canvas_drag_skips_incomplete_edge_placements() {
     }
     assert!(
         view.editor
-            .feedback
+            .feedback()
             .iter()
             .all(|&at| doc.check_cell(at).is_ok())
     );
@@ -204,7 +208,7 @@ fn plateau_cut_rectangle_canvas_tracks_the_original_surface() {
     };
     frame(&mut view, vec![egui::Event::PointerMoved(start_pos)]);
     let press = frame(&mut view, vec![button(start_pos, true)]);
-    assert!(view.editor.stroking);
+    assert!(view.editor.gesture_active());
     assert!(
         marker_at(&press, start_pos),
         "draw the anchor on the press frame"
@@ -224,7 +228,7 @@ fn plateau_cut_rectangle_canvas_tracks_the_original_surface() {
     let plan = view.editor.plateau_preview_plan(&scene, end).unwrap();
     let release = frame(&mut view, vec![button(end_pos, false)]);
     assert!(!marker_at(&release, start_pos));
-    assert!(!view.editor.stroking);
+    assert!(!view.editor.gesture_active());
     let doc = view.editor.document().unwrap();
     for (&at, &value) in &plan.edits {
         assert_eq!(
@@ -284,14 +288,14 @@ fn plateau_cut_canvas_right_click_cancels_before_second_click_commits() {
             None,
         );
     }
-    assert!(!view.editor.stroking);
+    assert!(!view.editor.gesture_active());
     assert_eq!(bytes(&view), before);
 
     for at in [start, end] {
         flat_frame(&mut view, &ctx, Some(at), Some(true), None);
         flat_frame(&mut view, &ctx, Some(at), Some(false), None);
     }
-    assert!(!view.editor.stroking, "{}", view.editor.status);
+    assert!(!view.editor.gesture_active(), "{}", view.editor.status);
     let doc = view.editor.document().unwrap();
     assert_eq!(doc.undo_name(), Some(TerrainMode::PlateauCut.name()));
     for (&at, &value) in &preview.edits {
@@ -461,7 +465,7 @@ fn plateau_cut_targets_lower_tiers_and_protects_overlying_terraces() {
 
         view.editor
             .pointer(&scene, Some(start), true, true, false, None);
-        assert!(view.editor.stroking);
+        assert!(view.editor.gesture_active());
         view.editor
             .pointer(&scene, Some(end), false, true, false, None);
         let plan = view.editor.plateau_preview_plan(&scene, end).unwrap();
@@ -476,7 +480,7 @@ fn plateau_cut_targets_lower_tiers_and_protects_overlying_terraces() {
         );
         view.editor
             .pointer(&scene, Some(end), false, false, true, None);
-        assert!(!view.editor.stroking);
+        assert!(!view.editor.gesture_active());
 
         {
             let doc = view.editor.document().unwrap();

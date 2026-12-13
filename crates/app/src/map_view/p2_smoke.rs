@@ -907,7 +907,7 @@ impl MapView {
                     [94, 94],
                 );
                 self.p2.input_events = pointer_events(pos, &[]);
-                ensure!(self.editor.stroking, "高台拖动被提前提交");
+                ensure!(self.editor.gesture_active(), "高台拖动被提前提交");
                 ensure!(
                     self.editor.document().unwrap().snapshot().bytes()? == self.p2.plateau_before,
                     "高台拖动提前写入文档"
@@ -942,7 +942,7 @@ impl MapView {
                 if self.p2.compact_started.unwrap().elapsed() < Duration::from_millis(150) {
                     return Ok(false);
                 }
-                ensure!(!self.editor.stroking, "高台鼠标释放没有提交");
+                ensure!(!self.editor.gesture_active(), "高台鼠标释放没有提交");
                 let plan = self.p2.plateau_plan.as_ref().context("高台预览缺失")?;
                 let doc = self.editor.document().unwrap();
                 for (&at, &v) in &plan.edits {
@@ -1275,14 +1275,20 @@ impl MapView {
                 self.p2.stage = 72;
             }
             72 => {
-                ensure!(self.editor.stroking, "mouse press did not start stroke");
+                ensure!(
+                    self.editor.gesture_active(),
+                    "mouse press did not start stroke"
+                );
                 let pos = self.workbench.canvas_rect.context("no canvas")?.center();
                 self.p2.input_events = vec![egui::Event::WindowFocused(false)];
                 self.p2.input_events.extend(pointer_events(pos, &[false]));
                 self.p2.stage = 73;
             }
             73 => {
-                ensure!(!self.editor.stroking, "focus loss left an active stroke");
+                ensure!(
+                    !self.editor.gesture_active(),
+                    "focus loss left an active stroke"
+                );
                 ensure!(
                     self.editor.document().unwrap().snapshot().bytes()?
                         == self.p2.interaction_before,

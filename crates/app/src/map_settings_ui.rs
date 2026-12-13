@@ -184,7 +184,7 @@ impl MapSettingsUi {
             && self.author == self.original_author
             && self.name == self.original_name
             && self.players == self.original_players
-            && !editor.stroking
+            && !editor.gesture_active()
             && (force
                 || ctx.input(|i| i.viewport().close_requested())
                 || self.completion.ready(ctx))
@@ -218,7 +218,7 @@ impl MapSettingsUi {
             && self.author == self.original_author
             && self.name == self.original_name
             && self.players == self.original_players
-            && !editor.stroking
+            && !editor.gesture_active()
             && (force
                 || ctx.input(|i| i.viewport().close_requested())
                 || self.completion.ready(ctx))
@@ -256,7 +256,7 @@ impl MapSettingsUi {
             && self.options == self.original
             && self.light == self.original_light
             && self.crates == self.original_crates
-            && !editor.stroking
+            && !editor.gesture_active()
             && (force
                 || ctx.input(|i| i.viewport().close_requested())
                 || self.completion.ready(ctx))
@@ -536,7 +536,7 @@ impl MapSettingsUi {
                 }else if self.tab==4 {
                     production_fields(
                         ui, &mut self.production, &self.original_production, doc,
-                        scene.catalog.production_inventory.as_deref(), editor.stroking || scene_pending,
+                        scene.catalog.production_inventory.as_deref(), editor.gesture_active() || scene_pending,
                     );
                 }else{
                     crate_fields(ui,self.crates.as_mut().unwrap());
@@ -560,7 +560,7 @@ impl MapSettingsUi {
                             4 => {
                                 let inventory = scene.catalog.production_inventory.as_deref();
                                 let available = inventory.is_some_and(|types| !types.is_empty());
-                                let blocked = editor.stroking || scene_pending;
+                                let blocked = editor.gesture_active() || scene_pending;
                                 let outdated = !blocked
                                     && self.production == self.original_production
                                     && inventory.is_some_and(|types| production_settings::needs_apply(doc, &self.production, types));
@@ -798,7 +798,7 @@ impl MapSettingsUi {
             }
             crate::ui_theme::right_to_left(ui, |ui| {
                 if ui
-                    .add_enabled_ui(error.is_none() && !editor.stroking, |ui| {
+                    .add_enabled_ui(error.is_none() && !editor.gesture_active(), |ui| {
                         crate::ui_theme::button(
                             ui,
                             crate::ui_theme::Icon::Play,
@@ -814,7 +814,7 @@ impl MapSettingsUi {
                     command = Some(LayoutCommand::Playtest);
                 }
                 if ui
-                    .add_enabled_ui(error.is_none() && !editor.stroking, |ui| {
+                    .add_enabled_ui(error.is_none() && !editor.gesture_active(), |ui| {
                         crate::ui_theme::button(ui, crate::ui_theme::Icon::Save, "", 32., false)
                     })
                     .inner
