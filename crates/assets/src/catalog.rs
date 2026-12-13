@@ -701,6 +701,12 @@ impl Catalog {
         let Ok(map) = IniFile::from_bytes(bytes) else {
             return self.clone();
         };
+        self.with_map_ini(&map)
+    }
+
+    /// Merge effective, already-expanded map rules without reparsing the
+    /// physical root file and losing engine-resolved includes/inheritance.
+    pub fn with_map_ini(self: &Arc<Self>, map: &IniFile) -> Arc<Self> {
         let registries = [
             "BuildingTypes",
             "VehicleTypes",

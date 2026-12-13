@@ -35,6 +35,10 @@ pub struct MapScene {
     pub mission_definitions: Arc<ra2_map_document::mission::ExternalDefinitions>,
     pub visual: Arc<crate::visual::VisualScene>,
     pub source: SourceMap,
+    /// Effective entities contributed by INI includes/inheritance. They are
+    /// rendered as read-only previews because their bytes are not in the root
+    /// document's editable source.
+    pub(crate) included_entities: Vec<(u64, ra2_map_document::document::Record)>,
     pub cells: Vec<TerrainCell>,
     pub images: Arc<HashMap<TileKey, TileImage>>,
     pub bounds: egui::Rect,
@@ -398,8 +402,13 @@ pub fn load_scene_bytes_controlled(
 ) -> Result<MapScene> {
     crate::work::checkpoint(cancelled)?;
     let _dialect = vera20k_core::rules::ares_switch::read_ares_way(install.manager.ships_ares());
-    let (source, map) =
-        SourceMap::parse_with_ares(name.into(), origin, bytes, install.manager.ships_ares())?;
+    let (source, map) = SourceMap::parse_with_assets(
+        name.into(),
+        origin,
+        bytes,
+        install.manager.ships_ares(),
+        &install.manager,
+    )?;
     let mut diagnostics = vec![Diagnostic { code:"EDITOR_PREVIEW", message:"静态编辑预览：SHP/VXL、Picture/WebP、Model 与地形共享像素深度，支持 House 换色、基础地图光照和建筑阴影；尚未覆盖模型/损伤动画、局部光源、全部桥梁及对象阴影。地形工具支持局部 LAT、连续坡面、标准陆地悬崖、高台改形、坡道及高低桥梁联动；自动道路布线、水岸与水悬崖生成尚未实现。".into(),cell:None }];
     let playfield = PlayfieldBounds::from_map_header(&map.header);
     if let Err(error) = install.activate_scenario_theater(&map) {
@@ -420,6 +429,7 @@ pub fn load_scene_bytes_controlled(
             mission_definitions: Arc::new(crate::mission_catalog::load(install)),
             visual: Default::default(),
             source,
+            included_entities: vec![],
             cells: vec![],
             images: Default::default(),
             bounds: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(60., 30.)),
@@ -434,7 +444,7 @@ pub fn load_scene_bytes_controlled(
         });
     }
     crate::work::checkpoint(cancelled)?;
-    let mut catalog = install.catalog.with_map(source.bytes());
+    let mut catalog = install.catalog.with_map_ini(&map.ini);
     let basic = map.ini.section_or_empty("Basic");
     let multiplayer = basic.read_bool("MultiplayerOnly", false);
     let extension = Path::new(&source.name)
@@ -524,6 +534,7 @@ pub fn load_scene_bytes_controlled(
         });
     }
     let palette = install.terrain_palette();
+    let included_entities = included_entity_records(&source, &map);
     let mut scene = MapScene {
         resolved: None,
         authored_bridge_decks: Default::default(),
@@ -533,6 +544,7 @@ pub fn load_scene_bytes_controlled(
         mission_definitions: Arc::new(crate::mission_catalog::load(install)),
         visual: Default::default(),
         source,
+        included_entities,
         cells: vec![],
         images: Default::default(),
         bounds: egui::Rect::NOTHING,
@@ -548,6 +560,146 @@ pub fn load_scene_bytes_controlled(
     scene.rebuild_terrain(&map, install, profile, None, cancelled)?;
     scene.elapsed_ms = started.elapsed().as_millis();
     Ok(scene)
+}
+
+fn included_entity_records(
+    source: &SourceMap,
+    map: &vera20k_core::map::map_file::MapFile,
+) -> Vec<(u64, ra2_map_document::document::Record)> {
+    use ra2_map_document::document::Record;
+    use std::collections::HashMap;
+    use vera20k_core::map::entities::{EntityCategory, MapEntity};
+
+    fn as_record(entity: &MapEntity, index: usize) -> Record {
+        let section = match entity.category {
+            EntityCategory::Unit => "Units",
+            EntityCategory::Infantry => "Infantry",
+            EntityCategory::Structure => "Structures",
+            EntityCategory::Aircraft => "Aircraft",
+        };
+        let fields = match entity.category {
+            EntityCategory::Unit => vec![
+                entity.owner.clone(),
+                entity.type_id.clone(),
+                entity.health.to_string(),
+                entity.cell_x.to_string(),
+                entity.cell_y.to_string(),
+                entity.facing.to_string(),
+                String::new(),
+                entity.trigger_tag.clone().unwrap_or_default(),
+                entity.veterancy.map_or_else(String::new, |n| n.to_string()),
+                entity.group.to_string(),
+                i32::from(entity.high).to_string(),
+                entity.follows.map_or_else(String::new, |n| n.to_string()),
+                i32::from(entity.recruitable_a).to_string(),
+                i32::from(entity.recruitable_b).to_string(),
+            ],
+            EntityCategory::Aircraft => vec![
+                entity.owner.clone(),
+                entity.type_id.clone(),
+                entity.health.to_string(),
+                entity.cell_x.to_string(),
+                entity.cell_y.to_string(),
+                entity.facing.to_string(),
+                String::new(),
+                entity.trigger_tag.clone().unwrap_or_default(),
+                entity.veterancy.map_or_else(String::new, |n| n.to_string()),
+                entity.group.to_string(),
+                i32::from(entity.recruitable_a).to_string(),
+                i32::from(entity.recruitable_b).to_string(),
+            ],
+            EntityCategory::Infantry => vec![
+                entity.owner.clone(),
+                entity.type_id.clone(),
+                entity.health.to_string(),
+                entity.cell_x.to_string(),
+                entity.cell_y.to_string(),
+                entity.sub_cell.to_string(),
+                String::new(),
+                entity.facing.to_string(),
+                entity.trigger_tag.clone().unwrap_or_default(),
+                entity.veterancy.map_or_else(String::new, |n| n.to_string()),
+                entity.group.to_string(),
+                i32::from(entity.high).to_string(),
+                i32::from(entity.recruitable_a).to_string(),
+                i32::from(entity.recruitable_b).to_string(),
+            ],
+            EntityCategory::Structure => {
+                let columns = &entity.structure_columns;
+                let mut fields = vec![
+                    entity.owner.clone(),
+                    entity.type_id.clone(),
+                    entity.health.to_string(),
+                    entity.cell_x.to_string(),
+                    entity.cell_y.to_string(),
+                    entity.facing.to_string(),
+                    entity.trigger_tag.clone().unwrap_or_default(),
+                    i32::from(entity.structure_ai_sellable).to_string(),
+                    "0".to_owned(),
+                    i32::from(entity.structure_online).to_string(),
+                    columns.upgrade_count.to_string(),
+                    columns.light_behaviour.to_string(),
+                ];
+                fields.extend(
+                    columns
+                        .upgrade_tokens
+                        .iter()
+                        .map(|token| token.clone().unwrap_or_default()),
+                );
+                fields.push(i32::from(entity.structure_ai_repairable).to_string());
+                fields
+            }
+        };
+        // Stable synthetic keys/IDs are used only inside the render cache; the
+        // corresponding draws have no picking owner and cannot enter edits.
+        let value = fields.join(",").into_bytes();
+        Record {
+            section: section.to_owned(),
+            key: format!("@included-{index}"),
+            value,
+            coordinate_radix: 1000,
+            derelict: entity.structure_columns.derelict,
+        }
+    }
+
+    fn identity(record: &Record) -> Option<String> {
+        let fields = record.fields();
+        let facing = fields.get(if record.section == "Infantry" { 7 } else { 5 })?;
+        Some(format!(
+            "{}|{}|{}|{}|{}|{}|{}",
+            record.section,
+            fields.first()?,
+            fields.get(1)?,
+            fields.get(2)?,
+            fields.get(3)?,
+            fields.get(4)?,
+            facing,
+        ))
+    }
+
+    let Ok(base) = &source.edit_base else {
+        return Vec::new();
+    };
+    let mut physical = HashMap::<String, usize>::new();
+    for record in base.records.values() {
+        if let Some(identity) = identity(record) {
+            *physical.entry(identity).or_default() += 1;
+        }
+    }
+    let mut included = Vec::new();
+    for entity in &map.entities {
+        let record = as_record(entity, included.len());
+        if let Some(identity) = identity(&record)
+            && let Some(count) = physical.get_mut(&identity)
+            && *count > 0
+        {
+            *count -= 1;
+            continue;
+        }
+        let id = u64::MAX - included.len() as u64;
+        included.push((id, record));
+    }
+    included
 }
 
 impl MapScene {

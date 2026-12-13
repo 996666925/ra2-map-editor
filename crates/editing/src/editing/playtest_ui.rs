@@ -327,10 +327,13 @@ impl Editor {
                         country(ui, "playtest-ai-country", tr!("电脑国家"), &mut o.ai_side);
                         ui.horizontal_wrapped(|ui| {
                             ui.label(tr!("电脑难度"));
-                            // Native HouseHandicaps: 0 hard, 1 normal, 2 easy.
-                            for (value, label) in
-                                [(2, tr!("简单")), (1, tr!("普通")), (0, tr!("困难"))]
-                            {
+                            // Engine HouseHandicaps: 0 hard, 1 normal, 2 easy, 3 adaptive VERA AI.
+                            for (value, label) in [
+                                (2, tr!("简单")),
+                                (1, tr!("普通")),
+                                (0, tr!("困难")),
+                                (3, "VERA AI"),
+                            ] {
                                 ui.selectable_value(&mut o.difficulty, value, label);
                             }
                         });

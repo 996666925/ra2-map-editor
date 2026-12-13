@@ -526,3 +526,24 @@ fn dormant_bot_and_observer_options_do_not_affect_native_ai_or_campaign() {
     assert!(!text.contains("HouseBots"));
     assert!(!text.contains("IsSpectator"));
 }
+
+#[test]
+fn adaptive_vera_ai_uses_the_engine_difficulty_code() {
+    let map = vera20k_core::map::map_file::load_from_bytes(
+        ra2_map_document::new_map::NewMapOptions::default()
+            .bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    let options = PlayOptions {
+        ai: 1,
+        difficulty: 3,
+        ..Default::default()
+    };
+    let ini = vera20k_core::rules::ini_parser::IniFile::from_str(&options.spawn_ini(&map).unwrap());
+    assert_eq!(
+        ini.section_or_empty("HouseHandicaps")
+            .read_int("Multi2", -1),
+        3
+    );
+}

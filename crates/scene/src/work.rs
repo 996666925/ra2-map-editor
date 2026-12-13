@@ -75,11 +75,12 @@ pub fn update_records(
             return Ok(None);
         }
     }
-    let (source, map) = SourceMap::parse_with_ares(
+    let (source, map) = SourceMap::parse_with_assets(
         old.source.name.clone(),
         "编辑快照".into(),
         bytes,
         after.base.reads_ares,
+        &install.manager,
     )?;
     checkpoint(cancelled)?;
     let mut scene = old.clone();

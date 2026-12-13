@@ -439,6 +439,7 @@ fn scene() -> MapScene {
         mission_resources: Default::default(),
         visual: Default::default(),
         source,
+        included_entities: Vec::new(),
         cells: vec![back, front],
         images: std::sync::Arc::new(HashMap::from([
             (
@@ -578,6 +579,97 @@ fn native_fill_missing_tiles_and_missing_theater_keep_source() {
             .any(|d| d.code == "MISSING_TILE" && d.cell == Some([2, 2]))
     );
     assert!(!missing.images.is_empty());
+}
+
+#[test]
+fn map_phobos_includes_and_inheritance_expand_from_the_engine_vfs() {
+    let fixture = ra2_map_assets::test_support::Fixture::with_shp_turret();
+    let physical_map = vera20k_core::map::map_file::load_from_bytes(source_bytes()).unwrap();
+    let at = (physical_map.cells[0].rx, physical_map.cells[0].ry);
+    let placement = if physical_map.basic.new_ini_format.unwrap_or(0) < 4 {
+        format!("Neutral,GUN,256,{},0,,,,,,,,,,", at.0 + at.1 * 128)
+    } else {
+        format!("Neutral,GUN,256,{},{},0,,,,,,,,,,", at.0, at.1)
+    };
+    std::fs::write(
+        fixture.0.join("child.ini"),
+        format!("[Base]\nName=Included title\n[Structures]\n0={placement}\n"),
+    )
+    .unwrap();
+    let mut bytes = source_bytes();
+    let name = b"Name=Test\r\n";
+    let name_start = bytes
+        .windows(name.len())
+        .position(|window| window == name)
+        .unwrap();
+    bytes.drain(name_start..name_start + name.len());
+    let basic = b"[Basic]";
+    let basic_start = bytes
+        .windows(basic.len())
+        .position(|window| window == basic)
+        .unwrap();
+    bytes.splice(
+        basic_start + basic.len()..basic_start + basic.len(),
+        b"\r\n$Inherits=Base".iter().copied(),
+    );
+    bytes.extend_from_slice(b"\r\n[$Include]\r\n0=child.ini\r\n");
+    let mut install = fixture.install();
+    install.catalog = ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
+    let scene = load_scene_bytes(
+        &mut install,
+        "included.map",
+        "fixture".into(),
+        bytes.clone(),
+        Instant::now(),
+    )
+    .unwrap();
+
+    assert_eq!(scene.source.title, "Included title");
+    assert_eq!(scene.source.bytes(), bytes);
+    assert!(scene.source.edit_base.is_ok());
+    assert_eq!(scene.cells.len(), 15);
+    assert!(
+        ra2_map_document::document::MapDocument::new(
+            scene.source.edit_base.as_ref().unwrap().clone(),
+        )
+        .records()
+        .is_empty()
+    );
+    assert_eq!(scene.included_entities.len(), 1);
+    assert!(
+        scene
+            .sprites
+            .objects
+            .contains_key(&("Structures".into(), "GUN".into()))
+    );
+    assert!(
+        scene
+            .visual
+            .draws
+            .iter()
+            .any(|draw| draw.layer == 2 && draw.owner.is_none())
+    );
+
+    let mut doc = ra2_map_document::document::MapDocument::new(
+        scene.source.edit_base.as_ref().unwrap().clone(),
+    );
+    let before = doc.snapshot();
+    doc.set_ini("Basic", "Name", Some(b"Edited child".to_vec()))
+        .unwrap();
+    doc.commit("override inherited map name");
+    let after = doc.snapshot();
+    let updated = crate::work::update_records(
+        &scene,
+        &before,
+        &after,
+        &install,
+        ra2_map_document::lighting::Profile::Normal,
+        &|| false,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(updated.source.title, "Edited child");
+    assert_eq!(updated.source.bytes(), after.bytes().unwrap());
 }
 
 #[test]

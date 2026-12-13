@@ -173,6 +173,17 @@ fn playtest_without_mission_resources_keeps_the_original_asset_directory() {
 }
 
 #[test]
+fn playtest_config_path_updates_preserve_other_sections_and_escape_values() {
+    let original = "# comment\r\n[paths]\r\nra2_dir = 'old' # prior\r\n# mod = \"\"\r\n[profile]\r\nname = \"Commander\"\r\n";
+    let edited = set_paths_key(original, "ra2_dir", "C:\\Games\\RA2 \"YR\"");
+    let edited = set_paths_key(&edited, "mod", "Winter War");
+    assert_eq!(
+        edited,
+        "# comment\r\n[paths]\r\nra2_dir = \"C:\\\\Games\\\\RA2 \\\"YR\\\"\"\r\nmod = \"Winter War\"\r\n[profile]\r\nname = \"Commander\"\r\n"
+    );
+}
+
+#[test]
 fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
     use ra2_map_assets::map_resources::{MapResources, ResourcePath};
 

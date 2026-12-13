@@ -380,29 +380,35 @@ impl VisualScene {
             .get_ref("buildngz.sha")
             .and_then(|b| ShpFile::from_bytes(b).ok())
             .map(Arc::new);
-        let records = doc.records();
-        out.owners = records
+        let editable_records = doc.records();
+        out.owners = editable_records
             .iter()
             .map(|(&id, r)| (id, (r.section.clone(), r.key.clone())))
             .collect();
+        let mut records = editable_records;
+        let mut included_ids = std::collections::HashSet::new();
+        for (id, record) in &scene.included_entities {
+            included_ids.insert(*id);
+            records.insert(*id, record.clone());
+        }
         let mut objects: Vec<_> = records
             .iter()
             .filter(|(_, r)| r.section != "Waypoints")
             .filter_map(|(&id, r)| {
                 let at = r.cell()?;
                 let appearance = scene.object_sprite_for_record_at(r, at)?;
-                Some((id, r, at, appearance))
+                Some((id, r, at, appearance, included_ids.contains(&id)))
             })
-            .flat_map(|(id, r, at, appearance)| {
-                std::iter::once((id, r, at, appearance, false)).chain(
+            .flat_map(|(id, r, at, appearance, read_only)| {
+                std::iter::once((id, r, at, appearance, read_only, false)).chain(
                     appearance
                         .shp_turret
                         .as_ref()
-                        .map(|_| (id, r, at, appearance, true)),
+                        .map(|_| (id, r, at, appearance, read_only, true)),
                 )
             })
             .collect();
-        objects.sort_by_cached_key(|(id, r, at, appearance, turret)| {
+        objects.sort_by_cached_key(|(id, r, at, appearance, _read_only, turret)| {
             let key = if *turret {
                 let turret = appearance.shp_turret.as_ref().unwrap();
                 (i32::from(at[0]) + i32::from(at[1]))
@@ -417,7 +423,8 @@ impl VisualScene {
         });
         // Flat smudges, shadows, then opaque bodies, all sharing terrain Z.
         for pass in 0..3 {
-            for (object_index, &(id, r, at, appearance, turret_part)) in objects.iter().enumerate()
+            for (object_index, &(id, r, at, appearance, read_only, turret_part)) in
+                objects.iter().enumerate()
             {
                 if object_index % 128 == 0 {
                     crate::work::checkpoint(cancelled)?;
@@ -659,7 +666,7 @@ impl VisualScene {
                                 at,
                                 level,
                                 2,
-                                Some(id),
+                                (!read_only).then_some(id),
                                 tint,
                                 if turret_part && !appearance.shp_turret.as_ref().unwrap().remap {
                                     None
@@ -683,7 +690,7 @@ impl VisualScene {
                                     at,
                                     level,
                                     2,
-                                    Some(id),
+                                    (!read_only).then_some(id),
                                     tint,
                                     ramp.as_ref(),
                                     DepthStyle::Animation {

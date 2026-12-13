@@ -217,7 +217,7 @@ impl PlayOptions {
                     && self.start < MAX_PLAYTEST_PLAYERS))
                 && self.ai_side <= 9
                 && self.ai < MAX_PLAYTEST_PLAYERS
-                && self.difficulty <= 2
+                && self.difficulty <= 3
                 && vera20k_core::sim::game_options::is_selectable_game_speed(self.speed)
                 && self.tech <= 10
                 && self.credits <= i32::MAX as u32,

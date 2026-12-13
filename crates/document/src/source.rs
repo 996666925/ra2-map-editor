@@ -35,6 +35,45 @@ impl SourceMap {
         let _dialect = vera20k_core::rules::ares_switch::read_ares_way(ares);
         ensure!(bytes.len() <= MAX_SOURCE_BYTES, "地图原文超过 32 MiB 上限");
         let map = map_file::load_from_bytes(bytes.clone()).context("地图解析失败")?;
+        Self::from_parsed_map(name, origin, bytes, ares, map)
+    }
+
+    /// Parse a map with the engine's INI include/inheritance traversal while
+    /// retaining the root file's physical bytes as the editable document.
+    /// Included values affect the effective map view; physical records and
+    /// packed map data still have to live in the root file to be editable.
+    pub fn parse_with_assets(
+        name: String,
+        origin: String,
+        bytes: Vec<u8>,
+        ares: bool,
+        assets: &vera20k_core::assets::asset_manager::AssetManager,
+    ) -> Result<(Self, MapFile)> {
+        let _dialect = vera20k_core::rules::ares_switch::read_ares_way(ares);
+        ensure!(bytes.len() <= MAX_SOURCE_BYTES, "地图原文超过 32 MiB 上限");
+        let physical = map_file::load_from_bytes(bytes.clone()).context("地图解析失败")?;
+        let (expanded, _) = vera20k_core::rules::retail_sources::expand_ini_with_assets(
+            assets,
+            physical.ini,
+            &name,
+            vera20k_core::rules::ini_parser::directives::DirectiveOptions {
+                strict: false,
+                ..vera20k_core::rules::ini_parser::directives::DirectiveOptions::production()
+            },
+        )
+        .map_err(anyhow::Error::msg)
+        .context("地图 INI 指令展开失败")?;
+        let map = MapFile::from_ini(expanded.ini).context("解析展开后的地图失败")?;
+        Self::from_parsed_map(name, origin, bytes, ares, map)
+    }
+
+    fn from_parsed_map(
+        name: String,
+        origin: String,
+        bytes: Vec<u8>,
+        ares: bool,
+        map: MapFile,
+    ) -> Result<(Self, MapFile)> {
         let bytes: Arc<[u8]> = bytes.into();
         let edit_base = crate::document::Baseline::parse_with_ares(bytes.clone(), &map, ares)
             .map_err(|error| format!("{error:#}"));

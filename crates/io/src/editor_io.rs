@@ -763,7 +763,7 @@ impl SessionResources {
             }
             let config = folder.join("config.toml");
             let text = fs::read_to_string(&config)?;
-            let text = vera20k_core::util::config::set_paths_key(&text, "mod", mod_name);
+            let text = set_paths_key(&text, "mod", mod_name);
             fs::write(config, text)?;
         }
         let settings = folder.join("settings/VERA.INI");
@@ -933,9 +933,8 @@ pub(crate) fn prepare_playtest_files(
         stage_session_assets(&assets, &roots, resources)?;
         assets
     };
-    let config =
-        vera20k_core::util::config::set_paths_key("", "ra2_dir", &game_dir.to_string_lossy());
-    let config = vera20k_core::util::config::set_paths_key(
+    let config = set_paths_key("", "ra2_dir", &game_dir.to_string_lossy());
+    let config = set_paths_key(
         &config,
         "settings_dir",
         &folder.join("settings").to_string_lossy(),
@@ -943,6 +942,76 @@ pub(crate) fn prepare_playtest_files(
     fs::write(folder.join("config.toml"), config)?;
     options.write_settings(&folder.join("settings"))?;
     Ok(game_dir)
+}
+
+/// Set one `[paths]` value while retaining the rest of the generated config.
+/// The engine no longer exports this config-writing helper, so keep the small
+/// editor-side operation here rather than depending on an engine-internal API.
+fn set_paths_key(contents: &str, key: &str, value: &str) -> String {
+    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
+    let newline = if contents.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let assigns = |line: &str| {
+        line.split_once('=')
+            .is_some_and(|(name, _)| name.trim() == key)
+    };
+    let mut lines: Vec<String> = contents.lines().map(str::to_owned).collect();
+    let (mut header, mut assigned, mut example) = (None, None, None);
+    let mut section = "";
+    for (index, line) in lines.iter().enumerate() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            let header_text = line.split('#').next().unwrap_or_default().trim_end();
+            section = header_text
+                .strip_prefix('[')
+                .and_then(|header| header.strip_suffix(']'))
+                .unwrap_or_default()
+                .trim();
+            if section == "paths" && header.is_none() {
+                header = Some(index);
+            }
+            continue;
+        }
+        if section != "paths" {
+            continue;
+        }
+        match line.strip_prefix('#') {
+            Some(comment) if example.is_none() && assigns(comment) => example = Some(index),
+            Some(_) => {}
+            None if assigns(line) => assigned = Some(index),
+            None => {}
+        }
+    }
+    let mut quoted = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            character if character.is_control() => {
+                quoted.push_str(&format!("\\u{:04X}", u32::from(character)))
+            }
+            character => quoted.push(character),
+        }
+    }
+    quoted.push('"');
+    let assignment = format!("{key} = {quoted}");
+    match (assigned.or(example), header) {
+        (Some(index), _) => lines[index] = assignment,
+        (None, Some(index)) => lines.insert(index + 1, assignment),
+        (None, None) => {
+            if lines.last().is_some_and(|line| !line.trim().is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push("[paths]".to_owned());
+            lines.push(assignment);
+        }
+    }
+    let mut text = lines.join(newline);
+    text.push_str(newline);
+    text
 }
 
 /// Copy mutable loose files and share immutable archives in a session root.

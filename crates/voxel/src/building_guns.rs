@@ -7,7 +7,7 @@ use crate::vxl_raster;
 /// Return `[turret, barrel]` camera-space matrices in column-major order.
 ///
 /// Delegates to VERA20k `render/vxl_raster.rs::building_gun_draw_matrices`
-/// at the workspace's pinned revision, d95a671860ba95ed9e6230e244f99422022490cf.
+/// at the workspace's pinned revision, a24ce6dde87779227328fe9611254117718c060f.
 /// Facing is the canonical 0..=255 turret facing, quantized to 32 voxel steps by
 /// the engine. Pitch uses signed voxel steps (`d32 - 8`), not degrees. Recoil is
 /// `[turret, barrel]` in voxel units along the yaw's local -X axis.
