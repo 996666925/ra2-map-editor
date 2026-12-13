@@ -735,7 +735,7 @@ impl Catalog {
             return self.clone();
         }
         let mut catalog = (**self).clone();
-        catalog.rules.merge(&map);
+        catalog.rules.merge(map);
         catalog.read_registries();
         // Runtime registries retain previously allocated types; map-local list
         // keys must not remove a stock type or renumber an existing overlay.
