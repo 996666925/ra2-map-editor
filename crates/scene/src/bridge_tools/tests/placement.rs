@@ -89,6 +89,119 @@ fn low_bridge_accepts_non_morphable_dry_lats_but_rejects_impassable_banks() {
 }
 
 #[test]
+fn repair_huts_search_past_the_first_few_cells_of_a_flat_bank() {
+    for along_x in [true, false] {
+        let rotate = |[x, y]: Cell| if along_x { [x, y] } else { [y, x] };
+        let (mut doc, scene) = setup();
+        let (a, b) = (rotate([60, 60]), rotate([72, 60]));
+        let axis = usize::from(!along_x);
+        let transverse = 1 - axis;
+        let bridge = plan(&doc, &scene, a, b, BridgeKind::LowWood).unwrap();
+        let deck_start = bridge.overlays.keys().map(|at| at[axis]).min().unwrap();
+        let deck_end = bridge.overlays.keys().map(|at| at[axis]).max().unwrap();
+        let approaches = [(deck_start - 1, -1i32), (deck_end + 1, 1i32)];
+
+        // The previous search only tried the landing's edge and a few cells
+        // behind it. Make those roots and their nearby foundations unsuitable,
+        // while leaving the surrounding broad, level bank available.
+        for (approach, outward) in approaches {
+            for (distance, offset) in [
+                (0, -3),
+                (0, -2),
+                (0, 2),
+                (0, 3),
+                (1, -2),
+                (1, -1),
+                (1, 0),
+                (1, 1),
+                (1, 2),
+                (2, -2),
+                (2, -1),
+                (2, 0),
+                (2, 1),
+                (2, 2),
+                (3, -2),
+                (3, -1),
+                (3, 0),
+                (3, 1),
+                (3, 2),
+            ] {
+                let mut at = a;
+                at[axis] = u16::try_from(i32::from(approach) + outward * distance).unwrap();
+                at[transverse] = u16::try_from(i32::from(a[transverse]) + offset).unwrap();
+                let old = value(&doc, &scene, at);
+                doc.set(
+                    Target::Terrain(at),
+                    Some(Value::Terrain(TerrainValue { level: 5, ..old })),
+                )
+                .unwrap();
+            }
+        }
+
+        let huts = repair_hut_records(&doc, &scene, a, b, BridgeKind::LowWood).unwrap();
+        assert_eq!(huts.len(), 2);
+        for (index, (hut, (approach, _))) in huts.iter().zip(approaches).enumerate() {
+            let at = hut.cell().unwrap();
+            assert_eq!(at[axis], approach);
+            assert!(i32::from(at[transverse]).abs_diff(i32::from(a[transverse])) >= 4);
+            let expected_side = if index == 0 { -1 } else { 1 };
+            assert_eq!(
+                (i32::from(at[transverse]) - i32::from(a[transverse])).signum(),
+                expected_side
+            );
+            for cell in crate::placement::footprint(&scene, hut).unwrap() {
+                assert_eq!(value(&doc, &scene, cell).level, 4);
+                assert!(land(&scene, value(&doc, &scene, cell)));
+            }
+        }
+    }
+}
+
+#[test]
+fn high_bridge_repair_huts_fit_on_both_oriented_cliff_banks() {
+    for along_x in [true, false] {
+        let rotate = |[x, y]: Cell| if along_x { [x, y] } else { [y, x] };
+        let (mut doc, scene) = setup();
+        for (a, b) in [([60, 60], [79, 74]), ([94, 60], [108, 74])] {
+            cliff_tools::plan(
+                &doc,
+                &scene,
+                cliff_tools::rectangle(rotate(a), rotate(b)),
+                4,
+            )
+            .unwrap()
+            .apply(&mut doc)
+            .unwrap();
+        }
+        let (a, b) = (rotate([80, 67]), rotate([94, 67]));
+        let bridge = plan(&doc, &scene, a, b, BridgeKind::HighConcrete).unwrap();
+        let huts = repair_hut_records(&doc, &scene, a, b, BridgeKind::HighConcrete).unwrap();
+        assert_eq!(huts.len(), 2);
+        crate::placement::validate(&doc, &scene, &huts, &BTreeSet::new(), false, &bridge.edits)
+            .unwrap();
+        for (index, hut) in huts.into_iter().enumerate() {
+            let at = hut.cell().unwrap();
+            let transverse = 1 - usize::from(!along_x);
+            let expected_side = if index == 0 { -1 } else { 1 };
+            assert_eq!(
+                (i32::from(at[transverse]) - i32::from(a[transverse])).signum(),
+                expected_side
+            );
+            for cell in crate::placement::footprint(&scene, &hut).unwrap() {
+                assert_eq!(
+                    bridge
+                        .edits
+                        .get(&cell)
+                        .map_or_else(|| value(&doc, &scene, cell), |v| *v)
+                        .level,
+                    bridge.base + 4,
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn high_bridge_preserves_depressed_ground_and_slopes_below_anchors_and_side_cells() {
     for rotate in [false, true] {
         let turn = |[x, y]: Cell| if rotate { [y, x] } else { [x, y] };

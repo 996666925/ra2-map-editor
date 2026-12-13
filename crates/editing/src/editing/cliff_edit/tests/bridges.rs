@@ -198,6 +198,76 @@ fn bridge_gesture_freezes_type_previews_and_commits_all_rows_once() {
 }
 
 #[test]
+fn bridge_option_adds_two_neutral_repair_huts_in_the_same_undo_step() {
+    let (mut editor, _, root) = editor();
+    let scene = scene();
+    editor.attach(&scene);
+    editor.activate_terrain_mode(TerrainMode::Bridge);
+    editor.bridge_kind = ra2_map_scene::bridge_tools::BridgeKind::LowWood;
+    editor.bridge_repair_huts = true;
+    let before = editor
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
+
+    editor.pointer(&scene, Some([30, 30]), true, true, false, None);
+    // The setting belongs to the active gesture and stays frozen after press.
+    editor.bridge_repair_huts = false;
+    editor.pointer(&scene, Some([42, 30]), false, true, false, None);
+    let plan = editor.plateau_preview_plan(&scene, [42, 30]).unwrap();
+    assert_eq!(
+        editor
+            .plateau
+            .preview
+            .as_ref()
+            .unwrap()
+            .bridge_repair_huts
+            .len(),
+        2
+    );
+    editor.pointer(&scene, Some([42, 30]), false, false, true, None);
+
+    let doc = editor.session.document.as_ref().unwrap();
+    let huts: Vec<_> = doc
+        .record_iter()
+        .filter(|(_, record)| record.section == "Structures" && record.type_id() == "CABHUT")
+        .collect();
+    assert_eq!(huts.len(), 2);
+    assert!(huts.iter().all(|(_, record)| {
+        let fields = record.fields();
+        fields.len() == 17
+            && fields[0] == "Neutral"
+            && fields[1] == "CABHUT"
+            && fields[11] == "None"
+            && fields[16] == "0"
+    }));
+    assert!(
+        plan.overlays
+            .keys()
+            .all(|at| { huts.iter().all(|(_, hut)| hut.cell() != Some(*at)) })
+    );
+
+    editor.history(false, &scene);
+    assert_eq!(
+        editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn eraser_removes_whole_bridgeheads_and_undoes_the_complete_drag() {
     use ra2_map_scene::{
         bridge_tools::{self, BridgeKind},

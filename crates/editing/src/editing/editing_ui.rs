@@ -737,6 +737,10 @@ impl Editor {
                                 );
                             }
                         });
+                    ui.checkbox(&mut self.bridge_repair_huts, tr!("添加桥梁维修小屋"))
+                        .on_hover_text(tr!(
+                            "在桥梁两端各放置一个中立维修小屋；需要桥头旁有平坦空地。"
+                        ));
                     if self.bridge_kind.high() {
                         ui.small(tr!("从一侧高地或悬崖拖到另一侧，端点自动贴合崖边。两岸等高，桥下地形可以继续降低。"));
                     } else {

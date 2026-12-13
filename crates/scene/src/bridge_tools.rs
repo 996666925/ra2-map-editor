@@ -6,7 +6,7 @@ use crate::{
     terrain_tools::value,
 };
 use anyhow::{Context, Result, ensure};
-use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
+use ra2_map_document::document::{Cell, MapDocument, Record, TerrainValue};
 use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::map::{
     bridge_facts::{BridgeStampFamily, high_bridge_stamp_for_overlay},
@@ -743,6 +743,154 @@ pub fn plan(
     kind: BridgeKind,
 ) -> Result<PlateauPlan> {
     plan_with_footprint(doc, scene, a, b, kind).map(|(plan, _)| plan)
+}
+
+/// Plan neutral repair huts on the flat banks near both bridge approaches.
+/// Prefer the landing's outer edge, then search a larger nearby apron so a
+/// usable plateau is not rejected merely because its first few cells are rough.
+pub fn repair_hut_records(
+    doc: &MapDocument,
+    scene: &MapScene,
+    a: Cell,
+    b: Cell,
+    kind: BridgeKind,
+) -> Result<Vec<Record>> {
+    let plan = plan(doc, scene, a, b, kind)?;
+    let (a, _, along_x) = endpoints(a, b);
+    let axis = usize::from(!along_x);
+    let transverse = 1 - axis;
+    let deck_start = plan
+        .overlays
+        .keys()
+        .map(|at| at[axis])
+        .min()
+        .context("桥面缺少端点")?;
+    let deck_end = plan
+        .overlays
+        .keys()
+        .map(|at| at[axis])
+        .max()
+        .context("桥面缺少端点")?;
+    let (start, end) = if kind.high() {
+        (
+            deck_start.checked_sub(1).context("桥头超出地图")?,
+            deck_end.checked_add(1).context("桥头超出地图")?,
+        )
+    } else {
+        (deck_start, deck_end)
+    };
+    let approach_start = if kind.high() {
+        start.checked_sub(2).context("桥头后方没有放置空间")?
+    } else {
+        start.checked_sub(1).context("桥头后方没有放置空间")?
+    };
+    let approach_end = end.checked_add(1).context("桥头后方没有放置空间")?;
+    let side = if kind.high() { 3i32 } else { 2i32 };
+    let landing_level = if kind.high() {
+        plan.base.checked_add(4).context("桥梁高度无效")?
+    } else {
+        plan.base
+    };
+    let mut huts = Vec::with_capacity(2);
+    for (approach, outward, lateral_side) in
+        [(approach_start, -1i32, -1i32), (approach_end, 1i32, 1i32)]
+    {
+        let mut placed = false;
+        let mut candidates = Vec::new();
+        // Put the two huts on opposite sides of the bridge axis. Expand away
+        // from the approach and sideways on that assigned side for wider banks.
+        const SEARCH_RADIUS: i32 = 12;
+        for radius in side..=SEARCH_RADIUS {
+            for distance in 0..=radius - side {
+                let lateral = radius - distance;
+                if lateral >= side {
+                    candidates.push((
+                        i32::from(approach) + outward * distance,
+                        lateral_side * lateral,
+                    ));
+                }
+            }
+        }
+        for (candidate_along, offset) in candidates {
+            let Some(along) = u16::try_from(candidate_along).ok() else {
+                continue;
+            };
+            let Some(cross) = i32::from(a[transverse])
+                .checked_add(offset)
+                .and_then(|v| u16::try_from(v).ok())
+            else {
+                continue;
+            };
+            let at = if axis == 0 {
+                [along, cross]
+            } else {
+                [cross, along]
+            };
+            if doc.check_cell(at).is_err() {
+                continue;
+            }
+
+            let record = Record {
+                section: "Structures".into(),
+                key: String::new(),
+                value: format!(
+                    "Neutral,CABHUT,256,{},{},0,None,0,0,1,0,None,None,None,0,0,0",
+                    at[0], at[1]
+                )
+                .into_bytes(),
+                coordinate_radix: 1000,
+                derelict: false,
+            };
+            let Ok(footprint) = crate::placement::footprint(scene, &record) else {
+                continue;
+            };
+            let clear_foundation = footprint.iter().all(|&cell| {
+                doc.check_cell(cell).is_ok()
+                    && !plan.edits.contains_key(&cell)
+                    && !plan.overlays.contains_key(&cell)
+                    && doc.overlay(cell).0 == 255
+                    && {
+                        let ground = plan
+                            .edits
+                            .get(&cell)
+                            .copied()
+                            .unwrap_or_else(|| value(doc, scene, cell));
+                        ground.level == landing_level && land(scene, ground)
+                    }
+            });
+            if !clear_foundation {
+                continue;
+            }
+
+            if doc.record_iter().any(|(_, existing)| {
+                existing.section == "Structures"
+                    && existing.type_id().eq_ignore_ascii_case("CABHUT")
+                    && existing.cell() == Some(at)
+            }) {
+                placed = true;
+                break;
+            }
+            let mut proposed = huts.clone();
+            proposed.push(record.clone());
+            if crate::placement::validate(
+                doc,
+                scene,
+                &proposed,
+                &BTreeSet::new(),
+                false,
+                &plan.edits,
+            )
+            .is_err()
+            {
+                continue;
+            }
+            huts.push(record);
+            placed = true;
+            break;
+        }
+        ensure!(placed, "桥头附近没有可放置维修小屋的平坦空地");
+    }
+    Ok(huts)
 }
 
 pub struct MirroredBridge {

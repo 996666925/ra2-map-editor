@@ -147,6 +147,7 @@ struct Gesture {
     cut_base: Option<u8>,
     high_left: bool,
     bridge: ra2_map_scene::bridge_tools::BridgeKind,
+    bridge_repair_huts: bool,
     road: RoadStyle,
     road_axis_lock: bool,
     road_leg_pressed: bool,
@@ -225,6 +226,7 @@ struct Key {
     cut_base: Option<u8>,
     high_left: bool,
     bridge: ra2_map_scene::bridge_tools::BridgeKind,
+    bridge_repair_huts: bool,
     road: RoadStyle,
     road_axis_lock: bool,
     cut: Option<(CutOptions, [i32; 2])>,
@@ -234,6 +236,7 @@ struct Preview {
     result: std::result::Result<Arc<PlateauPlan>, String>,
     bridge_draft: Option<Arc<PlateauPlan>>,
     bridge_levels: BTreeMap<Cell, u8>,
+    bridge_repair_huts: Vec<Record>,
 }
 #[derive(Default)]
 struct PreviewDrawOrder {
@@ -353,6 +356,7 @@ impl PlateauEdit {
             cut_base: g.cut_base,
             high_left: g.high_left,
             bridge: g.bridge,
+            bridge_repair_huts: g.bridge_repair_huts,
             road: g.road,
             road_axis_lock: g.road_axis_lock,
             cut: cut_key,
@@ -361,7 +365,7 @@ impl PlateauEdit {
             let expand_shore =
                 |cells| Gesture::expand_shore_selection((symmetry, offset), doc, scene, cells);
             let mut bridge_levels = BTreeMap::new();
-            let result = (|| -> Result<Arc<PlateauPlan>> {
+            let mut result = (|| -> Result<Arc<PlateauPlan>> {
                 if let (Some(selection), Some((options, _))) = (selection, key.cut) {
                     return Ok(Arc::new(selection.plan_line(
                         doc,
@@ -510,6 +514,40 @@ impl PlateauEdit {
                     .context(tr!("对称悬崖无法完整闭合，本笔未修改"))
             })
             .map_err(|e| format!("{e:#}"));
+            let huts_result = if key.mode == TerrainMode::Bridge && key.bridge_repair_huts {
+                result.as_ref().ok().map(|plan| {
+                    (|| -> Result<Vec<Record>> {
+                        let mut huts =
+                            bridge_tools::repair_hut_records(doc, scene, g.start, at, key.bridge)?;
+                        if let Some(mirror) = mirror {
+                            huts.extend(bridge_tools::repair_hut_records(
+                                doc,
+                                scene,
+                                mirror(g.start)?,
+                                mirror(at)?,
+                                key.bridge,
+                            )?);
+                        }
+                        let mut unique = BTreeSet::new();
+                        huts.retain(|record| record.cell().is_some_and(|at| unique.insert(at)));
+                        ra2_map_scene::placement::validate(
+                            doc,
+                            scene,
+                            &huts,
+                            &BTreeSet::new(),
+                            false,
+                            &plan.edits,
+                        )?;
+                        Ok(huts)
+                    })()
+                })
+            } else {
+                None
+            };
+            if let Some(Err(error)) = &huts_result {
+                result = Err(format!("{error:#}"));
+            }
+            let bridge_repair_huts = huts_result.and_then(Result::ok).unwrap_or_default();
             let bridge_draft = if result.is_err()
                 && key.mode == TerrainMode::Bridge
                 && !key.bridge.high()
@@ -533,6 +571,7 @@ impl PlateauEdit {
                 result,
                 bridge_draft,
                 bridge_levels,
+                bridge_repair_huts,
             });
         }
         self.preview.as_ref().unwrap().result.clone()
@@ -600,6 +639,15 @@ impl Editor {
             last,
             self.cliff_cut,
         );
+        let bridge_repair_huts = if mode == TerrainMode::Bridge {
+            self.plateau
+                .preview
+                .as_ref()
+                .map(|preview| preview.bridge_repair_huts.clone())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         // Invalid clicks leave the existing draft available for correction.
         if (click_polyline(mode) || two_point_cut)
             && let Err(ref e) = result
@@ -614,7 +662,16 @@ impl Editor {
         self.stroking = false;
         match result {
             Ok(plan) => {
-                match plan.apply(self.session.document.as_mut().unwrap()) {
+                let hut_count = bridge_repair_huts.len();
+                let doc = self.session.document.as_mut().unwrap();
+                let applied = doc.atomic(|doc| {
+                    let cells = plan.apply(doc)?;
+                    if !bridge_repair_huts.is_empty() {
+                        doc.insert_records(bridge_repair_huts)?;
+                    }
+                    Ok(cells)
+                });
+                match applied {
                     Ok(cells) => {
                         if plans_both_sides(mode) || closed_cliff_polyline {
                             // The preview and final plan already include both sides.
@@ -639,6 +696,13 @@ impl Editor {
                             arg2 = plan.cliffs.len(),
                             arg3 = plan.overlays.len()
                         );
+                        if hut_count > 0 {
+                            self.status = format!(
+                                "{} · {}",
+                                self.status,
+                                tr!("添加 {arg0} 个维修小屋", arg0 = hut_count)
+                            );
+                        }
                     }
                     Err(e) => self.abort_stroke(scene, e),
                 }
@@ -785,6 +849,7 @@ impl Editor {
                 path: vec![at],
                 high_left: self.cliff_high_left,
                 bridge: self.bridge_kind,
+                bridge_repair_huts: self.bridge_repair_huts,
                 road: self.road_style,
                 road_axis_lock: self.gesture.brush_shift,
                 repair_brush: matches!(
@@ -1231,6 +1296,34 @@ impl Editor {
                                 } else {
                                     Color32::from_white_alpha(180)
                                 },
+                            );
+                        }
+                    }
+                }
+                if let Some(preview) = &self.plateau.preview {
+                    for record in &preview.bridge_repair_huts {
+                        let Some(at) = record.cell() else { continue };
+                        let level = plan
+                            .edits
+                            .get(&at)
+                            .copied()
+                            .unwrap_or_else(|| terrain_tools::value(doc, scene, at))
+                            .level;
+                        let center = cell_center(at, level);
+                        if rect.expand(12. * camera.zoom).contains(center) {
+                            let radius = (5. * camera.zoom).max(2.);
+                            painter.circle_filled(center, radius, Color32::from_rgb(34, 88, 72));
+                            painter.circle_stroke(
+                                center,
+                                radius,
+                                egui::Stroke::new(1., valid_color),
+                            );
+                            painter.text(
+                                center,
+                                egui::Align2::CENTER_CENTER,
+                                "修",
+                                egui::FontId::proportional((9. * camera.zoom).max(7.)),
+                                Color32::WHITE,
                             );
                         }
                     }
