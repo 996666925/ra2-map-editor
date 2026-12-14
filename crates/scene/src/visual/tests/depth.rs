@@ -183,14 +183,18 @@ fn water_image_follows_map_rules_cell_land_and_bridge_for_pixels_and_picking() {
     doc.commit("water vehicle");
     let mut install = fixture.install();
     install.catalog = ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
-    let scene = crate::map::load_scene_bytes(
+    let scene = crate::map::load_scene_bytes_interactive_controlled(
         &mut install,
         "water.map",
         "test".into(),
         doc.snapshot().bytes().unwrap(),
         std::time::Instant::now(),
+        ra2_map_document::lighting::Profile::Normal,
+        &|| false,
     )
     .unwrap();
+    assert!(!scene.sprites.complete);
+    assert!(scene.sprites.water_objects.contains_key("ROBO"));
     let id = MapDocument::new(scene.source.edit_base.as_ref().unwrap().clone())
         .records()
         .into_iter()

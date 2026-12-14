@@ -12,6 +12,160 @@ fn source() -> SourceMap {
 }
 
 #[test]
+fn repeated_map_load_reuses_the_scenario_catalog_and_complete_sprite_palette() {
+    use ra2_map_assets::{catalog::Catalog, test_support::Fixture};
+    use ra2_map_document::new_map::NewMapOptions;
+    use std::sync::Arc;
+
+    let fixture = Fixture::with_authoring();
+    let mut install = fixture.install();
+    install.catalog = Catalog::load(&install.manager, &install.theater);
+    let bytes = NewMapOptions {
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let load = |install: &mut Install| {
+        load_scene_bytes(
+            install,
+            "same-map.map",
+            "fixture".into(),
+            bytes.clone(),
+            Instant::now(),
+        )
+        .unwrap()
+    };
+
+    let first = load(&mut install);
+    let second = load(&mut install);
+    assert!(!first.refresh_metrics.scenario_catalog_reused);
+    assert!(second.refresh_metrics.scenario_catalog_reused);
+    assert!(first.sprites.complete && second.sprites.complete);
+    assert!(Arc::ptr_eq(&first.catalog, &second.catalog));
+    assert!(Arc::ptr_eq(&first.sprites, &second.sprites));
+}
+
+#[test]
+fn map_plan_and_visual_share_high_bridge_frame_selection() {
+    let phases = [0, 1, 2, 3, 3, 2, 1, 0, 2, 3, 0, 1, 1, 0, 3, 2];
+    for y in 0..4u16 {
+        for x in 0..4u16 {
+            let at = [x, y];
+            assert_eq!(
+                super::overlay_sprite_frame(true, 0, at),
+                phases[usize::from(y * 4 + x)]
+            );
+            assert_eq!(
+                super::overlay_sprite_frame(true, 9, at),
+                9 + phases[usize::from(y * 4 + x)]
+            );
+            assert_eq!(super::overlay_sprite_frame(false, 0, at), 0);
+            assert_eq!(super::overlay_sprite_frame(true, 5, at), 5);
+        }
+    }
+}
+
+#[test]
+fn interactive_palette_decodes_only_authored_overlay_frames() {
+    use ra2_map_assets::{catalog::Catalog, test_support::Fixture};
+    use ra2_map_document::{
+        document::{MapDocument, Target, Value},
+        new_map::NewMapOptions,
+    };
+
+    let fixture = Fixture::with_water_vehicle();
+    std::fs::copy(fixture.0.join("gi.shp"), fixture.0.join("deck.shp")).unwrap();
+    let bytes = NewMapOptions {
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let (source, _) = SourceMap::parse("overlay.map".into(), "fixture".into(), bytes).unwrap();
+    let mut doc = MapDocument::new(source.edit_base.unwrap());
+    doc.set(Target::Overlay([20, 20]), Some(Value::Overlay(0, 0)))
+        .unwrap();
+    doc.commit("add overlay");
+    let mut install = fixture.install();
+    install.catalog = Catalog::load(&install.manager, &install.theater);
+    let scene = load_scene_bytes_interactive_controlled(
+        &mut install,
+        "overlay.map",
+        "fixture".into(),
+        doc.snapshot().bytes().unwrap(),
+        Instant::now(),
+        ra2_map_document::lighting::Profile::Normal,
+        &|| false,
+    )
+    .unwrap();
+
+    assert!(!scene.sprites.complete);
+    assert_eq!(scene.refresh_metrics.planned_overlay_frames, 1);
+    assert!(
+        scene
+            .sprites
+            .overlay_frames
+            .contains_key(&("DECK".into(), 0))
+    );
+    assert!(scene.visual.draws.iter().any(|draw| draw.layer == 1));
+}
+
+#[test]
+fn interactive_sprite_plan_prepares_map_local_custom_registry_types() {
+    use ra2_map_assets::{catalog::Catalog, test_support::Fixture};
+    use ra2_map_document::{document::MapDocument, new_map::NewMapOptions};
+
+    let fixture = Fixture::new();
+    let mut bytes = NewMapOptions {
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    bytes.extend_from_slice(b"\n[InfantryTypes]\n0=CUSTOM\n[CUSTOM]\nImage=GI\n");
+    let (source, _) = SourceMap::parse("custom.map".into(), "fixture".into(), bytes).unwrap();
+    let mut document = MapDocument::new(source.edit_base.unwrap());
+    document
+        .add_record("Infantry", [20, 20], "Neutral", "CUSTOM")
+        .unwrap();
+    document.commit("place custom infantry");
+
+    let mut install = fixture.install();
+    install.catalog = Catalog::load(&install.manager, &install.theater);
+    let scene = load_scene_bytes_interactive_controlled(
+        &mut install,
+        "custom.map",
+        "fixture".into(),
+        document.snapshot().bytes().unwrap(),
+        Instant::now(),
+        ra2_map_document::lighting::Profile::Normal,
+        &|| false,
+    )
+    .unwrap();
+
+    assert!(scene.catalog.object_types["Infantry"].contains(&"CUSTOM".to_owned()));
+    assert_eq!(scene.refresh_metrics.planned_object_types, 1);
+    assert!(
+        scene
+            .sprites
+            .get("Infantry", "CUSTOM")
+            .unwrap()
+            .image
+            .is_some()
+    );
+    assert!(
+        scene
+            .sprites
+            .objects
+            .contains_key(&("Infantry".into(), "CUSTOM".into()))
+    );
+}
+
+#[test]
 #[ignore = "requires stock YR assets in RA2_DIR and the engine ice pack"]
 fn ice_lake_loads_and_ordinary_snow_restores_the_stock_palette() {
     let root = std::env::var_os("RA2_DIR").expect("RA2_DIR required");
@@ -657,12 +811,14 @@ fn map_phobos_includes_and_inheritance_expand_from_the_engine_vfs() {
     bytes.extend_from_slice(b"\r\n[$Include]\r\n0=child.ini\r\n");
     let mut install = fixture.install();
     install.catalog = ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
-    let scene = load_scene_bytes(
+    let scene = load_scene_bytes_interactive_controlled(
         &mut install,
         "included.map",
         "fixture".into(),
         bytes.clone(),
         Instant::now(),
+        ra2_map_document::lighting::Profile::Normal,
+        &|| false,
     )
     .unwrap();
 
@@ -678,6 +834,8 @@ fn map_phobos_includes_and_inheritance_expand_from_the_engine_vfs() {
         .is_empty()
     );
     assert_eq!(scene.included_entities.len(), 1);
+    assert!(!scene.sprites.complete);
+    assert_eq!(scene.refresh_metrics.planned_object_types, 1);
     assert!(
         scene
             .sprites

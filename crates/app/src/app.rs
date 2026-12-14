@@ -74,6 +74,8 @@ pub struct EditorApp {
     browser: crate::asset_preview::Browser,
     selection: AssetSelection,
     directory_text: String,
+    resource_preload_enabled: bool,
+    preload_directory: PathBuf,
     #[cfg(feature = "smoke-test")]
     loader: AssetLoader,
     #[cfg(feature = "smoke-test")]
@@ -140,6 +142,8 @@ impl EditorApp {
             selection.frame = index;
         }
         let initial_map = options.map;
+        let initial_new_map = options.new_map.is_some();
+        let resource_preload_enabled = !smoke_mode && initial_map.is_none() && !initial_new_map;
         let show_map = initial_map.is_some() || options.new_map.is_some() || !smoke_mode;
         #[cfg(feature = "smoke-test")]
         let smoke = smoke::SmokeRunner::new(
@@ -174,6 +178,8 @@ impl EditorApp {
             .with_renderer3d(&gpu.device, gpu.target_format)
             .with_context_gpu(gpu.clone()),
             directory_text: selection.directory.to_string_lossy().into_owned(),
+            resource_preload_enabled,
+            preload_directory: PathBuf::new(),
             selection,
             #[cfg(feature = "smoke-test")]
             loader: AssetLoader::new(cc.egui_ctx.clone())?,
@@ -370,6 +376,21 @@ impl eframe::App for EditorApp {
         #[cfg(feature = "smoke-test")]
         self.poll_loader();
         self.map.poll(ctx);
+        if self.resource_preload_enabled && self.map.can_preload_resources() {
+            let directory = PathBuf::from(self.directory_text.trim());
+            if directory != self.preload_directory {
+                self.preload_directory = directory.clone();
+                self.map.cancel_resource_preload();
+                if directory.is_dir()
+                    && let Err(error) = self.map.preload_resources(directory.clone())
+                {
+                    log::debug!(
+                        "Could not schedule background resource preload for {}: {error:#}",
+                        directory.display()
+                    );
+                }
+            }
+        }
         // Native logic-only passes receive pending movies and transport errors.
         // Playback advances independently; resource uploads remain in UI passes.
         // Switching back to the map remains an explicit pause boundary.

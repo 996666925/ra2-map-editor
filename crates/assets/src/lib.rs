@@ -16,6 +16,7 @@ mod picture_input;
 pub mod radar;
 mod resource_config;
 pub mod resource_view;
+pub mod scenario_cache;
 pub mod sprites;
 pub mod terrain_library;
 #[cfg(any(test, feature = "test-support"))]

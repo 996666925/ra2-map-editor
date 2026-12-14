@@ -18,6 +18,7 @@ pub(crate) fn view() -> (MapView, PathBuf) {
         loader: MapLoader::new(ctx).unwrap(),
         generation: 0,
         loading: false,
+        sprite_library_pending: false,
         map_resources_refresh: false,
         error: None,
         name: String::new(),

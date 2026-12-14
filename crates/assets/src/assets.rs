@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use vera20k_core::assets::{asset_manager::AssetManager, shp_file::ShpFile, tmp_file::TmpFile};
 use vera20k_core::map::theater::{self, TheaterData};
+use vera20k_core::rules::ini_parser::IniFile;
 
 pub fn open_manager(directory: &Path, resources: Option<&MapResources>) -> Result<AssetManager> {
     crate::resource_view::ResourceView::open(directory, resources, &|| false)?.manager()
@@ -234,7 +235,13 @@ pub struct Install {
     pub theater_name: String,
     pub catalog: std::sync::Arc<crate::catalog::Catalog>,
     palette: std::sync::OnceLock<std::sync::Arc<crate::catalog::TerrainPalette>>,
-    sprites: std::sync::OnceLock<std::sync::Arc<crate::sprites::SpritePalette>>,
+    sprites: std::sync::Mutex<
+        Option<(
+            std::sync::Arc<crate::catalog::Catalog>,
+            std::sync::Arc<crate::sprites::SpritePalette>,
+        )>,
+    >,
+    scenario: std::sync::Mutex<Option<crate::scenario_cache::CachedScenario>>,
     mission_resources:
         std::sync::OnceLock<std::sync::Arc<crate::mission_resources::MissionResources>>,
     fixed_teams: std::sync::OnceLock<
@@ -262,6 +269,7 @@ impl Install {
             catalog: Default::default(),
             palette: Default::default(),
             sprites: Default::default(),
+            scenario: Default::default(),
             mission_resources: Default::default(),
             fixed_teams: Default::default(),
         })
@@ -341,6 +349,7 @@ impl Install {
             catalog,
             palette: Default::default(),
             sprites: Default::default(),
+            scenario: Default::default(),
             mission_resources: Default::default(),
             fixed_teams: Default::default(),
         })
@@ -440,7 +449,8 @@ impl Install {
         self.theater = theater;
         self.theater_name = name.to_ascii_uppercase();
         self.palette.take();
-        self.sprites.take();
+        self.sprites = Default::default();
+        self.scenario = Default::default();
         Ok(())
     }
     pub fn sprite_palette(
@@ -456,19 +466,129 @@ impl Install {
         catalog: &std::sync::Arc<crate::catalog::Catalog>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<std::sync::Arc<crate::sprites::SpritePalette>> {
+        self.prepare_sprite_palette(catalog, None, cancelled)
+    }
+
+    /// Finish a map palette without decoding its already prepared art again.
+    /// A palette from another scenario/resource view is never used as a seed.
+    pub fn complete_sprite_palette_controlled(
+        &self,
+        catalog: &std::sync::Arc<crate::catalog::Catalog>,
+        previous: &crate::sprites::SpritePalette,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<std::sync::Arc<crate::sprites::SpritePalette>> {
+        let previous = previous.context.as_ref().and_then(|(base, scenario)| {
+            (*base == std::sync::Arc::as_ptr(&self.catalog) as usize
+                && *scenario == std::sync::Arc::as_ptr(catalog) as usize)
+                .then_some(previous)
+        });
+        self.prepare_sprite_palette(catalog, previous, cancelled)
+    }
+
+    fn prepare_sprite_palette(
+        &self,
+        catalog: &std::sync::Arc<crate::catalog::Catalog>,
+        previous: Option<&crate::sprites::SpritePalette>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<std::sync::Arc<crate::sprites::SpritePalette>> {
         ensure!(!cancelled(), "operation cancelled");
-        let can_cache = std::sync::Arc::ptr_eq(catalog, &self.catalog);
-        if can_cache && let Some(sprites) = self.sprites.get() {
+        if let Some((_key, sprites)) = self
+            .sprites
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(key, _)| std::sync::Arc::ptr_eq(key, catalog))
+        {
             return Ok(sprites.clone());
         }
-        let sprites = std::sync::Arc::new(crate::sprites::SpritePalette::load_controlled(
-            self, catalog, cancelled,
-        )?);
-        if can_cache {
-            let _ = self.sprites.set(sprites.clone());
-            return Ok(self.sprites.get().cloned().unwrap_or(sprites));
-        }
+        let mut sprites = if let Some(previous) = previous {
+            crate::sprites::SpritePalette::complete_controlled(self, catalog, previous, cancelled)?
+        } else {
+            crate::sprites::SpritePalette::load_controlled(self, catalog, cancelled)?
+        };
+        sprites.context = Some((
+            std::sync::Arc::as_ptr(&self.catalog) as usize,
+            std::sync::Arc::as_ptr(catalog) as usize,
+        ));
+        let sprites = std::sync::Arc::new(sprites);
+        ensure!(!cancelled(), "operation cancelled");
+        *self.sprites.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((catalog.clone(), sprites.clone()));
         Ok(sprites)
+    }
+
+    pub fn map_sprite_palette_controlled(
+        &self,
+        catalog: &std::sync::Arc<crate::catalog::Catalog>,
+        plan: &crate::sprites::SpritePlan,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<std::sync::Arc<crate::sprites::SpritePalette>> {
+        self.map_sprite_palette_seeded_controlled(catalog, plan, None, cancelled)
+    }
+
+    pub fn map_sprite_palette_seeded_controlled(
+        &self,
+        catalog: &std::sync::Arc<crate::catalog::Catalog>,
+        plan: &crate::sprites::SpritePlan,
+        previous: Option<&std::sync::Arc<crate::sprites::SpritePalette>>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<std::sync::Arc<crate::sprites::SpritePalette>> {
+        ensure!(!cancelled(), "operation cancelled");
+        let previous = previous.filter(|previous| {
+            previous.context.is_some_and(|(base, scenario)| {
+                base == std::sync::Arc::as_ptr(&self.catalog) as usize
+                    && scenario == std::sync::Arc::as_ptr(catalog) as usize
+            })
+        });
+        if let Some(previous) = previous.filter(|previous| previous.complete) {
+            return Ok(previous.clone());
+        }
+        if let Some((_key, sprites)) = self
+            .sprites
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|(key, _)| std::sync::Arc::ptr_eq(key, catalog))
+        {
+            return Ok(sprites.clone());
+        }
+        let mut sprites = crate::sprites::SpritePalette::load_for_map_controlled(
+            self,
+            catalog,
+            plan,
+            previous.map(std::sync::Arc::as_ref),
+            cancelled,
+        )?;
+        sprites.context = Some((
+            std::sync::Arc::as_ptr(&self.catalog) as usize,
+            std::sync::Arc::as_ptr(catalog) as usize,
+        ));
+        Ok(std::sync::Arc::new(sprites))
+    }
+
+    pub fn scenario_catalog_controlled(
+        &self,
+        name: &str,
+        ini: &IniFile,
+        cancelled: &dyn Fn() -> bool,
+        build: impl FnOnce() -> Result<crate::scenario_cache::ScenarioCatalog>,
+    ) -> Result<(crate::scenario_cache::ScenarioCatalog, bool)> {
+        ensure!(!cancelled(), "operation cancelled");
+        if let Some(cached) = self
+            .scenario
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            && cached.matches(name, ini)
+        {
+            return Ok((cached.value.clone(), true));
+        }
+        let value = build()?;
+        ensure!(!cancelled(), "operation cancelled");
+        *self.scenario.lock().unwrap_or_else(|e| e.into_inner()) = Some(
+            crate::scenario_cache::CachedScenario::new(name, ini, value.clone()),
+        );
+        Ok((value, false))
     }
 
     fn decode(&self, selection: &AssetSelection) -> Result<PreviewAssets> {

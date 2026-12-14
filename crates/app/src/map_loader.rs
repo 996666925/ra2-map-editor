@@ -5,7 +5,10 @@ use ra2_map_assets::assets::Install;
 use ra2_map_assets::map_resources::MapResources;
 use ra2_map_render::terrain_gpu::{TerrainGpu, TerrainPipelines};
 use ra2_map_scene::{
-    map::{MapScene, SceneRefreshMetrics, load_scene_bytes_controlled, load_scene_controlled},
+    map::{
+        MapScene, SceneRefreshMetrics, load_scene_bytes_interactive_controlled,
+        load_scene_interactive_controlled,
+    },
     work::{SceneUpdatePlan, update_records_planned},
 };
 use serde::Serialize;
@@ -16,8 +19,11 @@ use std::{
         atomic::{AtomicU8, AtomicU64, Ordering},
         mpsc,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+const PRELOAD_IDLE_DELAY: Duration = Duration::from_millis(400);
+const PRELOAD_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 #[derive(Clone)]
 pub(crate) enum MapCreation {
@@ -54,9 +60,12 @@ pub struct MapResult {
 #[derive(Default, Clone, Serialize)]
 pub struct LoadTimings {
     pub resources_ms: f64,
+    pub preloaded_install_reused: bool,
     pub decode_ms: f64,
     pub gpu_prepare_ms: f64,
     pub total_ms: f64,
+    /// Full edit-library preparation occurs after the first MapResult.
+    pub sprite_library_ms: f64,
     pub scene_refresh: SceneRefreshMetrics,
     pub update_plan: Option<SceneUpdatePlan>,
     pub pipelines_reused: bool,
@@ -118,13 +127,31 @@ fn capture_gpu_stats(timings: &mut LoadTimings, gpu: &TerrainGpu, fully_shared: 
     timings.terrain_instance_prepare_ms =
         stats["terrain_instance_prepare_ms"].as_f64().unwrap_or(0.);
 }
+pub struct SpriteResult {
+    pub generation: u64,
+    pub catalog: Arc<ra2_map_assets::catalog::Catalog>,
+    pub result: std::result::Result<Arc<ra2_map_assets::sprites::SpritePalette>, String>,
+    pub elapsed_ms: f64,
+}
+
+pub struct PreloadResult {
+    pub directory: PathBuf,
+    pub result: std::result::Result<f64, String>,
+}
 
 pub struct MapLoader {
     refresh: Arc<AtomicU8>,
-    requests: mpsc::Sender<MapRequest>,
+    requests: mpsc::Sender<LoaderRequest>,
     pub results: mpsc::Receiver<MapResult>,
     pub progress: mpsc::Receiver<LoadProgress>,
+    pub sprite_results: mpsc::Receiver<SpriteResult>,
+    pub preload_results: mpsc::Receiver<PreloadResult>,
     latest: Arc<AtomicU64>,
+    preload_generation: Arc<AtomicU64>,
+}
+enum LoaderRequest {
+    Preload { generation: u64, directory: PathBuf },
+    Map(Box<MapRequest>),
 }
 struct MapRequest {
     generation: u64,
@@ -144,24 +171,131 @@ impl MapLoader {
         Self::start(ctx, Some(gpu))
     }
     fn start(ctx: egui::Context, gpu: Option<egui_wgpu::RenderState>) -> Result<Self> {
-        let (requests, rx) = mpsc::channel::<MapRequest>();
+        let (requests, rx) = mpsc::channel::<LoaderRequest>();
         let (tx, results) = mpsc::channel();
         let (progress_tx, progress) = mpsc::channel();
+        let (sprite_tx, sprite_results) = mpsc::channel();
+        let (preload_tx, preload_results) = mpsc::channel();
         let latest = Arc::new(AtomicU64::new(0));
         let current = latest.clone();
+        let preload_generation = Arc::new(AtomicU64::new(0));
+        let preload_worker = preload_generation.clone();
         let refresh = Arc::new(AtomicU8::new(0));
         let refresh_worker = refresh.clone();
         std::thread::Builder::new()
             .name("map-loader".into())
             .spawn(move || {
                 let mut cached: Option<(PathBuf, Install)> = None;
+                let mut prewarmed = false;
                 let mut pipelines: Option<Arc<TerrainPipelines>> = None;
                 let mut previous: Option<(MapScene,crate::document::Snapshot,ra2_map_document::lighting::Profile)> = None;
                 let mut previous_gpu: Option<Arc<TerrainGpu>> = None;
-                while let Ok(mut request) = rx.recv() {
-                    for newer in rx.try_iter() {
-                        request = newer;
+                while let Ok(request) = rx.recv() {
+                    let mut map_request = None;
+                    let mut preload_request = None;
+                    for request in std::iter::once(request).chain(rx.try_iter()) {
+                        match request {
+                            LoaderRequest::Map(request) => map_request = Some(*request),
+                            LoaderRequest::Preload { generation, directory } => {
+                                preload_request = Some((generation, directory));
+                            }
+                        }
                     }
+                    let map_is_current = map_request.as_ref().is_some_and(|request| {
+                        current.load(Ordering::Acquire) == request.generation
+                    });
+                    let preload_is_current = preload_request.as_ref().is_some_and(
+                        |(generation, _)| preload_worker.load(Ordering::Acquire) == *generation,
+                    );
+                    let request = if map_is_current {
+                        map_request.map(|request| LoaderRequest::Map(Box::new(request)))
+                    } else if preload_is_current {
+                        preload_request.map(|(generation, directory)| {
+                            LoaderRequest::Preload {
+                                generation,
+                                directory,
+                            }
+                        })
+                    } else {
+                        map_request
+                            .map(|request| LoaderRequest::Map(Box::new(request)))
+                            .or_else(|| {
+                                preload_request.map(|(generation, directory)| {
+                                    LoaderRequest::Preload {
+                                        generation,
+                                        directory,
+                                    }
+                                })
+                            })
+                    };
+                    let Some(request) = request else {
+                        continue;
+                    };
+                    let request = match request {
+                        LoaderRequest::Map(request) => *request,
+                        LoaderRequest::Preload { generation, directory } => {
+                            let cancelled = || {
+                                preload_worker.load(Ordering::Acquire) != generation
+                            };
+                            let started = Instant::now();
+                            let deadline = started + PRELOAD_IDLE_DELAY;
+                            while !cancelled() {
+                                let remaining = deadline.saturating_duration_since(Instant::now());
+                                if remaining.is_zero() {
+                                    break;
+                                }
+                                std::thread::sleep(PRELOAD_POLL_INTERVAL.min(remaining));
+                            }
+                            if cancelled() {
+                                continue;
+                            }
+                            let preparing = Instant::now();
+                            if cached.as_ref().is_some_and(|(path, _)| path == &directory) {
+                                let _ = preload_tx.send(PreloadResult {
+                                    directory,
+                                    result: Ok(0.0),
+                                });
+                                ctx.request_repaint();
+                                continue;
+                            }
+                            cached = None;
+                            prewarmed = false;
+                            previous = None;
+                            previous_gpu = None;
+                            match Install::open_controlled(&directory, &cancelled) {
+                                Ok(install) if !cancelled() => {
+                                    cached = Some((directory.clone(), install));
+                                    prewarmed = true;
+                                    let elapsed_ms = preparing.elapsed().as_secs_f64() * 1000.0;
+                                    log::info!(
+                                        "Prewarmed game resources for {} in {:.1} ms",
+                                        directory.display(),
+                                        elapsed_ms
+                                    );
+                                    let _ = preload_tx.send(PreloadResult {
+                                        directory,
+                                        result: Ok(elapsed_ms),
+                                    });
+                                    ctx.request_repaint();
+                                }
+                                Ok(_) => {}
+                                Err(error) if !cancelled() => {
+                                    let error = format!("{error:#}");
+                                    log::debug!(
+                                        "Background game resource preload failed for {}: {error}",
+                                        directory.display()
+                                    );
+                                    let _ = preload_tx.send(PreloadResult {
+                                        directory,
+                                        result: Err(error),
+                                    });
+                                    ctx.request_repaint();
+                                }
+                                Err(_) => {}
+                            }
+                            continue;
+                        }
+                    };
                     let MapRequest {generation, directory, name, snapshot, new_map,profile,reuse_base_revision} = request;
                     let created = new_map.is_some();
                     let saved_snapshot = snapshot.clone();
@@ -179,7 +313,15 @@ impl MapLoader {
                     let mut decoding = None;
                     let result = (|| {
                         let invalidation = refresh_worker.swap(0, Ordering::AcqRel);
-                        if invalidation == 2 { cached = None; previous=None; previous_gpu=None; }
+                        let mut preloaded_for_request = prewarmed
+                            && cached.as_ref().is_some_and(|(path, _)| path == &directory);
+                        if invalidation == 2 {
+                            cached = None;
+                            prewarmed = false;
+                            preloaded_for_request = false;
+                            previous=None;
+                            previous_gpu=None;
+                        }
                         let resources = if let Some(creation) = new_map.as_ref() {
                             creation.resources().cloned()
                         } else {
@@ -188,6 +330,8 @@ impl MapLoader {
                         applied_resources = resources.clone();
                         if cached.as_ref().is_none_or(|(path, _)| path != &directory) {
                             cached = None; previous=None; previous_gpu=None;
+                            prewarmed = false;
+                            preloaded_for_request = false;
                             let install = Install::open_with_resources(&directory, resources, &cancelled)?;
                             cached = Some((directory.clone(), install));
                         } else if invalidation == 1 && cached.as_ref().is_some_and(|(_, install)| {
@@ -202,12 +346,16 @@ impl MapLoader {
                                 cached.as_ref().unwrap().1.reconfigure_map_resources_reusing_base_revision(resources, &cancelled)?
                             } else if invalidation == 1 {
                                 cached.as_ref().unwrap().1.reconfigure_map_resources(resources, &cancelled)?
+                            } else if preloaded_for_request {
+                                cached.as_ref().unwrap().1.reconfigure_map_resources_reusing_base_revision(resources, &cancelled)?
                             } else {
                                 Install::open_with_resources(&directory, resources, &cancelled)?
                             };
                             cached = Some((directory.clone(), install));
                             previous=None; previous_gpu=None;
                         }
+                        timings.preloaded_install_reused = preloaded_for_request;
+                        prewarmed = false;
                         timings.resources_ms = started.elapsed().as_secs_f64()*1000.;
                         decoding = Some(Instant::now());
                         stage("解析地图与地形图像…");
@@ -220,7 +368,7 @@ impl MapLoader {
                                 },
                                 MapCreation::Random(options, _) => ra2_map_scene::random_map::generate(install, &options, &cancelled, &stage)?,
                             };
-                            load_scene_bytes_controlled(install, &name, "新建地图".into(), bytes, Instant::now(),profile,&cancelled)?
+                            load_scene_bytes_interactive_controlled(install, &name, "新建地图".into(), bytes, Instant::now(),profile,&cancelled)?
                         } else if let Some(snapshot)=snapshot {
                             let attempt = if let Some((old,before,old_profile))=&previous {
                                 if *old_profile==profile {
@@ -260,11 +408,11 @@ impl MapLoader {
                                     snapshot_serialize_ms = serializing.elapsed().as_secs_f64() * 1000.;
                                     bytes
                                 };
-                                let mut scene = load_scene_bytes_controlled(install,&name,"编辑快照".into(),bytes,Instant::now(),profile,&cancelled)?;
+                                let mut scene = load_scene_bytes_interactive_controlled(install,&name,"编辑快照".into(),bytes,Instant::now(),profile,&cancelled)?;
                                 scene.refresh_metrics.snapshot_serialize_ms = snapshot_serialize_ms;
                                 scene
                             }
-                        }else{load_scene_controlled(install, &name,&cancelled)?};
+                        }else{load_scene_interactive_controlled(install, &name,&cancelled)?};
                         timings.scene_refresh = scene.refresh_metrics;
                         Ok(scene)
                     })();
@@ -298,16 +446,71 @@ impl MapLoader {
                     });
                     timings.total_ms = started.elapsed().as_secs_f64()*1000.;
                     if current.load(Ordering::Acquire) != generation {continue;}
-                    log::info!("Map {name}: resources {:.1} ms, decode {:.1} ms, GPU preparation {:.1} ms (worker, pipelines reused={})",timings.resources_ms,timings.decode_ms,timings.gpu_prepare_ms,timings.pipelines_reused);
+                    if let Ok(scene) = &result {
+                        log::info!("Map {name}: resources {:.1} ms (preloaded install reused={}), first-scene decode {:.1} ms (scenario cache={}, map sprites {:.1} ms for {} object types / {} overlay frames), GPU preparation {:.1} ms (worker, pipelines reused={})", timings.resources_ms, timings.preloaded_install_reused, timings.decode_ms, scene.refresh_metrics.scenario_catalog_reused, scene.refresh_metrics.sprite_prepare_ms, scene.refresh_metrics.planned_object_types, scene.refresh_metrics.planned_overlay_frames, timings.gpu_prepare_ms, timings.pipelines_reused);
+                    } else {
+                        log::info!("Map {name}: resources {:.1} ms (preloaded install reused={}), decode {:.1} ms, GPU preparation {:.1} ms (worker, pipelines reused={})",timings.resources_ms,timings.preloaded_install_reused,timings.decode_ms,timings.gpu_prepare_ms,timings.pipelines_reused);
+                    }
                     previous_gpu=prepared.as_ref().and_then(|r|r.as_ref().ok()).cloned();
                     if let Ok(scene)=&result {
                         let snapshot=saved_snapshot.or_else(||scene.source.edit_base.as_ref().ok().map(|base|crate::document::MapDocument::new(base.clone()).snapshot()));
                         previous=snapshot.map(|snapshot|(scene.clone(),snapshot,profile));
                     }
+                    let complete_sprites = result.as_ref().ok().and_then(|scene| {
+                        (!scene.sprites.complete && scene.resolved_terrain().is_some())
+                            .then(|| (scene.catalog.clone(), scene.sprites.clone()))
+                    });
                     if tx.send(MapResult { generation, directory, resources: applied_resources, result, gpu: prepared, timings, preview, created }).is_err() {
                         break;
                     }
                     ctx.request_repaint();
+                    if let Some((catalog, map_sprites)) = complete_sprites {
+                        if current.load(Ordering::Acquire) != generation {
+                            continue;
+                        }
+                        let Some((_, install)) = cached.as_ref() else {
+                            continue;
+                        };
+                        let preparing = Instant::now();
+                        match install.complete_sprite_palette_controlled(&catalog, &map_sprites, &cancelled) {
+                            Ok(sprites)
+                                if sprites.complete
+                                    && current.load(Ordering::Acquire) == generation =>
+                            {
+                                let elapsed_ms = preparing.elapsed().as_secs_f64() * 1000.;
+                                if let Some((scene, _, _)) = previous.as_mut()
+                                    && Arc::ptr_eq(&scene.catalog, &catalog)
+                                {
+                                    scene.sprites = sprites.clone();
+                                }
+                                log::info!("Map {name}: background sprite library ready in {:.1} ms ({} previews, {} overlay frames, {} object sprites)", elapsed_ms, sprites.entries.len(), sprites.overlay_frames.len(), sprites.objects.len());
+                                if sprite_tx.send(SpriteResult {
+                                    generation,
+                                    catalog,
+                                    result: Ok(sprites),
+                                    elapsed_ms,
+                                }).is_err() {
+                                    break;
+                                }
+                                ctx.request_repaint();
+                            }
+                            Ok(_) => {}
+                            Err(error) if current.load(Ordering::Acquire) == generation => {
+                                log::warn!("Map {name}: background sprite library preparation failed: {error:#}");
+                                let elapsed_ms = preparing.elapsed().as_secs_f64() * 1000.;
+                                if sprite_tx.send(SpriteResult {
+                                    generation,
+                                    catalog,
+                                    result: Err(format!("{error:#}")),
+                                    elapsed_ms,
+                                }).is_err() {
+                                    break;
+                                }
+                                ctx.request_repaint();
+                            }
+                            Err(_) => {}
+                        }
+                    }
                 }
             })?;
         Ok(Self {
@@ -315,22 +518,41 @@ impl MapLoader {
             requests,
             results,
             progress,
+            sprite_results,
+            preload_results,
             latest,
+            preload_generation,
         })
     }
+    pub fn preload_resources(&self, directory: PathBuf) -> Result<()> {
+        let generation = self.preload_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        self.requests
+            .send(LoaderRequest::Preload {
+                generation,
+                directory,
+            })
+            .context("地图线程已退出")
+    }
+    pub fn cancel_resource_preload(&self) {
+        self.preload_generation.fetch_add(1, Ordering::AcqRel);
+    }
     pub fn invalidate_resources(&self) {
+        self.cancel_resource_preload();
         self.refresh.store(2, Ordering::Release);
     }
     pub fn invalidate_map_resources(&self) {
+        self.cancel_resource_preload();
         self.refresh.fetch_max(1, Ordering::AcqRel);
     }
     pub fn cancel(&self, generation: u64) {
+        self.cancel_resource_preload();
         self.latest.store(generation, Ordering::Release);
     }
     pub fn request(&self, generation: u64, directory: PathBuf, name: String) -> Result<()> {
+        self.cancel_resource_preload();
         self.latest.store(generation, Ordering::Release);
         self.requests
-            .send(MapRequest {
+            .send(LoaderRequest::Map(Box::new(MapRequest {
                 generation,
                 directory,
                 name,
@@ -338,7 +560,7 @@ impl MapLoader {
                 new_map: None,
                 profile: Default::default(),
                 reuse_base_revision: false,
-            })
+            })))
             .context("地图线程已退出")
     }
     pub fn preview_profile(
@@ -370,9 +592,10 @@ impl MapLoader {
         profile: ra2_map_document::lighting::Profile,
         reuse_base_revision: bool,
     ) -> Result<()> {
+        self.cancel_resource_preload();
         self.latest.store(generation, Ordering::Release);
         self.requests
-            .send(MapRequest {
+            .send(LoaderRequest::Map(Box::new(MapRequest {
                 generation,
                 directory,
                 name,
@@ -380,7 +603,7 @@ impl MapLoader {
                 new_map: None,
                 profile,
                 reuse_base_revision,
-            })
+            })))
             .context("地图线程已退出")
     }
     pub fn create(
@@ -391,9 +614,10 @@ impl MapLoader {
         options: MapCreation,
     ) -> Result<()> {
         options.validate()?;
+        self.cancel_resource_preload();
         self.latest.store(generation, Ordering::Release);
         self.requests
-            .send(MapRequest {
+            .send(LoaderRequest::Map(Box::new(MapRequest {
                 generation,
                 directory,
                 name,
@@ -401,8 +625,15 @@ impl MapLoader {
                 new_map: Some(options),
                 profile: Default::default(),
                 reuse_base_revision: false,
-            })
+            })))
             .context("地图线程已退出")
+    }
+}
+
+impl Drop for MapLoader {
+    fn drop(&mut self) {
+        self.latest.fetch_add(1, Ordering::AcqRel);
+        self.cancel_resource_preload();
     }
 }
 

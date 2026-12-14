@@ -213,3 +213,131 @@ fn published_preview_context_changes_only_after_successful_map_load() {
     drop(view);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn background_sprite_completion_preserves_live_document_identity_and_history() {
+    let fixture = crate::test_support::map_loader_fixture();
+    let path = fixture.0.join("sprite-handoff.map");
+    std::fs::write(
+        &path,
+        crate::new_map::NewMapOptions {
+            width: 20,
+            height: 20,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+    )
+    .unwrap();
+    let (mut view, root) = view();
+    let ctx = egui::Context::default();
+    view.open_now(fixture.0.clone(), path.to_string_lossy().into_owned());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while view.loading {
+        view.poll(&ctx);
+        assert!(Instant::now() < deadline, "map preview timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(view.error.is_none(), "{:?}", view.error);
+
+    // Install a controlled pending-palette scene and make a real document
+    // edit before the independent completion event is delivered.
+    let mut scene = view.scene.take().unwrap();
+    scene.sprites = Arc::new(ra2_map_assets::sprites::SpritePalette::default());
+    view.editor.attach(&scene);
+    let doc = view.editor.document_mut_for_test().unwrap();
+    doc.set_ini("Events", "TRIGGER", Some(b"1,13,0,2".to_vec()))
+        .unwrap();
+    doc.commit("edit during sprite preparation");
+    let identity = (doc.id, doc.state_id);
+    let bytes = doc.snapshot().bytes().unwrap();
+    assert!(view.editor.dirty());
+    view.scene = Some(scene.clone());
+    view.generation = 19;
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    view.loader.sprite_results = receiver;
+    let mut full = ra2_map_assets::sprites::SpritePalette::default();
+    full.complete = true;
+    let full = Arc::new(full);
+    sender
+        .send(crate::map_loader::SpriteResult {
+            generation: 18,
+            catalog: scene.catalog.clone(),
+            result: Err("stale completion".into()),
+            elapsed_ms: 1.,
+        })
+        .unwrap();
+    sender
+        .send(crate::map_loader::SpriteResult {
+            generation: 19,
+            catalog: scene.catalog.clone(),
+            result: Ok(full.clone()),
+            elapsed_ms: 1.,
+        })
+        .unwrap();
+
+    // Model a pending map result withheld by the management drag. Receiving
+    // the library event first must not consume it against the previous scene.
+    view.loading = true;
+    view.poll(&ctx);
+    assert!(!view.scene.as_ref().unwrap().sprites.complete);
+    view.loading = false;
+    view.poll(&ctx);
+    assert!(view.error.is_none());
+    let current = view.editor.document().unwrap();
+    assert_eq!((current.id, current.state_id), identity);
+    assert_eq!(current.snapshot().bytes().unwrap(), bytes);
+    assert!(view.editor.dirty());
+    assert!(Arc::ptr_eq(&view.scene.as_ref().unwrap().sprites, &full));
+
+    view.scene.as_mut().unwrap().sprites = scene.sprites;
+    view.sprite_library_pending = true;
+    assert!(view.scene_preparing());
+    sender
+        .send(crate::map_loader::SpriteResult {
+            generation: 19,
+            catalog: scene.catalog,
+            result: Err("malformed unused library asset".into()),
+            elapsed_ms: 2.,
+        })
+        .unwrap();
+    view.poll(&ctx);
+    assert!(
+        view.error
+            .as_ref()
+            .unwrap()
+            .contains("malformed unused library asset")
+    );
+    assert!(
+        !view.scene_preparing(),
+        "failed background work must stop requesting frames"
+    );
+
+    // A failed replacement map has no background completion to report. It
+    // must still stop the repaint loop when the published scene is partial.
+    view.scene.as_mut().unwrap().sprites =
+        Arc::new(ra2_map_assets::sprites::SpritePalette::default());
+    view.sprite_library_pending = true;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    view.loader.results = receiver;
+    view.loading = true;
+    sender
+        .send(crate::map_loader::MapResult {
+            generation: view.generation,
+            directory: PathBuf::new(),
+            resources: None,
+            result: Err(anyhow::anyhow!("replacement map failed")),
+            gpu: None,
+            timings: Default::default(),
+            preview: None,
+            created: false,
+        })
+        .unwrap();
+    view.poll(&ctx);
+    assert!(!view.loading);
+    assert!(!view.scene_preparing());
+
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap();
+}

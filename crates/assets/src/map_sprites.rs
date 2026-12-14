@@ -15,7 +15,10 @@ use ra2_map_voxel::{
     vxl_normals,
     vxl_raster::{self, VxlRenderParams, VxlSprite},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use vera20k_core::{
     assets::{hva_file::HvaFile, pal_file::Palette, vpl_file::VplFile, vxl_file::VxlFile},
     rules::{animation_sequence::ShpVehicleTurret, art_data, ruleset::RuleSet},
@@ -25,11 +28,13 @@ type BuildingSpriteState = ((i32, bool), Option<Box<ObjectSprite>>);
 pub(crate) type ObjectSprites = HashMap<(String, String), ObjectSprite>;
 
 /// Alternate body and ground shadow for the same completed pose and authored HP.
+#[derive(Clone)]
 pub struct HouseBlackoutSprite {
     pub body: Arc<DecodedImage>,
     pub shadow: Option<Arc<DecodedImage>>,
 }
 
+#[derive(Clone)]
 pub struct ObjectSprite {
     /// One image per heading for Ares SHP vehicles, or per 32-step facing for VXL and stock SHP.
     /// Identical SHP frames share their image data.
@@ -127,17 +132,41 @@ impl ObjectSprite {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct PreparationBudget {
+    building: building::Budget,
+    blackout: building::Budget,
+}
+
+impl Default for PreparationBudget {
+    fn default() -> Self {
+        Self {
+            building: building::Budget::new(),
+            blackout: building::Budget::blackout(),
+        }
+    }
+}
+
 pub(crate) fn load(
     install: &Install,
     catalog: &Catalog,
     library: &SpritePalette,
+    selected: Option<&HashSet<(String, String)>>,
+    previous: Option<&SpritePalette>,
     cancelled: &dyn Fn() -> bool,
-) -> Result<(ObjectSprites, bool)> {
+) -> Result<(ObjectSprites, PreparationBudget, bool)> {
     let mut result = HashMap::new();
-    let mut budget = building::Budget::new();
-    let mut blackout_budget = building::Budget::blackout();
+    let mut budget = previous.map(|p| p.budget.clone()).unwrap_or_default();
     let building_rules = catalog.object_types.get("Structures").and_then(|ids| {
         ids.iter()
+            .filter(|id| {
+                selected
+                    .is_none_or(|selected| selected.contains(&("Structures".into(), (*id).clone())))
+                    && previous.is_none_or(|p| {
+                        !p.objects
+                            .contains_key(&("Structures".into(), (*id).clone()))
+                    })
+            })
             .any(|id| {
                 let section = catalog.rules.section_or_empty(id);
                 section.read_bool("Turret", false)
@@ -162,6 +191,12 @@ pub(crate) fn load(
             continue;
         }
         for id in types {
+            if selected.is_some_and(|selected| !selected.contains(&(section.clone(), id.clone()))) {
+                continue;
+            }
+            if previous.is_some_and(|p| p.objects.contains_key(&(section.clone(), id.clone()))) {
+                continue;
+            }
             ensure!(!cancelled(), "operation cancelled");
             let Some(preview) = library.get(section, id) else {
                 continue;
@@ -370,8 +405,8 @@ pub(crate) fn load(
                     facings,
                     building_rules.as_ref(),
                     picture.is_none() && model.is_none(),
-                    &mut budget,
-                    &mut blackout_budget,
+                    &mut budget.building,
+                    &mut budget.blackout,
                     cancelled,
                 )?;
                 if let Some(building) = building {
@@ -398,7 +433,8 @@ pub(crate) fn load(
             );
         }
     }
-    Ok((result, budget.exhausted()))
+    let limited = budget.building.exhausted();
+    Ok((result, budget, limited))
 }
 
 fn load_shp_facings(
@@ -466,11 +502,17 @@ pub(crate) fn load_water(
     install: &Install,
     catalog: &Catalog,
     library: &SpritePalette,
-) -> HashMap<String, ObjectSprite> {
-    catalog
+    selected: Option<&HashSet<(String, String)>>,
+    previous: Option<&SpritePalette>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<HashMap<String, ObjectSprite>> {
+    let result = catalog
         .water_images
         .iter()
-        .filter_map(|(id, selected)| {
+        .filter_map(|(id, appearance)| {
+            if cancelled() {
+                return None;
+            }
             // UnitClass dispatches SHP/VXL before Ares' water hook. A WaterImage
             // is a registered UnitType, resolved by scenario_registries above.
             let original_id = catalog
@@ -478,9 +520,17 @@ pub(crate) fn load_water(
                 .get("Units")?
                 .iter()
                 .find(|name| name.eq_ignore_ascii_case(id))?;
+            if selected.is_some_and(|selected| {
+                !selected.contains(&(String::from("Units"), original_id.clone()))
+            }) {
+                return None;
+            }
+            if previous.is_some_and(|p| p.water_objects.contains_key(id)) {
+                return None;
+            }
             let original = library.get("Units", original_id)?;
             if !original.voxel {
-                let appearance = selected.shp.as_ref()?;
+                let appearance = appearance.shp.as_ref()?;
                 let water_id = catalog
                     .object_types
                     .get("Units")?
@@ -540,11 +590,11 @@ pub(crate) fn load_water(
             // supplies geometry and its ordinary base gun pair (Ares73B4A0).
             let facings = voxel_frames(
                 install,
-                &selected.image,
-                selected.turret,
+                &appearance.image,
+                appearance.turret,
                 true,
-                selected.turret_offset,
-                selected.use_buffer,
+                appearance.turret_offset,
+                appearance.use_buffer,
             )
             .ok()?;
             Some((
@@ -561,7 +611,9 @@ pub(crate) fn load_water(
                 },
             ))
         })
-        .collect()
+        .collect();
+    ensure!(!cancelled(), "operation cancelled");
+    Ok(result)
 }
 
 /// Slot 9 is read from RULES, separately from ART's idle/active animations.

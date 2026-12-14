@@ -326,13 +326,7 @@ impl VisualScene {
                     && ["BRIDGE1", "BRIDGEB1", "BRIDGE2", "BRIDGEB2"]
                         .iter()
                         .any(|n| name.eq_ignore_ascii_case(n));
-                let frame = if bridge && (state == 0 || state == 9) {
-                    state
-                        + [0, 1, 2, 3, 3, 2, 1, 0, 2, 3, 0, 1, 1, 0, 3, 2]
-                            [usize::from((cell.ry & 3) * 4 + (cell.rx & 3))]
-                } else {
-                    state
-                };
+                let frame = crate::map::overlay_sprite_frame(bridge, state, [cell.rx, cell.ry]);
                 let Some(image) = scene.sprites.overlay_frames.get(&(name.clone(), frame)) else {
                     continue;
                 };

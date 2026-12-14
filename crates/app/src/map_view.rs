@@ -42,6 +42,7 @@ pub struct MapView {
     loader: MapLoader,
     generation: u64,
     pub loading: bool,
+    sprite_library_pending: bool,
     map_resources_refresh: bool,
     pub error: Option<String>,
     pub name: String,
@@ -126,6 +127,7 @@ impl MapView {
             loader: MapLoader::with_gpu(ctx, state)?,
             generation: 0,
             loading: false,
+            sprite_library_pending: false,
             map_resources_refresh: false,
             error: None,
             name: String::new(),
@@ -159,6 +161,18 @@ impl MapView {
             smoke_loads: Vec::new(),
             create_save_path: None,
         })
+    }
+    pub(crate) fn preload_resources(&self, directory: PathBuf) -> Result<()> {
+        if directory.as_os_str().is_empty() {
+            return Ok(());
+        }
+        self.loader.preload_resources(directory)
+    }
+    pub(crate) fn cancel_resource_preload(&self) {
+        self.loader.cancel_resource_preload();
+    }
+    pub(crate) fn can_preload_resources(&self) -> bool {
+        !self.loading && self.scene.is_none()
     }
     pub fn open(&mut self, directory: PathBuf, name: String) {
         if !self.workbench.map_settings.allow_leave()
@@ -281,6 +295,7 @@ impl MapView {
         self.editor.prepare_document_load(directory.clone());
         self.generation += 1;
         self.loading = true;
+        self.sprite_library_pending = false;
         self.error = None;
         self.scene = None;
         self.gpu = None;
@@ -319,6 +334,17 @@ impl MapView {
         }
     }
     pub fn poll(&mut self, ctx: &egui::Context) {
+        while let Ok(message) = self.loader.preload_results.try_recv() {
+            match message.result {
+                Ok(_) => {}
+                Err(error) => {
+                    log::debug!(
+                        "Background resource preload unavailable for {}: {error}",
+                        message.directory.display()
+                    );
+                }
+            }
+        }
         if self.loading
             && !self.workbench.management.open
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -326,6 +352,7 @@ impl MapView {
             self.generation += 1;
             self.loader.cancel(self.generation);
             self.loading = false;
+            self.sprite_library_pending = false;
             self.create_save_path = None;
             self.stage = tr!("已取消加载");
             self.status = tr!("已取消；编辑数据仍保留，可刷新资源重新加载预览。").into();
@@ -407,6 +434,7 @@ impl MapView {
             self.editor.refresh = false;
             self.generation += 1;
             self.loading = true;
+            self.sprite_library_pending = false;
             self.stage = tr!("更新编辑预览…");
             self.error = None;
             // Keep drawing the published scene while the worker prepares its
@@ -438,11 +466,12 @@ impl MapView {
             });
             if let Err(e) = request {
                 self.loading = false;
+                self.sprite_library_pending = false;
                 self.error = Some(format!("{e:#}"));
             }
         }
         let started = Instant::now();
-        if self.loading {
+        if self.scene_preparing() {
             self.loading_ticks += 1;
             if let Some(last) = self.last_loading_tick.replace(started) {
                 self.max_loading_gap_ms = self
@@ -510,6 +539,7 @@ impl MapView {
                             self.gpu = Some(gpu);
                         }
                         Some(Err(e)) => {
+                            self.sprite_library_pending = false;
                             self.error = Some(tr!(
                                 "地形上传失败；原文仍可导出：{e}",
                                 e = format!("{:#}", e)
@@ -562,13 +592,59 @@ impl MapView {
                         .overview_scene_changed(self.scene.as_ref(), &scene);
                     self.preview_directory = message.directory;
                     self.preview_resources = message.resources;
+                    self.sprite_library_pending =
+                        scene.resolved_terrain().is_some() && !scene.sprites.complete;
                     self.scene = Some(scene);
                 }
                 Err(e) => {
+                    self.sprite_library_pending = false;
                     self.create_save_path = None;
                     self.error = Some(format!("{e:#}"));
                 }
             }
+        }
+        // A map result can be held back while the management canvas is being
+        // dragged. Keep its completion queued until that map is published.
+        while !self.loading {
+            let message = match self.loader.sprite_results.try_recv() {
+                Ok(message) => message,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.sprite_library_pending = false;
+                    break;
+                }
+            };
+            if message.generation != self.generation {
+                continue;
+            }
+            let Some(scene) = self.scene.as_mut() else {
+                continue;
+            };
+            if !Arc::ptr_eq(&scene.catalog, &message.catalog) {
+                continue;
+            }
+            self.sprite_library_pending = false;
+            let sprites = match message.result {
+                Ok(sprites) if sprites.complete => sprites,
+                Ok(_) => continue,
+                Err(error) => {
+                    self.error = Some(format!("完整素材库准备失败；地图仍可导出：{error}"));
+                    continue;
+                }
+            };
+            if Arc::ptr_eq(&scene.sprites, &sprites) {
+                continue;
+            }
+            scene.sprites = sprites;
+            self.timings.sprite_library_ms = message.elapsed_ms;
+            // Refresh only derived library/placement lookups. Never attach the
+            // scene here: the document may have advanced since first paint.
+            self.editor.cache(scene);
+            log::info!(
+                "Map {}: completed material library attached to the live editor in {:.1} ms",
+                self.name,
+                message.elapsed_ms
+            );
         }
         self.max_poll_ms = self
             .max_poll_ms
@@ -584,7 +660,7 @@ impl MapView {
 
     fn canvas_inner(&mut self, ui: &mut egui::Ui, state: Option<&egui_wgpu::RenderState>) {
         use crate::ui_theme as theme;
-        if self.loading {
+        if self.scene_preparing() {
             self.loading_ui_frames += 1;
         }
         let Some(scene) = &self.scene else {
@@ -1556,6 +1632,14 @@ impl MapView {
                 "没有可显示的地形：P1 烟测需要地图环境对应的完整资源"
             )));
         }
+        if self
+            .scene
+            .as_ref()
+            .is_some_and(|scene| scene.resolved_terrain().is_some() && !scene.sprites.complete)
+        {
+            ctx.request_repaint_after(Duration::from_millis(16));
+            return None;
+        }
         if !self.loading
             && self
                 .gpu
@@ -1647,7 +1731,11 @@ impl MapView {
     }
     #[cfg(feature = "smoke-test")]
     fn load_sample(&self) -> serde_json::Value {
-        serde_json::json!({"generation":self.generation,"timings":self.timings,"ui_logic_ticks_while_loading":self.loading_ticks,"ui_frames_while_loading":self.loading_ui_frames,"max_ui_tick_gap_ms":self.max_loading_gap_ms,"max_ui_poll_ms":self.max_poll_ms})
+        serde_json::json!({"generation":self.generation,"timings":self.timings,"scene_refresh":self.scene.as_ref().map(|scene|&scene.refresh_metrics),"ui_logic_ticks_while_loading":self.loading_ticks,"ui_frames_while_loading":self.loading_ui_frames,"max_ui_tick_gap_ms":self.max_loading_gap_ms,"max_ui_poll_ms":self.max_poll_ms})
+    }
+
+    fn scene_preparing(&self) -> bool {
+        self.loading || self.sprite_library_pending
     }
 }
 

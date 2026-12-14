@@ -1,6 +1,190 @@
 use super::*;
 
 #[test]
+fn startup_resource_preload_is_reused_by_the_first_map_open() {
+    use ra2_map_document::new_map::NewMapOptions;
+
+    let fixture = crate::test_support::map_loader_fixture();
+    let path = fixture.0.join("preloaded.map");
+    std::fs::write(
+        &path,
+        NewMapOptions {
+            width: 20,
+            height: 20,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+    )
+    .unwrap();
+
+    let loader = MapLoader::new(egui::Context::default()).unwrap();
+    loader.preload_resources(fixture.0.clone()).unwrap();
+    let preload = loader
+        .preload_results
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert_eq!(preload.directory, fixture.0);
+    assert!(preload.result.is_ok());
+
+    loader
+        .request(1, fixture.0.clone(), path.to_string_lossy().into_owned())
+        .unwrap();
+    let loaded = loader
+        .results
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert!(loaded.result.is_ok());
+    assert!(loaded.timings.preloaded_install_reused);
+}
+
+#[test]
+fn map_request_cancels_a_pending_startup_resource_preload() {
+    use ra2_map_document::new_map::NewMapOptions;
+
+    let fixture = crate::test_support::map_loader_fixture();
+    let path = fixture.0.join("priority.map");
+    std::fs::write(
+        &path,
+        NewMapOptions {
+            width: 20,
+            height: 20,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+    )
+    .unwrap();
+
+    let loader = MapLoader::new(egui::Context::default()).unwrap();
+    loader.preload_resources(fixture.0.clone()).unwrap();
+    loader
+        .request(1, fixture.0.clone(), path.to_string_lossy().into_owned())
+        .unwrap();
+    let loaded = loader
+        .results
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert!(loaded.result.is_ok());
+    assert!(!loaded.timings.preloaded_install_reused);
+    assert!(matches!(
+        loader.preload_results.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+}
+
+#[test]
+fn latest_preload_survives_a_queued_map_request_that_was_cancelled() {
+    let fixture = crate::test_support::map_loader_fixture();
+    let loader = MapLoader::new(egui::Context::default()).unwrap();
+    loader.preload_resources(fixture.0.clone()).unwrap();
+    loader
+        .request(
+            1,
+            fixture.0.clone(),
+            fixture
+                .0
+                .join("cancelled.map")
+                .to_string_lossy()
+                .into_owned(),
+        )
+        .unwrap();
+    loader.cancel(2);
+    loader.preload_resources(fixture.0.clone()).unwrap();
+
+    let preload = loader
+        .preload_results
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert_eq!(preload.directory, fixture.0);
+    assert!(preload.result.is_ok());
+    assert!(loader.results.try_recv().is_err());
+}
+
+#[test]
+fn failed_startup_preload_does_not_block_a_later_map_open() {
+    use ra2_map_document::new_map::NewMapOptions;
+
+    let fixture = crate::test_support::map_loader_fixture();
+    let path = fixture.0.join("after-preload-error.map");
+    std::fs::write(
+        &path,
+        NewMapOptions {
+            width: 20,
+            height: 20,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+    )
+    .unwrap();
+
+    let loader = MapLoader::new(egui::Context::default()).unwrap();
+    loader
+        .preload_resources(fixture.0.join("missing-game-directory"))
+        .unwrap();
+    let preload = loader
+        .preload_results
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert!(preload.result.is_err());
+
+    loader
+        .request(1, fixture.0.clone(), path.to_string_lossy().into_owned())
+        .unwrap();
+    let loaded = loader
+        .results
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap();
+    assert!(loaded.result.is_ok());
+    assert!(!loaded.timings.preloaded_install_reused);
+}
+
+#[test]
+fn interactive_load_publishes_the_map_before_full_sprite_completion() {
+    use ra2_map_document::new_map::NewMapOptions;
+    let fixture = crate::test_support::map_loader_fixture();
+    let path = fixture.0.join("staged.map");
+    std::fs::write(
+        &path,
+        NewMapOptions {
+            width: 20,
+            height: 20,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+    )
+    .unwrap();
+    let loader = MapLoader::new(egui::Context::default()).unwrap();
+    loader
+        .request(71, fixture.0.clone(), path.to_string_lossy().into_owned())
+        .unwrap();
+
+    let map = loader
+        .results
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .unwrap();
+    let scene = map.result.unwrap();
+    assert!(!scene.sprites.complete);
+    assert!(!scene.refresh_metrics.sprite_palette_complete);
+    assert_eq!(scene.refresh_metrics.planned_object_types, 0);
+    assert_eq!(scene.refresh_metrics.planned_overlay_frames, 0);
+
+    let completed = loader
+        .sprite_results
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .unwrap();
+    assert_eq!(completed.generation, 71);
+    let sprites = completed.result.unwrap();
+    assert!(sprites.complete);
+    assert!(Arc::ptr_eq(&scene.catalog, &completed.catalog));
+    // The scene delivered to the UI is an immutable partial palette. The
+    // separate completion carries no replacement scene or document snapshot.
+    assert!(!scene.sprites.complete);
+}
+
+#[test]
 fn mission_refreshes_reuse_the_worker_visual_across_history_and_then_reload_lighting() {
     use ra2_map_document::{document::MapDocument, lighting::Profile, new_map::NewMapOptions};
     let fixture = crate::test_support::map_loader_fixture();
@@ -224,6 +408,13 @@ fn terrain_refreshes_reuse_worker_resources_and_rebuild_geometry_across_history(
         .unwrap()
         .result
         .unwrap();
+    let completed = loader
+        .sprite_results
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap()
+        .result
+        .unwrap();
+    assert!(completed.complete);
     let mut doc = MapDocument::new(initial.source.edit_base.as_ref().unwrap().clone());
     let value = doc.terrain([20, 20]).unwrap();
     doc.set(
@@ -269,7 +460,8 @@ fn terrain_refreshes_reuse_worker_resources_and_rebuild_geometry_across_history(
         assert!(result.timings.scene_refresh.changed_projection_cells > 0);
         let scene = result.result.unwrap();
         assert!(Arc::ptr_eq(&scene.catalog, &initial.catalog));
-        assert!(Arc::ptr_eq(&scene.sprites, &initial.sprites));
+        assert!(scene.sprites.complete);
+        assert!(Arc::ptr_eq(&scene.sprites, &completed));
         assert!(!scene.resolved_terrain_is_shared(&initial));
         assert_eq!(
             scene

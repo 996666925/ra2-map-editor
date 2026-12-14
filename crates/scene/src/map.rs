@@ -53,6 +53,11 @@ pub struct SceneRefreshMetrics {
     pub visual_surfaces: usize,
     pub reused_visual_surfaces: usize,
     pub visual_draws: usize,
+    pub scenario_catalog_reused: bool,
+    pub sprite_palette_complete: bool,
+    pub sprite_prepare_ms: f64,
+    pub planned_object_types: usize,
+    pub planned_overlay_frames: usize,
 }
 
 /// Immutable terrain projection shared by scene revisions that do not change
@@ -573,6 +578,23 @@ pub fn load_scene_controlled(
     name: &str,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<MapScene> {
+    load_scene_controlled_with_sprite_mode(install, name, cancelled, false)
+}
+
+pub fn load_scene_interactive_controlled(
+    install: &mut Install,
+    name: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<MapScene> {
+    load_scene_controlled_with_sprite_mode(install, name, cancelled, true)
+}
+
+fn load_scene_controlled_with_sprite_mode(
+    install: &mut Install,
+    name: &str,
+    cancelled: &dyn Fn() -> bool,
+    interactive: bool,
+) -> Result<MapScene> {
     crate::work::checkpoint(cancelled)?;
     let started = Instant::now();
     let path = Path::new(name);
@@ -595,13 +617,16 @@ pub fn load_scene_controlled(
         ensure!(bytes.len() <= MAX_SOURCE_BYTES, "地图超过 32 MiB");
         (bytes.to_vec(), source.to_owned())
     };
-    load_scene_bytes_controlled(
+    load_scene_bytes_controlled_with_sprite_mode(
         install,
         name,
         origin,
         bytes,
         started,
-        Default::default(),
+        SceneBuildOptions {
+            profile: Default::default(),
+            interactive,
+        },
         cancelled,
     )
 }
@@ -621,23 +646,43 @@ pub fn load_scene_bytes(
         ra2_map_document::lighting::Profile::Normal,
     )
 }
-pub fn load_scene_bytes_with_profile(
+
+pub fn load_scene_bytes_interactive_controlled(
     install: &mut Install,
     name: &str,
     origin: String,
     bytes: Vec<u8>,
     started: Instant,
     profile: ra2_map_document::lighting::Profile,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<MapScene> {
-    load_scene_bytes_controlled(install, name, origin, bytes, started, profile, &|| false)
+    load_scene_bytes_controlled_with_sprite_mode(
+        install,
+        name,
+        origin,
+        bytes,
+        started,
+        SceneBuildOptions {
+            profile,
+            interactive: true,
+        },
+        cancelled,
+    )
 }
-pub fn load_scene_bytes_controlled(
+
+#[derive(Clone, Copy)]
+struct SceneBuildOptions {
+    profile: ra2_map_document::lighting::Profile,
+    interactive: bool,
+}
+
+fn load_scene_bytes_controlled_with_sprite_mode(
     install: &mut Install,
     name: &str,
     origin: String,
     bytes: Vec<u8>,
     started: Instant,
-    profile: ra2_map_document::lighting::Profile,
+    options: SceneBuildOptions,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<MapScene> {
     crate::work::checkpoint(cancelled)?;
@@ -690,87 +735,25 @@ pub fn load_scene_bytes_controlled(
         });
     }
     crate::work::checkpoint(cancelled)?;
-    let mut catalog = install.catalog.with_map_ini(&map.ini);
-    let basic = map.ini.section_or_empty("Basic");
-    let multiplayer = basic.read_bool("MultiplayerOnly", false);
-    let extension = Path::new(&source.name)
-        .extension()
-        .and_then(|ext| ext.to_str());
-    // Loose .yrm files are admitted by extension. Loose .mpr files default
-    // MultiplayerOnly to true in the chooser when the field is absent.
-    let multiplayer_modes = multiplayer
-        || extension.is_some_and(|ext| ext.eq_ignore_ascii_case("yrm"))
-        || (basic.read_bool("MultiplayerOnly", true)
-            && (extension.is_some_and(|ext| ext.eq_ignore_ascii_case("mpr"))
-                || basic.read_name("GameMode", 256).is_some()));
-    match ra2_map_assets::mission_resources::scenario_registries_with_art(
-        &install.manager,
-        &map.ini,
-        multiplayer,
-        None,
-        None,
-    ) {
-        Ok(mut registries) => {
-            let catalog = Arc::make_mut(&mut catalog);
-            catalog.radar = registries.radar;
-            let production = if multiplayer_modes {
-                ra2_map_assets::mission_resources::include_multiplayer_production_types(
-                    &install.manager,
-                    &map.ini,
-                    Arc::make_mut(&mut registries.production_inventory),
-                )
-            } else {
-                Ok(())
-            };
-            catalog.production_inventory = match production {
-                Ok(()) => Some(registries.production_inventory),
-                Err(error) => {
-                    diagnostics.push(Diagnostic {
-                        code: "PRODUCTION_REGISTRY",
-                        message: format!("无法读取多人模式的生产类型：{error}"),
-                        cell: None,
-                    });
-                    None
-                }
-            };
-            catalog.infantry_appearances = registries.infantry_appearances;
-            catalog.aircraft_appearances = registries.aircraft_appearances;
-            catalog.vehicle_appearances = registries.vehicle_appearances;
-            catalog.building_appearances = registries.building_appearances;
-            catalog.shp_vehicle_turrets = registries.shp_vehicle_turrets;
-            catalog.shp_vehicle_body_frames = registries.shp_vehicle_body_frames;
-            catalog.alternate_theater_shps = registries.alternate_theater_shps;
-            catalog.water_images = registries.water_images;
-            catalog.phobos = registries.phobos;
-            catalog.wall_buildings = registries.wall_buildings;
-            catalog.mission_country_indices = registries.countries;
-            catalog.mission_country_names = registries.country_names;
-            catalog.mission_type_orders = registries.type_orders;
-            catalog.mission_vehicle_templates = registries.vehicle_templates;
-        }
-        Err(error) => {
-            let catalog = Arc::make_mut(&mut catalog);
-            catalog.production_inventory = None;
-            catalog.infantry_appearances.clear();
-            catalog.aircraft_appearances.clear();
-            catalog.vehicle_appearances.clear();
-            catalog.building_appearances.clear();
-            catalog.shp_vehicle_turrets.clear();
-            catalog.shp_vehicle_body_frames.clear();
-            catalog.alternate_theater_shps.clear();
-            catalog.water_images.clear();
-            catalog.mission_country_indices.clear();
-            catalog.mission_country_names.clear();
-            catalog.mission_type_orders.clear();
-            catalog.mission_vehicle_templates.clear();
-            diagnostics.push(Diagnostic {
-                code: "MISSION_REGISTRY",
-                message: format!("任务原生资源序号无法投影：{error}"),
-                cell: None,
-            });
-        }
+    let (scenario, scenario_reused) = scenario_catalog(install, &source, &map, cancelled)?;
+    for (code, message) in scenario.warnings {
+        diagnostics.push(Diagnostic {
+            code,
+            message,
+            cell: None,
+        });
     }
-    let sprites = install.sprite_palette_controlled(&catalog, cancelled)?;
+    let catalog = scenario.catalog;
+    let palette = install.terrain_palette();
+    let included_entities = included_entity_records(&source, &map);
+    let sprite_plan = sprite_plan(&source, &map, &catalog, &included_entities);
+    let sprite_started = Instant::now();
+    let sprites = if options.interactive {
+        install.map_sprite_palette_controlled(&catalog, &sprite_plan, cancelled)?
+    } else {
+        install.sprite_palette_controlled(&catalog, cancelled)?
+    };
+    let sprite_ms = sprite_started.elapsed().as_secs_f64() * 1000.;
     if sprites.building_variants_limited {
         diagnostics.push(Diagnostic {
             code: "BUILDING_APPEARANCE_BUDGET",
@@ -779,8 +762,6 @@ pub fn load_scene_bytes_controlled(
             cell: None,
         });
     }
-    let palette = install.terrain_palette();
-    let included_entities = included_entity_records(&source, &map);
     let mut scene = MapScene {
         resolved: None,
         authored_bridge_decks: Default::default(),
@@ -796,6 +777,11 @@ pub fn load_scene_bytes_controlled(
         elapsed_ms: 0,
         refresh_metrics: SceneRefreshMetrics {
             source_parse_ms,
+            scenario_catalog_reused: scenario_reused,
+            sprite_palette_complete: sprites.complete,
+            sprite_prepare_ms: sprite_ms,
+            planned_object_types: sprite_plan.objects.len(),
+            planned_overlay_frames: sprite_plan.overlay_frames.len(),
             ..Default::default()
         },
         playfield,
@@ -804,12 +790,188 @@ pub fn load_scene_bytes_controlled(
         brushes: palette.brushes.clone(),
         palette,
     };
-    scene.rebuild_terrain(&map, install, profile, None, cancelled)?;
+    scene.rebuild_terrain(&map, install, options.profile, None, cancelled)?;
     scene.elapsed_ms = started.elapsed().as_millis();
     Ok(scene)
 }
+fn scenario_catalog(
+    install: &Install,
+    source: &SourceMap,
+    map: &vera20k_core::map::map_file::MapFile,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(ra2_map_assets::scenario_cache::ScenarioCatalog, bool)> {
+    install.scenario_catalog_controlled(&source.name, &map.ini, cancelled, || {
+        let basic = map.ini.section_or_empty("Basic");
+        let multiplayer = basic.read_bool("MultiplayerOnly", false);
+        let extension = Path::new(&source.name)
+            .extension()
+            .and_then(|ext| ext.to_str());
+        // Loose .yrm files are admitted by extension. Loose .mpr files
+        // default MultiplayerOnly to true in the chooser when absent.
+        let multiplayer_modes = multiplayer
+            || extension.is_some_and(|ext| ext.eq_ignore_ascii_case("yrm"))
+            || (basic.read_bool("MultiplayerOnly", true)
+                && (extension.is_some_and(|ext| ext.eq_ignore_ascii_case("mpr"))
+                    || basic.read_name("GameMode", 256).is_some()));
+        let mut catalog = install.catalog.with_map_ini(&map.ini);
+        let mut warnings = Vec::new();
+        match ra2_map_assets::mission_resources::scenario_registries_with_art(
+            &install.manager,
+            &map.ini,
+            multiplayer,
+            None,
+            None,
+        ) {
+            Ok(mut registries) => {
+                let catalog = Arc::make_mut(&mut catalog);
+                catalog.radar = registries.radar;
+                let production = if multiplayer_modes {
+                    ra2_map_assets::mission_resources::include_multiplayer_production_types(
+                        &install.manager,
+                        &map.ini,
+                        Arc::make_mut(&mut registries.production_inventory),
+                    )
+                } else {
+                    Ok(())
+                };
+                catalog.production_inventory = match production {
+                    Ok(()) => Some(registries.production_inventory),
+                    Err(error) => {
+                        warnings.push((
+                            "PRODUCTION_REGISTRY",
+                            format!("无法读取多人模式的生产类型：{error}"),
+                        ));
+                        None
+                    }
+                };
+                catalog.infantry_appearances = registries.infantry_appearances;
+                catalog.aircraft_appearances = registries.aircraft_appearances;
+                catalog.vehicle_appearances = registries.vehicle_appearances;
+                catalog.building_appearances = registries.building_appearances;
+                catalog.shp_vehicle_turrets = registries.shp_vehicle_turrets;
+                catalog.shp_vehicle_body_frames = registries.shp_vehicle_body_frames;
+                catalog.alternate_theater_shps = registries.alternate_theater_shps;
+                catalog.water_images = registries.water_images;
+                catalog.phobos = registries.phobos;
+                catalog.wall_buildings = registries.wall_buildings;
+                catalog.mission_country_indices = registries.countries;
+                catalog.mission_country_names = registries.country_names;
+                catalog.mission_type_orders = registries.type_orders;
+                catalog.mission_vehicle_templates = registries.vehicle_templates;
+            }
+            Err(error) => {
+                let catalog = Arc::make_mut(&mut catalog);
+                catalog.production_inventory = None;
+                catalog.infantry_appearances.clear();
+                catalog.aircraft_appearances.clear();
+                catalog.vehicle_appearances.clear();
+                catalog.building_appearances.clear();
+                catalog.shp_vehicle_turrets.clear();
+                catalog.shp_vehicle_body_frames.clear();
+                catalog.alternate_theater_shps.clear();
+                catalog.water_images.clear();
+                catalog.mission_country_indices.clear();
+                catalog.mission_country_names.clear();
+                catalog.mission_type_orders.clear();
+                catalog.mission_vehicle_templates.clear();
+                warnings.push((
+                    "MISSION_REGISTRY",
+                    format!("任务原生资源序号无法投影：{error}"),
+                ));
+            }
+        }
+        Ok(ra2_map_assets::scenario_cache::ScenarioCatalog { catalog, warnings })
+    })
+}
 
-fn included_entity_records(
+pub(crate) fn sprite_plan(
+    source: &SourceMap,
+    map: &vera20k_core::map::map_file::MapFile,
+    catalog: &catalog::Catalog,
+    included: &[(u64, ra2_map_document::document::Record)],
+) -> ra2_map_assets::sprites::SpritePlan {
+    use ra2_map_document::document::MapDocument;
+    let mut plan = ra2_map_assets::sprites::SpritePlan::default();
+    let mut add_record = |record: &ra2_map_document::document::Record| {
+        let id = record.type_id();
+        if let Some(resolved) = catalog.object_types.get(&record.section).and_then(|ids| {
+            ids.iter()
+                .find(|candidate| candidate.eq_ignore_ascii_case(&id))
+        }) {
+            plan.objects
+                .insert((record.section.clone(), resolved.clone()));
+        }
+    };
+    if let Ok(base) = &source.edit_base {
+        for record in MapDocument::new(base.clone()).records().values() {
+            add_record(record);
+        }
+    }
+    for (_, record) in included {
+        add_record(record);
+    }
+    for overlay in &map.overlays {
+        let Some(name) = catalog.overlays.get(usize::from(overlay.overlay_id)) else {
+            continue;
+        };
+        if overlay.overlay_id == 255 {
+            continue;
+        }
+        let high_bridge =
+            vera20k_core::rules::overlay_types::is_high_bridge_index(overlay.overlay_id)
+                && ["BRIDGE1", "BRIDGEB1", "BRIDGE2", "BRIDGEB2"]
+                    .iter()
+                    .any(|candidate| name.eq_ignore_ascii_case(candidate));
+        let frame = overlay_sprite_frame(high_bridge, overlay.frame, [overlay.rx, overlay.ry]);
+        plan.overlay_frames.insert((name.clone(), frame));
+    }
+    plan
+}
+
+pub(crate) fn overlay_sprite_frame(high_bridge: bool, state: u8, at: [u16; 2]) -> u8 {
+    if high_bridge && (state == 0 || state == 9) {
+        state
+            + [0, 1, 2, 3, 3, 2, 1, 0, 2, 3, 0, 1, 1, 0, 3, 2]
+                [usize::from((at[1] & 3) * 4 + (at[0] & 3))]
+    } else {
+        state
+    }
+}
+
+pub fn load_scene_bytes_with_profile(
+    install: &mut Install,
+    name: &str,
+    origin: String,
+    bytes: Vec<u8>,
+    started: Instant,
+    profile: ra2_map_document::lighting::Profile,
+) -> Result<MapScene> {
+    load_scene_bytes_controlled(install, name, origin, bytes, started, profile, &|| false)
+}
+pub fn load_scene_bytes_controlled(
+    install: &mut Install,
+    name: &str,
+    origin: String,
+    bytes: Vec<u8>,
+    started: Instant,
+    profile: ra2_map_document::lighting::Profile,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<MapScene> {
+    load_scene_bytes_controlled_with_sprite_mode(
+        install,
+        name,
+        origin,
+        bytes,
+        started,
+        SceneBuildOptions {
+            profile,
+            interactive: false,
+        },
+        cancelled,
+    )
+}
+
+pub(crate) fn included_entity_records(
     source: &SourceMap,
     map: &vera20k_core::map::map_file::MapFile,
 ) -> Vec<(u64, ra2_map_document::document::Record)> {

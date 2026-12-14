@@ -297,6 +297,9 @@ impl Editor {
             ui.label(tr!("先打开一张地图"));
             return;
         };
+        if !scene.sprites.complete {
+            ui.small("完整素材库尚未就绪；地图尚未用到的对象暂不能放置。");
+        }
         if self.ui_state.tab == 0
             && self.tool == Tool::Terrain
             && (self.terrain_mode.planned()
@@ -414,19 +417,23 @@ impl Editor {
                                                 .map(|p| p.detail.as_str())
                                                 .unwrap_or(tr!("无图像"));
                                             theme::thumbnail(ui, texture.as_ref(), detail);
+                                            let ready = scene.sprites.object_is_ready(section, id);
                                             if ui
-                                                .add_sized(
-                                                    [ui.available_width(), 40.],
-                                                    egui::Button::new(
-                                                        scene.catalog.object_label(id),
+                                                .add_enabled_ui(ready, |ui| {
+                                                    ui.add_sized(
+                                                        [ui.available_width(), 40.],
+                                                        egui::Button::new(
+                                                            scene.catalog.object_label(id),
+                                                        )
+                                                        .truncate()
+                                                        .selected(
+                                                            self.type_id == *id
+                                                                && (animations
+                                                                    || self.section == section),
+                                                        ),
                                                     )
-                                                    .truncate()
-                                                    .selected(
-                                                        self.type_id == *id
-                                                            && (animations
-                                                                || self.section == section),
-                                                    ),
-                                                )
+                                                })
+                                                .inner
                                                 .on_hover_ui(|ui| {
                                                     ui.label(scene.catalog.object_label(id));
                                                     ui.label(detail);
@@ -511,8 +518,13 @@ impl Editor {
                                                 .map(|p| p.detail.as_str())
                                                 .unwrap_or(tr!("无图像"));
                                             theme::thumbnail(ui, texture.as_ref(), detail);
+                                            let ready = scene.sprites.complete
+                                                || scene
+                                                    .sprites
+                                                    .overlay_frames
+                                                    .contains_key(&(id.clone(), 0));
                                             let response = ui
-                                                .add_enabled_ui(index < 255, |ui| {
+                                                .add_enabled_ui(index < 255 && ready, |ui| {
                                                     ui.add_sized(
                                                         [ui.available_width(), 40.],
                                                         egui::Button::new(format!(

@@ -4,7 +4,10 @@ use crate::{
     catalog::Catalog,
 };
 use anyhow::{Context, Result, ensure};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use vera20k_core::{
     assets::{
         pal_file::Palette,
@@ -14,14 +17,36 @@ use vera20k_core::{
     rules::art_data::{self, EffectImageKind},
 };
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SpritePalette {
     pub entries: HashMap<(String, String), SpritePreview>,
     pub overlay_frames: HashMap<(String, u8), Arc<DecodedImage>>,
     pub objects: HashMap<(String, String), crate::map_sprites::ObjectSprite>,
     pub water_objects: HashMap<String, crate::map_sprites::ObjectSprite>,
     pub building_variants_limited: bool,
+    /// A map-scoped palette stays explicitly incomplete until the library build
+    /// finishes. Only the Install cache stores complete palettes.
+    pub complete: bool,
+    pub(crate) budget: crate::map_sprites::PreparationBudget,
+    /// Base Install catalog and scenario catalog bind continuation to the same
+    /// resource view and theater. Direct, uncached loads have no continuation.
+    /// Opaque Arc allocation identities avoid extending Catalog ownership or
+    /// affecting callers that need unique mutable access to their Catalog.
+    pub(crate) context: Option<(usize, usize)>,
 }
+
+#[derive(Clone, Default)]
+pub struct SpritePlan {
+    pub objects: HashSet<(String, String)>,
+    pub overlay_frames: HashSet<(String, u8)>,
+}
+
+impl SpritePlan {
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty() && self.overlay_frames.is_empty()
+    }
+}
+#[derive(Clone)]
 pub struct SpritePreview {
     pub image: Option<Arc<DecodedImage>>,
     pub detail: String,
@@ -33,6 +58,21 @@ impl SpritePalette {
     pub fn get(&self, section: &str, id: &str) -> Option<&SpritePreview> {
         self.entries.get(&(section.to_owned(), id.to_owned()))
     }
+
+    /// Whether the editor can place an object without relying on an unprepared
+    /// sprite. Animations need a resolved preview entry; ordinary objects also
+    /// need prepared facings (or their scenario-specific WaterImage facings).
+    pub fn object_is_ready(&self, section: &str, id: &str) -> bool {
+        self.complete
+            || self
+                .entries
+                .contains_key(&(section.to_owned(), id.to_owned()))
+                && (section == "Animations"
+                    || self
+                        .objects
+                        .contains_key(&(section.to_owned(), id.to_owned()))
+                    || self.water_objects.contains_key(id))
+    }
     pub fn load(install: &Install, catalog: &Catalog) -> Self {
         Self::load_controlled(install, catalog, &|| false).expect("uncancelled sprite preparation")
     }
@@ -42,9 +82,67 @@ impl SpritePalette {
         catalog: &Catalog,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self> {
-        let mut palette = Self::default();
+        Self::prepare(install, catalog, None, None, cancelled)
+    }
+
+    pub(crate) fn complete_controlled(
+        install: &Install,
+        catalog: &Catalog,
+        previous: &Self,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        Self::prepare(install, catalog, None, Some(previous), cancelled)
+    }
+
+    pub(crate) fn load_for_map_controlled(
+        install: &Install,
+        catalog: &Catalog,
+        plan: &SpritePlan,
+        previous: Option<&Self>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        Self::prepare(install, catalog, Some(plan), previous, cancelled)
+    }
+
+    fn prepare(
+        install: &Install,
+        catalog: &Catalog,
+        plan: Option<&SpritePlan>,
+        previous: Option<&Self>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        let selected = plan.map(|plan| {
+            let mut selected = plan.objects.clone();
+            // SHP WaterImage needs its own preview as well as object facings.
+            // Expand dependencies before either preparation pass.
+            for (unit, appearance) in &catalog.water_images {
+                if plan
+                    .objects
+                    .iter()
+                    .any(|(section, id)| section == "Units" && id.eq_ignore_ascii_case(unit))
+                    && let Some(water) = appearance.shp.as_ref()
+                    && let Some(id) = catalog
+                        .object_types
+                        .get("Units")
+                        .into_iter()
+                        .flatten()
+                        .find(|id| id.eq_ignore_ascii_case(&water.id))
+                {
+                    selected.insert(("Units".into(), id.clone()));
+                }
+            }
+            selected
+        });
+        let mut palette = previous.cloned().unwrap_or_default();
         for (section, ids) in &catalog.object_types {
             for id in ids {
+                if selected
+                    .as_ref()
+                    .is_some_and(|selected| !selected.contains(&(section.clone(), id.clone())))
+                    || palette.get(section, id).is_some()
+                {
+                    continue;
+                }
                 ensure!(!cancelled(), "operation cancelled");
                 palette.entries.insert(
                     (section.clone(), id.clone()),
@@ -53,13 +151,44 @@ impl SpritePalette {
             }
         }
         for id in &catalog.overlays {
+            let selected_frames: Vec<usize> = if let Some(plan) = plan {
+                plan.overlay_frames
+                    .iter()
+                    .filter(|(name, _)| name.eq_ignore_ascii_case(id))
+                    .map(|(_, frame)| usize::from(*frame))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if plan.is_some() && selected_frames.is_empty() {
+                continue;
+            }
             ensure!(!cancelled(), "operation cancelled");
-            let entry = preview(install, catalog, "Overlay", id);
+            let entry = palette
+                .entries
+                .get(&("Overlay".to_owned(), id.clone()))
+                .cloned()
+                .unwrap_or_else(|| preview(install, catalog, "Overlay", id));
             if let Some(image) = &entry.image {
                 let picture = picture_declaration(catalog, "Overlay", id)
                     .filter(|_| image.info.count > 1)
                     .map(|_| PictureDecoder::read(install, catalog, "Overlay", id));
-                for frame in 0..image.info.count.min(256) {
+                let frames: Vec<_> = if plan.is_some() {
+                    selected_frames
+                } else {
+                    (0..image.info.count.min(256)).collect()
+                };
+                for frame in frames
+                    .into_iter()
+                    .filter(|frame| *frame < image.info.count.min(256))
+                {
+                    ensure!(!cancelled(), "operation cancelled");
+                    if palette
+                        .overlay_frames
+                        .contains_key(&(id.clone(), frame as u8))
+                    {
+                        continue;
+                    }
                     if frame == image.info.index {
                         palette
                             .overlay_frames
@@ -88,10 +217,20 @@ impl SpritePalette {
             }
             palette
                 .entries
-                .insert(("Overlay".into(), id.clone()), entry);
+                .entry(("Overlay".into(), id.clone()))
+                .or_insert(entry);
         }
-        (palette.objects, palette.building_variants_limited) =
-            crate::map_sprites::load(install, catalog, &palette, cancelled)?;
+        let (objects, budget, limited) = crate::map_sprites::load(
+            install,
+            catalog,
+            &palette,
+            selected.as_ref(),
+            previous,
+            cancelled,
+        )?;
+        palette.objects.extend(objects);
+        palette.budget = budget;
+        palette.building_variants_limited = limited;
         for (key, object) in &palette.objects {
             if let Some(preview) = palette.entries.get_mut(key)
                 && preview.empty_building_body
@@ -101,8 +240,16 @@ impl SpritePalette {
                 preview.image = Some(image.clone());
             }
         }
-        palette.water_objects = crate::map_sprites::load_water(install, catalog, &palette);
+        palette.water_objects.extend(crate::map_sprites::load_water(
+            install,
+            catalog,
+            &palette,
+            selected.as_ref(),
+            previous,
+            cancelled,
+        )?);
         ensure!(!cancelled(), "operation cancelled");
+        palette.complete = plan.is_none();
         Ok(palette)
     }
 }

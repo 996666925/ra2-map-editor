@@ -232,9 +232,36 @@ pub fn update_records_planned(
     checkpoint(cancelled)?;
     let mut scene = old.clone();
     scene.source = source;
+    let mut sprite_prepare_ms = 0.;
+    let mut planned_object_types = 0;
+    let mut planned_overlay_frames = 0;
+    if plan.kind != SceneUpdateKind::MissionOnly {
+        scene.included_entities = crate::map::included_entity_records(&scene.source, &map);
+        let sprite_plan = crate::map::sprite_plan(
+            &scene.source,
+            &map,
+            &scene.catalog,
+            &scene.included_entities,
+        );
+        let sprite_started = std::time::Instant::now();
+        scene.sprites = install.map_sprite_palette_seeded_controlled(
+            &scene.catalog,
+            &sprite_plan,
+            Some(&old.sprites),
+            cancelled,
+        )?;
+        sprite_prepare_ms = sprite_started.elapsed().as_secs_f64() * 1000.;
+        planned_object_types = sprite_plan.objects.len();
+        planned_overlay_frames = sprite_plan.overlay_frames.len();
+    }
     scene.refresh_metrics = crate::map::SceneRefreshMetrics {
         snapshot_serialize_ms,
         source_parse_ms,
+        scenario_catalog_reused: true,
+        sprite_palette_complete: scene.sprites.complete,
+        planned_object_types,
+        planned_overlay_frames,
+        sprite_prepare_ms,
         ..Default::default()
     };
     if plan.kind != SceneUpdateKind::TerrainDelta {

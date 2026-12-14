@@ -118,6 +118,9 @@ impl MapView {
         if gpu.paints.load(Ordering::Relaxed) < 2 {
             return Ok(false);
         }
+        if !scene.sprites.complete {
+            return Ok(false);
+        }
         match self.p2.stage {
             0 => {
                 std::fs::create_dir_all(output)?;

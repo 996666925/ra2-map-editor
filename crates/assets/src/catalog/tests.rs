@@ -520,12 +520,16 @@ fn ares_shp_water_image_uses_water_layout_and_original_facing_and_turret() {
     let path = fixture.0.join("rulesmd.ini");
     let rules = std::fs::read_to_string(&path)
         .unwrap()
-        .replace("0=TANK\n", "0=TANK\n1=WATER\n")
+        .replace("0=TANK\n", "0=TANK\n1=WATER\n2=OTHER\n")
         .replace(
             "[TANK]\nStrength=100",
             "[TANK]\nStrength=100\nTurret=yes\nWaterImage=WATER",
         );
-    std::fs::write(&path, format!("{rules}\n[WATER]\nStrength=100\n")).unwrap();
+    std::fs::write(
+        &path,
+        format!("{rules}\n[WATER]\nStrength=100\n[OTHER]\nStrength=100\nWaterImage=WATER\n"),
+    )
+    .unwrap();
     let path = fixture.0.join("artmd.ini");
     let art = std::fs::read_to_string(&path).unwrap().replace(
         "Facings=1\nWalkFrames=0\nStandingFrames=1",
@@ -550,9 +554,21 @@ fn ares_shp_water_image_uses_water_layout_and_original_facing_and_turret() {
         vera20k_core::assets::asset_manager::AssetManager::from_loose_root_with_ares_for_test(
             &fixture.0,
         );
-    let catalog = Catalog::load(&install.manager, &install.theater);
-    let sprites = install.sprite_palette(&catalog);
+    let catalog = Arc::new(Catalog::load(&install.manager, &install.theater));
+    let plan = crate::sprites::SpritePlan {
+        objects: [("Units".into(), "TANK".into())].into(),
+        ..Default::default()
+    };
+    let sprites = install
+        .map_sprite_palette_controlled(&catalog, &plan, &|| false)
+        .unwrap();
+    assert!(!sprites.complete);
+    assert!(sprites.get("Units", "WATER").is_some());
     let water = &sprites.water_objects["TANK"];
+    assert!(
+        !sprites.water_objects.contains_key("OTHER"),
+        "the interactive palette must not decode WaterImage dependencies for unselected units"
+    );
     assert!(water.image(7).info.name.eq_ignore_ascii_case("water.shp"));
     assert_eq!(water.image(7).indices, [3, 2]);
     assert_eq!(water.image(8).indices, [4, 2]);

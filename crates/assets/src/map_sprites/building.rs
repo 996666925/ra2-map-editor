@@ -8,6 +8,7 @@ type FrameCache = HashMap<(String, usize), Option<Arc<DecodedImage>>>;
 
 /// Additional SHP samples and flattened images per sprite palette. Counts
 /// work at allocation time, even when a temporary image is released later.
+#[derive(Clone)]
 pub(super) struct Budget {
     remaining: usize,
     exhausted: bool,
