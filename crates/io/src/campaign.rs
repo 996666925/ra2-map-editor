@@ -134,21 +134,80 @@ pub fn read_project(path: &Path) -> Result<Project> {
     Ok(project)
 }
 pub fn save_project(path: &Path, project: &Project) -> Result<()> {
+    save_project_checked(path, project, crate::editor_io::Stamp::file(path)?)
+}
+/// Publish the captured project only if the observed destination still matches.
+/// A new target uses hard-link publication so a competing writer cannot be replaced.
+pub fn save_project_checked(
+    path: &Path,
+    project: &Project,
+    expected: Option<crate::editor_io::Stamp>,
+) -> Result<()> {
     project.validate()?;
     let bytes = serde_json::to_vec_pretty(project)?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    use std::io::Write;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&temp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })?;
-    Ok(())
+    ensure!(bytes.len() < 4 * 1024 * 1024, "项目文件过大");
+    ensure!(
+        crate::editor_io::Stamp::file(path)? == expected,
+        "项目目标文件已改变，请重新读取后保存"
+    );
+    let temp = path.with_extension(format!(
+        "{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    let result = (|| -> Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        use std::io::Write;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        ensure!(
+            crate::editor_io::Stamp::file(path)? == expected,
+            "项目目标文件已改变，请重新读取后保存"
+        );
+        if expected.is_none() {
+            fs::hard_link(&temp, path)?;
+        } else {
+            fs::rename(&temp, path)?;
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_file(&temp);
+    result
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+    #[test]
+    fn checked_project_save_refuses_changed_or_newly_created_target_without_residue() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("campaign.json");
+        let project = Project {
+            version: 1,
+            id: "TEST".into(),
+            entry: "A.MAP".into(),
+            missions: vec![ra2_map_document::campaign::Mission {
+                file: "A.MAP".into(),
+                source: "A.map".into(),
+                side: "GDI".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        save_project_checked(&path, &project, None).unwrap();
+        let stamp = crate::editor_io::Stamp::file(&path).unwrap();
+        std::fs::write(&path, b"changed externally").unwrap();
+        assert!(save_project_checked(&path, &project, stamp).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"changed externally");
+        assert!(save_project_checked(&path, &project, None).is_err());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    }
 }
 pub fn patch_ini(bytes: &[u8], values: &[(String, String, String)]) -> Result<Vec<u8>> {
     let raw = RawIni::parse(bytes.to_vec().into())?;

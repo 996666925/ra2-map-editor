@@ -8,6 +8,7 @@ use crate::{
 use anyhow::ensure;
 use anyhow::{Context, Result};
 use eframe::{egui, egui_wgpu};
+use ra2_map_document::source::MapInput;
 #[cfg(feature = "smoke-test")]
 use std::sync::atomic::Ordering;
 use std::{
@@ -15,6 +16,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+pub(crate) mod agent;
 #[cfg(test)]
 mod layout_tests;
 mod map_management;
@@ -22,9 +24,11 @@ mod map_management;
 mod p2_smoke;
 #[cfg(feature = "smoke-test")]
 mod p3_smoke;
+mod presentation;
 mod random_map_ui;
 #[cfg(feature = "smoke-test")]
 mod ui_smoke;
+mod ui_view_agent;
 mod workbench;
 
 pub struct MapView {
@@ -44,6 +48,7 @@ pub struct MapView {
     pub loading: bool,
     sprite_library_pending: bool,
     map_resources_refresh: bool,
+    resource_committing: bool,
     pub error: Option<String>,
     pub name: String,
     pub scene: Option<MapScene>,
@@ -83,12 +88,17 @@ struct CutPreview {
 }
 
 enum Leave {
-    Open(PathBuf, String),
+    Open(PathBuf, MapInput),
     New(PathBuf, Box<MapCreation>, Option<PathBuf>),
     Close,
     Restore(PathBuf),
 }
 impl MapView {
+    pub(crate) fn apply_profile_preferences(&mut self, profile: &ra2_map_assets::profile::Profile) {
+        if let Some(executable) = &profile.playtest_exe {
+            self.editor.executable = executable.display().to_string();
+        }
+    }
     /// Only expose the resource configuration belonging to the published scene.
     /// Settings drafts and failed/in-flight reloads must not relabel old pixels.
     pub(crate) fn asset_preview_source(&self) -> Option<ra2_map_assets::preview::PreviewSource> {
@@ -129,6 +139,7 @@ impl MapView {
             loading: false,
             sprite_library_pending: false,
             map_resources_refresh: false,
+            resource_committing: false,
             error: None,
             name: String::new(),
             scene: None,
@@ -175,6 +186,12 @@ impl MapView {
         !self.loading && self.scene.is_none()
     }
     pub fn open(&mut self, directory: PathBuf, name: String) {
+        self.open_input(directory, MapLoader::input_for_name(name));
+    }
+    pub fn open_input(&mut self, directory: PathBuf, input: MapInput) {
+        if self.resource_committing {
+            return;
+        }
         if !self.workbench.map_settings.allow_leave()
             || !self.workbench.mission.allow_leave()
             || !self.editor.check_property_draft()
@@ -187,11 +204,11 @@ impl MapView {
             self.editor.pointer(scene, None, false, false, true, None);
         }
         if self.editor.dirty() || self.editor.saving {
-            self.pending = Some(Leave::Open(directory, name));
+            self.pending = Some(Leave::Open(directory, input));
             self.leave_after_save = false;
             return;
         }
-        self.open_now(directory, name);
+        self.open_input_now(directory, input);
     }
     pub(crate) fn refresh_resources(&mut self, directory: PathBuf) {
         self.refresh_resources_with_mode(directory, false);
@@ -200,7 +217,8 @@ impl MapView {
         self.refresh_resources_with_mode(directory, true);
     }
     fn refresh_resources_with_mode(&mut self, directory: PathBuf, map_resources_only: bool) {
-        if self.loading
+        if self.resource_committing
+            || self.loading
             || self.editor.gesture_active()
             || !self.workbench.map_settings.allow_leave()
             || !self.workbench.mission.allow_leave()
@@ -245,16 +263,19 @@ impl MapView {
         );
     }
     fn current_map_resources(&self) -> Option<ra2_map_assets::map_resources::MapResources> {
-        let path = Path::new(&self.name);
-        path.is_file()
-            .then(|| {
+        self.editor
+            .target()
+            .and_then(|path| {
                 ra2_map_assets::map_resources::MapResources::read(path)
                     .ok()
                     .flatten()
             })
-            .flatten()
+            .or_else(|| self.preview_resources.clone())
     }
     fn create_map(&mut self, directory: PathBuf, options: MapCreation, save_path: Option<PathBuf>) {
+        if self.resource_committing {
+            return;
+        }
         if !self.workbench.map_settings.allow_leave()
             || !self.workbench.mission.allow_leave()
             || !self.editor.check_property_draft()
@@ -280,13 +301,23 @@ impl MapView {
             |path| path.display().to_string(),
         );
         self.create_save_path = save_path;
-        self.load_now(directory, name, Some(options));
+        self.load_now(directory, name, Some(options), None);
     }
+    #[cfg(test)]
     fn open_now(&mut self, directory: PathBuf, name: String) {
-        self.create_save_path = None;
-        self.load_now(directory, name, None);
+        self.open_input_now(directory, MapLoader::input_for_name(name));
     }
-    fn load_now(&mut self, directory: PathBuf, name: String, new_map: Option<MapCreation>) {
+    fn open_input_now(&mut self, directory: PathBuf, input: MapInput) {
+        self.create_save_path = None;
+        self.load_now(directory, input.name(), None, Some(input));
+    }
+    fn load_now(
+        &mut self,
+        directory: PathBuf,
+        name: String,
+        new_map: Option<MapCreation>,
+        input: Option<MapInput>,
+    ) {
         self.workbench.management = Default::default();
         self.workbench.flat_view.invalidate();
         self.workbench.size_guide.invalidate();
@@ -324,8 +355,11 @@ impl MapView {
             self.loader
                 .create(self.generation, directory, self.name.clone(), options)
         } else {
-            self.loader
-                .request(self.generation, directory, self.name.clone())
+            self.loader.request_input(
+                self.generation,
+                directory,
+                input.expect("open has explicit input"),
+            )
         };
         if let Err(e) = request {
             self.loading = false;
@@ -394,11 +428,12 @@ impl MapView {
             self.fit = true;
             self.error = None;
         }
-        let mission_can_leave = !ctx.input(|i| i.viewport().close_requested())
-            || self.allow_close
-            || self.workbench.map_settings.allow_leave()
-                && self.workbench.mission.allow_leave()
-                && self.editor.check_property_draft();
+        let mission_can_leave = !self.resource_committing
+            && (!ctx.input(|i| i.viewport().close_requested())
+                || self.allow_close
+                || self.workbench.map_settings.allow_leave()
+                    && self.workbench.mission.allow_leave()
+                    && self.editor.check_property_draft());
         if !mission_can_leave {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -430,7 +465,12 @@ impl MapView {
                 }
             }
         }
-        if self.editor.refresh && !self.workbench.management.open && !self.editor.gesture_active() {
+        // A deferred path has no provisional document writes. Keep it while
+        // refreshing a published candidate, including a newer retained draft.
+        let refresh_allowed = !self.editor.gesture_active()
+            || (!self.editor.structural_refresh_pending()
+                && self.editor.terrain_path_candidate_allowed());
+        if self.editor.refresh && !self.workbench.management.open && refresh_allowed {
             self.editor.refresh = false;
             self.generation += 1;
             self.loading = true;
@@ -511,97 +551,7 @@ impl MapView {
                 self.editor.refresh = true;
                 continue;
             }
-            self.timings = message.timings;
-            match message.result {
-                Ok(scene) => {
-                    if !self.workbench.management.preserve_view
-                        && self.scene.as_ref().is_some_and(|old| {
-                            old.source.header.width != scene.source.header.width
-                                || old.source.header.height != scene.source.header.height
-                        })
-                    {
-                        self.selected = None;
-                        self.hover = None;
-                        self.center = scene.bounds.center();
-                        self.fit = true;
-                    }
-                    let visual_reused = self
-                        .scene
-                        .as_ref()
-                        .is_some_and(|old| Arc::ptr_eq(&old.visual, &scene.visual));
-                    match message.gpu {
-                        Some(Ok(gpu)) => {
-                            // Rebind when atlases/instances change. Mission-only
-                            // edits retain the same GPU and its viewport target.
-                            if self.gpu.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &gpu)) {
-                                self.target = None;
-                            }
-                            self.gpu = Some(gpu);
-                        }
-                        Some(Err(e)) => {
-                            self.sprite_library_pending = false;
-                            self.error = Some(tr!(
-                                "地形上传失败；原文仍可导出：{e}",
-                                e = format!("{:#}", e)
-                            ));
-                            continue;
-                        }
-                        None => {
-                            self.target = None;
-                            self.gpu = None;
-                        }
-                    }
-                    if message.preview.is_none() {
-                        self.editor.attach(&scene);
-                        let recipe = ra2_map_document::random_map::RandomMapOptions::from_source(
-                            &scene.source,
-                        );
-                        if message.created {
-                            self.editor.mark_new();
-                            let auto_saved = if let Some(path) = self.create_save_path.take() {
-                                self.editor.save_to(path);
-                                true
-                            } else {
-                                false
-                            };
-                            if !auto_saved && let Some(recipe) = &recipe {
-                                self.editor.status = tr!(
-                                    "已生成随机地图，种子 {arg0}；Ctrl+S 选择保存位置。",
-                                    arg0 = recipe.terrain.seed
-                                );
-                            }
-                        }
-                        if let Some(recipe) = recipe {
-                            self.workbench.random_options = recipe;
-                        }
-                        self.center = scene.bounds.center();
-                        self.fit = true;
-                    } else {
-                        self.editor.clear_completed_feedback();
-                        self.editor
-                            .update_resource_profile(Some(scene.revision.id()));
-                        if !visual_reused {
-                            self.editor.cache(&scene);
-                        }
-                    }
-                    self.editor.sync_ice_tool(&scene);
-                    self.editor.finish_structural_refresh();
-                    self.workbench.management.preserve_view = false;
-                    self.workbench.management.published_shift = [0, 0];
-                    self.workbench
-                        .overview_scene_changed(self.scene.as_ref(), &scene);
-                    self.preview_directory = message.directory;
-                    self.preview_resources = message.resources;
-                    self.sprite_library_pending =
-                        scene.resolved_terrain().is_some() && !scene.sprites.complete;
-                    self.scene = Some(scene);
-                }
-                Err(e) => {
-                    self.sprite_library_pending = false;
-                    self.create_save_path = None;
-                    self.error = Some(format!("{e:#}"));
-                }
-            }
+            self.publish_loaded_map(message);
         }
         // A map result can be held back while the management canvas is being
         // dragged. Keep its completion queued until that map is published.
@@ -649,6 +599,99 @@ impl MapView {
         self.max_poll_ms = self
             .max_poll_ms
             .max(started.elapsed().as_secs_f64() * 1000.);
+    }
+    /// Publish an already prepared scene through the same path used by UI loading.
+    fn publish_loaded_map(&mut self, message: crate::map_loader::MapResult) {
+        self.timings = message.timings;
+        match message.result {
+            Ok(scene) => {
+                if !self.workbench.management.preserve_view
+                    && self.scene.as_ref().is_some_and(|old| {
+                        old.source.header.width != scene.source.header.width
+                            || old.source.header.height != scene.source.header.height
+                    })
+                {
+                    self.selected = None;
+                    self.hover = None;
+                    self.center = scene.bounds.center();
+                    self.fit = true;
+                }
+                let visual_reused = self
+                    .scene
+                    .as_ref()
+                    .is_some_and(|old| Arc::ptr_eq(&old.visual, &scene.visual));
+                match message.gpu {
+                    Some(Ok(gpu)) => {
+                        // Rebind when atlases/instances change. Mission-only
+                        // edits retain the same GPU and its viewport target.
+                        if self.gpu.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &gpu)) {
+                            self.target = None;
+                        }
+                        self.gpu = Some(gpu);
+                    }
+                    Some(Err(e)) => {
+                        self.sprite_library_pending = false;
+                        self.error = Some(tr!(
+                            "地形上传失败；原文仍可导出：{e}",
+                            e = format!("{:#}", e)
+                        ));
+                        return;
+                    }
+                    None => {
+                        self.target = None;
+                        self.gpu = None;
+                    }
+                }
+                if message.preview.is_none() {
+                    self.editor.attach(&scene);
+                    let recipe =
+                        ra2_map_document::random_map::RandomMapOptions::from_source(&scene.source);
+                    if message.created {
+                        self.editor.mark_new();
+                        let auto_saved = if let Some(path) = self.create_save_path.take() {
+                            self.editor.save_to(path);
+                            true
+                        } else {
+                            false
+                        };
+                        if !auto_saved && let Some(recipe) = &recipe {
+                            self.editor.status = tr!(
+                                "已生成随机地图，种子 {arg0}；Ctrl+S 选择保存位置。",
+                                arg0 = recipe.terrain.seed
+                            );
+                        }
+                    }
+                    if let Some(recipe) = recipe {
+                        self.workbench.random_options = recipe;
+                    }
+                    self.center = scene.bounds.center();
+                    self.fit = true;
+                } else {
+                    self.editor.clear_completed_feedback();
+                    self.editor
+                        .update_resource_profile(Some(scene.revision.id()));
+                    if !visual_reused {
+                        self.editor.cache(&scene);
+                    }
+                }
+                self.editor.sync_ice_tool(&scene);
+                self.editor.finish_structural_refresh();
+                self.workbench.management.preserve_view = false;
+                self.workbench.management.published_shift = [0, 0];
+                self.workbench
+                    .overview_scene_changed(self.scene.as_ref(), &scene);
+                self.preview_directory = message.directory;
+                self.preview_resources = message.resources;
+                self.sprite_library_pending =
+                    scene.resolved_terrain().is_some() && !scene.sprites.complete;
+                self.scene = Some(scene);
+            }
+            Err(e) => {
+                self.sprite_library_pending = false;
+                self.create_save_path = None;
+                self.error = Some(format!("{e:#}"));
+            }
+        }
     }
     pub(crate) fn workspace_canvas(
         &mut self,
@@ -900,8 +943,7 @@ impl MapView {
         if flat && !flat_supported {
             self.editor.activate_tool(crate::editing::Tool::Terrain);
         }
-        crate::flat_view::set_enabled(&mut self.editor, scene, &mut self.center, flat);
-        self.editor.set_framework(framework);
+        presentation::set_mode(&mut self.editor, scene, &mut self.center, flat, framework);
         self.workbench.flat_view.prepare(scene);
         let map_bounds = if self.workbench.management.presenting_layers() {
             self.workbench
@@ -936,11 +978,13 @@ impl MapView {
                         .and_then(|at| scene.cells.iter().find(|c| [c.rx, c.ry] == at))
                         .or_else(|| self.selected.and_then(|n| scene.cells.get(n)));
                     if let Some(c) = cell {
-                        self.center = if self.editor.flat_view {
-                            crate::flat_view::position([c.rx, c.ry])
-                        } else {
-                            egui::pos2(c.screen_x + 30., c.screen_y + 15.)
-                        };
+                        self.center = ra2_map_scene::radar::current_cell_position(
+                            scene,
+                            self.editor.document(),
+                            [c.rx, c.ry],
+                            self.editor.flat_view,
+                        )
+                        .unwrap_or(self.center);
                         self.fit = false;
                     }
                 }
@@ -989,10 +1033,9 @@ impl MapView {
             self.workbench.cancel_secondary = true;
         }
         if self.fit {
-            self.center = map_bounds.center();
-            self.zoom = ((rect.width() - 30.) / map_bounds.width())
-                .min((rect.height() - 30.) / map_bounds.height())
-                .clamp(0.01, 8.);
+            let camera = crate::camera::MapCamera::fit(map_bounds, rect.size());
+            self.center = camera.center;
+            self.zoom = camera.zoom;
             self.fit = false;
         }
         if response.dragged_by(egui::PointerButton::Middle)
@@ -1479,15 +1522,18 @@ impl MapView {
         }
     }
     fn leave(&mut self, action: Leave, ctx: &egui::Context) {
+        if self.resource_committing {
+            return;
+        }
         match action {
-            Leave::Open(directory, name) => self.open_now(directory, name),
+            Leave::Open(directory, input) => self.open_input_now(directory, input),
             Leave::New(directory, options, save_path) => {
                 let name = save_path.as_ref().map_or_else(
                     || "Untitled.yrm".to_owned(),
                     |path| path.display().to_string(),
                 );
                 self.create_save_path = save_path;
-                self.load_now(directory, name, Some(*options))
+                self.load_now(directory, name, Some(*options), None)
             }
             Leave::Close => {
                 self.allow_close = true;

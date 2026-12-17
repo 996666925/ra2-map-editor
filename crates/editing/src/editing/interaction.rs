@@ -23,6 +23,54 @@ pub const TERRAIN_KEYS: [(egui::Key, TerrainMode, &str); 5] = [
 ];
 
 impl Tool {
+    pub fn available_in_flat(self) -> bool {
+        matches!(
+            self,
+            Self::Select | Self::Terrain | Self::Pick | Self::Tunnel
+        )
+    }
+
+    pub fn agent_id(self) -> ra2_map_mcp::contracts::EditorTool {
+        use ra2_map_mcp::contracts::EditorTool as Id;
+        match self {
+            Self::Select => Id::Select,
+            Self::Region => Id::Region,
+            Self::Paste => Id::Paste,
+            Self::RegionMove => Id::RegionMove,
+            Self::Clone => Id::Clone,
+            Self::Terrain => Id::Terrain,
+            Self::Ore => Id::Ore,
+            Self::Gems => Id::Gems,
+            Self::Overlay => Id::Overlay,
+            Self::Erase => Id::Erase,
+            Self::Place => Id::Place,
+            Self::Move => Id::Move,
+            Self::Waypoint => Id::Waypoint,
+            Self::Pick => Id::Pick,
+            Self::Tunnel => Id::Tunnel,
+        }
+    }
+
+    pub fn from_agent(id: ra2_map_mcp::contracts::EditorTool) -> Self {
+        use ra2_map_mcp::contracts::EditorTool as Id;
+        match id {
+            Id::Select => Self::Select,
+            Id::Region => Self::Region,
+            Id::Paste => Self::Paste,
+            Id::RegionMove => Self::RegionMove,
+            Id::Clone => Self::Clone,
+            Id::Terrain => Self::Terrain,
+            Id::Ore => Self::Ore,
+            Id::Gems => Self::Gems,
+            Id::Overlay => Self::Overlay,
+            Id::Erase => Self::Erase,
+            Id::Place => Self::Place,
+            Id::Move => Self::Move,
+            Id::Waypoint => Self::Waypoint,
+            Id::Pick => Self::Pick,
+            Id::Tunnel => Self::Tunnel,
+        }
+    }
     pub fn hint(self) -> &'static str {
         match self {
             Self::Select => tr!(
@@ -61,34 +109,73 @@ impl Tool {
 }
 
 impl Editor {
-    pub fn activate_tool(&mut self, tool: Tool) {
-        if self.gesture_active() {
-            return;
-        }
-        if matches!(tool, Tool::Move | Tool::Clone) && self.selected.is_none() {
-            self.status = tr!("请先单击选择对象或航点。").into();
-            return;
-        }
+    pub fn tunnel_draft(&self) -> TunnelEdit {
+        self.gesture.tunnel_edit.clone()
+    }
+    pub fn publish_tunnel_draft(&mut self, draft: TunnelEdit) {
+        self.gesture.tunnel_edit = draft;
+    }
+    /// Complete one exact explicit handoff without cancelling any other GUI interaction.
+    pub(crate) fn complete_tunnel_draft(
+        &mut self,
+        completion: &super::tunnel_edit::TunnelDraftCompletion,
+    ) -> serde_json::Value {
+        completion.complete(
+            self.session.document.as_ref().unwrap(),
+            &mut self.gesture.tunnel_edit,
+        )
+    }
+    /// Validate against planned selection so GUI and atomic Agent batches share prerequisites.
+    pub fn validate_tool_activation(
+        &self,
+        tool: Tool,
+        selected: Option<u64>,
+        region_empty: bool,
+    ) -> Result<()> {
+        self.validate_planned_tool_activation(
+            tool,
+            selected,
+            region_empty,
+            self.gesture.region.clipboard.is_some(),
+        )
+    }
+    pub fn validate_planned_tool_activation(
+        &self,
+        tool: Tool,
+        selected: Option<u64>,
+        region_empty: bool,
+        clipboard_present: bool,
+    ) -> Result<()> {
+        ensure!(!self.gesture_active(), tr!("请先完成当前操作"));
+        ensure!(
+            !matches!(tool, Tool::Move | Tool::Clone) || selected.is_some(),
+            tr!("请先单击选择对象或航点。")
+        );
         if tool == Tool::Clone
-            && self
-                .selected
+            && selected
                 .and_then(|id| self.records.get(&id))
                 .is_some_and(|r| r.section == "Waypoints")
         {
-            self.status = tr!("航点请使用航点工具新建，或随区域复制。").into();
-            return;
+            anyhow::bail!(tr!("航点请使用航点工具新建，或随区域复制。"));
         }
-        if tool == Tool::Paste && self.gesture.region.clipboard.is_none() {
-            self.status = tr!("请先框选区域，再按 Ctrl+C 复制。").into();
-            return;
+        if tool == Tool::Paste && !clipboard_present {
+            anyhow::bail!(tr!("请先框选区域，再按 Ctrl+C 复制。"));
         }
-        if tool == Tool::RegionMove && self.gesture.region.cells.is_empty() {
-            self.status = tr!("请先框选需要移动的区域。").into();
-            return;
+        if tool == Tool::RegionMove && region_empty {
+            anyhow::bail!(tr!("请先框选需要移动的区域。"));
         }
         if matches!(tool, Tool::Move | Tool::Clone | Tool::Place) && self.object_properties_dirty()
         {
-            self.status = tr!("请先完成或取消当前对象的属性输入。").into();
+            anyhow::bail!(tr!("请先完成或取消当前对象的属性输入。"));
+        }
+        Ok(())
+    }
+
+    pub fn activate_tool(&mut self, tool: Tool) {
+        if let Err(error) =
+            self.validate_tool_activation(tool, self.selected, self.gesture.region.cells.is_empty())
+        {
+            self.status = error.to_string();
             return;
         }
         self.tool = tool;

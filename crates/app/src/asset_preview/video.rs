@@ -1,4 +1,5 @@
 //! Bounded, sequential movie transport. One decoder step and one future picture.
+use super::media_controls::VideoOp;
 use super::*;
 use preview::video::{VideoAudioMode, VideoFrame, VideoInfo, VideoPcmChunk, VideoStep};
 use std::{collections::VecDeque, num::NonZero};
@@ -70,6 +71,91 @@ struct VideoLayoutSnapshot {
 mod layout_tests;
 
 impl VideoState {
+    fn command(&mut self, operation: &VideoOp, visible: bool) -> Result<()> {
+        // Validate before changing PCM, position or preferences. The transport lock
+        // serializes this same command with the actor and GUI controls.
+        match operation {
+            VideoOp::Play => ensure!(
+                visible && self.has_picture() && !self.seek_clock_held && !self.failed,
+                "Video play requires a ready picture and visible resources page"
+            ),
+            VideoOp::Seek { frame } => ensure!(
+                (*frame as usize) < self.info.frame_count,
+                "Video frame exceeds actual frame count"
+            ),
+            VideoOp::Volume { volume } => ensure!(
+                volume.is_finite() && (0. ..=1.).contains(volume),
+                "Video volume must be finite and 0..1"
+            ),
+            VideoOp::Track { index: Some(index) } => ensure!(
+                self.info
+                    .audio_tracks
+                    .iter()
+                    .any(|t| t.track_index == *index as usize),
+                "Unknown video audio track index"
+            ),
+            VideoOp::Retry => anyhow::bail!("Video file retry requires browser context"),
+            _ => {}
+        }
+        match operation {
+            VideoOp::Play => {
+                if !self.playing {
+                    self.toggle_playback()?;
+                    true
+                } else {
+                    false
+                }
+            }
+            VideoOp::Pause => {
+                let changed = self.playing;
+                self.play(false);
+                changed
+            }
+            VideoOp::Stop => {
+                self.play(false);
+                self.seek(0)?;
+                true
+            }
+            VideoOp::Previous | VideoOp::Next => {
+                let direction = if matches!(operation, VideoOp::Previous) {
+                    -1
+                } else {
+                    1
+                };
+                self.play(false);
+                self.seek(self.frame.saturating_add_signed(direction))?;
+                true
+            }
+            VideoOp::Seek { frame } => {
+                self.seek(*frame as usize)?;
+                true
+            }
+            VideoOp::Volume { volume } => {
+                let changed = self.volume != *volume;
+                self.volume = *volume;
+                if let Some(output) = &self.output {
+                    output.volume(*volume);
+                }
+                changed
+            }
+            VideoOp::Track { index } => {
+                let index = index.map(|i| i as usize);
+                if self.track != index {
+                    self.track = index;
+                    self.seek(self.frame)?;
+                    true
+                } else {
+                    false
+                }
+            }
+            VideoOp::RetryAudio => {
+                self.seek(self.frame)?;
+                true
+            }
+            VideoOp::Retry => unreachable!(),
+        };
+        Ok(())
+    }
     fn new(resource: preview::VideoResource, ctx: &egui::Context) -> Result<Self> {
         let track = resource
             .info
@@ -436,7 +522,7 @@ impl VideoState {
     }
 
     pub(super) fn pause(&mut self) {
-        self.play(false);
+        let _ = self.command(&VideoOp::Pause, false);
     }
 
     fn fail(&mut self) {
@@ -607,6 +693,26 @@ fn video_message(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
 }
 
 impl Browser {
+    fn video_command(&mut self, operation: &VideoOp) -> Result<()> {
+        ensure!(
+            self.selection
+                .as_ref()
+                .is_some_and(|s| s.kind == AssetKind::Video),
+            "Video command requires video file mode"
+        );
+        if matches!(operation, VideoOp::Retry) {
+            ensure!(self.request_id.is_none(), "Video initialization is pending");
+            let selection = self.selection.clone().context("No video selection")?;
+            self.submit_selection(selection, false);
+        } else {
+            self.video_view
+                .as_ref()
+                .context("Video not initialized")?
+                .state_mut()
+                .command(operation, self.preview_visible)?;
+        }
+        Ok(())
+    }
     pub(super) fn clear_video(&mut self) {
         self.video_view = None;
     }
@@ -654,8 +760,8 @@ impl Browser {
                     };
                 });
         }
-        if retry && let Some(selection) = self.selection.clone() {
-            self.submit_selection(selection, false);
+        if retry && let Err(error) = self.video_command(&VideoOp::Retry) {
+            self.error = Some(format!("{error:#}"));
         }
         let Some(view) = &mut self.video_view else {
             let ui = &mut panes.canvas;
@@ -721,7 +827,14 @@ impl Browser {
                             if columns[0]
                                 .add_sized(size, egui::Button::new(label).wrap())
                                 .clicked()
-                                && let Err(error) = view.toggle_playback()
+                                && let Err(error) = view.command(
+                                    &if view.playing {
+                                        VideoOp::Pause
+                                    } else {
+                                        VideoOp::Play
+                                    },
+                                    true,
+                                )
                             {
                                 self.error = Some(format!("{error:#}"));
                             }
@@ -733,8 +846,7 @@ impl Browser {
                                 .add_sized(size, egui::Button::new(tr!("停止")).wrap())
                                 .clicked()
                             {
-                                view.play(false);
-                                if let Err(error) = view.seek(0) {
+                                if let Err(error) = view.command(&VideoOp::Stop, true) {
                                     self.error = Some(format!("{error:#}"));
                                 }
                             }
@@ -749,16 +861,20 @@ impl Browser {
                                     )
                                     .clicked()
                                 {
-                                    view.play(false);
-                                    if let Err(error) =
-                                        view.seek(view.frame.saturating_add_signed(direction))
-                                    {
+                                    if let Err(error) = view.command(
+                                        &if direction < 0 {
+                                            VideoOp::Previous
+                                        } else {
+                                            VideoOp::Next
+                                        },
+                                        true,
+                                    ) {
                                         self.error = Some(format!("{error:#}"));
                                     }
                                 }
                             }
                         });
-                        let old = view.track;
+                        let mut track_choice = view.track;
                         egui::ComboBox::from_id_salt("movie-audio-track")
                             .width(ui.available_width())
                             .truncate()
@@ -767,10 +883,10 @@ impl Browser {
                                 |track| tr!("音轨 {index}", index = track + 1),
                             ))
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut view.track, None, tr!("静音"));
+                                ui.selectable_value(&mut track_choice, None, tr!("静音"));
                                 for track in &view.info.audio_tracks {
                                     ui.selectable_value(
-                                        &mut view.track,
+                                        &mut track_choice,
                                         Some(track.track_index),
                                         format!(
                                             "{} · {} Hz · {} ch",
@@ -781,22 +897,28 @@ impl Browser {
                                     );
                                 }
                             });
-                        if old != view.track
-                            && let Err(error) = view.seek(view.frame)
+                        if track_choice != view.track
+                            && let Err(error) = view.command(
+                                &VideoOp::Track {
+                                    index: track_choice.map(|i| i as u32),
+                                },
+                                true,
+                            )
                         {
                             self.error = Some(format!("{error:#}"));
                         }
                         fit_video_slider(ui, tr!("音量"), None);
+                        let mut volume = view.volume;
                         if ui
                             .add(
-                                egui::Slider::new(&mut view.volume, 0.0..=1.0)
+                                egui::Slider::new(&mut volume, 0.0..=1.0)
                                     .text(tr!("音量"))
                                     .show_value(false),
                             )
                             .changed()
-                            && let Some(output) = &view.output
+                            && let Err(error) = view.command(&VideoOp::Volume { volume }, true)
                         {
-                            output.volume(view.volume);
+                            self.error = Some(format!("{error:#}"));
                         }
                         let last = view.info.frame_count.saturating_sub(1);
                         fit_video_slider(ui, tr!("帧"), Some(&last.to_string()));
@@ -804,7 +926,12 @@ impl Browser {
                         if ui
                             .add(egui::Slider::new(&mut frame, 0..=last).text(tr!("帧")))
                             .changed()
-                            && let Err(error) = view.seek(frame)
+                            && let Err(error) = view.command(
+                                &VideoOp::Seek {
+                                    frame: frame as u32,
+                                },
+                                true,
+                            )
                         {
                             self.error = Some(format!("{error:#}"));
                         }
@@ -824,7 +951,7 @@ impl Browser {
                             egui::Color32::YELLOW,
                         );
                         if ui.button(tr!("重试音频设备")).clicked()
-                            && let Err(error) = view.seek(view.frame)
+                            && let Err(error) = view.command(&VideoOp::RetryAudio, true)
                         {
                             self.error = Some(format!("{error:#}"));
                         }

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 # The root package is an implicit member; the engine is a pinned Git dependency.
-members = ["crates/document", "crates/assets", "crates/scene", "crates/render", "crates/io", "crates/app", "crates/editing", "crates/ui", "crates/voxel", "crates/release"]
+members = ["crates/document", "crates/assets", "crates/scene", "crates/render", "crates/io", "crates/app", "crates/editing", "crates/ui", "crates/voxel", "crates/release", "crates/mcp"]
 default-members = ["."]
 
 [workspace.package]
@@ -20,6 +20,7 @@ ra2-map-app = { path = "crates/app" }
 ra2-map-editing = { path = "crates/editing" }
 ra2-map-ui = { path = "crates/ui" }
 ra2-map-voxel = { path = "crates/voxel" }
+ra2-map-mcp = { path = "crates/mcp" }
 anyhow = "1"
 glam = "=0.29.3"
 bytemuck = { version = "1", features = ["derive"] }

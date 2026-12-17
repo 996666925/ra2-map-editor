@@ -1,5 +1,6 @@
 /// World pixels -> logical UI points. DPI belongs only to target allocation
 /// and the 1:1 button, so the inverse stays identical on every monitor.
+#[derive(Clone, Copy, Debug)]
 pub struct MapCamera {
     pub center: egui::Pos2,
     pub zoom: f32,
@@ -13,8 +14,20 @@ impl MapCamera {
     }
     pub fn zoom_at(&mut self, viewport: egui::Rect, point: egui::Pos2, next: f32) {
         let anchor = self.world_point(viewport, point);
+        self.zoom_at_world(anchor, next);
+    }
+    pub fn zoom_at_world(&mut self, anchor: egui::Pos2, next: f32) {
+        let relative = (anchor - self.center) * self.zoom;
         self.zoom = next;
-        self.center = anchor - (point - viewport.center()) / next;
+        self.center = anchor - relative / next;
+    }
+    pub fn fit(bounds: egui::Rect, viewport: egui::Vec2) -> Self {
+        Self {
+            center: bounds.center(),
+            zoom: ((viewport.x - 30.) / bounds.width())
+                .min((viewport.y - 30.) / bounds.height())
+                .clamp(0.01, 8.),
+        }
     }
 }
 #[cfg(test)]

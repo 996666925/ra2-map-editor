@@ -74,7 +74,7 @@ impl Browser {
             return;
         };
         let kind = selection.kind;
-        let before = self.options.clone();
+        let before = self.image_settings();
         ui.horizontal_wrapped(|ui| match kind {
             AssetKind::Pcx => {
                 ui.checkbox(
@@ -119,21 +119,7 @@ impl Browser {
         if matches!(kind, AssetKind::Pcx | AssetKind::Picture | AssetKind::Tmp) {
             layout::status_line(ui, note);
         }
-        if self.options != before {
-            self.playing = false;
-            let mut selection = self.selection.clone().unwrap();
-            selection.options = self.options.clone();
-            self.selection = Some(selection.clone());
-            let metadata = self
-                .displayed
-                .take()
-                .map(|displayed| displayed.metadata)
-                .or_else(|| self.pending_image_metadata.clone());
-            self.submit(PreviewAction::Decode(selection), false, true);
-            // Retain navigation/layout metadata only; old pixels must never
-            // be presented or exported as the newly requested mask/depth view.
-            self.pending_image_metadata = metadata;
-        }
+        self.finish_image_settings(before);
     }
 
     fn inspector(&mut self, ui: &mut egui::Ui) {
@@ -219,6 +205,9 @@ impl Browser {
         let busy = self.request_id.is_some();
         let requested = self.selection.as_ref().map_or(metadata.index, |s| s.index);
         let mut next_frame = None;
+        let mut playing = self.playing;
+        let mut fps = self.preferences.fps;
+        let mut native_timing = self.preferences.native_timing;
         let whole_template = metadata.kind == AssetKind::Tmp && self.options.tmp_template;
         if self.object_view.is_some() {
             ui.small(tr!(
@@ -240,7 +229,7 @@ impl Browser {
                         .clicked()
                     {
                         next_frame = previous;
-                        self.playing = false;
+                        playing = false;
                     }
                     let mut index = requested;
                     let max = metadata.count.saturating_sub(1);
@@ -250,7 +239,7 @@ impl Browser {
                         .changed()
                     {
                         next_frame = Some(nearest_index(&metadata.available_indices, index));
-                        self.playing = false;
+                        playing = false;
                     }
                     ui.label(format!("/ {max}"));
                     let next = neighbor(&metadata.available_indices, requested, 1, false);
@@ -259,7 +248,7 @@ impl Browser {
                         .clicked()
                     {
                         next_frame = next;
-                        self.playing = false;
+                        playing = false;
                     }
                     if metadata.kind.can_play() {
                         if ui
@@ -273,18 +262,14 @@ impl Browser {
                             )
                             .clicked()
                         {
-                            self.playing = !self.playing;
-                            self.presented_at = Instant::now();
+                            playing = !self.playing;
                         }
                         if metadata.kind == AssetKind::Picture {
-                            ui.checkbox(
-                                &mut self.preferences.native_timing,
-                                tr!("文件时序（最短 10ms）"),
-                            );
+                            ui.checkbox(&mut native_timing, tr!("文件时序（最短 10ms）"));
                         }
                         ui.add_enabled(
-                            metadata.kind != AssetKind::Picture || !self.preferences.native_timing,
-                            egui::DragValue::new(&mut self.preferences.fps)
+                            metadata.kind != AssetKind::Picture || !native_timing,
+                            egui::DragValue::new(&mut fps)
                                 .range(1. ..=30.)
                                 .suffix(" fps"),
                         );
@@ -332,7 +317,7 @@ impl Browser {
                 .clicked()
             {
                 exporting = true;
-                self.playing = false;
+                playing = false;
             }
         });
         let status = if busy || self.error.is_some() {
@@ -374,6 +359,8 @@ impl Browser {
                 }
             }
         }
+        self.publish_image_playing(playing && next_frame.is_none());
+        let _ = self.publish_image_timing(fps, native_timing);
         if let Some(index) = next_frame {
             self.frame(index);
         }

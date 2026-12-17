@@ -10,6 +10,7 @@ pub(super) struct FlattenEdit {
     preview: Option<Preview>,
 }
 struct Gesture {
+    interaction_id: String,
     last: Option<Cell>,
     cells: BTreeSet<Cell>,
     segment: Option<BTreeSet<Cell>>,
@@ -35,6 +36,13 @@ struct Preview {
     result: std::result::Result<Arc<PlateauPlan>, String>,
 }
 impl FlattenEdit {
+    pub(super) fn interaction_summary(&self) -> Option<serde_json::Value> {
+        let g = self.gesture.as_ref()?;
+        Some(
+            serde_json::json!({"id":g.interaction_id,"last":g.last,"cells":g.cells.len(),
+            "content_id":super::gesture::interaction_cells(g.cells.iter().copied())}),
+        )
+    }
     pub fn cancel(&mut self) {
         *self = Self::default();
     }
@@ -179,6 +187,7 @@ impl Editor {
             self.gesture.stroke = None;
             self.gesture.flatten.cancel();
             self.gesture.flatten.gesture = Some(Gesture {
+                interaction_id: ra2_map_mcp::identity("interaction"),
                 last: None,
                 cells: BTreeSet::new(),
                 segment: None,

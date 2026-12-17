@@ -4,16 +4,16 @@ use crate::i18n::tr;
 use ra2_map_scene::cliff_tools::PlateauPlan;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct Settings {
-    mode: TerrainMode,
-    change: terrain_tools::HeightChange,
-    smooth: bool,
-    lat: bool,
-    origin: Option<Cell>,
-    connected: bool,
-    steep: bool,
-    vertices: bool,
-    force: bool,
+pub(crate) struct Settings {
+    pub(crate) mode: TerrainMode,
+    pub(crate) change: terrain_tools::HeightChange,
+    pub(crate) smooth: bool,
+    pub(crate) lat: bool,
+    pub(crate) origin: Option<Cell>,
+    pub(crate) connected: bool,
+    pub(crate) steep: bool,
+    pub(crate) vertices: bool,
+    pub(crate) force: bool,
 }
 impl From<StrokeSettings> for Settings {
     fn from(s: StrokeSettings) -> Self {
@@ -43,7 +43,7 @@ struct Preview {
     result: std::result::Result<Arc<PlateauPlan>, String>,
 }
 #[derive(Default)]
-pub(super) struct HeightEdit {
+pub(crate) struct HeightEdit {
     preview: Option<Preview>,
 }
 impl HeightEdit {

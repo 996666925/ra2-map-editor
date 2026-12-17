@@ -122,7 +122,8 @@ impl View3d {
         let Some(scene) = &self.scene.model else {
             return;
         };
-        let has_selected_swept_bounds = self.model_animation_bounds().is_some();
+        use crate::asset_preview::scene_controls::ModelOperation as Op;
+        let mut operations = Vec::new();
         let mut selected = self.model_clip;
         ui.horizontal_wrapped(|ui| {
             let clip_label = ui.label(tr!("动画"));
@@ -163,34 +164,37 @@ impl View3d {
                 )
                 .clicked()
             {
-                *playing = !*playing;
-                *presented = Instant::now();
-                // Without a proven swept envelope, keep the selected camera
-                // stable while playing; explicit Fit still frames the pose.
-                if *playing && !has_selected_swept_bounds {
-                    self.auto_fit = false;
-                }
+                operations.push(if *playing { Op::Pause } else { Op::Play });
             }
-            ui.add(
-                egui::DragValue::new(&mut self.model_speed)
-                    .range(0.1..=4.)
-                    .speed(0.1)
-                    .suffix("×"),
-            );
+            let mut speed = self.model_speed;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut speed)
+                        .range(0.1..=4.)
+                        .speed(0.1)
+                        .suffix("×"),
+                )
+                .changed()
+            {
+                operations.push(Op::Speed { speed });
+            }
         });
         if selected != self.model_clip {
-            self.model_clip = selected;
-            self.frame = 0;
-            self.model_seconds = selected
-                .and_then(|i| scene.clips.get(i))
-                .map_or(0., |c| c.time_range[0]);
-            *playing = false;
-            *presented = Instant::now();
-            self.auto_fit = true;
+            operations.insert(
+                0,
+                Op::SelectClip {
+                    clip: selected.map(|i| i as u32),
+                },
+            );
         }
-        let Some(clip) = selected.and_then(|i| scene.clips.get(i)) else {
+        let clip = selected.and_then(|i| scene.clips.get(i));
+        if clip.is_none() {
+            for operation in operations {
+                let _ = self.publish_model_animation(&operation, playing, presented);
+            }
             return;
-        };
+        }
+        let clip = clip.unwrap();
         let mut seek = None;
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -224,19 +228,18 @@ impl View3d {
                 .clamping(egui::SliderClamping::Edits),
             );
             if seek_response.changed() {
-                self.model_seconds = displayed_seconds;
-                *playing = false;
-                self.frame = clip
-                    .frame_times
-                    .partition_point(|t| *t <= self.model_seconds)
-                    .saturating_sub(1);
-                *presented = Instant::now();
+                operations.push(Op::SeekSeconds {
+                    seconds: displayed_seconds,
+                });
             }
         });
         if let Some(frame) = seek {
-            self.model_seek_frame(frame);
-            *playing = false;
-            *presented = Instant::now();
+            operations.push(Op::SeekFrame {
+                frame: frame as u32,
+            });
+        }
+        for operation in operations {
+            let _ = self.publish_model_animation(&operation, playing, presented);
         }
     }
 }

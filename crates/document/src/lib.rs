@@ -18,6 +18,7 @@ pub mod production_settings;
 pub mod random_map;
 pub mod raw_ini;
 pub mod region;
+pub mod room_options;
 pub mod source;
 pub mod startup_garrison;
 pub mod startup_owner;

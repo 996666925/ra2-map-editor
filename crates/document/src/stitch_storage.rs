@@ -24,6 +24,8 @@ struct SavedPiece<C> {
     clip: C,
     offset: [i32; 2],
     extent: [[i32; 2]; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provenance: Option<SourceProvenance>,
 }
 
 pub(super) fn without_layout(raw: &RawIni) -> Vec<u8> {
@@ -61,6 +63,11 @@ fn checksum(raw: &RawIni) -> u64 {
 impl Workspace {
     pub(super) fn persist(&self, bytes: Vec<u8>, shift: [i32; 2]) -> Result<Vec<u8>> {
         let raw = RawIni::parse(bytes.into())?;
+        for piece in &self.pieces {
+            if let Some(provenance) = &piece.provenance {
+                provenance.validate()?;
+            }
+        }
         let layout = Layout {
             version: 1,
             checksum: checksum(&raw),
@@ -77,6 +84,7 @@ impl Workspace {
                     clip: p.clip.as_ref(),
                     offset: p.offset,
                     extent: p.extent,
+                    provenance: p.provenance.clone(),
                 })
                 .collect(),
         };
@@ -131,6 +139,9 @@ impl Workspace {
         baseline.resource_profile = doc.resource_profile.clone();
         let mut pieces = Vec::new();
         for saved in layout.pieces {
+            if let Some(provenance) = &saved.provenance {
+                provenance.validate()?;
+            }
             let [[u0, v0], [u1, v1]] = saved.extent;
             let width = (i64::from(u1) - i64::from(u0)) / 2;
             let height = (i64::from(v1) - i64::from(v0)) / 2;
@@ -183,6 +194,7 @@ impl Workspace {
                 clip: Arc::new(clip),
                 offset: saved.offset,
                 max_level,
+                provenance: saved.provenance,
                 extent: saved.extent,
             });
         }

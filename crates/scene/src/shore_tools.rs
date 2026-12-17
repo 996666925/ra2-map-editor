@@ -164,8 +164,9 @@ pub(crate) fn protect(
         }
     }
     for record in doc
-        .records()
-        .values()
+        .record_iter()
+        .map(|(_, record)| record)
+        .chain(scene.included_records())
         .filter(|r| !matches!(r.section.as_str(), "Waypoints" | "Smudge"))
     {
         for at in crate::placement::footprint(scene, record)? {

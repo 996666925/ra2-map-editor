@@ -12,6 +12,23 @@ use ra2_map_document::document::{Cell, MapDocument, TerrainValue, cell_line};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const DIRS: [(i32, i32, u8); 4] = [(0, -1, 1), (1, 0, 2), (0, 1, 4), (-1, 0, 8)];
+
+#[derive(Debug)]
+pub struct RoadConflict {
+    pub cell: Cell,
+    pub origin: Cell,
+    pub message: &'static str,
+}
+impl std::fmt::Display for RoadConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}; cell={:?}, template_origin={:?}",
+            self.message, self.cell, self.origin
+        )
+    }
+}
+impl std::error::Error for RoadConflict {}
 /// (ports N/E/S/W, centre offset). Curves have an extra approach cell.
 fn profile(piece: u16) -> Option<(u8, [i32; 2], [u16; 2])> {
     Some(match piece {
@@ -735,12 +752,18 @@ pub fn plan_polyline(
 /// A resolved draft in drawing order, including the exact staircase chosen
 /// for each diagonal. Extending it can refit road pieces at a connection
 /// without rerouting an accepted leg.
+#[derive(Clone)]
 pub struct RoadRoute {
     centerline: Vec<Cell>,
     style: RoadStyle,
 }
 
 impl RoadRoute {
+    /// Exact accepted cell traversal, before any later route extension.
+    pub fn centerline(&self) -> &[Cell] {
+        &self.centerline
+    }
+
     /// `ends` contains the new vertices after the last resolved one. Use the
     /// same map revision and theater that this route was planned against.
     pub fn extend(
@@ -1100,7 +1123,14 @@ fn build_segment(
             let cells = cliff_authoring::stamp_clipped(doc, scene, piece.tile, origin, g.level)?;
             let covered: BTreeSet<_> = stamp_points(origin, piece).collect();
             for &p in cells.keys() {
-                ensure!(occupied.insert(p), "道路转角或路口相距过近，请拉开直道间距");
+                if !occupied.insert(p) {
+                    return Err(RoadConflict {
+                        cell: p,
+                        origin,
+                        message: "道路转角或路口相距过近，请拉开直道间距",
+                    }
+                    .into());
+                }
                 let previous = value(doc, scene, p);
                 ensure!(
                     previous.level == g.level
@@ -1114,16 +1144,27 @@ fn build_segment(
                     p[1]
                 );
                 if let Some(&other_mask) = masks.get(&p) {
-                    ensure!(
-                        covered.contains(&p) && points[&p].slope == g.slope,
-                        "道路模板会覆盖相邻路线，请拉开间距"
-                    );
+                    if !covered.contains(&p) || points[&p].slope != g.slope {
+                        return Err(RoadConflict {
+                            cell: p,
+                            origin,
+                            message: "道路模板会覆盖相邻路线，请拉开间距",
+                        }
+                        .into());
+                    }
                     consumed.insert(p);
                     for (dx, dy, bit) in DIRS {
                         if other_mask & bit != 0
                             && !offset(p, dx, dy).is_some_and(|n| cells.contains_key(&n))
                         {
-                            ensure!(mask & bit != 0, "道路转角内出现额外分支，请加大路口间距");
+                            if mask & bit == 0 {
+                                return Err(RoadConflict {
+                                    cell: p,
+                                    origin,
+                                    message: "道路转角内出现额外分支，请加大路口间距",
+                                }
+                                .into());
+                            }
                         }
                     }
                 }

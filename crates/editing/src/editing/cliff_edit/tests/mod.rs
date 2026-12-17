@@ -122,6 +122,7 @@ fn assert_repair_ghost(multi: bool) {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+mod agent_paths;
 mod bridges;
 mod joining;
 mod plateaus;

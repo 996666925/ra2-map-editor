@@ -12,7 +12,7 @@ use anyhow::{Context, Result, ensure};
 const BUILDER: &str = "@ra2-map-editor/mission-wasm-build";
 
 pub(super) fn compile_module(project: &Path, wasm: &Path) -> Result<()> {
-    compile_using(project, wasm, |command| command.output())
+    compile_using(project, wasm, super::super::process::output)
 }
 
 fn node_command() -> Command {

@@ -1,6 +1,17 @@
 //! Pointer-driven map edits, frozen gesture inputs, and canvas previews.
 use super::*;
 
+/// A small content identity without cloning or serializing potentially map-sized cell sets.
+pub(super) fn interaction_cells(cells: impl IntoIterator<Item = Cell>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for [x, y] in cells {
+        digest.update(x.to_le_bytes());
+        digest.update(y.to_le_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
+
 #[derive(Default)]
 pub(super) struct GestureState {
     pub(super) plateau: cliff_edit::PlateauEdit,
@@ -84,6 +95,33 @@ impl GestureState {
 }
 
 impl Editor {
+    /// Actual transient owners, including tunnel drafts which are not pointer-busy gestures.
+    pub fn interaction_state(&self) -> serde_json::Value {
+        use serde_json::json;
+        let kind = self.gesture.kind().map(|kind| match kind {
+            GestureKind::Brush => "brush",
+            GestureKind::Object => "object_brush",
+            GestureKind::Fill => "fill",
+            GestureKind::Flatten => "flatten",
+            GestureKind::Plateau => "terrain_path",
+            GestureKind::Region => "region_selection",
+        });
+        let active = kind.is_some()
+            || self.gesture.tunnel_edit.has_draft()
+            || self.gesture.picking_height
+            || self.tool == Tool::Move;
+        json!({"active":active,"gesture":kind,
+            "brush":self.gesture.stroke.as_ref().map(|stroke|json!({"id":stroke.interaction_id,"cells":stroke.cells().len(),"content_id":interaction_cells(stroke.cells().iter().copied())})),
+            "object_brush":self.gesture.object_brush.interaction_summary(),
+            "fill":self.gesture.fill.interaction_summary(),
+            "flatten":self.gesture.flatten.interaction_summary(),
+            "terrain_path":self.gesture.plateau.interaction_summary(),
+            "region_selection":self.gesture.region.interaction_summary(),
+            "tunnel":self.gesture.tunnel_edit.interaction_summary(),
+            "height_picking":self.gesture.picking_height,"move_handoff":self.tool==Tool::Move,
+            "cancel_operation":"cancel_interaction"})
+    }
+
     /// Includes multi-click drafts that remain active between pointer releases.
     pub fn gesture_active(&self) -> bool {
         self.gesture.kind().is_some()
@@ -407,29 +445,13 @@ impl Editor {
                                 .get(&id)
                                 .context(tr!("选中对象已不存在"))?
                                 .moved(at)?;
-                            ra2_map_scene::placement::validate(
+                            super::object_commands::move_records(
                                 doc,
                                 scene,
-                                std::slice::from_ref(&record),
-                                &BTreeSet::from([id]),
+                                &[(id, record)],
                                 self.allow_overlap,
-                                &BTreeMap::new(),
+                                self.auto_walls,
                             )?;
-                            let mut cells = BTreeSet::new();
-                            if self.auto_walls && record.section == "Structures" {
-                                cells.extend(ra2_map_scene::placement::footprint(
-                                    scene,
-                                    self.records.get(&id).unwrap(),
-                                )?);
-                                cells.extend(ra2_map_scene::placement::footprint(scene, &record)?);
-                            }
-                            doc.atomic(|doc| {
-                                doc.set(Target::Record(id), Some(Value::Record(record)))?;
-                                if !cells.is_empty() {
-                                    terrain_tools::connect_walls(doc, scene, &cells)?;
-                                }
-                                Ok(())
-                            })?;
                         }
                         Tool::Clone => {
                             let id = self.selected.context(tr!("请先选择要克隆的对象"))?;
@@ -438,29 +460,13 @@ impl Editor {
                                 .get(&id)
                                 .context(tr!("选中对象已不存在"))?
                                 .moved(at)?;
-                            ensure!(record.section != "Waypoints", tr!("航点请使用区域复制"));
-                            ra2_map_scene::placement::validate(
+                            self.selected = Some(super::object_commands::copy_record(
                                 doc,
                                 scene,
-                                std::slice::from_ref(&record),
-                                &BTreeSet::new(),
+                                record,
                                 self.allow_overlap,
-                                &BTreeMap::new(),
-                            )?;
-                            let cells = if self.auto_walls && record.section == "Structures" {
-                                ra2_map_scene::placement::footprint(scene, &record)?
-                                    .into_iter()
-                                    .collect()
-                            } else {
-                                BTreeSet::new()
-                            };
-                            self.selected = Some(doc.atomic(|doc| {
-                                let new_id = doc.insert_record(record)?;
-                                if !cells.is_empty() {
-                                    terrain_tools::connect_walls(doc, scene, &cells)?;
-                                }
-                                Ok(new_id)
-                            })?);
+                                self.auto_walls,
+                            )?);
                         }
                         _ => {}
                     }
@@ -760,10 +766,6 @@ impl Editor {
         }
         Ok(())
     }
-    pub(super) fn symmetry_offset_slot(&self, scene: &MapScene) -> Option<(usize, i16)> {
-        SymmetryOffsets::slot_limit(scene, self.symmetry)
-    }
-
     pub fn symmetry_offset(&self, scene: &MapScene) -> i16 {
         self.symmetry_offsets.offset(scene, self.symmetry)
     }
@@ -787,7 +789,7 @@ impl Editor {
         symmetry::mirror_cell(scene, [x, y], mode, offset)
     }
 
-    pub(super) fn mirror_terrain_value(
+    pub(crate) fn mirror_terrain_value(
         scene: &MapScene,
         value: ra2_map_document::document::TerrainValue,
         at: Cell,

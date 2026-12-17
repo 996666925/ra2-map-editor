@@ -694,6 +694,32 @@ impl MapDocument {
             }
         }
     }
+    /// Materialize an already planned waypoint without allocating a different
+    /// waypoint number. Copy/import planners must choose their new number first.
+    /// The record identity is still freshly allocated, independently of its key.
+    pub fn insert_waypoint_exact(&mut self, record: Record) -> Result<u64> {
+        ensure!(
+            record.section == "Waypoints",
+            "精确航点插入只支持 Waypoints"
+        );
+        let index = record.key.parse::<u32>().context("航点索引无效")?;
+        ensure!(
+            index <= MAX_WAYPOINT_INDEX,
+            "航点索引应为 0..{MAX_WAYPOINT_INDEX}"
+        );
+        ensure!(
+            !self
+                .record_iter()
+                .any(|(_, existing)| existing.section == "Waypoints"
+                    && existing.key.parse::<u32>().ok() == Some(index)),
+            "航点编号 {index} 已存在"
+        );
+        let id = self.next_record;
+        self.set(Target::Record(id), Some(Value::Record(record)))?;
+        self.next_record += 1;
+        Ok(id)
+    }
+
     pub fn insert_record(&mut self, mut record: Record) -> Result<u64> {
         if record.section != "Terrain" {
             let reserved: HashSet<String> = self
@@ -1056,6 +1082,15 @@ impl MapDocument {
     pub fn undo_name(&self) -> Option<&str> {
         self.undo.back().map(|t| t.name.as_str())
     }
+    /// Stable identity of the actual next history step, including manual and structural edits.
+    pub fn history_token(&self, redo: bool) -> Option<String> {
+        let tx = if redo {
+            self.redo.last()
+        } else {
+            self.undo.back()
+        }?;
+        Some(format!("{}:{}:{}", self.id, tx.before, tx.after))
+    }
     pub fn redo_name(&self) -> Option<&str> {
         self.redo.last().map(|t| t.name.as_str())
     }
@@ -1264,21 +1299,18 @@ impl MapDocument {
             .record_iter()
             .find(|(_, r)| r.section == "Waypoints" && r.key == key)
             .map(|(id, _)| id);
-        let id = existing.unwrap_or_else(|| {
-            let id = self.next_record;
-            self.next_record += 1;
-            id
-        });
-        self.set(
-            Target::Record(id),
-            Some(Value::Record(Record {
-                section: "Waypoints".into(),
-                key,
-                value: format!("{}", u32::from(cell[1]) * 1000 + u32::from(cell[0])).into_bytes(),
-                coordinate_radix: 1000,
-                derelict: false,
-            })),
-        )
+        let record = Record {
+            section: "Waypoints".into(),
+            key,
+            value: format!("{}", u32::from(cell[1]) * 1000 + u32::from(cell[0])).into_bytes(),
+            coordinate_radix: 1000,
+            derelict: false,
+        };
+        if let Some(id) = existing {
+            self.set(Target::Record(id), Some(Value::Record(record)))
+        } else {
+            self.insert_waypoint_exact(record).map(|_| ())
+        }
     }
 }
 fn value_size(value: &Option<Value>) -> usize {

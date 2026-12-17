@@ -2,7 +2,7 @@
 use super::*;
 
 /// Zoom at a viewport-local point, retaining the same graph coordinate beneath it.
-fn zoom_at(state: &mut GraphState, anchor: egui::Vec2, factor: f32) {
+pub(super) fn zoom_at(state: &mut GraphState, anchor: egui::Vec2, factor: f32) {
     let previous = state.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
     let next = (previous * factor).clamp(MIN_ZOOM, MAX_ZOOM);
     state.pan = anchor - (anchor - state.pan) * (next / previous);

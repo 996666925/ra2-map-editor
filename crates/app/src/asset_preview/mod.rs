@@ -10,13 +10,19 @@ mod context_worker;
 mod controls;
 mod export;
 mod game_model3d;
+mod image_playback;
+mod image_settings;
 mod layout;
+mod media_controls;
 mod model3d;
+mod model_animation;
 mod native3d;
 mod native_context;
 mod object_preview;
 mod placed_object_worker;
 mod placed_objects;
+mod scene_controls;
+mod scene_inspection;
 #[cfg(feature = "smoke-test")]
 #[path = "smoke_support/smoke.rs"]
 mod smoke;
@@ -38,6 +44,7 @@ mod video_output;
 mod video_worker;
 mod view3d;
 mod viewer;
+mod voxel_playback;
 
 use crate::{i18n::tr, ui_theme as theme};
 use anyhow::{Context, Result, ensure};
@@ -247,13 +254,13 @@ impl Browser {
         // The map calls this every frame. Cancel once per visible -> hidden
         // transition, or once if an explicit off-screen request was queued.
         if self.preview_visible || self.request_id.is_some() {
-            self.preview_visible = false;
             self.suspended_request = self.pending_request.take();
             self.service.cancel();
             self.request_id = None;
             self.pending_image_metadata = None;
             self.game_model_pending = false;
         }
+        self.preview_visible = false;
         self.pause();
     }
 
@@ -263,9 +270,7 @@ impl Browser {
         if let Some(view) = &mut self.video_view {
             view.pause();
         }
-        if let Some(playback) = &self.audio_playback {
-            playback.play(false);
-        }
+        self.pause_audio();
         self.playing = false;
         self.export_draw3d = None;
     }
@@ -573,6 +578,25 @@ impl Browser {
         }
     }
 
+    fn refresh_filter(&mut self) {
+        let key = (self.search.clone(), self.filter);
+        if self.filter_key.as_ref() != Some(&key) {
+            self.keyboard_row = None;
+            self.filtered = self
+                .catalog
+                .as_ref()
+                .map(|c| {
+                    c.entries
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, entry)| matches_entry(entry, &self.search, self.filter))
+                        .map(|(index, _)| index)
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.filter_key = Some(key);
+        }
+    }
     fn accepts(&self, response: &preview::PreviewResponse) -> bool {
         self.request_id == Some(response.id) && self.source.as_ref() == Some(&response.source)
     }
@@ -650,10 +674,12 @@ impl Browser {
 
     fn accept_catalog(&mut self, catalog: Result<Arc<PreviewCatalog>>) {
         if let Ok(catalog) = catalog {
-            let changed = self
-                .catalog
-                .as_ref()
-                .is_none_or(|old| !Arc::ptr_eq(old, &catalog));
+            let changed = self.catalog.as_ref().is_none_or(|old| {
+                !Arc::ptr_eq(old, &catalog)
+                    && (old.entries != catalog.entries
+                        || old.truncated != catalog.truncated
+                        || old.notes != catalog.notes)
+            });
             self.catalog = Some(catalog);
             if changed {
                 self.filter_key = None;
@@ -813,29 +839,14 @@ impl Browser {
         }
     }
 
-    pub(crate) fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        directory: &mut String,
-        map_source: Option<PreviewSource>,
-    ) {
-        self.preview_visible = true;
-        if self
-            .export_draw3d
-            .as_ref()
-            .is_some_and(|(frame, _)| *frame != ui.ctx().cumulative_frame_nr())
-        {
-            self.export_draw3d = None;
-        }
-        self.poll(ui.ctx());
-        self.poll_placed(ui.ctx());
+    fn sync_source(&mut self, directory: &str, map_source: Option<&PreviewSource>) {
         if self.preferences.map_source && map_source.is_none() && self.followed_map.take().is_some()
         {
             self.unmount();
         }
         // Follow only a successfully published map, never a settings draft.
         if self.preferences.map_source
-            && let Some(source) = &map_source
+            && let Some(source) = map_source
             && self.followed_map.as_ref() != Some(source)
         {
             self.preferences.theater = source.theater.clone();
@@ -857,6 +868,24 @@ impl Browser {
                 false,
             );
         }
+    }
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        directory: &mut String,
+        map_source: Option<PreviewSource>,
+    ) {
+        self.preview_visible = true;
+        if self
+            .export_draw3d
+            .as_ref()
+            .is_some_and(|(frame, _)| *frame != ui.ctx().cumulative_frame_nr())
+        {
+            self.export_draw3d = None;
+        }
+        self.poll(ui.ctx());
+        self.poll_placed(ui.ctx());
+        self.sync_source(directory, map_source.as_ref());
         if let Some(request) = self.suspended_request.take()
             && self.request_id.is_none()
             && self.source.as_ref() == Some(&request.source)

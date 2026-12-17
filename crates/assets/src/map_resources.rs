@@ -127,11 +127,12 @@ impl MapResources {
     }
 
     pub fn write(&self, map: &Path) -> Result<()> {
+        Self::write_stored(map, &self.stored_bytes(map)?)
+    }
+    /// Write frozen sidecar bytes without resolving mutable resource paths again.
+    pub fn write_stored(map: &Path, bytes: &[u8]) -> Result<()> {
+        Self::validate_stored(bytes)?;
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let mut resources = self.clone().resolved(map)?;
-        resources.relativize_lists(map)?;
-        let bytes = serde_json::to_vec_pretty(&resources)?;
-        ensure!(bytes.len() <= 65536, "资源配置文件超过 64 KiB");
         let sidecar = Self::sidecar(map);
         let temp = sidecar.with_extension(format!(
             "{}-{}.tmp",
@@ -139,13 +140,73 @@ impl MapResources {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let mut file = File::create_new(&temp)?;
-        let written = file.write_all(&bytes);
+        let written = file.write_all(bytes);
         drop(file);
         let result = written.and_then(|_| fs::rename(&temp, &sidecar));
         if result.is_err() {
             let _ = fs::remove_file(temp);
         }
         result.with_context(|| format!("保存地图资源配置：{}", sidecar.display()))
+    }
+
+    /// Exact portable sidecar representation, shared by GUI and prepared publication.
+    pub fn stored_bytes(&self, map: &Path) -> Result<Vec<u8>> {
+        let mut resources = self.clone().resolved(map)?;
+        resources.relativize_lists(map)?;
+        let bytes = serde_json::to_vec_pretty(&resources)?;
+        ensure!(bytes.len() <= 65536, "资源配置文件超过 64 KiB");
+        Ok(bytes)
+    }
+    /// Frozen publication uses a resolved destination which may not exist yet.
+    pub fn stored_bytes_for_parent(&self, parent: &Path) -> Result<Vec<u8>> {
+        let mut resources = self.clone();
+        resources.validate()?;
+        resources.relativize_lists_to(parent)?;
+        let bytes = serde_json::to_vec_pretty(&resources)?;
+        Self::validate_stored(&bytes)?;
+        Ok(bytes)
+    }
+    pub fn validate_stored(bytes: &[u8]) -> Result<()> {
+        ensure!(bytes.len() <= 65536, "资源配置文件超过 64 KiB");
+        serde_json::from_slice::<Self>(bytes)?.validate()
+    }
+    /// Serialize one map-local directory before its file command creates it.
+    /// Every other resource path retains normal existence and schema validation.
+    pub fn stored_bytes_with_pending_directory(
+        &self,
+        map: &Path,
+        directory: &Path,
+    ) -> Result<Vec<u8>> {
+        let parent = map.parent().context("Map has no parent")?.canonicalize()?;
+        ensure!(
+            directory.is_absolute()
+                && directory.starts_with(&parent)
+                && directory != parent
+                && !directory
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir)),
+            "Pending resource directory must remain inside map directory"
+        );
+        let mut resources = self.clone();
+        resources.validate()?;
+        for item in resources
+            .high_priority
+            .iter_mut()
+            .chain(&mut resources.directories)
+            .chain(&mut resources.archives)
+            .chain(&mut resources.low_priority)
+        {
+            if item.base == PathBase::Map && item.path != directory {
+                item.path = parent
+                    .join(&item.path)
+                    .canonicalize()
+                    .with_context(|| format!("找不到地图素材：{}", item.path.display()))?;
+            }
+        }
+        resources.relativize_lists(map)?;
+        let bytes = serde_json::to_vec_pretty(&resources)?;
+        ensure!(bytes.len() <= 65536, "资源配置文件超过 64 KiB");
+        Ok(bytes)
     }
 
     pub fn remove(map: &Path) -> Result<()> {

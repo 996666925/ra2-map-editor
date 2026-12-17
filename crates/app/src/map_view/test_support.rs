@@ -1,6 +1,10 @@
 //! Shared CPU-only MapView fixture.
 use super::*;
 
+pub(crate) fn set_canvas_size(view: &mut MapView, size: egui::Vec2) {
+    view.workbench.canvas_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+}
+
 pub(crate) fn view() -> (MapView, PathBuf) {
     let (editor, ctx, root) = crate::test_support::editor();
     let view = MapView {
@@ -20,6 +24,7 @@ pub(crate) fn view() -> (MapView, PathBuf) {
         loading: false,
         sprite_library_pending: false,
         map_resources_refresh: false,
+        resource_committing: false,
         error: None,
         name: String::new(),
         scene: None,

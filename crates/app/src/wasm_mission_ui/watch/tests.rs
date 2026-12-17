@@ -124,10 +124,11 @@ fn undo_import_or_switching_or_closing_maps_discards_watches_and_late_readings()
     assert!(doc.undo());
     watch.sync_document(Some(&doc));
     assert!(watch.sources.is_empty());
-    assert!(
-        send.send(vec![Reading::Available(module(b'b').into())])
-            .is_err()
-    );
+    assert!(watch.worker.is_some());
+    send.send(vec![Reading::Available(module(b'b').into())])
+        .unwrap();
+    watch.poll(&egui::Context::default());
+    assert!(watch.pending().is_none());
     assert!(doc.redo());
     watch.sync_document(Some(&doc));
     assert!(watch.sources.is_empty());
@@ -160,10 +161,11 @@ fn rebinding_identical_bytes_discards_old_paths_and_inflight_scans() {
             bytes: module(b'a').into(),
         }),
     );
-    assert!(
-        send.send(vec![Reading::Available(module(b'b').into())])
-            .is_err()
-    );
+    assert!(watch.worker.is_some());
+    send.send(vec![Reading::Available(module(b'b').into())])
+        .unwrap();
+    watch.poll(&egui::Context::default());
+    assert!(watch.pending().is_none());
     std::fs::write(old, module(b'b')).unwrap();
     scan(&mut watch);
     scan(&mut watch);

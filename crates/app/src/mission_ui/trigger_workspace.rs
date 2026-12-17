@@ -2,6 +2,7 @@
 use super::*;
 use mission::authoring::{self, Template};
 use ra2_map_document::document::MapDocument;
+use serde_json::json;
 
 mod browser;
 mod difficulty;
@@ -54,6 +55,140 @@ pub(super) struct BindingPick {
 }
 
 impl MissionUi {
+    pub(crate) fn agent_graph_state(
+        &mut self,
+        doc: &ra2_map_document::document::MapDocument,
+    ) -> serde_json::Value {
+        let mut state = self.trigger.graph.agent_snapshot(doc);
+        let current = self.document == doc.id;
+        let form = json!([
+            format!("{:?}", self.kind),
+            self.selected,
+            self.trigger.section,
+            self.trigger.logic.selected,
+            self.draft,
+            self.original,
+            self.trigger
+                .history
+                .iter()
+                .map(|n| json!([format!("{:?}", n.kind), n.id, n.page, n.rows]))
+                .collect::<Vec<_>>()
+        ]);
+        state["workspace"] = json!({"document_current":current,"definition":current.then(||json!({"kind":format!("{:?}",self.kind),"id":self.selected.chars().take(96).collect::<String>(),"id_truncated":self.selected.chars().count()>96})),"section":self.trigger.section,"instruction_rows":self.trigger.logic.selected,"dirty":self.dirty(),"inline_open":self.trigger.inline.is_some(),"picking":self.picking(),"back_available":self.can_go_back(),"identity":vera20k_core::util::sha256::sha256_hex(&serde_json::to_vec(&form).unwrap())});
+        state["window_open"] = serde_json::json!(self.open);
+        state["graph_page_open"] =
+            serde_json::json!(self.kind == Kind::Trigger && self.trigger.section == Some("Graph"));
+        state
+    }
+    pub(crate) fn agent_graph_pages(
+        &mut self,
+        doc: &ra2_map_document::document::MapDocument,
+        request: &ra2_map_mcp::contracts::MissionGraphState,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.trigger.graph.agent_pages(doc, request)
+    }
+    pub(crate) fn agent_graph_edit(
+        &mut self,
+        doc: &ra2_map_document::document::MapDocument,
+        operation: &ra2_map_mcp::contracts::GraphOperation,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !matches!(operation, ra2_map_mcp::contracts::GraphOperation::Show),
+            "Use the editor-owned mission navigation entry point"
+        );
+        self.trigger.graph.agent_command(doc, operation)?;
+        Ok(())
+    }
+
+    pub(crate) fn agent_graph_navigation(
+        &mut self,
+        editor: &mut Editor,
+        scene: &MapScene,
+        operation: &ra2_map_mcp::contracts::GraphOperation,
+    ) -> anyhow::Result<()> {
+        use ra2_map_mcp::contracts::GraphOperation;
+        anyhow::ensure!(
+            !self.dirty() && self.trigger.inline.is_none() && !self.picking(),
+            "Finish mission form inputs, inline creation or map picking before navigation"
+        );
+        let doc = editor
+            .document()
+            .ok_or_else(|| anyhow::anyhow!("Open an editable map first"))?;
+        let target = match operation {
+            GraphOperation::OpenDefinition { .. } | GraphOperation::LocateSource { .. } => {
+                Some(self.trigger.graph.agent_target(doc, operation)?)
+            }
+            _ => None,
+        };
+        if matches!(operation, GraphOperation::Back) {
+            anyhow::ensure!(
+                self.document == doc.id && self.can_go_back(),
+                "No current-document mission navigation history"
+            );
+        }
+        if matches!(operation, GraphOperation::Hide) {
+            self.open = false;
+            return Ok(());
+        }
+        if self.document != doc.id {
+            let graph = std::mem::take(&mut self.trigger.graph);
+            self.base.stop();
+            self.trigger = Default::default();
+            self.trigger.graph = graph;
+            self.kind = Kind::Trigger;
+            self.selected = mission::ids(doc, Kind::Trigger)
+                .first()
+                .cloned()
+                .unwrap_or_default();
+            self.load(editor);
+        }
+        if self.state != editor.document().unwrap().state_id {
+            self.load(editor);
+        }
+        match operation {
+            GraphOperation::Show => {
+                if self.kind != Kind::Trigger {
+                    let id = mission::ids(editor.document().unwrap(), Kind::Trigger)
+                        .first()
+                        .cloned()
+                        .unwrap_or_default();
+                    self.navigate(editor, Kind::Trigger, id);
+                }
+                self.open = true;
+                self.trigger.section = Some("Graph");
+            }
+            GraphOperation::Back => self.back(editor, scene),
+            GraphOperation::OpenDefinition { .. } | GraphOperation::LocateSource { .. } => {
+                self.open_graph_target(editor, scene, target.unwrap())
+            }
+            _ => anyhow::bail!("Not a mission workspace navigation operation"),
+        }
+        Ok(())
+    }
+    fn open_graph_target(
+        &mut self,
+        editor: &mut Editor,
+        scene: &MapScene,
+        target: graph::GraphTarget,
+    ) {
+        self.open_parameter_definition(editor, scene, target.kind, target.id);
+        if target.event.is_none() {
+            self.trigger.section = if self.kind == Kind::Trigger {
+                Some("Events")
+            } else {
+                None
+            };
+        }
+        if self.kind == Kind::Trigger
+            && let Some(event) = target.event
+        {
+            self.trigger.section = Some(if event { "Events" } else { "Actions" });
+            if let Some(row) = target.row {
+                self.trigger.logic.selected[usize::from(!event)] = row;
+            }
+        }
+    }
+
     pub(super) fn inline_creation_open(&self) -> bool {
         self.trigger.inline.is_some()
     }
@@ -904,15 +1039,7 @@ impl MissionUi {
 
     fn trigger_graph_page(&mut self, ui: &mut egui::Ui, editor: &mut Editor, scene: &MapScene) {
         if let Some(target) = graph::show(ui, editor.document().unwrap(), &mut self.trigger.graph) {
-            self.open_parameter_definition(editor, scene, target.kind, target.id);
-            if self.kind == Kind::Trigger
-                && let Some(event) = target.event
-            {
-                self.trigger.section = Some(if event { "Events" } else { "Actions" });
-                if let Some(row) = target.row {
-                    self.trigger.logic.selected[usize::from(!event)] = row;
-                }
-            }
+            self.open_graph_target(editor, scene, target);
         }
     }
 
@@ -1564,3 +1691,189 @@ use anyhow::Context as _;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod agent_graph_tests {
+    use super::*;
+    fn fixture() -> (Editor, MapScene, std::path::PathBuf) {
+        let (mut editor, _, root) = crate::test_support::editor();
+        let scene = crate::test_support::terrain_scene();
+        editor.attach(&scene);
+        let doc = editor.document_mut_for_test().unwrap();
+        for (id, linked) in [("GRAPH_A", "<none>"), ("GRAPH_B", "<none>")] {
+            doc.set_ini(
+                "Triggers",
+                id,
+                Some(format!("Neutral,{linked},{id},0,1,1,1,0").into_bytes()),
+            )
+            .unwrap();
+            doc.set_ini("Events", id, Some(b"0".to_vec())).unwrap();
+            doc.set_ini("Actions", id, Some(b"0".to_vec())).unwrap();
+        }
+        doc.set_ini("VariableNames", "7", Some(b"Ready,0".to_vec()))
+            .unwrap();
+        let actions =
+            mission::encode_list(&[mission::action(22, "GRAPH_B"), mission::action(56, "7")]);
+        doc.set_ini("Actions", "GRAPH_A", Some(actions.into_bytes()))
+            .unwrap();
+        editor.commit(&scene, "Graph test fixture");
+        (editor, scene, root)
+    }
+    #[test]
+    fn explicit_graph_show_never_discards_unfinished_mission_fields() {
+        use ra2_map_mcp::contracts::GraphOperation;
+        let (mut editor, scene, root) = fixture();
+        let mut ui = MissionUi::default();
+        ui.draft.insert("Name".into(), "Unfinished".into());
+        let before = ui.agent_graph_state(editor.document().unwrap());
+        let draft = ui.draft.clone();
+        assert!(
+            ui.agent_graph_navigation(&mut editor, &scene, &GraphOperation::Show)
+                .is_err()
+        );
+        assert_eq!(ui.agent_graph_state(editor.document().unwrap()), before);
+        assert_eq!(ui.draft, draft);
+        ui.draft.clear();
+        ui.agent_graph_navigation(&mut editor, &scene, &GraphOperation::Show)
+            .unwrap();
+        let shown = ui.agent_graph_state(editor.document().unwrap());
+        assert_eq!(shown["window_open"], true);
+        assert_eq!(shown["graph_page_open"], true);
+        assert_eq!(shown["snapshot_id"], before["snapshot_id"]);
+        let ctx = egui::Context::default();
+        crate::test_support::run_ui(&ctx, egui::RawInput::default(), |_ui| {
+            ui.show(&ctx, &mut editor, &scene, None, &root);
+        });
+        let after_frame = ui.agent_graph_state(editor.document().unwrap());
+        assert_eq!(after_frame["graph_page_open"], true);
+        assert_eq!(after_frame["snapshot_id"], shown["snapshot_id"]);
+        drop(editor);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn graph_navigation_opens_actual_definition_and_source_row_then_returns_read_only() {
+        use ra2_map_mcp::contracts::{
+            GraphIdentity, GraphIndex, GraphKind, GraphNode, GraphOperation, GraphPage,
+            MissionGraphState,
+        };
+        let (mut editor, scene, root) = fixture();
+        let mut ui = MissionUi::default();
+        let bytes = editor.document().unwrap().snapshot().bytes().unwrap();
+        let history = editor.document().unwrap().history_token(false);
+        ui.agent_graph_navigation(&mut editor, &scene, &GraphOperation::Show)
+            .unwrap();
+        let snapshot = ui.agent_graph_state(editor.document().unwrap());
+        let pages = ui
+            .agent_graph_pages(
+                editor.document().unwrap(),
+                &MissionGraphState {
+                    nodes: None,
+                    edges: Some(GraphPage {
+                        snapshot_id: snapshot["snapshot_id"].as_str().unwrap().into(),
+                        offset: 0,
+                        limit: 10,
+                    }),
+                },
+            )
+            .unwrap();
+        let source = pages["edges_page"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["source"]["row"] == 1)
+            .unwrap();
+        ui.agent_graph_navigation(
+            &mut editor,
+            &scene,
+            &GraphOperation::OpenDefinition {
+                node: GraphNode::Identity(GraphIdentity {
+                    kind: GraphKind::Variable,
+                    id: "7".into(),
+                }),
+            },
+        )
+        .unwrap();
+        assert_eq!(ui.kind, Kind::Variable);
+        assert_eq!(ui.selected, "7");
+        assert!(ui.can_go_back());
+        ui.agent_graph_navigation(
+            &mut editor,
+            &scene,
+            &GraphOperation::LocateSource {
+                edge: GraphIndex {
+                    snapshot_id: snapshot["snapshot_id"].as_str().unwrap().into(),
+                    index: source["index"].as_u64().unwrap() as u32,
+                },
+            },
+        )
+        .unwrap();
+        assert_eq!(ui.kind, Kind::Trigger);
+        assert_eq!(ui.selected, "GRAPH_A");
+        assert_eq!(ui.trigger.section, Some("Actions"));
+        assert_eq!(ui.trigger.logic.selected[1], 1);
+        let ctx = egui::Context::default();
+        crate::test_support::run_ui(&ctx, egui::RawInput::default(), |_ui| {
+            ui.show(&ctx, &mut editor, &scene, None, &root);
+        });
+        assert_eq!(ui.trigger.section, Some("Actions"));
+        assert_eq!(ui.trigger.logic.selected[1], 1);
+        ui.agent_graph_navigation(&mut editor, &scene, &GraphOperation::Back)
+            .unwrap();
+        assert_eq!(ui.kind, Kind::Variable);
+        assert_eq!(ui.selected, "7");
+        let before = ui.agent_graph_state(editor.document().unwrap());
+        assert!(
+            ui.agent_graph_navigation(
+                &mut editor,
+                &scene,
+                &GraphOperation::LocateSource {
+                    edge: GraphIndex {
+                        snapshot_id: "old".into(),
+                        index: 0
+                    }
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(ui.agent_graph_state(editor.document().unwrap()), before);
+        ui.agent_graph_navigation(&mut editor, &scene, &GraphOperation::Show)
+            .unwrap();
+        assert_eq!(ui.kind, Kind::Trigger);
+        assert!(!ui.dirty());
+        ui.agent_graph_navigation(
+            &mut editor,
+            &scene,
+            &GraphOperation::OpenDefinition {
+                node: GraphNode::Identity(GraphIdentity {
+                    kind: GraphKind::Trigger,
+                    id: "GRAPH_B".into(),
+                }),
+            },
+        )
+        .unwrap();
+        assert_eq!(ui.trigger.section, Some("Events"));
+        assert_eq!(ui.selected, "GRAPH_B");
+        let clean = ui.agent_graph_state(editor.document().unwrap());
+        ui.trigger.binding = Some(BindingPick {
+            tag: "tag".into(),
+            object: true,
+            replace: false,
+        });
+        assert!(
+            ui.agent_graph_navigation(&mut editor, &scene, &GraphOperation::Hide)
+                .is_err()
+        );
+        ui.trigger.binding = None;
+        assert_eq!(ui.agent_graph_state(editor.document().unwrap()), clean);
+        ui.agent_graph_navigation(&mut editor, &scene, &GraphOperation::Hide)
+            .unwrap();
+        assert!(!ui.open);
+        assert_eq!(
+            editor.document().unwrap().snapshot().bytes().unwrap(),
+            bytes
+        );
+        assert_eq!(editor.document().unwrap().history_token(false), history);
+        drop(editor);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

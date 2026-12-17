@@ -136,6 +136,35 @@ pub fn cell_position(at: [u16; 2]) -> Pos2 {
     egui::pos2(x + 30., y + 15.)
 }
 
+/// Focus uses authored terrain heights, including changes not rebuilt into the scene yet.
+pub fn current_cell_position(
+    scene: &MapScene,
+    doc: Option<&MapDocument>,
+    at: [u16; 2],
+    flat: bool,
+) -> Option<Pos2> {
+    let level = doc
+        .and_then(|document| document.terrain(at).map(|value| value.level))
+        .or_else(|| {
+            scene
+                .cells
+                .iter()
+                .find(|cell| [cell.rx, cell.ry] == at)
+                .map(|cell| cell.z)
+        })?;
+    Some(
+        cell_position(at)
+            - egui::vec2(
+                0.,
+                if flat {
+                    0.
+                } else {
+                    f32::from(level as i8) * 15.
+                },
+            ),
+    )
+}
+
 /// Convert a radar click back to the elevated canvas at the selected cell.
 pub fn canvas_position(scene: &MapScene, doc: Option<&MapDocument>, position: Pos2) -> Pos2 {
     let (rx, ry) = vera20k_core::map::terrain::screen_to_iso(position.x, position.y);

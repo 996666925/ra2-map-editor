@@ -226,6 +226,27 @@ impl Timeline {
         self.due = None;
     }
 
+    pub(super) fn set_enabled(&mut self, enabled: bool) -> bool {
+        if self.enabled == enabled {
+            return false;
+        }
+        self.enabled = enabled;
+        self.stop();
+        true
+    }
+
+    pub(super) fn seek_to(&mut self, tick: u32) -> bool {
+        self.seek(tick)
+    }
+
+    pub(super) fn set_playing(&mut self, playing: bool, now: f64) {
+        if playing {
+            self.toggle_playback(now);
+        } else {
+            self.stop();
+        }
+    }
+
     pub fn playing(&self) -> bool {
         self.enabled && self.playing && self.tick < MAX_BUILDING_ANIMATION_TICKS
     }
@@ -291,6 +312,27 @@ mod tests {
         assert_eq!(timeline.fps, 15);
         assert!(!timeline.playing());
         assert_eq!(timeline.due, None);
+    }
+
+    #[test]
+    fn shared_native_controls_enable_seek_pause_and_play_with_gui_timing_rules() {
+        let mut timeline = Timeline::default();
+        assert!(timeline.set_enabled(true));
+        assert!(!timeline.set_enabled(true));
+        assert!(timeline.seek_to(12));
+        assert_eq!(timeline.tick, 12);
+        timeline.set_playing(true, 5.0);
+        assert!(timeline.playing());
+        assert!(!timeline.advance(5.01, true));
+        timeline.set_playing(false, 5.01);
+        assert!(!timeline.playing());
+        assert_eq!(timeline.tick, 12);
+        timeline.set_playing(true, 6.0);
+        let due = 6.0 + timeline.interval();
+        assert!(timeline.advance(due, true));
+        assert_eq!(timeline.tick, 13);
+        assert!(timeline.set_enabled(false));
+        assert!(!timeline.playing());
     }
 
     #[test]

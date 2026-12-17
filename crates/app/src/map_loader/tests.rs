@@ -1,6 +1,77 @@
 use super::*;
 
 #[test]
+fn explicit_archive_open_ignores_cwd_sidecar_and_reload_observes_replaced_mix() {
+    struct Sidecar(std::path::PathBuf);
+    impl Drop for Sidecar {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    fn archive(path: &std::path::Path, name: &str, bytes: &[u8]) {
+        let mut mix = Vec::new();
+        mix.extend_from_slice(&0u32.to_le_bytes());
+        mix.extend_from_slice(&1u16.to_le_bytes());
+        mix.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        mix.extend_from_slice(&vera20k_core::assets::mix_hash::mix_hash(name).to_le_bytes());
+        mix.extend_from_slice(&0u32.to_le_bytes());
+        mix.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        mix.extend_from_slice(bytes);
+        if path.exists() {
+            // Keep any mapped backing file until the fixture is cleaned up.
+            let retired = path.with_extension(ra2_map_mcp::identity("retired-mix"));
+            std::fs::rename(path, retired).unwrap();
+        }
+        std::fs::write(path, mix).unwrap();
+    }
+    let fixture = crate::test_support::map_loader_fixture();
+    let name = format!("loader-{}.map", ra2_map_mcp::identity("archive"));
+    let sidecar = std::env::current_dir()
+        .unwrap()
+        .join(format!("{name}.assets.json"));
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&sidecar)
+        .unwrap()
+        .write_all(b"invalid JSON that must never be read")
+        .unwrap();
+    let _sidecar = Sidecar(sidecar);
+    let loader = MapLoader::new(egui::Context::default()).unwrap();
+    for (generation, title) in [(1, "First archive"), (2, "Replaced archive")] {
+        let bytes = ra2_map_document::new_map::NewMapOptions {
+            title: title.into(),
+            width: 20,
+            height: 20,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap();
+        archive(&fixture.0.join("localmd.mix"), &name, &bytes);
+        loader
+            .request_input(
+                generation,
+                fixture.0.clone(),
+                MapInput::Archive { name: name.clone() },
+            )
+            .unwrap();
+        let loaded = loader
+            .results
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap();
+        assert!(loaded.resources.is_none());
+        let scene = loaded.result.unwrap();
+        assert_eq!(scene.source.title, title);
+        assert_eq!(scene.source.bytes(), bytes);
+        assert_eq!(
+            scene.source.input,
+            Some(MapInput::Archive { name: name.clone() })
+        );
+    }
+}
+
+#[test]
 fn startup_resource_preload_is_reused_by_the_first_map_open() {
     use ra2_map_document::new_map::NewMapOptions;
 

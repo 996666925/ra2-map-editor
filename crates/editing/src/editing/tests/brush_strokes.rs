@@ -2,6 +2,66 @@ use super::*;
 use crate::document::cell_line;
 
 #[test]
+fn interaction_summary_tracks_uncommitted_brush_and_tunnel_paths() {
+    let (mut editor, _, root) = editor();
+    let mut scene = terrain_scene();
+    scene.brushes[0].raw = 1;
+    editor.attach(&scene);
+    editor.tool = Tool::Terrain;
+    editor.terrain_mode = TerrainMode::Subtile;
+    editor.auto_lat = false;
+    // A previous completed stroke must survive cancelling the next one.
+    editor.pointer(&scene, Some([19, 20]), true, true, false, None);
+    editor.pointer(&scene, Some([19, 20]), false, false, true, None);
+    let baseline = editor.document().unwrap().snapshot().bytes().unwrap();
+    let undo = editor.document().unwrap().history_token(false);
+    assert!(undo.is_some());
+    editor.pointer(&scene, Some([20, 20]), true, true, false, None);
+    let first = editor.interaction_state();
+    assert_eq!(first["gesture"], "brush");
+    assert_eq!(first["brush"]["cells"], 1);
+    assert_ne!(
+        editor.document().unwrap().snapshot().bytes().unwrap(),
+        baseline
+    );
+    editor.pointer(&scene, Some([21, 20]), false, true, false, None);
+    assert_ne!(
+        first["brush"]["content_id"],
+        editor.interaction_state()["brush"]["content_id"]
+    );
+    editor.cancel_operation(&scene);
+    assert_eq!(editor.interaction_state()["active"], false);
+    assert_eq!(
+        editor.document().unwrap().snapshot().bytes().unwrap(),
+        baseline
+    );
+    assert_eq!(editor.document().unwrap().history_token(false), undo);
+
+    editor.activate_tool(Tool::Tunnel);
+    let empty = editor.interaction_state();
+    assert!(!editor.gesture_active());
+    assert_eq!(empty["active"], true);
+    assert_eq!(empty["tunnel"]["points"], 0);
+    editor.pointer(&scene, Some([20, 20]), true, true, false, None);
+    let first = editor.interaction_state();
+    editor.pointer(&scene, Some([23, 20]), false, true, false, None);
+    let next = editor.interaction_state();
+    assert_eq!(next["tunnel"]["points"], 4);
+    assert_ne!(empty["tunnel"]["content_id"], first["tunnel"]["content_id"]);
+    assert_ne!(first["tunnel"]["content_id"], next["tunnel"]["content_id"]);
+    editor.cancel_operation(&scene);
+    assert_eq!(editor.tool, Tool::Select);
+    assert_eq!(editor.interaction_state()["active"], false);
+    assert_eq!(
+        editor.document().unwrap().snapshot().bytes().unwrap(),
+        baseline
+    );
+    assert_eq!(editor.document().unwrap().history_token(false), undo);
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn completed_feedback_is_read_only_and_independent_of_gesture_activity() {
     let (mut editor, _, root) = editor();
     let mut scene = terrain_scene();

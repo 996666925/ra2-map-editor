@@ -1,4 +1,5 @@
 use crate::i18n::tr;
+mod agent;
 use std::path::PathBuf;
 use std::sync::Arc;
 #[cfg(feature = "smoke-test")]
@@ -67,6 +68,8 @@ struct Loaded {
 }
 
 pub struct EditorApp {
+    agent: crate::map_view::agent::AgentUi,
+    agent_surface: agent::Surface,
     ctx: egui::Context,
     map: crate::map_view::MapView,
     show_map: bool,
@@ -162,6 +165,8 @@ impl EditorApp {
         #[cfg(not(feature = "smoke-test"))]
         let editor_data = crate::editor_io::data_root();
         let mut app = Self {
+            agent: crate::map_view::agent::AgentUi::new(&editor_data).with_gpu(gpu.clone()),
+            agent_surface: agent::Surface::default(),
             ctx: cc.egui_ctx.clone(),
             map: crate::map_view::MapView::new(cc.egui_ctx.clone(), gpu.clone(), editor_data)?,
             show_map,
@@ -368,7 +373,7 @@ impl eframe::App for EditorApp {
         }
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let _language = crate::i18n::enter(crate::i18n::selected(ctx));
         if let Some(updater) = &mut self.updater {
             updater.poll(ctx);
@@ -376,6 +381,60 @@ impl eframe::App for EditorApp {
         #[cfg(feature = "smoke-test")]
         self.poll_loader();
         self.map.poll(ctx);
+        self.map.editor.refresh_play_displays(frame);
+        self.agent_surface.expire_ui_image(ctx);
+        let previous_directory = self.map.editor.directory().to_owned();
+        self.agent.poll(&mut self.map, ctx);
+        if self.map.editor.directory() != previous_directory {
+            self.directory_text = self.map.editor.directory().display().to_string();
+            self.selection.directory = self.map.editor.directory().to_owned();
+        }
+        if let Some(pending) = self.agent.take_application_request() {
+            if pending.call.tool == "editor_map_ui_view_image" {
+                self.agent_surface
+                    .start_ui_image(pending, &self.map, self.show_map, ctx);
+            } else {
+                let result = if matches!(
+                    pending.call.tool.as_str(),
+                    "editor_composition_state" | "editor_composition_edit"
+                ) {
+                    self.agent_surface.handle_composition(
+                        &pending.call,
+                        &mut self.map,
+                        &mut self.show_map,
+                        ctx,
+                    )
+                } else if matches!(
+                    pending.call.tool.as_str(),
+                    "editor_map_ui_view_state" | "editor_map_ui_view_edit"
+                ) {
+                    self.agent_surface.handle_map_ui_view(
+                        &pending.call,
+                        &mut self.map,
+                        &mut self.show_map,
+                        ctx,
+                    )
+                } else if matches!(
+                    pending.call.tool.as_str(),
+                    "editor_mission_graph_state" | "editor_mission_graph_edit"
+                ) {
+                    self.agent_surface
+                        .handle_graph(&pending.call, &mut self.map, ctx)
+                } else if matches!(
+                    pending.call.tool.as_str(),
+                    "editor_map_view_state" | "editor_map_view_edit"
+                ) {
+                    self.agent_surface
+                        .handle_view(&pending.call, &mut self.map, ctx)
+                } else {
+                    Err(anyhow::anyhow!("Unknown map presentation command"))
+                }
+                .unwrap_or_else(|error| {
+                    ra2_map_mcp::failure("application_rejected", format!("{error:#}"))
+                });
+                self.agent.finish_application_request(pending, result);
+            }
+        }
         if self.resource_preload_enabled && self.map.can_preload_resources() {
             let directory = PathBuf::from(self.directory_text.trim());
             if directory != self.preload_directory {
@@ -477,6 +536,7 @@ impl eframe::App for EditorApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let _language = crate::i18n::enter(crate::i18n::selected(ui.ctx()));
+        self.agent.windows(&mut self.map, ui.ctx());
         use crate::ui_theme as theme;
         self.map
             .settings_windows(ui.ctx(), &mut self.directory_text, frame);
@@ -508,7 +568,7 @@ impl eframe::App for EditorApp {
                         )
                         .clicked()
                     {
-                        self.show_map = true;
+                        agent::set_page(&mut self.show_map, true);
                     }
                     if ui
                         .add(
@@ -518,9 +578,12 @@ impl eframe::App for EditorApp {
                         )
                         .clicked()
                     {
-                        self.show_map = false;
+                        agent::set_page(&mut self.show_map, false);
                     }
                     theme::right_to_left(ui, |ui| {
+                        if ui.button("Agent").clicked() {
+                            self.agent.open = true;
+                        }
                         if self.show_map {
                             self.workspace.menu(ui, &self.map);
                         }
@@ -576,6 +639,7 @@ impl eframe::App for EditorApp {
                 self.workspace.show(ui, &mut self.map, Some(&self.gpu));
                 return;
             }
+            self.map.clear_workspace_rects();
             let map_source = self.map.asset_preview_source();
             #[cfg(feature = "smoke-test")]
             let smoke_source = self.smoke.smoke_source.clone();
@@ -632,6 +696,8 @@ impl eframe::App for EditorApp {
         if let Some(updater) = &mut self.updater {
             updater.dialog(ui.ctx());
         }
+        self.agent_surface
+            .poll_ui_image(&self.map, self.show_map && !self.agent.open, ui.ctx());
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

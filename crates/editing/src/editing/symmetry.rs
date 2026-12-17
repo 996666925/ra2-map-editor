@@ -52,6 +52,79 @@ impl SymmetryOffsets {
     }
 }
 
+pub(crate) fn mode(axis: ra2_map_mcp::contracts::SymmetryAxis) -> SymmetryMode {
+    match axis {
+        ra2_map_mcp::contracts::SymmetryAxis::Horizontal => SymmetryMode::Horizontal,
+        ra2_map_mcp::contracts::SymmetryAxis::Vertical => SymmetryMode::Vertical,
+    }
+}
+pub(crate) fn check_offset(
+    scene: &MapScene,
+    mode: SymmetryMode,
+    offset: i16,
+) -> anyhow::Result<()> {
+    use anyhow::ensure;
+    let (_, limit) = SymmetryOffsets::slot_limit(scene, mode).expect("an active symmetry axis");
+    ensure!(
+        (-limit..=limit).contains(&offset),
+        "Symmetry offset outside {}..={limit}",
+        -limit
+    );
+    Ok(())
+}
+
+impl super::Editor {
+    pub fn symmetry_configuration(
+        &self,
+        scene: &MapScene,
+    ) -> ra2_map_mcp::contracts::SymmetryConfiguration {
+        use ra2_map_mcp::contracts::{SymmetryConfiguration, SymmetryMode as Mode};
+        SymmetryConfiguration {
+            mode: match self.symmetry {
+                SymmetryMode::Off => Mode::Off,
+                SymmetryMode::Horizontal => Mode::Horizontal,
+                SymmetryMode::Vertical => Mode::Vertical,
+            },
+            horizontal_offset: self
+                .symmetry_offsets
+                .offset(scene, SymmetryMode::Horizontal),
+            vertical_offset: self.symmetry_offsets.offset(scene, SymmetryMode::Vertical),
+        }
+    }
+    pub fn validate_symmetry_configuration(
+        scene: &MapScene,
+        configuration: ra2_map_mcp::contracts::SymmetryConfiguration,
+    ) -> anyhow::Result<()> {
+        check_offset(
+            scene,
+            SymmetryMode::Horizontal,
+            configuration.horizontal_offset,
+        )?;
+        check_offset(scene, SymmetryMode::Vertical, configuration.vertical_offset)
+    }
+    pub fn set_symmetry_configuration(
+        &mut self,
+        scene: &MapScene,
+        configuration: ra2_map_mcp::contracts::SymmetryConfiguration,
+    ) -> anyhow::Result<()> {
+        Self::validate_symmetry_configuration(scene, configuration)?;
+        use ra2_map_mcp::contracts::SymmetryMode as Mode;
+        self.symmetry = match configuration.mode {
+            Mode::Off => SymmetryMode::Off,
+            Mode::Horizontal => SymmetryMode::Horizontal,
+            Mode::Vertical => SymmetryMode::Vertical,
+        };
+        self.symmetry_offsets.set(
+            scene,
+            SymmetryMode::Horizontal,
+            configuration.horizontal_offset,
+        );
+        self.symmetry_offsets
+            .set(scene, SymmetryMode::Vertical, configuration.vertical_offset);
+        Ok(())
+    }
+}
+
 /// Coordinates used for both cell reflection and the editor's painted axis.
 pub(super) fn axis_coordinate(scene: &MapScene, mode: SymmetryMode, offset: i16) -> Option<i32> {
     let header = &scene.source.header;
@@ -64,7 +137,7 @@ pub(super) fn axis_coordinate(scene: &MapScene, mode: SymmetryMode, offset: i16)
     }
 }
 
-pub(super) fn mirror_cell(
+pub(crate) fn mirror_cell(
     scene: &MapScene,
     [x, y]: Cell,
     mode: SymmetryMode,
@@ -91,6 +164,160 @@ fn grid_cell(scene: &MapScene, x: i32, y: i32) -> Option<Cell> {
         (x as i16, y as i16),
     )
     .then_some([x as u16, y as u16])
+}
+
+pub(crate) fn reflected_facing(
+    record: &Record,
+    source: &Record,
+    mode: SymmetryMode,
+) -> anyhow::Result<Record> {
+    use anyhow::Context;
+    let column = match source.section.as_str() {
+        "Infantry" => 7,
+        "Units" | "Structures" | "Aircraft" => 5,
+        _ => return Ok(record.clone()),
+    };
+    if mode == SymmetryMode::Off {
+        return Ok(record.clone());
+    }
+    let facing = source
+        .fields()
+        .get(column)
+        .context("Object record has no facing field")?
+        .parse::<u8>()
+        .context("Object facing must be 0..255")?;
+    // The pinned engine's util::direction uses 0=N, 64=E, 128=S,
+    // 192=W (+X east, +Y south). mirror_cell reflects vectors as
+    // (-dy,-dx) horizontally or (dy,dx) vertically; axis offsets only
+    // translate positions and cannot change the reflected direction.
+    let reflected = match mode {
+        SymmetryMode::Horizontal => 64u8.wrapping_sub(facing),
+        SymmetryMode::Vertical => 192u8.wrapping_sub(facing),
+        SymmetryMode::Off => facing,
+    };
+    record.patched(&[(column, reflected.to_string())])
+}
+
+pub(crate) fn mirror_record(
+    record: &Record,
+    at: Cell,
+    mode: SymmetryMode,
+) -> anyhow::Result<Record> {
+    reflected_facing(&record.moved(at)?, record, mode)
+}
+
+/// Exact region copy; strict errors are appropriate for unpublished candidates,
+/// while interactive brush mirroring can keep its existing warning/skip policy.
+pub(crate) fn mirror_region(
+    scene: &MapScene,
+    clipboard: &ra2_map_document::region::Clipboard,
+    axis: ra2_map_mcp::contracts::SymmetryAxis,
+    offset: i16,
+) -> anyhow::Result<ra2_map_document::region::PastePlan> {
+    use anyhow::Context;
+    let mode = mode(axis);
+    check_offset(scene, mode, offset)?;
+    let sources: BTreeMap<_, _> = clipboard.cells.iter().map(|cell| (cell.at, cell)).collect();
+    let mut cells = Vec::new();
+    for cell in &clipboard.cells {
+        let at = mirror_cell(scene, cell.at, mode, offset)
+            .with_context(|| format!("Mirror destination outside map for {:?}", cell.at))?;
+        if at == cell.at {
+            continue;
+        }
+        anyhow::ensure!(
+            !sources.contains_key(&at),
+            "Mirror source contains both sides of the axis; select one side to preserve the source"
+        );
+        if let Some(value) = cell.terrain {
+            if let Some(&tile) = scene.palette.raw_ids.get(&value.tile) {
+                if directional_terrain(scene, tile) {
+                    let template = scene
+                        .palette
+                        .templates
+                        .get(&(tile, 0))
+                        .context("Missing directional terrain template")?;
+                    let width = usize::from(template.width);
+                    anyhow::ensure!(width > 0, "Directional template has no width");
+                    let source_part = template
+                        .cells
+                        .get(usize::from(value.sub))
+                        .and_then(|part| *part)
+                        .context("Invalid directional terrain subtile")?;
+                    let source_level = value
+                        .level
+                        .checked_sub(source_part.height)
+                        .context("Invalid directional terrain height")?;
+                    let ox = i32::from(cell.at[0]) - (usize::from(value.sub) % width) as i32;
+                    let oy = i32::from(cell.at[1]) - (usize::from(value.sub) / width) as i32;
+                    for (sub, part) in template
+                        .cells
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, part)| part.is_some())
+                    {
+                        let x = ox + (sub % width) as i32;
+                        let y = oy + (sub / width) as i32;
+                        let source = u16::try_from(x)
+                            .ok()
+                            .zip(u16::try_from(y).ok())
+                            .and_then(|(x, y)| sources.get(&[x, y]));
+                        anyhow::ensure!(
+                            source.is_some_and(|source| source.terrain.is_some_and(|other| other
+                                .tile
+                                == value.tile
+                                && usize::from(other.sub) == sub
+                                && other.level.checked_sub(part.unwrap().height)
+                                    == Some(source_level))),
+                            "Select the complete directional terrain template at {:?}",
+                            cell.at
+                        );
+                    }
+                }
+            }
+        }
+        let terrain = cell
+            .terrain
+            .map(|value| {
+                mirror_terrain_value(scene, value, cell.at, at, mode, offset).with_context(|| {
+                    format!(
+                        "Directional terrain template cannot be completely mirrored at {:?}",
+                        cell.at
+                    )
+                })
+            })
+            .transpose()?;
+        cells.push(ra2_map_document::region::RegionCell {
+            at,
+            terrain,
+            ..cell.clone()
+        });
+    }
+    let records = clipboard
+        .records
+        .iter()
+        .filter_map(|(id, record)| {
+            let result = (|| {
+                let at = record.cell().context("Object has no logical cell")?;
+                let target =
+                    mirror_cell(scene, at, mode, offset).context("Mirrored object outside map")?;
+                if target == at {
+                    return Ok(None);
+                }
+                Ok(Some((*id, mirror_record(record, target, mode)?)))
+            })();
+            match result {
+                Ok(None) => None,
+                Ok(Some(record)) => Some(Ok(record)),
+                Err(error) => Some(Err(error)),
+            }
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(ra2_map_document::region::PastePlan {
+        cells,
+        records,
+        cell_tags: clipboard.layers.cell_tags,
+    })
 }
 
 fn directional_terrain(scene: &MapScene, tile: u16) -> bool {
@@ -355,7 +582,8 @@ pub(super) fn apply_pending(context: ApplyContext<'_>) -> Option<String> {
                         .and_then(|pair_id| document.record(pair_id).cloned())
                         .or_else(|| Some(current.clone()));
                     if let Some(mirrored_template) = mirrored_template
-                        && let Ok(mirrored_record) = mirrored_template.moved(mirrored_current_cell)
+                        && let Ok(moved) = mirrored_template.moved(mirrored_current_cell)
+                        && let Ok(mirrored_record) = reflected_facing(&moved, current, mode)
                     {
                         let ignored: BTreeSet<_> = counterpart.into_iter().collect();
                         let valid = placement::validate(
@@ -425,7 +653,7 @@ pub(super) fn apply_pending(context: ApplyContext<'_>) -> Option<String> {
                 })() else {
                     continue;
                 };
-                let Ok(mut mirrored_record) = record.moved(mirrored) else {
+                let Ok(mut mirrored_record) = mirror_record(&record, mirrored, mode) else {
                     continue;
                 };
                 if mirrored_record.section == "Waypoints" {

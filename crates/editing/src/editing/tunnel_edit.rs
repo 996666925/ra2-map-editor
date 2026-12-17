@@ -40,18 +40,83 @@ struct TunnelRecord {
     error: Option<String>,
 }
 
-pub(super) struct TunnelEdit {
+#[derive(Clone, PartialEq, Eq)]
+pub struct TunnelEdit {
     selected: Option<Target>,
     draft: Option<TunnelDraft>,
     auto_art: bool,
     art_family: Option<u16>,
+    change_id: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct TunnelDraft {
+    interaction_id: String,
     replace: Option<Target>,
     points: Vec<Cell>,
     direction: u8,
+}
+
+/// Private candidate handoff: identity, complete state and mutation generation.
+/// The generation prevents clearing a draft which changed and then changed back.
+#[derive(Clone)]
+pub(crate) struct TunnelDraftCompletion {
+    document: u64,
+    original: TunnelEdit,
+    key: Option<String>,
+    route: Option<Vec<u8>>,
+    facing: Option<Vec<u8>>,
+}
+
+impl TunnelDraftCompletion {
+    pub(crate) fn bind_result(&mut self, result: &serde_json::Value) -> Result<()> {
+        let key = result["result"]["key"]
+            .as_str()
+            .context("Missing prepared tunnel key")?;
+        let draft = self
+            .original
+            .draft
+            .as_ref()
+            .context("Missing captured tunnel draft")?;
+        let steps = draft_steps(&draft.points)?;
+        self.key = Some(key.to_owned());
+        // Derive the expected publication from the captured draft, rather than
+        // accepting a later operation's overwrite in the same candidate batch.
+        self.route = Some(serialize(
+            draft.points[0],
+            *draft.points.last().unwrap(),
+            steps[0] as u8,
+            &steps,
+        ));
+        self.facing = Some(draft.direction.to_string().into_bytes());
+        Ok(())
+    }
+
+    /// A stale handoff never blocks an otherwise valid immutable candidate.
+    /// It merely preserves the user's current draft instead of completing it.
+    pub(crate) fn complete(
+        &self,
+        doc: &MapDocument,
+        current: &mut TunnelEdit,
+    ) -> serde_json::Value {
+        let key = self.key.as_deref();
+        let target = key
+            .and_then(|key| keyed(doc, key).ok())
+            .map(|row| row.target);
+        let unchanged = doc.id == self.document && current == &self.original;
+        let published = key.is_some_and(|key| {
+            doc.ini_value("Tubes", key) == self.route
+                && doc.ini_value(PORTAL_FACING_SECTION, key) == self.facing
+        }) && target.is_some();
+        let completed = unchanged && published;
+        if completed {
+            current.selected = target;
+            current.draft = None;
+            current.change_id = ra2_map_mcp::identity("tunnel-change");
+        }
+        serde_json::json!({"source_draft_id":self.original.draft.as_ref().map(|d|&d.interaction_id),
+            "key":key,"completed":completed,"reason":if completed {"published_exact_draft"} else if !unchanged {"draft_changed_or_replaced"} else {"route_changed_in_descendant"}})
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -76,6 +141,386 @@ struct PortalTerrainBackup {
     placed: Option<TerrainValue>,
 }
 
+struct RouteResult {
+    target: Target,
+    replacing: bool,
+    art_warning: Option<String>,
+    has_art: bool,
+}
+fn apply_route(
+    doc: &mut MapDocument,
+    scene: &MapScene,
+    draft: TunnelDraft,
+    encoded: Option<Vec<u8>>,
+    auto_art: bool,
+    art_family: Option<u16>,
+) -> Result<RouteResult> {
+    let direction_only = encoded.is_some();
+    let replacing = draft.replace.is_some();
+    let steps = draft_steps(&draft.points)?;
+    let entry = *draft.points.first().context(tr!("请先绘制入口"))?;
+    let exit = *draft.points.last().context(tr!("请先绘制出口"))?;
+    ensure!(exit != [0, 0], "{}", tr!("隧道出口不能是地图坐标 0,0"));
+    let source_doc = &*doc;
+    let target = match draft.replace.clone() {
+        Some(target) => target,
+        None => Target::IniNew("Tubes".into(), next_key(source_doc, None)?),
+    };
+    let replaced_tunnel = rows(source_doc)
+        .into_iter()
+        .find(|row| row.target == target);
+    let previous_reverse = replaced_tunnel
+        .as_ref()
+        .and_then(|row| row.reverse.as_ref());
+    let physical = physical_rows(source_doc);
+    let foreign = |row: &&TunnelRecord| {
+        row.target != target && previous_reverse.is_none_or(|(reverse, _)| row.target != *reverse)
+    };
+    ensure!(
+        !physical
+            .iter()
+            .filter(foreign)
+            .any(|row| row.entry == entry),
+        "{}",
+        tr!("入口格已有另一条隧道")
+    );
+    ensure!(
+        !replacing || replaced_tunnel.is_some(),
+        "{}",
+        tr!("所选隧道已不存在，请重新选择")
+    );
+    let mut placement_doc = source_doc.fork();
+    if let Some(tunnel) = &replaced_tunnel {
+        restore_portal_backups(&mut placement_doc, scene, tunnel)?;
+    }
+    let art_families = tunnel_art_families(scene);
+    let art_result = if auto_art {
+        // Changing facing should retain the portal's existing road/dirt
+        // family even if the panel currently defaults to another family.
+        let existing_family = if direction_only {
+            source_doc.terrain(entry).and_then(|terrain| {
+                art_families.iter().find(|family| {
+                    [&family.x_axis, &family.y_axis].iter().any(|piece| {
+                        portal_brush(scene, piece).is_ok_and(|brush| brush.raw == terrain.tile)
+                    })
+                })
+            })
+        } else {
+            None
+        };
+        existing_family
+            .or_else(|| {
+                art_family.and_then(|group_id| {
+                    art_families
+                        .iter()
+                        .find(|family| family.group_id == group_id)
+                })
+            })
+            .or_else(|| art_families.first())
+            .map(|family| {
+                tunnel_portal_edits(
+                    &placement_doc,
+                    scene,
+                    family,
+                    &draft.points,
+                    draft.direction,
+                )
+                .map_err(|error| error.to_string())
+            })
+    } else {
+        None
+    };
+    let (art_edits, art_warning) = match art_result {
+        Some(Ok(edits)) => (edits, None),
+        Some(Err(error)) => (Vec::new(), Some(error)),
+        None if auto_art => (Vec::new(), Some(tr!("当前环境没有隧道口素材").to_owned())),
+        None => (Vec::new(), None),
+    };
+    if direction_only && let Some(warning) = &art_warning {
+        anyhow::bail!("{warning}");
+    }
+    let art_backups: Vec<_> = art_edits
+        .iter()
+        .map(|(cell, placed)| {
+            (
+                *cell,
+                ra2_map_scene::terrain_tools::value(&placement_doc, scene, *cell),
+                *placed,
+            )
+        })
+        .collect();
+    let encoded = encoded.unwrap_or_else(|| serialize(entry, exit, steps[0] as u8, &steps));
+    let tunnel_key = match &target {
+        Target::IniLine(_) => replaced_tunnel.as_ref().unwrap().key.clone(),
+        Target::IniNew(_, key) => key.clone(),
+        _ => unreachable!("tunnel targets are INI entries"),
+    };
+    let reverse = if direction_only {
+        previous_reverse.cloned()
+    } else {
+        ensure!(entry != exit, "{}", tr!("隧道入口和出口必须位于不同格子"));
+        if let Some(exit_row) = physical
+            .iter()
+            .filter(foreign)
+            .rev()
+            .find(|row| row.entry == exit)
+        {
+            // Native direction-8 admission reads the exit Cell's [Tubes]
+            // record (Unit 0x0073F218, Infantry 0x0051BFFD).
+            ensure!(admits_exit(exit_row), "{}", tr!("出口格已有无效的隧道记录"));
+            None
+        } else if let Some(reverse) = previous_reverse {
+            Some(reverse.clone())
+        } else {
+            let key = next_key(source_doc, Some(&tunnel_key))?;
+            Some((Target::IniNew("Tubes".into(), key.clone()), key))
+        }
+    };
+
+    doc.atomic(|doc| {
+        if let Some(tunnel) = &replaced_tunnel {
+            restore_portal_backups(doc, scene, tunnel)?;
+        }
+        for &cell in &draft.points {
+            doc.check_cell(cell)
+                .map_err(|_| anyhow::anyhow!(tr!("路径格子超出可用地图范围")))?;
+        }
+        doc.set(target.clone(), Some(Value::Ini(encoded)))?;
+        if !direction_only {
+            if let Some((reverse_target, key)) = &reverse {
+                let back: Vec<_> = reverse_steps(&steps).collect();
+                doc.set(
+                    reverse_target.clone(),
+                    Some(Value::Ini(serialize(exit, entry, back[0] as u8, &back))),
+                )?;
+                doc.set_ini(REVERSE_SECTION, &tunnel_key, Some(key.as_bytes().to_vec()))?;
+            } else {
+                if let Some((reverse_target, _)) = previous_reverse {
+                    doc.set(reverse_target.clone(), None)?;
+                }
+                doc.set_ini(REVERSE_SECTION, &tunnel_key, None)?;
+            }
+        }
+        if !direction_only && let Some(tunnel) = &replaced_tunnel {
+            check_exit_dependencies(&physical, &physical_rows(doc), tunnel)?;
+        }
+        doc.set_ini(
+            PORTAL_FACING_SECTION,
+            &tunnel_key,
+            Some(draft.direction.to_string().into_bytes()),
+        )?;
+        for (cell, terrain) in &art_edits {
+            doc.set(Target::Terrain(*cell), Some(Value::Terrain(*terrain)))?;
+        }
+        for (cell, terrain, placed) in &art_backups {
+            let key = portal_backup_key(
+                match &target {
+                    Target::IniLine(_) => replaced_tunnel
+                        .as_ref()
+                        .map_or("0", |tunnel| tunnel.key.as_str()),
+                    Target::IniNew(_, key) => key,
+                    _ => unreachable!("tunnel targets are INI entries"),
+                },
+                *cell,
+            );
+            doc.set_ini(
+                PORTAL_BACKUP_SECTION,
+                &key,
+                Some(serialize_portal_backup(*cell, *terrain, *placed)),
+            )?;
+        }
+        Ok(())
+    })?;
+    Ok(RouteResult {
+        target,
+        replacing,
+        art_warning,
+        has_art: !art_edits.is_empty(),
+    })
+}
+
+fn update_facing(
+    doc: &mut MapDocument,
+    scene: &MapScene,
+    target: Target,
+    direction: u8,
+    auto_art: bool,
+    art_family: Option<u16>,
+) -> Result<()> {
+    let value = doc.value(&target).context(tr!("请选择一条隧道"))?;
+    let Value::Ini(bytes) = value else {
+        anyhow::bail!("invalid tube target")
+    };
+    let tunnel = rows(doc)
+        .into_iter()
+        .find(|row| row.target == target)
+        .context(tr!("请选择一条隧道"))?;
+    // The record is attached to the ENTRY cell. Its direction gates
+    // ordinary entry, so changing exit artwork must not rotate it.
+    let encoded = bytes;
+    let points = route(tunnel.entry, &tunnel.steps);
+    // Imported records can have a path end different from their exit or a
+    // zero-length automatic shell. Preserve those raw records verbatim.
+    if auto_art
+        && !tunnel_art_families(scene).is_empty()
+        && tunnel.error.is_none()
+        && points.len() >= 2
+        && points.last() == Some(&tunnel.exit)
+    {
+        apply_route(
+            doc,
+            scene,
+            TunnelDraft {
+                interaction_id: ra2_map_mcp::identity("interaction"),
+                replace: Some(target),
+                points,
+                direction,
+            },
+            Some(encoded),
+            auto_art,
+            art_family,
+        )
+        .map(|_| ())
+    } else {
+        doc.atomic(|doc| {
+            doc.set(target, Some(Value::Ini(encoded)))?;
+            doc.set_ini(
+                PORTAL_FACING_SECTION,
+                &tunnel.key,
+                Some(direction.to_string().into_bytes()),
+            )
+        })?;
+        Ok(())
+    }
+}
+
+fn keyed(doc: &MapDocument, key: &str) -> Result<TunnelRecord> {
+    let entries = rows(doc)
+        .into_iter()
+        .filter(|r| r.key == key)
+        .collect::<Vec<_>>();
+    ensure!(
+        entries.len() == 1,
+        "Tunnel key is absent or ambiguous; query tunnels"
+    );
+    Ok(entries.into_iter().next().unwrap())
+}
+pub(crate) fn author(
+    doc: &mut MapDocument,
+    scene: &MapScene,
+    points: Vec<Cell>,
+    replace_key: Option<&str>,
+    exit_facing: u8,
+    auto_art: bool,
+    art_family: Option<u16>,
+) -> Result<serde_json::Value> {
+    ensure!(exit_facing < 8, "Tunnel facing must be 0..7");
+    ensure!(
+        (2..=100).contains(&points.len()),
+        "Tunnel needs 2..100 path vertices"
+    );
+    for &at in &points {
+        doc.check_cell(at)?;
+    }
+    let mut interpolated = vec![points[0]];
+    for pair in points.windows(2) {
+        interpolated.extend(cell_line(pair[0], pair[1]).into_iter().skip(1));
+        ensure!(
+            interpolated.len() <= MAX_PATH_STEPS + 1,
+            "Tunnel exceeds 99 path steps"
+        );
+    }
+    if let Some(family) = art_family {
+        ensure!(
+            tunnel_art_families(scene)
+                .iter()
+                .any(|f| f.group_id == family),
+            "Unknown tunnel art family"
+        );
+    }
+    let replace = replace_key
+        .map(|key| keyed(doc, key).map(|r| r.target))
+        .transpose()?;
+    let result = apply_route(
+        doc,
+        scene,
+        TunnelDraft {
+            interaction_id: ra2_map_mcp::identity("interaction"),
+            replace,
+            points: interpolated,
+            direction: exit_facing,
+        },
+        None,
+        auto_art,
+        art_family,
+    )?;
+    let key = rows(doc)
+        .into_iter()
+        .find(|r| r.target == result.target)
+        .context("Created tunnel is not visible")?
+        .key;
+    Ok(serde_json::json!({"key":key,"art_warning":result.art_warning,"has_art":result.has_art}))
+}
+pub(crate) fn facing(
+    doc: &mut MapDocument,
+    scene: &MapScene,
+    key: &str,
+    direction: u8,
+    auto_art: bool,
+    art_family: Option<u16>,
+) -> Result<()> {
+    ensure!(direction < 8, "Tunnel facing must be 0..7");
+    if let Some(family) = art_family {
+        ensure!(
+            tunnel_art_families(scene)
+                .iter()
+                .any(|f| f.group_id == family),
+            "Unknown tunnel art family"
+        );
+    }
+    let target = keyed(doc, key)?.target;
+    update_facing(doc, scene, target, direction, auto_art, art_family)
+}
+pub(crate) fn delete(
+    doc: &mut MapDocument,
+    scene: &MapScene,
+    key: &str,
+    remove_reciprocal: bool,
+) -> Result<()> {
+    let selected = keyed(doc, key)?;
+    let tunnels = rows(doc);
+    let reciprocal = if remove_reciprocal {
+        Some(
+            reciprocal_tunnel(&tunnels, &selected)
+                .context("No unambiguous imported reciprocal tunnel")?,
+        )
+    } else {
+        None
+    };
+    delete_tunnel(doc, scene, &selected, reciprocal)
+}
+pub(crate) fn query(doc: &MapDocument) -> Vec<serde_json::Value> {
+    rows(doc).iter().map(|r|serde_json::json!({"key":r.key,"entry":r.entry,"exit":r.exit,"entry_direction":r.direction,"exit_facing":r.exit_facing,"steps":r.steps,"path":route(r.entry,&r.steps),"generated_reverse_key":r.reverse.as_ref().map(|(_,key)|key),"error":r.error,"raw_bytes":doc.ini_value("Tubes",&r.key)})).collect()
+}
+pub(crate) fn art_families(scene: &MapScene) -> Vec<serde_json::Value> {
+    tunnel_art_families(scene).iter().map(|f|serde_json::json!({"id":f.group_id,"name":f.name,"x_tile":f.x_axis.tile_id,"y_tile":f.y_axis.tile_id})).collect()
+}
+pub(crate) fn value_cells(value: &[u8]) -> BTreeSet<Cell> {
+    let row = parse_record(
+        Target::IniNew("Tubes".into(), String::new()),
+        String::new(),
+        value,
+    );
+    if row.error.is_some() {
+        return BTreeSet::new();
+    }
+    let mut cells = route(row.entry, &row.steps)
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    cells.extend([row.entry, row.exit]);
+    cells
+}
+
 impl Default for TunnelEdit {
     fn default() -> Self {
         Self {
@@ -83,6 +528,7 @@ impl Default for TunnelEdit {
             draft: None,
             auto_art: true,
             art_family: None,
+            change_id: ra2_map_mcp::identity("tunnel-change"),
         }
     }
 }
@@ -940,6 +1386,210 @@ fn next_key(doc: &MapDocument, reserved: Option<&str>) -> Result<String> {
 }
 
 impl TunnelEdit {
+    fn changed_since(&mut self, before: &Self) {
+        if self.selected != before.selected
+            || self.draft != before.draft
+            || self.auto_art != before.auto_art
+            || self.art_family != before.art_family
+        {
+            self.change_id = ra2_map_mcp::identity("tunnel-change");
+        }
+    }
+
+    pub(crate) fn capture_completion(
+        &self,
+        doc: &MapDocument,
+        operation: &ra2_map_mcp::spatial::TerrainOperation,
+    ) -> Result<Option<TunnelDraftCompletion>> {
+        let ra2_map_mcp::spatial::TerrainOperation::Tunnel {
+            source_draft_id: Some(id),
+            path,
+            replace_key,
+            exit_facing,
+            auto_art,
+            art_family,
+        } = operation
+        else {
+            return Ok(None);
+        };
+        let draft = self
+            .draft
+            .as_ref()
+            .context("The source tunnel draft no longer exists")?;
+        ensure!(
+            &draft.interaction_id == id,
+            "Source tunnel draft identity changed"
+        );
+        let replace = replace_key
+            .as_deref()
+            .map(|key| keyed(doc, key).map(|r| r.target))
+            .transpose()?;
+        ensure!(
+            draft.points == *path
+                && draft.replace == replace
+                && draft.direction == *exit_facing
+                && self.auto_art == *auto_art
+                && self.art_family == *art_family,
+            "Tunnel route/configuration differs from source draft; read editor_map_view_state again"
+        );
+        Ok(Some(TunnelDraftCompletion {
+            document: doc.id,
+            original: self.clone(),
+            key: None,
+            route: None,
+            facing: None,
+        }))
+    }
+
+    pub fn publish_configuration(
+        &mut self,
+        configuration: &ra2_map_mcp::contracts::TunnelConfiguration,
+    ) {
+        let before = self.clone();
+        use ra2_map_mcp::contracts::TunnelArt;
+        self.auto_art = configuration.auto_art;
+        self.art_family = match configuration.art {
+            TunnelArt::Auto => None,
+            TunnelArt::Family { id } => Some(id),
+        };
+        self.changed_since(&before);
+    }
+    pub fn configuration(&self) -> ra2_map_mcp::contracts::TunnelConfiguration {
+        use ra2_map_mcp::contracts::{TunnelArt, TunnelConfiguration};
+        TunnelConfiguration {
+            auto_art: self.auto_art,
+            art: self
+                .art_family
+                .map_or(TunnelArt::Auto, |id| TunnelArt::Family { id }),
+        }
+    }
+    pub fn state(&self, doc: &MapDocument, scene: &MapScene) -> serde_json::Value {
+        let selected = self
+            .selected
+            .as_ref()
+            .and_then(|target| rows(doc).into_iter().find(|row| &row.target == target))
+            .map(|row| row.key);
+        let draft=self.draft.as_ref().map(|draft| {
+            let validation = (|| -> Result<()> {
+                draft_steps(&draft.points)?;
+                for &at in &draft.points { doc.check_cell(at)?; }
+                ensure!(draft.points.last()!=Some(&[0,0]),"Tunnel exit cannot be 0,0");
+                Ok(())
+            })();
+            serde_json::json!({"id":draft.interaction_id,"change_id":self.change_id,"path":draft.points,"exit_facing":draft.direction,
+                "replace_key":draft.replace.as_ref().and_then(|target|rows(doc).into_iter().find(|row|&row.target==target)).map(|row|row.key),
+                "path_valid":validation.is_ok(),"path_error":validation.err().map(|e|e.to_string()),
+                "validation_scope":"path only; portal, entry conflicts and dependencies validated by terrain_edit.tunnel"})
+        });
+        serde_json::json!({"configuration":self.configuration(),"selected_key":selected,"draft":draft,"art_families":art_families(scene),"max_path_steps":99})
+    }
+    /// Plan against an isolated clone. Publication is owned by the application batch.
+    pub fn plan_operation(
+        &mut self,
+        doc: &MapDocument,
+        scene: &MapScene,
+        operation: &ra2_map_mcp::contracts::TunnelDraftOperation,
+    ) -> Result<bool> {
+        let before = self.clone();
+        use ra2_map_mcp::contracts::{TunnelArt, TunnelDraftOperation as Op};
+        let activates = matches!(operation, Op::New | Op::Redraw { .. });
+        match operation {
+            Op::Configuration { configuration } => {
+                let family = match configuration.art {
+                    TunnelArt::Auto => None,
+                    TunnelArt::Family { id } => Some(id),
+                };
+                if family != self.art_family
+                    && let Some(id) = family
+                {
+                    ensure!(
+                        tunnel_art_families(scene).iter().any(|f| f.group_id == id),
+                        "Unknown tunnel art family; use state.tunnel.art_families"
+                    );
+                }
+                self.publish_configuration(configuration);
+            }
+            Op::Select { key } => {
+                if let Some(key) = key {
+                    ensure!(
+                        !key.is_empty() && key.len() <= 64,
+                        "Tunnel key must contain 1..64 bytes"
+                    );
+                }
+                self.selected = key
+                    .as_deref()
+                    .map(|key| keyed(doc, key).map(|row| row.target))
+                    .transpose()?;
+            }
+            Op::New | Op::Redraw { .. } => {
+                ensure!(
+                    self.draft.as_ref().is_none_or(|d| d.points.is_empty()),
+                    "Cancel the current nonempty tunnel draft before starting another"
+                );
+                match operation {
+                    Op::Redraw { key } => {
+                        let row = keyed(doc, key)?;
+                        ensure!(
+                            row.error.is_none(),
+                            "Selected tunnel is invalid; query tunnels"
+                        );
+                        self.begin_redraw(&row);
+                    }
+                    _ => self.begin_new(),
+                }
+            }
+            Op::Path {
+                points,
+                exit_facing,
+            } => {
+                ensure!(
+                    *exit_facing < 8 && points.len() <= 100,
+                    "Tunnel path/facing exceeds limits"
+                );
+                self.draft
+                    .as_mut()
+                    .context("Activate tunnel or begin a tunnel draft first")?
+                    .points
+                    .clear();
+                for &at in points {
+                    self.append_pointer(doc, at)?;
+                }
+                self.draft.as_mut().unwrap().direction = *exit_facing;
+            }
+            Op::Append { points } => {
+                ensure!(
+                    !points.is_empty() && points.len() <= 100,
+                    "Append needs 1..100 vertices"
+                );
+                ensure!(
+                    self.draft.is_some(),
+                    "Activate tunnel or begin a tunnel draft first"
+                );
+                for &at in points {
+                    self.append_pointer(doc, at)?;
+                }
+            }
+            Op::Truncate { keep } => {
+                let draft = self.draft.as_mut().context("No current tunnel draft")?;
+                ensure!(
+                    *keep <= 100 && usize::from(*keep) <= draft.points.len(),
+                    "Truncate cannot extend the current path"
+                );
+                draft.points.truncate(usize::from(*keep));
+            }
+        }
+        self.changed_since(&before);
+        Ok(activates)
+    }
+    pub(super) fn interaction_summary(&self) -> Option<serde_json::Value> {
+        let draft = self.draft.as_ref()?;
+        Some(
+            serde_json::json!({"id":draft.interaction_id,"change_id":self.change_id,"points":draft.points.len(),
+            "content_id":super::gesture::interaction_cells(draft.points.iter().copied()),
+            "replace":draft.replace,"direction":draft.direction,
+            "auto_art":self.auto_art,"art_family":self.art_family}),
+        )
+    }
     pub fn has_draft(&self) -> bool {
         self.draft.is_some()
     }
@@ -947,6 +1597,7 @@ impl TunnelEdit {
     pub(super) fn begin_new(&mut self) {
         self.selected = None;
         self.draft = Some(TunnelDraft {
+            interaction_id: ra2_map_mcp::identity("interaction"),
             replace: None,
             points: Vec::new(),
             direction: 2,
@@ -960,6 +1611,7 @@ impl TunnelEdit {
     fn begin_redraw(&mut self, entry: &TunnelRecord) {
         self.selected = Some(entry.target.clone());
         self.draft = Some(TunnelDraft {
+            interaction_id: ra2_map_mcp::identity("interaction"),
             replace: Some(entry.target.clone()),
             points: Vec::new(),
             direction: exit_facing(entry).unwrap_or(2),
@@ -989,10 +1641,12 @@ impl TunnelEdit {
             tr!("隧道最多支持 {arg0} 个路径步骤", arg0 = MAX_PATH_STEPS)
         );
         draft.points.extend(segment);
+        self.change_id = ra2_map_mcp::identity("tunnel-change");
         Ok(true)
     }
 
     pub(super) fn options(&mut self, ui: &mut egui::Ui, scene: &MapScene, editor: &mut Editor) {
+        let before = self.clone();
         let entries = editor
             .session
             .document
@@ -1006,31 +1660,31 @@ impl TunnelEdit {
             "最多 99 步；八方向路径，支持点击后续格或拖动连续绘制。保存后可撤销。"
         ));
         let art_families = tunnel_art_families(scene);
+        let mut configuration = self.configuration();
+        let mut family = self.art_family;
         if art_families.is_empty() {
             ui.small(tr!(
                 "当前环境没有完整的隧道入口地形组；保存时只写入路径数据。"
             ));
         } else {
-            if self
-                .art_family
-                .is_none_or(|id| !art_families.iter().any(|family| family.group_id == id))
-            {
-                self.art_family = art_families.first().map(|family| family.group_id);
-            }
-            ui.checkbox(&mut self.auto_art, tr!("保存时自动放置两端隧道口素材"));
-            ui.add_enabled_ui(self.auto_art, |ui| {
+            ui.checkbox(
+                &mut configuration.auto_art,
+                tr!("保存时自动放置两端隧道口素材"),
+            );
+            ui.add_enabled_ui(configuration.auto_art, |ui| {
                 egui::ComboBox::from_id_salt("tunnel-art-family")
                     .selected_text(
-                        self.art_family
-                            .and_then(|id| art_families.iter().find(|family| family.group_id == id))
+                        family
+                            .and_then(|id| art_families.iter().find(|item| item.group_id == id))
+                            .or_else(|| art_families.first())
                             .map_or_else(|| tr!("隧道口素材"), |family| family.name.as_str()),
                     )
                     .show_ui(ui, |ui| {
-                        for family in &art_families {
+                        for item in &art_families {
                             ui.selectable_value(
-                                &mut self.art_family,
-                                Some(family.group_id),
-                                crate::labels::terrain(&family.name),
+                                &mut family,
+                                Some(item.group_id),
+                                crate::labels::terrain(&item.name),
                             );
                         }
                     })
@@ -1041,6 +1695,10 @@ impl TunnelEdit {
                 "重绘或删除会恢复编辑器备份的洞口底图；旧地图无底图备份时会恢复为清地形。"
             ));
         }
+        configuration.art = family.map_or(ra2_map_mcp::contracts::TunnelArt::Auto, |id| {
+            ra2_map_mcp::contracts::TunnelArt::Family { id }
+        });
+        self.publish_configuration(&configuration);
 
         let mut begin_new = false;
         let mut begin_redraw = false;
@@ -1228,6 +1886,7 @@ impl TunnelEdit {
                 editor.status = format!("{error:#}");
             }
         }
+        self.changed_since(&before);
     }
 
     fn save_draft(&mut self, editor: &mut Editor, scene: &MapScene) -> Result<()> {
@@ -1246,54 +1905,22 @@ impl TunnelEdit {
         target: Target,
         direction: u8,
     ) -> Result<()> {
-        let doc = editor
-            .session
-            .document
-            .as_ref()
-            .context(tr!("没有可编辑地图"))?;
-        let value = doc.value(&target).context(tr!("请选择一条隧道"))?;
-        let Value::Ini(bytes) = value else {
-            anyhow::bail!("invalid tube target")
-        };
-        let tunnel = rows(doc)
-            .into_iter()
-            .find(|row| row.target == target)
-            .context(tr!("请选择一条隧道"))?;
-        // The record is attached to the ENTRY cell. Its direction gates
-        // ordinary entry, so changing exit artwork must not rotate it.
-        let encoded = bytes;
-        let points = route(tunnel.entry, &tunnel.steps);
-        // Imported records can have a path end different from their exit or a
-        // zero-length automatic shell. Preserve those raw records verbatim.
-        if self.auto_art
-            && !tunnel_art_families(scene).is_empty()
-            && tunnel.error.is_none()
-            && points.len() >= 2
-            && points.last() == Some(&tunnel.exit)
-        {
-            self.apply_draft(
-                editor,
-                scene,
-                TunnelDraft {
-                    replace: Some(target),
-                    points,
-                    direction,
-                },
-                Some(encoded),
-            )
-        } else {
-            editor.session.document.as_mut().unwrap().atomic(|doc| {
-                doc.set(target, Some(Value::Ini(encoded)))?;
-                doc.set_ini(
-                    PORTAL_FACING_SECTION,
-                    &tunnel.key,
-                    Some(direction.to_string().into_bytes()),
-                )
-            })?;
-            editor.commit(scene, "修改隧道出口朝向");
-            editor.status = tr!("已更新隧道出口朝向；可撤销。").into();
-            Ok(())
-        }
+        update_facing(
+            editor
+                .session
+                .document
+                .as_mut()
+                .context(tr!("没有可编辑地图"))?,
+            scene,
+            target,
+            direction,
+            self.auto_art,
+            self.art_family,
+        )?;
+        editor.commit(scene, "修改隧道出口朝向");
+        editor.status = tr!("已更新隧道出口朝向；可撤销。").into();
+        self.draft = None;
+        Ok(())
     }
 
     fn apply_draft(
@@ -1304,190 +1931,17 @@ impl TunnelEdit {
         encoded: Option<Vec<u8>>,
     ) -> Result<()> {
         let direction_only = encoded.is_some();
-        let replacing = draft.replace.is_some();
-        let steps = draft_steps(&draft.points)?;
-        let entry = *draft.points.first().context(tr!("请先绘制入口"))?;
-        let exit = *draft.points.last().context(tr!("请先绘制出口"))?;
-        ensure!(exit != [0, 0], "{}", tr!("隧道出口不能是地图坐标 0,0"));
-        let source_doc = editor
-            .session
-            .document
-            .as_ref()
-            .context(tr!("没有可编辑地图"))?;
-        let target = match draft.replace.clone() {
-            Some(target) => target,
-            None => Target::IniNew("Tubes".into(), next_key(source_doc, None)?),
-        };
-        let replaced_tunnel = rows(source_doc)
-            .into_iter()
-            .find(|row| row.target == target);
-        let previous_reverse = replaced_tunnel
-            .as_ref()
-            .and_then(|row| row.reverse.as_ref());
-        let physical = physical_rows(source_doc);
-        let foreign = |row: &&TunnelRecord| {
-            row.target != target
-                && previous_reverse.is_none_or(|(reverse, _)| row.target != *reverse)
-        };
-        ensure!(
-            !physical
-                .iter()
-                .filter(foreign)
-                .any(|row| row.entry == entry),
-            "{}",
-            tr!("入口格已有另一条隧道")
-        );
-        ensure!(
-            !replacing || replaced_tunnel.is_some(),
-            "{}",
-            tr!("所选隧道已不存在，请重新选择")
-        );
-        let mut placement_doc = source_doc.fork();
-        if let Some(tunnel) = &replaced_tunnel {
-            restore_portal_backups(&mut placement_doc, scene, tunnel)?;
-        }
-        let art_families = tunnel_art_families(scene);
-        let art_result = if self.auto_art {
-            // Changing facing should retain the portal's existing road/dirt
-            // family even if the panel currently defaults to another family.
-            let existing_family = if direction_only {
-                source_doc.terrain(entry).and_then(|terrain| {
-                    art_families.iter().find(|family| {
-                        [&family.x_axis, &family.y_axis].iter().any(|piece| {
-                            portal_brush(scene, piece).is_ok_and(|brush| brush.raw == terrain.tile)
-                        })
-                    })
-                })
-            } else {
-                None
-            };
-            existing_family
-                .or_else(|| {
-                    self.art_family.and_then(|group_id| {
-                        art_families
-                            .iter()
-                            .find(|family| family.group_id == group_id)
-                    })
-                })
-                .or_else(|| art_families.first())
-                .map(|family| {
-                    tunnel_portal_edits(
-                        &placement_doc,
-                        scene,
-                        family,
-                        &draft.points,
-                        draft.direction,
-                    )
-                    .map_err(|error| error.to_string())
-                })
-        } else {
-            None
-        };
-        let (art_edits, art_warning) = match art_result {
-            Some(Ok(edits)) => (edits, None),
-            Some(Err(error)) => (Vec::new(), Some(error)),
-            None if self.auto_art => (Vec::new(), Some(tr!("当前环境没有隧道口素材").to_owned())),
-            None => (Vec::new(), None),
-        };
-        if direction_only && let Some(warning) = &art_warning {
-            anyhow::bail!("{warning}");
-        }
-        let art_backups: Vec<_> = art_edits
-            .iter()
-            .map(|(cell, placed)| {
-                (
-                    *cell,
-                    ra2_map_scene::terrain_tools::value(&placement_doc, scene, *cell),
-                    *placed,
-                )
-            })
-            .collect();
-        let encoded = encoded.unwrap_or_else(|| serialize(entry, exit, steps[0] as u8, &steps));
-        let tunnel_key = match &target {
-            Target::IniLine(_) => replaced_tunnel.as_ref().unwrap().key.clone(),
-            Target::IniNew(_, key) => key.clone(),
-            _ => unreachable!("tunnel targets are INI entries"),
-        };
-        let reverse = if direction_only {
-            previous_reverse.cloned()
-        } else {
-            ensure!(entry != exit, "{}", tr!("隧道入口和出口必须位于不同格子"));
-            if let Some(exit_row) = physical
-                .iter()
-                .filter(foreign)
-                .rev()
-                .find(|row| row.entry == exit)
-            {
-                // Native direction-8 admission reads the exit Cell's [Tubes]
-                // record (Unit 0x0073F218, Infantry 0x0051BFFD).
-                ensure!(admits_exit(exit_row), "{}", tr!("出口格已有无效的隧道记录"));
-                None
-            } else if let Some(reverse) = previous_reverse {
-                Some(reverse.clone())
-            } else {
-                let key = next_key(source_doc, Some(&tunnel_key))?;
-                Some((Target::IniNew("Tubes".into(), key.clone()), key))
-            }
-        };
         let doc = editor
             .session
             .document
             .as_mut()
             .context(tr!("没有可编辑地图"))?;
-        doc.atomic(|doc| {
-            if let Some(tunnel) = &replaced_tunnel {
-                restore_portal_backups(doc, scene, tunnel)?;
-            }
-            for &cell in &draft.points {
-                doc.check_cell(cell)
-                    .map_err(|_| anyhow::anyhow!(tr!("路径格子超出可用地图范围")))?;
-            }
-            doc.set(target.clone(), Some(Value::Ini(encoded)))?;
-            if !direction_only {
-                if let Some((reverse_target, key)) = &reverse {
-                    let back: Vec<_> = reverse_steps(&steps).collect();
-                    doc.set(
-                        reverse_target.clone(),
-                        Some(Value::Ini(serialize(exit, entry, back[0] as u8, &back))),
-                    )?;
-                    doc.set_ini(REVERSE_SECTION, &tunnel_key, Some(key.as_bytes().to_vec()))?;
-                } else {
-                    if let Some((reverse_target, _)) = previous_reverse {
-                        doc.set(reverse_target.clone(), None)?;
-                    }
-                    doc.set_ini(REVERSE_SECTION, &tunnel_key, None)?;
-                }
-            }
-            if !direction_only && let Some(tunnel) = &replaced_tunnel {
-                check_exit_dependencies(&physical, &physical_rows(doc), tunnel)?;
-            }
-            doc.set_ini(
-                PORTAL_FACING_SECTION,
-                &tunnel_key,
-                Some(draft.direction.to_string().into_bytes()),
-            )?;
-            for (cell, terrain) in &art_edits {
-                doc.set(Target::Terrain(*cell), Some(Value::Terrain(*terrain)))?;
-            }
-            for (cell, terrain, placed) in &art_backups {
-                let key = portal_backup_key(
-                    match &target {
-                        Target::IniLine(_) => replaced_tunnel
-                            .as_ref()
-                            .map_or("0", |tunnel| tunnel.key.as_str()),
-                        Target::IniNew(_, key) => key,
-                        _ => unreachable!("tunnel targets are INI entries"),
-                    },
-                    *cell,
-                );
-                doc.set_ini(
-                    PORTAL_BACKUP_SECTION,
-                    &key,
-                    Some(serialize_portal_backup(*cell, *terrain, *placed)),
-                )?;
-            }
-            Ok(())
-        })?;
+        let RouteResult {
+            target,
+            replacing,
+            art_warning,
+            has_art,
+        } = apply_route(doc, scene, draft, encoded, self.auto_art, self.art_family)?;
         editor.commit(
             scene,
             if direction_only {
@@ -1504,7 +1958,7 @@ impl TunnelEdit {
             } else {
                 tr!("已保存路径；未自动放置洞口素材：{arg0}", arg0 = error)
             }
-        } else if art_edits.is_empty() {
+        } else if !has_art {
             if replacing {
                 tr!("已替换所选隧道路径；可撤销。").into()
             } else {

@@ -2,6 +2,123 @@ use super::*;
 use crate::test_support::{editor, terrain_scene};
 
 #[test]
+fn interaction_cancel_restores_predrag_region_selection_and_clipboard() {
+    let (mut e, _, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    e.tool = Tool::Region;
+    e.gesture.region.cells = BTreeSet::from([[20, 20]]);
+    e.region_action(&scene, Action::Copy);
+    let clipboard = e.region_clipboard_summary();
+    let bytes = e.document().unwrap().snapshot().bytes().unwrap();
+    let history = e.document().unwrap().history_token(false);
+    let selection = e.gesture.region.cells.clone();
+    e.pointer(&scene, Some([22, 20]), true, true, false, None);
+    e.pointer(&scene, Some([24, 22]), false, true, false, None);
+    assert_eq!(e.interaction_state()["gesture"], "region_selection");
+    assert_ne!(e.gesture.region.cells, selection);
+    e.cancel_operation(&scene);
+    assert_eq!(e.gesture.region.cells, selection);
+    assert_eq!(e.region_clipboard_summary(), clipboard);
+    assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), bytes);
+    assert_eq!(e.document().unwrap().history_token(false), history);
+    assert_eq!(e.interaction_state()["active"], false);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn clipboard_parser_rejects_ambiguous_or_incompatible_content_without_changing_gui() {
+    let (mut e, _, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    let clip = Clipboard::capture(
+        e.document().unwrap(),
+        &BTreeSet::from([[20, 20]]),
+        Default::default(),
+    )
+    .unwrap();
+    e.publish_region_clipboard(Some(std::sync::Arc::new(clip.clone())));
+    let before = e.region_clipboard_summary();
+    let original = serde_json::to_value(&clip).unwrap();
+    let mut cases = Vec::new();
+    let mut bad = original.clone();
+    bad["theater"] = serde_json::json!("SNOW");
+    cases.push(bad);
+    let mut bad = original.clone();
+    bad["resource_profile"] = serde_json::json!("another-mod");
+    cases.push(bad);
+    let mut bad = original.clone();
+    bad["origin"] = serde_json::json!([19, 20]);
+    cases.push(bad);
+    let mut bad = original.clone();
+    bad["cells"][0]["terrain"]["level"] = serde_json::json!(128);
+    cases.push(bad);
+    let mut bad = original.clone();
+    bad["cells"][0]["cell_tag"] = serde_json::json!([0]);
+    cases.push(bad);
+    let record = crate::document::Record {
+        section: "Units".into(),
+        key: "0".into(),
+        value: b"Neutral,TEST,256,21,20,0".to_vec(),
+        coordinate_radix: 1000,
+        derelict: false,
+    };
+    let mut bad = original.clone();
+    bad["records"] = serde_json::json!([[1, record]]);
+    cases.push(bad);
+    for bad in cases {
+        assert!(
+            e.import_region_clipboard(&format!("{CLIPBOARD_PREFIX}{bad}"))
+                .is_err()
+        );
+        assert_eq!(e.region_clipboard_summary(), before);
+    }
+    let mut oversized = clip;
+    oversized.cells = vec![oversized.cells[0].clone(); 4097];
+    assert!(Editor::validate_agent_clipboard_budget(&oversized).is_err());
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn shared_region_configuration_drives_actual_future_gestures_without_document_edits() {
+    use ra2_map_mcp::contracts::SelectionAction;
+    let (mut e, _, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    e.activate_tool(Tool::Region);
+    let bytes = e.document().unwrap().snapshot().bytes().unwrap();
+    let click = |e: &mut Editor, at| {
+        e.pointer(&scene, Some(at), true, true, false, None);
+        e.pointer(&scene, Some(at), false, false, true, None);
+    };
+    click(&mut e, [20, 20]);
+    let mut config = e.region_configuration();
+    config.selection_action = SelectionAction::Add;
+    config.custom = true;
+    e.set_region_configuration(&config);
+    click(&mut e, [21, 20]);
+    assert_eq!(e.agent_selection(), BTreeSet::from([[20, 20], [21, 20]]));
+    config.selection_action = SelectionAction::Subtract;
+    e.set_region_configuration(&config);
+    click(&mut e, [20, 20]);
+    assert_eq!(e.agent_selection(), BTreeSet::from([[21, 20]]));
+    config.selection_action = SelectionAction::Replace;
+    config.custom = false;
+    e.set_region_configuration(&config);
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    e.pointer(&scene, Some([21, 21]), false, false, true, None);
+    assert_eq!(
+        e.agent_selection(),
+        BTreeSet::from([[20, 20], [20, 21], [21, 20], [21, 21]])
+    );
+    assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), bytes);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn region_drag_crops_outside_size_and_tracks_reentry_in_both_selection_modes() {
     let (mut e, _, root) = editor();
     let scene = terrain_scene();

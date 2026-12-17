@@ -266,6 +266,8 @@ fn pending_extension_writes_cannot_replace_each_other() {
         Some(b"\0asm\x01\0\0\0"),
     )
     .unwrap();
+    // Keep both fake operations genuinely in flight. Dropping a sender makes
+    // its receiver disconnected, so the next UI poll may finish the worker.
     let (_build_send, build_receive) = mpsc::channel();
     let (_write_send, write_receive) = mpsc::channel();
     let state = std::cell::RefCell::new(WasmMissionUi {
@@ -310,7 +312,9 @@ fn pending_extension_writes_cannot_replace_each_other() {
             .accesskit_node()
             .is_disabled()
     );
-    assert!(!harness.get_by_label("Build").accesskit_node().is_disabled());
+    assert!(harness.get_by_label("Build").accesskit_node().is_disabled());
+    assert!(state.borrow().worker.is_some());
+    assert!(state.borrow().build_worker.is_none());
     drop(harness);
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();

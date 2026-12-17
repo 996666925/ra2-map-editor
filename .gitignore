@@ -7,6 +7,7 @@
 /docs/*
 !/docs/user-guide.md
 !/docs/cli.md
+!/docs/agent-guide.md
 
 # Local editor settings
 /.idea/
@@ -14,6 +15,7 @@
 /.vs/
 
 # Local verification, playtest and recovery output
+/.local
 *.log
 /logs/
 /playtest/

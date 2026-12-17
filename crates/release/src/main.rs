@@ -69,7 +69,15 @@ fn main() -> Result<()> {
     let suffix = if os == "windows" { ".exe" } else { "" };
 
     let mut command = Command::new(&cargo);
-    command.args(["build", "--locked", "--release", "-p", "ra2-map-editor"]);
+    command.args([
+        "build",
+        "--locked",
+        "--release",
+        "-p",
+        "ra2-map-editor",
+        "-p",
+        "ra2-map-mcp",
+    ]);
     if let Some(target) = &target {
         command.args(["--target", target]);
     }
@@ -112,11 +120,12 @@ fn package(binary: &Path, dist: &Path, platform: &str, suffix: &str, stable: boo
     let executable = staging.path().join(&name);
     fs::copy(binary, &executable).with_context(|| format!("package {}", binary.display()))?;
 
-    // Every platform gets an editor-only ZIP. Keep the raw executable
+    // Every platform gets the editor and its stdio MCP bridge. Keep the raw executable
     // separately for existing launchers and update manifests.
     let zip_name = format!("{stem}.zip");
     let zip_path = staging.path().join(&zip_name);
-    write_package_zip(&zip_path, &executable, suffix)?;
+    let bridge = binary.with_file_name(format!("ra2-map-mcp{suffix}"));
+    write_package_zip(&zip_path, &executable, &bridge, suffix)?;
 
     let mut manifest_path = None;
     if stable && suffix == ".exe" {
@@ -150,7 +159,7 @@ fn package(binary: &Path, dist: &Path, platform: &str, suffix: &str, stable: boo
     Ok(())
 }
 
-fn write_package_zip(path: &Path, executable: &Path, suffix: &str) -> Result<()> {
+fn write_package_zip(path: &Path, executable: &Path, bridge: &Path, suffix: &str) -> Result<()> {
     let mut zip = ZipWriter::new(File::create(path)?);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let executable_name = if suffix == ".exe" {
@@ -163,11 +172,19 @@ fn write_package_zip(path: &Path, executable: &Path, suffix: &str) -> Result<()>
         file_options(options, &fs::metadata(executable)?),
     )?;
     io::copy(&mut File::open(executable)?, &mut zip)?;
+    zip.start_file(
+        format!("ra2-map-mcp{suffix}"),
+        file_options(options, &fs::metadata(bridge)?),
+    )?;
+    io::copy(&mut File::open(bridge)?, &mut zip)?;
     zip.start_file("README.md", options)?;
     let readme = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join("README.md");
     io::copy(&mut File::open(readme)?, &mut zip)?;
+    zip.start_file("AGENT.md", options)?;
+    let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/agent-guide.md");
+    io::copy(&mut File::open(guide)?, &mut zip)?;
     zip.finish()?;
     Ok(())
 }
@@ -197,6 +214,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join(format!("editor{suffix}"));
         fs::write(&binary, BINARY).unwrap();
+        fs::write(
+            binary.with_file_name(format!("ra2-map-mcp{suffix}")),
+            b"MCP bridge",
+        )
+        .unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -246,7 +268,15 @@ mod tests {
             .map(|name| name.unwrap().into_owned())
             .collect();
         entries.sort();
-        assert_eq!(entries, ["README.md".to_owned(), executable_name.clone()]);
+        assert_eq!(
+            entries,
+            [
+                "AGENT.md".to_owned(),
+                "README.md".to_owned(),
+                executable_name.clone(),
+                format!("ra2-map-mcp{suffix}")
+            ]
+        );
         let mut executable = archive.by_name(&executable_name).unwrap();
         assert!(!executable.is_dir());
         let mut bytes = Vec::new();
@@ -307,6 +337,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join("editor.exe");
         fs::write(&binary, BINARY).unwrap();
+        fs::write(root.path().join("ra2-map-mcp.exe"), b"MCP bridge").unwrap();
         let dist = root.path().join("dist");
         let old_toolchain = dist.join("mission-toolchain");
         fs::create_dir_all(&old_toolchain).unwrap();
@@ -327,7 +358,15 @@ mod tests {
             .map(|name| name.unwrap().into_owned())
             .collect();
         entries.sort();
-        assert_eq!(entries, ["README.md", "ra2-map-editor.exe"]);
+        assert_eq!(
+            entries,
+            [
+                "AGENT.md",
+                "README.md",
+                "ra2-map-editor.exe",
+                "ra2-map-mcp.exe"
+            ]
+        );
         assert_eq!(fs::read_dir(&dist).unwrap().count(), 4);
     }
 

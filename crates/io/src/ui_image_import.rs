@@ -73,106 +73,266 @@ pub fn attach_folder(config: &mut MapResources, folder: &Path) {
     config.high_priority.insert(0, ResourcePath::map(folder));
 }
 
-pub fn import_png(source: &Path, map: &Path, reserved: &[String]) -> Result<ImportedImage> {
-    ensure!(map.is_file(), "请先保存地图，再导入图片");
-    let map = map.canonicalize()?;
-    let parent = map.parent().context("地图路径没有父目录")?;
-    let mut input = Vec::new();
-    File::open(source)?
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut input)?;
-    let converted = convert_png(&input)?;
-    // Reject broken existing sidecars before creating any resource files.
-    let mut config = MapResources::read(&map)?.unwrap_or_default();
-    let mut folder_name = map.file_name().context("地图文件名无效")?.to_os_string();
-    folder_name.push(".assets");
-    let assets = parent.join(folder_name);
-    fs::create_dir_all(&assets)?;
-    let assets = assets.canonicalize()?;
+/// Frozen PNG conversion and publication targets. Preparation never creates files.
+pub struct PreparedImageImport {
+    pub name: String,
+    pub folder: PathBuf,
+    pub path: PathBuf,
+    pub map: PathBuf,
+    pub source: PathBuf,
+    pub bytes: Vec<u8>,
+    pub size: [u32; 2],
+    pub partial_alpha: bool,
+    source_digest: String,
+    map_digest: String,
+    sidecar_digest: Option<String>,
+    target_digest: Option<String>,
+    sidecar_bytes: Vec<u8>,
+}
+fn digest(bytes: &[u8]) -> String {
+    vera20k_core::util::sha256::sha256_hex(bytes)
+}
+fn bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
     ensure!(
-        assets.starts_with(parent) && assets != parent,
-        "地图素材目录不能指向地图目录以外的位置"
+        bytes.len() as u64 <= limit,
+        "Import input exceeds byte budget"
     );
+    Ok(bytes)
+}
+fn optional_digest(path: &Path, limit: u64) -> Result<Option<String>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            ensure!(
+                metadata.is_file() && !metadata.file_type().is_symlink(),
+                "Import path must be a regular file"
+            );
+            Ok(Some(digest(&bounded(path, limit)?)))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+// Existing directories must remain inside the selected map; absent ones stay absent in prepare.
+fn local_folder(map: &Path) -> Result<PathBuf> {
+    let parent = map.parent().context("Map has no parent")?;
+    let mut name = map
+        .file_name()
+        .context("Map has no filename")?
+        .to_os_string();
+    name.push(".assets");
+    let assets = parent.join(name);
+    let assets = if assets.exists() {
+        let actual = assets.canonicalize()?;
+        ensure!(
+            actual.starts_with(parent) && actual != parent && actual.is_dir(),
+            "Map assets directory escapes map directory"
+        );
+        actual
+    } else {
+        assets
+    };
     let folder = assets.join("ui");
-    fs::create_dir_all(&folder)?;
-    let folder = folder.canonicalize()?;
-    ensure!(
-        folder.starts_with(&assets) && folder != assets,
-        "图片目录不能指向地图素材目录以外的位置"
-    );
-    let stem: String = source
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("image")
-        .chars()
-        .take(24)
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_lowercase()
+    if folder.exists() {
+        let actual = folder.canonicalize()?;
+        ensure!(
+            actual.starts_with(&assets) && actual != assets && actual.is_dir(),
+            "UI directory escapes map assets"
+        );
+        Ok(actual)
+    } else {
+        Ok(folder)
+    }
+}
+impl PreparedImageImport {
+    pub fn prepare(source: &Path, map: &Path, reserved: &[String]) -> Result<Self> {
+        ensure!(map.is_file(), "请先保存地图，再导入图片");
+        let map = map.canonicalize()?;
+        let source = source.canonicalize()?;
+        let input = bounded(&source, MAX_BYTES)?;
+        let source_digest = digest(&input);
+        let converted = convert_png(&input)?;
+        let image = vera20k_core::assets::pcx_file::PcxFile::from_bytes(&converted.bytes)?;
+        let size = [u32::from(image.width), u32::from(image.height)];
+        let sidecar = MapResources::sidecar(&map);
+        let sidecar_digest = optional_digest(&sidecar, 65536)?;
+        let mut config = MapResources::read(&map)?.unwrap_or_default();
+        ensure!(
+            optional_digest(&sidecar, 65536)? == sidecar_digest,
+            "Resource sidecar changed while preparing"
+        );
+        let folder = local_folder(&map)?;
+        let stem: String = source
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("image")
+            .chars()
+            .take(24)
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() {
+                    ch.to_ascii_lowercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let stem = stem.trim_matches('_');
+        let stem = if stem.is_empty() { "image" } else { stem };
+        let hash = ra2_map_assets::profile::hash(&converted.bytes);
+        let prefix = format!("mui_{stem}_{hash:016x}");
+        let reserved: BTreeSet<_> = reserved
+            .iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        let mut selected = None;
+        for suffix in 0..1000 {
+            let name = if suffix == 0 {
+                format!("{prefix}.pcx")
             } else {
-                '_'
-            }
-        })
-        .collect();
-    let stem = stem.trim_matches('_');
-    let stem = if stem.is_empty() { "image" } else { stem };
-    let hash = ra2_map_assets::profile::hash(&converted.bytes);
-    let prefix = format!("mui_{stem}_{hash:016x}");
-    let reserved: BTreeSet<_> = reserved
-        .iter()
-        .map(|name| name.to_ascii_lowercase())
-        .collect();
-    let mut selected = None;
-    for suffix in 0..1000 {
-        let name = if suffix == 0 {
-            format!("{prefix}.pcx")
-        } else {
-            format!("{prefix}_{suffix}.pcx")
-        };
-        let path = folder.join(&name);
-        if path.is_file() {
-            let mut existing = Vec::new();
-            File::open(&path)?
-                .take(MAX_BYTES + 1)
-                .read_to_end(&mut existing)?;
-            if existing == converted.bytes {
-                selected = Some((name, path, false));
+                format!("{prefix}_{suffix}.pcx")
+            };
+            let path = folder.join(&name);
+            let existing = optional_digest(&path, MAX_BYTES)?;
+            if existing.as_deref() == Some(digest(&converted.bytes).as_str()) {
+                selected = Some((name, path, existing));
                 break;
             }
-            continue;
+            if existing.is_some() || reserved.contains(&name) {
+                continue;
+            }
+            selected = Some((name, path, None));
+            break;
         }
-        if reserved.contains(&name) {
-            continue;
-        }
-        let mut file = match File::create_new(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.into()),
+        let (name, path, target_digest) = selected.context("无法为导入图片分配不冲突的文件名")?;
+        attach_folder(&mut config, &folder);
+        let sidecar_bytes = config.stored_bytes_with_pending_directory(&map, &folder)?;
+        let map_digest = optional_digest(&map, 256 * 1024 * 1024)?.context("Map disappeared")?;
+        let prepared = Self {
+            name,
+            folder,
+            path,
+            map,
+            source,
+            bytes: converted.bytes,
+            size,
+            partial_alpha: converted.partial_alpha,
+            source_digest,
+            map_digest,
+            sidecar_digest,
+            target_digest,
+            sidecar_bytes,
         };
-        let result = file
-            .write_all(&converted.bytes)
-            .and_then(|_| file.sync_all());
-        drop(file);
-        if let Err(error) = result {
-            let _ = fs::remove_file(&path);
-            return Err(error.into());
-        }
-        selected = Some((name, path, true));
-        break;
+        prepared.check()?;
+        Ok(prepared)
     }
-    let (name, path, created) = selected.context("无法为导入图片分配不冲突的文件名")?;
-    attach_folder(&mut config, &folder);
-    if let Err(error) = config.write(&map) {
+    pub fn sidecar(&self) -> PathBuf {
+        MapResources::sidecar(&self.map)
+    }
+    pub fn output(&self) -> serde_json::Value {
+        serde_json::json!({"operation":"import_ui_png","name":self.name,"path":self.path,"folder":self.folder,"sidecar":self.sidecar(),"size":self.size,"partial_alpha":self.partial_alpha,"png_sha256":self.source_digest,"pcx_sha256":digest(&self.bytes),"sidecar_sha256":digest(&self.sidecar_bytes),"resource_refresh_required":true,"binding_tool":"map_ui_edit.art_reference","undo_policy":"file_effects_not_map_history"})
+    }
+    pub fn check(&self) -> Result<()> {
+        ensure!(
+            optional_digest(&self.source, MAX_BYTES)?.as_ref() == Some(&self.source_digest),
+            "PNG source changed after preparation"
+        );
+        ensure!(
+            optional_digest(&self.map, 256 * 1024 * 1024)?.as_ref() == Some(&self.map_digest),
+            "Map file changed after preparation"
+        );
+        ensure!(
+            optional_digest(&self.sidecar(), 65536)? == self.sidecar_digest,
+            "Resource sidecar changed after preparation"
+        );
+        ensure!(
+            local_folder(&self.map)? == self.folder,
+            "UI import folder changed after preparation"
+        );
+        ensure!(
+            optional_digest(&self.path, MAX_BYTES)? == self.target_digest,
+            "PCX destination changed after preparation"
+        );
+        Ok(())
+    }
+    pub fn apply(self) -> Result<ImportedImage> {
+        self.check()?;
+        fs::create_dir_all(&self.folder)?;
+        ensure!(
+            local_folder(&self.map)? == self.folder,
+            "UI import folder changed during publication"
+        );
+        let created = self.target_digest.is_none();
         if created {
-            let _ = fs::remove_file(path);
+            let mut temp = tempfile::NamedTempFile::new_in(&self.folder)?;
+            temp.write_all(&self.bytes)?;
+            temp.as_file().sync_all()?;
+            self.check()?;
+            temp.persist_noclobber(&self.path).map_err(|e| e.error)?;
         }
-        return Err(error);
+        let result = (|| -> Result<()> {
+            ensure!(
+                optional_digest(&self.source, MAX_BYTES)?.as_ref() == Some(&self.source_digest),
+                "PNG source changed during publication"
+            );
+            ensure!(
+                optional_digest(&self.map, 256 * 1024 * 1024)?.as_ref() == Some(&self.map_digest),
+                "Map file changed during publication"
+            );
+            ensure!(
+                optional_digest(&self.sidecar(), 65536)? == self.sidecar_digest,
+                "Resource sidecar changed during publication"
+            );
+            ensure!(
+                optional_digest(&self.path, MAX_BYTES)?.as_deref()
+                    == Some(digest(&self.bytes).as_str()),
+                "Published PCX changed during publication"
+            );
+            let parent = self.map.parent().unwrap();
+            let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+            temp.write_all(&self.sidecar_bytes)?;
+            temp.as_file().sync_all()?;
+            ensure!(
+                optional_digest(&self.sidecar(), 65536)? == self.sidecar_digest,
+                "Resource sidecar changed before publication"
+            );
+            ensure!(
+                local_folder(&self.map)? == self.folder,
+                "UI folder changed before sidecar publication"
+            );
+            ensure!(
+                optional_digest(&self.map, 256 * 1024 * 1024)?.as_ref() == Some(&self.map_digest),
+                "Map changed before sidecar publication"
+            );
+            ensure!(
+                optional_digest(&self.path, MAX_BYTES)?.as_deref()
+                    == Some(digest(&self.bytes).as_str()),
+                "PCX changed before sidecar publication"
+            );
+            temp.persist(self.sidecar()).map_err(|e| e.error)?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            if created
+                && optional_digest(&self.path, MAX_BYTES)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    == Some(digest(&self.bytes).as_str())
+            {
+                let _ = fs::remove_file(&self.path);
+            }
+            return Err(error);
+        }
+        Ok(ImportedImage {
+            name: self.name,
+            folder: self.folder,
+            partial_alpha: self.partial_alpha,
+        })
     }
-    Ok(ImportedImage {
-        name,
-        folder,
-        partial_alpha: converted.partial_alpha,
-    })
+}
+pub fn import_png(source: &Path, map: &Path, reserved: &[String]) -> Result<ImportedImage> {
+    PreparedImageImport::prepare(source, map, reserved)?.apply()
 }
 
 #[cfg(test)]
@@ -192,6 +352,73 @@ mod tests {
         )
         .unwrap();
         out.into_inner()
+    }
+
+    #[test]
+    fn prepared_import_is_frozen_zero_write_and_checks_every_external_input() {
+        for changed in ["source", "map", "sidecar", "target"] {
+            let root = tempfile::tempdir().unwrap();
+            let map = root.path().join("test.map");
+            let source = root.path().join("test.png");
+            fs::write(&map, b"[Basic]\r\nName=original\r\n").unwrap();
+            fs::write(&source, png(2, 1, &[1, 2, 3, 255, 4, 5, 6, 127])).unwrap();
+            let prepared = PreparedImageImport::prepare(&source, &map, &[]).unwrap();
+            assert!(!prepared.folder.exists());
+            assert!(!prepared.sidecar().exists());
+            assert_eq!(prepared.size, [2, 1]);
+            assert!(prepared.partial_alpha);
+            let path = match changed {
+                "source" => source,
+                "map" => map,
+                "sidecar" => prepared.sidecar(),
+                _ => {
+                    fs::create_dir_all(&prepared.folder).unwrap();
+                    prepared.path.clone()
+                }
+            };
+            fs::write(&path, b"external content").unwrap();
+            let output = prepared.path.clone();
+            let sidecar = prepared.sidecar();
+            assert!(prepared.check().is_err(), "{changed}");
+            assert!(prepared.apply().is_err(), "{changed}");
+            assert_eq!(fs::read(&path).unwrap(), b"external content");
+            if changed != "target" {
+                assert!(!output.exists());
+            }
+            if changed != "sidecar" {
+                assert!(!sidecar.exists());
+            }
+        }
+    }
+
+    #[test]
+    fn prepared_import_publishes_exact_bytes_and_relative_config_then_reuses_content() {
+        let root = tempfile::tempdir().unwrap();
+        let map = root.path().join("test.map");
+        let source = root.path().join("test.png");
+        fs::write(&map, b"[Basic]\r\nName=original\r\n").unwrap();
+        fs::write(&source, png(1, 1, &[7, 8, 9, 255])).unwrap();
+        let prepared = PreparedImageImport::prepare(&source, &map, &[]).unwrap();
+        let bytes = prepared.bytes.clone();
+        let path = prepared.path.clone();
+        let sidecar = prepared.sidecar();
+        let config = prepared.sidecar_bytes.clone();
+        let name = prepared.name.clone();
+        prepared.apply().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read(&sidecar).unwrap(), config);
+        assert!(
+            !String::from_utf8(config)
+                .unwrap()
+                .contains(&root.path().display().to_string().replace('\\', "\\\\"))
+        );
+        let prepared = PreparedImageImport::prepare(&source, &map, &[name.clone()]).unwrap();
+        assert_eq!(prepared.name, name);
+        assert!(prepared.target_digest.is_some());
+        prepared.apply().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        let decoded = PcxFile::from_bytes(&bytes).unwrap();
+        assert_eq!(decoded.to_rgba(None), [7, 8, 9, 255]);
     }
 
     #[test]

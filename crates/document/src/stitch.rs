@@ -12,6 +12,44 @@ use std::sync::Arc;
 #[path = "stitch_storage.rs"]
 mod storage;
 
+/// The exact bytes read when a file was imported, independent of later edits
+/// to either the source file or the layer's name and position.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SourceProvenance {
+    pub source: String,
+    pub source_sha256: String,
+    pub byte_length: u64,
+}
+
+impl SourceProvenance {
+    pub fn new(source: String, bytes: &[u8]) -> Result<Self> {
+        let provenance = Self {
+            source,
+            source_sha256: vera20k_core::util::sha256::sha256_hex(bytes),
+            byte_length: bytes.len() as u64,
+        };
+        provenance.validate()?;
+        Ok(provenance)
+    }
+
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.source.is_empty() && self.source.chars().count() <= 32767,
+            "独立地图来源路径无效"
+        );
+        ensure!(
+            self.source_sha256.len() == 64
+                && self.source_sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+            "独立地图来源摘要无效"
+        );
+        ensure!(
+            (1..=crate::source::MAX_SOURCE_BYTES as u64).contains(&self.byte_length),
+            "独立地图来源大小无效"
+        );
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub struct Piece {
     pub name: String,
@@ -19,6 +57,7 @@ pub struct Piece {
     pub clip: Arc<Clipboard>,
     pub offset: [i32; 2],
     pub max_level: u8,
+    pub provenance: Option<SourceProvenance>,
     extent: [[i32; 2]; 2],
 }
 
@@ -38,6 +77,7 @@ impl Piece {
             clip: Arc::new(clip),
             offset,
             max_level,
+            provenance: None,
             extent: [[1 - width, width + 1], [width + 1, width + 2 * height + 1]],
         }
     }
@@ -203,6 +243,18 @@ impl Workspace {
             clip,
             [base[0] + center, base[1] + center],
         ));
+        Ok(())
+    }
+
+    pub fn import_with_provenance(
+        &mut self,
+        name: String,
+        source: &MapDocument,
+        provenance: SourceProvenance,
+    ) -> Result<()> {
+        provenance.validate()?;
+        self.import(name, source)?;
+        self.pieces.last_mut().unwrap().provenance = Some(provenance);
         Ok(())
     }
 

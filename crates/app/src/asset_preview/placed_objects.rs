@@ -14,6 +14,7 @@ pub(super) struct AppliedScene {
     sections: Vec<String>,
 }
 
+#[derive(Clone)]
 struct Entry {
     owner: u64,
     section: String,

@@ -30,4 +30,4 @@ ra2-map-assets = { workspace = true, features = ["test-support"] }
 # Keep the host-only Job bindings on the already-locked 0.59 line. Unifying
 # these extra features into the engine's 0.61 graph needlessly rebuilds its
 # large native parser/simulation stack for a host-only implementation detail.
-windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }

@@ -6,20 +6,20 @@ use ra2_map_document::region::{self, Clipboard};
 use ra2_map_scene::{placement, terrain_tools};
 use std::collections::BTreeSet;
 
-pub(super) struct Options {
-    pub(super) auto_lat: bool,
-    pub(super) auto_walls: bool,
-    pub(super) allow_overlap: bool,
+pub(crate) struct Options {
+    pub(crate) auto_lat: bool,
+    pub(crate) auto_walls: bool,
+    pub(crate) allow_overlap: bool,
 }
 
-pub(super) struct PasteResult {
-    pub(super) touched: BTreeSet<Cell>,
-    pub(super) cells: BTreeSet<Cell>,
+pub(crate) struct PasteResult {
+    pub(crate) touched: BTreeSet<Cell>,
+    pub(crate) cells: BTreeSet<Cell>,
 }
 
 /// Clear the captured selection and repair dependent terrain in one document
 /// transaction. The caller owns symmetry scheduling and history publication.
-pub(super) fn cut(
+pub(crate) fn cut(
     document: &mut MapDocument,
     scene: &MapScene,
     clipboard: &Clipboard,
@@ -53,7 +53,7 @@ pub(super) fn cut(
 
 /// Validate and apply one paste/move as a single atomic edit, including the
 /// occupied footprints required by automatic LAT and wall reconnection.
-pub(super) fn paste(
+pub(crate) fn paste(
     document: &mut MapDocument,
     scene: &MapScene,
     clipboard: &Clipboard,
@@ -62,6 +62,18 @@ pub(super) fn paste(
     options: &Options,
 ) -> Result<PasteResult> {
     let plan = clipboard.plan(document, anchor)?;
+    paste_plan(document, scene, clipboard, &plan, moving, options)
+}
+
+/// Publish an already mapped region with the same placement, reference and repair rules.
+pub(crate) fn paste_plan(
+    document: &mut MapDocument,
+    scene: &MapScene,
+    clipboard: &Clipboard,
+    plan: &region::PastePlan,
+    moving: bool,
+    options: &Options,
+) -> Result<PasteResult> {
     let ignored = if moving {
         clipboard.records.iter().map(|(id, _)| *id).collect()
     } else {

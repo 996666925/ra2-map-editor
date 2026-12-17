@@ -239,12 +239,8 @@ pub(super) fn show(
     }
     let reparent = parent_picker(ui, draft, index);
     // Ask the existing preview model for the natural size, without writing dimensions.
-    let mut natural_draft = draft.clone();
-    natural_draft.parts[index].fields.retain(|(key, _)| {
-        !key.eq_ignore_ascii_case("Width") && !key.eq_ignore_ascii_case("Height")
-    });
     let art = PreviewArt::read(ui.ctx(), draft, resources);
-    let natural = art.size(&natural_draft, index, 0);
+    let natural = art.natural_size(draft, index);
     let size = art.size(draft, index, 0);
     let part = &mut draft.parts[index];
     let kind = field(part, "Type").unwrap_or("Text").to_ascii_lowercase();

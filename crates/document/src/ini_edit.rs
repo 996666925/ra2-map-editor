@@ -66,7 +66,7 @@ impl MapDocument {
         names
     }
 
-    /// Physical order and duplicate identities survive; pending additions follow.
+    /// Authoring fields in physical order; Ares exposes the last same-name row.
     pub fn ini_entries(&self, section: &str) -> Vec<(Target, String, Vec<u8>)> {
         let mut entries = self.physical_ini_entries(section);
         if self.base.reads_ares {
@@ -79,7 +79,9 @@ impl MapDocument {
         }
         entries
     }
-    pub(crate) fn physical_ini_entries(&self, section: &str) -> Vec<(Target, String, Vec<u8>)> {
+    /// All live physical fields, without dialect-dependent duplicate folding.
+    /// Pending additions follow the original physical lines.
+    pub fn physical_ini_entries(&self, section: &str) -> Vec<(Target, String, Vec<u8>)> {
         let mut out = Vec::new();
         for (line, row) in self.base.raw.entries(section) {
             let target = Target::IniLine(line);
@@ -96,6 +98,35 @@ impl MapDocument {
             }
         }
         out
+    }
+    /// Resolve a live physical field without decoding its value bytes.
+    pub fn ini_entry(&self, target: &Target) -> Option<(String, String, Vec<u8>)> {
+        let (section, key) = match target {
+            Target::IniLine(index) => {
+                let row = self.base.raw.lines.get(*index)?;
+                (row.section.as_str(), row.key.as_deref()?)
+            }
+            Target::IniNew(section, key) => (section.as_str(), key.as_str()),
+            _ => return None,
+        };
+        let Some(Value::Ini(bytes)) = self.value(target) else {
+            return None;
+        };
+        Some((section.into(), key.into(), bytes))
+    }
+    /// Explicit physical editing never removes or rewrites duplicate neighbours.
+    /// The normal field protection and value limits still apply through `set`.
+    pub fn set_ini_entry(
+        &mut self,
+        target: Target,
+        expected: &[u8],
+        value: Option<Vec<u8>>,
+    ) -> Result<()> {
+        let (_, _, bytes) = self.ini_entry(&target).ok_or_else(|| {
+            anyhow::anyhow!("INI physical entry does not exist in this document/candidate")
+        })?;
+        ensure!(bytes == expected, "INI expected raw bytes do not match");
+        self.set(target, value.map(Value::Ini))
     }
     pub fn ini_value(&self, section: &str, key: &str) -> Option<Vec<u8>> {
         let mut values = self

@@ -602,6 +602,95 @@ fn preview_options_reach_decoder_and_frame_requests_keep_committed_options() {
 }
 
 #[test]
+fn shared_image_settings_decode_actual_masks_preserve_latent_values_and_reject_atomically() {
+    use super::image_settings::PaletteChoice;
+    let fixture = raster_fixture();
+    let ctx = egui::Context::default();
+    let mut browser = browser(&ctx);
+    use_fixture(&mut browser, &fixture);
+    browser.open_name("picture.png".into(), 1);
+    finish_preview_request(&mut browser, &ctx);
+    browser.camera.pan(egui::vec2(10., 20.));
+    let initial = browser.image_settings();
+    let mut config = initial.clone();
+    config.checkerboard = !initial.checkerboard;
+    config.tmp_depth = !initial.tmp_depth;
+    browser.publish_image_settings(&config).unwrap();
+    assert!(browser.displayed.is_some() && browser.request_id.is_none());
+    assert_eq!(browser.image_settings(), config);
+    config.picture_view = PictureView::MaskGreen;
+    browser.publish_image_settings(&config).unwrap();
+    assert!(browser.displayed.is_none() && browser.request_id.is_some());
+    assert!(browser.pending_image_metadata.is_some());
+    finish_preview_request(&mut browser, &ctx);
+    assert_eq!(
+        browser.displayed.as_ref().unwrap().image.rgba,
+        [33, 33, 33, 255].repeat(2)
+    );
+    assert_eq!(browser.displayed.as_ref().unwrap().metadata.index, 1);
+    assert_eq!(
+        browser
+            .camera
+            .view(egui::vec2(200., 200.), egui::vec2(2., 1.))
+            .1,
+        egui::vec2(10., 20.)
+    );
+    for name in [
+        "../unittem.pal",
+        "C:/unittem.pal",
+        "rules.ini",
+        " unittem.pal",
+        "a\n.pal",
+    ] {
+        let before = browser.image_settings();
+        let mut bad = config.clone();
+        bad.palette = PaletteChoice::Named { name: name.into() };
+        bad.checkerboard = !config.checkerboard;
+        assert!(browser.publish_image_settings(&bad).is_err());
+        assert_eq!(browser.image_settings(), before);
+    }
+    // GUI local widget drafts publish through the same decoder path.
+    let before = browser.image_settings();
+    browser.options.picture_view = PictureView::MaskBlue;
+    browser.palette_draft = "typing unfinished".into();
+    browser.finish_image_settings(before);
+    assert_eq!(browser.palette_draft, "typing unfinished");
+    assert!(browser.displayed.is_none());
+    finish_preview_request(&mut browser, &ctx);
+    assert_eq!(
+        browser.displayed.as_ref().unwrap().image.rgba,
+        [77, 77, 77, 255].repeat(2)
+    );
+    browser.publish_image_settings(&initial).unwrap();
+    finish_preview_request(&mut browser, &ctx);
+    assert_eq!(
+        browser.displayed.as_ref().unwrap().image.rgba,
+        [7, 22, 99, 255].repeat(2)
+    );
+    browser.open_name("color.pcx".into(), 0);
+    finish_preview_request(&mut browser, &ctx);
+    let mut pcx = browser.image_settings();
+    pcx.pcx_color_key = false;
+    browser.publish_image_settings(&pcx).unwrap();
+    assert!(browser.displayed.is_none());
+    finish_preview_request(&mut browser, &ctx);
+    assert_eq!(
+        &browser.displayed.as_ref().unwrap().image.rgba[..4],
+        &[255, 0, 255, 255]
+    );
+    browser.open_name("gi.shp".into(), 0);
+    finish_preview_request(&mut browser, &ctx);
+    let mut missing = browser.image_settings();
+    missing.palette = PaletteChoice::Named {
+        name: "missing-impossible.pal".into(),
+    };
+    browser.publish_image_settings(&missing).unwrap();
+    assert!(browser.displayed.is_none());
+    finish_preview_request(&mut browser, &ctx);
+    assert!(browser.error.is_some() && browser.displayed.is_none());
+}
+
+#[test]
 fn picture_channel_buttons_decode_selected_frame_and_stop_playback() {
     let fixture = raster_fixture();
     let mut harness = harness([900., 600.], 0);
@@ -750,6 +839,33 @@ fn pcx_color_key_toggle_redecodes_pixels_without_picture_or_playback_controls() 
     }
 }
 
+#[test]
+fn picture_playback_uses_native_timing_and_gui_stop_control() {
+    let fixture = raster_fixture();
+    let mut h = harness([900., 600.], 0);
+    use_fixture(&mut h.state_mut().browser, &fixture);
+    h.state_mut().browser.open_name("picture.png".into(), 0);
+    finish_ui_preview_request(&mut h);
+    h.state_mut()
+        .browser
+        .publish_image_timing(4., true)
+        .unwrap();
+    for (index, delay) in [(0, 80.), (1, 160.), (2, 10.)] {
+        h.state_mut().browser.frame(index);
+        finish_ui_preview_request(&mut h);
+        assert_eq!(h.state().browser.frame_delay().as_secs_f64() * 1000., delay);
+    }
+    h.state_mut().browser.publish_image_playing(true);
+    h.step();
+    h.get_by_label(tr!("暂停")).click();
+    h.run();
+    assert!(!h.state().browser.playing);
+    h.state_mut()
+        .browser
+        .publish_image_timing(4., false)
+        .unwrap();
+    assert_eq!(h.state().browser.frame_delay().as_secs_f64() * 1000., 250.);
+}
 #[test]
 fn native_frame_delays_have_a_ten_millisecond_floor() {
     let ctx = egui::Context::default();
@@ -1392,3 +1508,72 @@ fn repeated_native_remap_clicks_keep_settings_actions_stationary() {
 
 #[path = "picture_lifecycle_tests.rs"]
 mod picture_lifecycle_tests;
+
+#[test]
+fn scene_dependency_reload_uses_real_bindings_and_recovers_after_decode_failure() {
+    use super::scene_controls::SceneDependencies;
+    use vera20k_core::assets::{hva_file::minimal_test_hva, vxl_file::minimal_test_vxl};
+    let fixture = ra2_map_assets::test_support::Fixture::with_startup_archives();
+    for stem in ["parts", "partstur", "partsbarl"] {
+        std::fs::write(fixture.0.join(format!("{stem}.vxl")), minimal_test_vxl()).unwrap();
+        std::fs::write(fixture.0.join(format!("{stem}.hva")), minimal_test_hva()).unwrap();
+    }
+    std::fs::write(fixture.0.join("chosen.hva"), minimal_test_hva()).unwrap();
+    std::fs::write(fixture.0.join("broken.vpl"), b"invalid").unwrap();
+    let ctx = egui::Context::default();
+    let mut browser = Browser::new(ctx.clone(), None, &AssetSelection::default()).unwrap();
+    use_fixture(&mut browser, &fixture);
+    browser.open_name("parts.vxl".into(), 0);
+    finish_preview_request(&mut browser, &ctx);
+    let original = browser.scene_dependency_configuration();
+    assert_eq!(browser.view3d.as_ref().unwrap().scene.parts.len(), 3);
+    for invalid in [
+        "../chosen.hva",
+        "/chosen.hva",
+        "C:/chosen.hva",
+        "chosen.vpl",
+        " chosen.hva",
+        "bad
+.hva",
+    ] {
+        let mut bad = original.clone();
+        bad.hva = invalid.into();
+        assert!(browser.reload_scene_dependencies(&bad).is_err());
+        assert_eq!(browser.scene_dependency_configuration(), original);
+    }
+    let chosen = SceneDependencies {
+        companions: false,
+        hva: "chosen.hva".into(),
+        vpl: String::new(),
+        model_sidecars: false,
+    };
+    browser.reload_scene_dependencies(&chosen).unwrap();
+    finish_preview_request(&mut browser, &ctx);
+    assert!(browser.error.is_none(), "{:?}", browser.error);
+    assert_eq!(browser.view3d.as_ref().unwrap().scene.parts.len(), 1);
+    assert!(
+        browser
+            .view3d
+            .as_ref()
+            .unwrap()
+            .scene
+            .dependencies
+            .iter()
+            .any(|d| d.name == "chosen.hva")
+    );
+    // The explicit GUI reload uses the same committed dependency configuration.
+    browser.reload_scene_dependencies(&chosen).unwrap();
+    finish_preview_request(&mut browser, &ctx);
+    let mut broken = chosen.clone();
+    broken.vpl = "broken.vpl".into();
+    browser.reload_scene_dependencies(&broken).unwrap();
+    finish_preview_request(&mut browser, &ctx);
+    assert!(browser.error.is_some());
+    assert!(browser.view3d.is_none());
+    assert_eq!(browser.scene_dependency_configuration(), broken);
+    browser.reload_scene_dependencies(&original).unwrap();
+    finish_preview_request(&mut browser, &ctx);
+    assert!(browser.error.is_none(), "{:?}", browser.error);
+    assert_eq!(browser.view3d.as_ref().unwrap().scene.parts.len(), 3);
+    assert_eq!(browser.scene_dependency_configuration(), original);
+}

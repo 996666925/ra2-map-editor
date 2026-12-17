@@ -2,6 +2,47 @@
 use super::*;
 use ra2_map_scene::placement;
 
+pub(crate) enum BrushVisit {
+    Duplicate,
+    Occupied,
+    Footprint(Vec<Cell>),
+}
+
+pub(crate) fn brush_segment(last: Option<Cell>, at: Cell) -> Vec<Cell> {
+    cell_line(last.unwrap_or(at), at)
+}
+
+/// GUI and typed path brushes reserve anchors once, then prevent provisional
+/// footprints from overlapping even when existing-object overlap is enabled.
+pub(crate) fn brush_visit(
+    visited: &mut BTreeSet<Cell>,
+    occupied: &BTreeSet<Cell>,
+    offsets: &[(i16, i16)],
+    cell: Cell,
+) -> Result<BrushVisit> {
+    if !visited.insert(cell) {
+        return Ok(BrushVisit::Duplicate);
+    }
+    let cells = offsets
+        .iter()
+        .map(|&(dx, dy)| {
+            let x = i32::from(cell[0]) + i32::from(dx);
+            let y = i32::from(cell[1]) + i32::from(dy);
+            ensure!(
+                (0..i32::from(MAX_CELL_SIDE)).contains(&x)
+                    && (0..i32::from(MAX_CELL_SIDE)).contains(&y),
+                "对象占地超出固定网格"
+            );
+            Ok([x as u16, y as u16])
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(if cells.iter().any(|cell| occupied.contains(cell)) {
+        BrushVisit::Occupied
+    } else {
+        BrushVisit::Footprint(cells)
+    })
+}
+
 #[derive(Default)]
 pub(super) struct ObjectBrush {
     gesture: Option<Gesture>,
@@ -18,6 +59,7 @@ struct Settings {
 }
 #[derive(Clone)]
 struct Gesture {
+    interaction_id: String,
     settings: Settings,
     occupancy: Arc<placement::Occupancy>,
     last: Option<Cell>,
@@ -34,6 +76,12 @@ struct ObjectSegment {
     feedback: BTreeSet<Cell>,
 }
 impl ObjectBrush {
+    pub(super) fn interaction_summary(&self) -> Option<serde_json::Value> {
+        let g = self.gesture.as_ref()?;
+        Some(
+            serde_json::json!({"id":g.interaction_id,"last":g.last,"visited":super::gesture::interaction_cells(g.visited.iter().copied()),"created":g.created.len()}),
+        )
+    }
     pub fn finish_segment(&mut self) {
         self.segment = None;
     }
@@ -98,6 +146,7 @@ impl Editor {
             self.gesture.object_brush.segment = None;
 
             self.gesture.object_brush.gesture = Some(Gesture {
+                interaction_id: ra2_map_mcp::identity("interaction"),
                 occupancy: Arc::new(placement::Occupancy::new(
                     self.session.document.as_ref().unwrap(),
                     scene,
@@ -158,7 +207,7 @@ impl Editor {
         let symmetry = self.gesture.pending_symmetry;
         if down || press || release {
             if let Some(at) = at {
-                let line = cell_line(g.last.unwrap_or(at), at);
+                let line = brush_segment(g.last, at);
                 g.last = Some(at);
                 for (cell, reflected) in line.into_iter().flat_map(|cell| {
                     let mirror = symmetry
@@ -167,30 +216,12 @@ impl Editor {
                         .into_iter()
                         .flatten()
                 }) {
-                    if !g.visited.insert(cell) {
-                        continue;
-                    }
-                    let footprint = g
-                        .settings
-                        .offsets
-                        .iter()
-                        .map(|&(dx, dy)| {
-                            let x = i32::from(cell[0]) + i32::from(dx);
-                            let y = i32::from(cell[1]) + i32::from(dy);
-                            ensure!(
-                                (0..i32::from(MAX_CELL_SIDE)).contains(&x)
-                                    && (0..i32::from(MAX_CELL_SIDE)).contains(&y),
-                                "对象占地超出固定网格"
-                            );
-                            Ok([x as u16, y as u16])
-                        })
-                        .collect::<Result<Vec<_>>>();
-                    if footprint
-                        .as_ref()
-                        .is_ok_and(|cells| cells.iter().any(|c| g.occupied.contains(c)))
-                    {
-                        continue;
-                    }
+                    let footprint =
+                        match brush_visit(&mut g.visited, &g.occupied, &g.settings.offsets, cell) {
+                            Ok(BrushVisit::Duplicate | BrushVisit::Occupied) => continue,
+                            Ok(BrushVisit::Footprint(cells)) => Ok(cells),
+                            Err(error) => Err(error),
+                        };
                     let result = footprint.and_then(|cells| {
                         let id = place(
                             self.session.document.as_mut().unwrap(),

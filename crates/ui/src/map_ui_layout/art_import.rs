@@ -153,8 +153,7 @@ pub fn apply(draft: &mut Draft, request: &Request, name: &str) -> bool {
     {
         return false;
     }
-    *field_mut_or_insert(part, "Art", "") = name.into();
-    true
+    part.set_art_reference(Some(name)).is_ok()
 }
 
 pub fn error(ctx: &egui::Context, message: String) {

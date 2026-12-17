@@ -171,6 +171,17 @@ impl Layout {
         self.tree.make_active(|_, tile| tile == &Tile::Pane(pane));
     }
 
+    fn set_visibility(&mut self, pane: Pane, visible: bool) {
+        if visible {
+            self.reveal(pane);
+        } else {
+            self.hidden.insert(pane);
+            if let Some(id) = self.pane_id(pane) {
+                self.tree.set_visible(id, false);
+            }
+        }
+    }
+
     fn sync_visibility(&mut self, materials: bool) {
         let ids: Vec<_> = self
             .tree
@@ -406,6 +417,7 @@ struct Saved {
     layouts: [Layout; 4],
 }
 
+#[derive(Clone)]
 pub(crate) struct Workspace {
     layouts: [Layout; 4],
 }
@@ -479,11 +491,7 @@ impl Workspace {
                     } else {
                         let mut visible = !layout.hidden.contains(&pane);
                         if ui.checkbox(&mut visible, pane.title()).changed() {
-                            if visible {
-                                layout.reveal(pane);
-                            } else {
-                                layout.hidden.insert(pane);
-                            }
+                            layout.set_visibility(pane, visible);
                         }
                     }
                 }

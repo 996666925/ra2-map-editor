@@ -444,6 +444,8 @@ fn main_canvas_gpu_preview_uses_full_terrain_and_objects_during_map_drag() {
         revision: view.workbench.management.revision,
         shift,
         replacement,
+        id: "gpu-fixture".into(),
+        output: serde_json::json!({}),
     });
     let (held_sender, held_results) = mpsc::channel();
     let actual_results = std::mem::replace(&mut view.loader.results, held_results);

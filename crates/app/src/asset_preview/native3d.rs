@@ -1,4 +1,5 @@
 //! Fixed engine raster inspection shares the serial, latest-only CPU worker.
+use super::scene_controls::NativeSettings as Settings;
 use super::*;
 use ra2_map_assets::preview::scene3d::{PartRole3d, RasterSelection3d};
 
@@ -59,6 +60,40 @@ impl NativeView {
 }
 
 impl Browser {
+    fn native_voxel_configuration(&self) -> Settings {
+        Settings {
+            frame: self.native3d.frame as u32,
+            facing: self.native3d.facing,
+            buffered: self.native3d.buffered,
+            remap_enabled: self.native3d.remap_enabled,
+            hsv: self.native3d.remap,
+        }
+    }
+    // GUI sliders can replace a pending latest-only request.
+    fn publish_native_voxel(&mut self, settings: &Settings) -> Result<()> {
+        ensure!(
+            !self.native3d.aircraft && self.native3d.enabled,
+            "Raw fixed voxel configuration requires enabled raw mode"
+        );
+        // The GUI also supports native-only diagnostics after a failed free
+        // decode. Its last raster metadata still supplies the real frame range.
+        let count = self
+            .view3d
+            .as_ref()
+            .map(primary_frame_count)
+            .unwrap_or(self.native3d.frame_count);
+        ensure!(
+            (settings.frame as usize) < count,
+            "Frame exceeds actual primary body HVA frame count"
+        );
+        self.native3d.frame = settings.frame as usize;
+        self.native3d.facing = settings.facing;
+        self.native3d.buffered = settings.buffered;
+        self.native3d.remap_enabled = settings.remap_enabled;
+        self.native3d.remap = settings.hsv;
+        self.request_native3d();
+        Ok(())
+    }
     pub(super) fn switch_native3d(&mut self, enabled: bool) {
         if enabled && self.selection3d.is_none() {
             return;
@@ -159,6 +194,7 @@ impl Browser {
 
     pub(super) fn native3d(&mut self, ui: &mut egui::Ui) {
         let mut update = false;
+        let raw_before = self.native_voxel_configuration();
         let mut export = false;
         let mut cancel = false;
         let mut panes = layout::preview_panes(ui, "native-voxel");
@@ -271,7 +307,20 @@ impl Browser {
         if cancel {
             self.cancel_native3d();
         } else if update {
-            self.request_native3d();
+            if self.native3d.aircraft {
+                self.request_native3d();
+            } else {
+                let settings = self.native_voxel_configuration();
+                // Controls are a draft until the complete configuration validates.
+                self.native3d.frame = raw_before.frame as usize;
+                self.native3d.facing = raw_before.facing;
+                self.native3d.buffered = raw_before.buffered;
+                self.native3d.remap_enabled = raw_before.remap_enabled;
+                self.native3d.remap = raw_before.hsv;
+                if let Err(error) = self.publish_native_voxel(&settings) {
+                    self.error = Some(format!("{error:#}"));
+                }
+            }
         }
         self.sync_native_aircraft_request();
         if export

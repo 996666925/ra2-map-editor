@@ -42,10 +42,43 @@ fn main() -> Result<()> {
             .default_filter_or("ra2_map_app=info,ra2_map_assets=info,ra2_map_scene=info,ra2_map_render=info,ra2_map_io=info,vera20k_core=warn,wgpu=warn"),
     )
     .init();
-    if let Some(code) = ra2_map_io::cli::run(std::env::args_os().skip(1))? {
+    let mut args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if let Some(index) = args.iter().position(|arg| arg == "--wait-for-parent-lock") {
+        ensure!(index + 1 < args.len(), "Missing restart handoff lock path");
+        let lock_path = PathBuf::from(args.remove(index + 1));
+        args.remove(index);
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .with_context(|| format!("Could not open restart handoff {}", lock_path.display()))?;
+        lock.lock()
+            .context("Could not wait for the previous editor to exit")?;
+        lock.unlock()
+            .context("Could not release the restart handoff lock")?;
+        drop(lock);
+        let _ = std::fs::remove_file(lock_path);
+    }
+    let restart_root = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(ra2_map_io::editor_io::data_root)
+        .join("ra2-map-editor")
+        .join("restart-locks");
+    std::fs::create_dir_all(&restart_root)?;
+    let restart_lock_path = restart_root.join(format!("{}.lock", std::process::id()));
+    let restart_lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&restart_lock_path)?;
+    restart_lock
+        .lock()
+        .context("Could not acquire editor lifecycle lock")?;
+    if let Some(code) = ra2_map_io::cli::run(args.clone().into_iter())? {
         std::process::exit(code);
     }
-    let Some(options) = arguments()? else {
+    let Some(options) = arguments(args)? else {
         return Ok(());
     };
     #[cfg(feature = "smoke-test")]
@@ -107,7 +140,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn arguments() -> Result<Option<LaunchOptions>> {
+fn arguments(arguments: Vec<std::ffi::OsString>) -> Result<Option<LaunchOptions>> {
     let mut options = LaunchOptions::default();
     #[cfg(feature = "smoke-test")]
     let mut smoke = false;
@@ -115,7 +148,7 @@ fn arguments() -> Result<Option<LaunchOptions>> {
     let mut smoke_output = None;
     let mut new_players = None;
     let mut new_theater = None;
-    let mut args = std::env::args_os().skip(1);
+    let mut args = arguments.into_iter();
     while let Some(arg) = args.next() {
         let arg = arg.to_str().context("参数名不是有效 Unicode")?;
         #[cfg(not(feature = "smoke-test"))]
@@ -201,13 +234,7 @@ fn arguments() -> Result<Option<LaunchOptions>> {
             "--theater" => {
                 new_theater = Some(value.to_str().context("环境名称无效")?.to_ascii_uppercase())
             }
-            "--map" => {
-                options.map = Some(
-                    value
-                        .into_string()
-                        .map_err(|_| anyhow::anyhow!("地图路径无效"))?,
-                )
-            }
+            "--map" => options.map = Some(cli_map_argument(value)?),
             "--font" => options.font = Some(value.into()),
             "--playtest-exe" => options.playtest_exe = Some(value.into()),
             #[cfg(feature = "smoke-test")]
@@ -295,4 +322,71 @@ fn arguments() -> Result<Option<LaunchOptions>> {
         }));
     }
     Ok(Some(options))
+}
+
+fn cli_map_argument(value: std::ffi::OsString) -> Result<String> {
+    let name = value
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("地图路径无效"))?;
+    let path = std::path::Path::new(&name);
+    if path.is_file() {
+        // CLI accepts both disk paths and archive member names. Preserve bare
+        // relative disk files before the loader classifies the input syntax.
+        path.canonicalize()
+            .with_context(|| format!("无法解析地图路径：{name}"))?
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("地图路径无效"))
+    } else {
+        Ok(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_argument_normalizes_an_existing_bare_disk_file() {
+        struct FileCleanup(PathBuf);
+        impl Drop for FileCleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let name = format!(
+            "cli-map-{}-{}.map",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let path = std::env::current_dir().unwrap().join(&name);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        let _cleanup = FileCleanup(path.clone());
+        let options = arguments(vec!["--map".into(), name.into()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            options.map,
+            Some(path.canonicalize().unwrap().to_str().unwrap().to_owned())
+        );
+    }
+
+    #[test]
+    fn map_argument_keeps_missing_archive_names_and_explicit_disk_paths() {
+        let absent = format!("absent-cli-map-{}.map", std::process::id());
+        assert!(!std::path::Path::new(&absent).exists());
+        for name in [absent.clone(), format!("./{absent}")] {
+            let options = arguments(vec!["--map".into(), name.clone().into()])
+                .unwrap()
+                .unwrap();
+            assert_eq!(options.map, Some(name));
+        }
+    }
 }

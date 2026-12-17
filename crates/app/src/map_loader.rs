@@ -3,11 +3,12 @@ use anyhow::{Context, Result};
 use eframe::{egui, egui_wgpu};
 use ra2_map_assets::assets::Install;
 use ra2_map_assets::map_resources::MapResources;
+use ra2_map_document::source::MapInput;
 use ra2_map_render::terrain_gpu::{TerrainGpu, TerrainPipelines};
 use ra2_map_scene::{
     map::{
         MapScene, SceneRefreshMetrics, load_scene_bytes_interactive_controlled,
-        load_scene_interactive_controlled,
+        load_scene_input_interactive_controlled,
     },
     work::{SceneUpdatePlan, update_records_planned},
 };
@@ -32,17 +33,30 @@ pub(crate) enum MapCreation {
         ra2_map_document::random_map::RandomMapOptions,
         Option<MapResources>,
     ),
+    PreparedSnapshot {
+        bytes: Arc<[u8]>,
+        resources: Option<MapResources>,
+        reads_ares: Option<bool>,
+    },
 }
 impl MapCreation {
     pub fn validate(&self) -> Result<()> {
         match self {
             Self::Blank(options, _) => options.validate(),
             Self::Random(options, _) => options.validate(),
+            Self::PreparedSnapshot { bytes, .. } => {
+                anyhow::ensure!(
+                    bytes.len() <= ra2_map_document::source::MAX_SOURCE_BYTES,
+                    "Recovery map exceeds 32 MiB"
+                );
+                Ok(())
+            }
         }
     }
     fn resources(&self) -> Option<&MapResources> {
         match self {
             Self::Blank(_, resources) | Self::Random(_, resources) => resources.as_ref(),
+            Self::PreparedSnapshot { resources, .. } => resources.as_ref(),
         }
     }
 }
@@ -157,12 +171,17 @@ struct MapRequest {
     generation: u64,
     directory: PathBuf,
     name: String,
+    input: Option<MapInput>,
     snapshot: Option<crate::document::Snapshot>,
     new_map: Option<MapCreation>,
     profile: ra2_map_document::lighting::Profile,
     reuse_base_revision: bool,
 }
 impl MapLoader {
+    /// Independent preparation queue, used for exact document candidates.
+    pub(crate) fn prepare(ctx: egui::Context, gpu: Option<egui_wgpu::RenderState>) -> Result<Self> {
+        Self::start(ctx, gpu)
+    }
     #[cfg(test)]
     pub fn new(ctx: egui::Context) -> Result<Self> {
         Self::start(ctx, None)
@@ -296,7 +315,7 @@ impl MapLoader {
                             continue;
                         }
                     };
-                    let MapRequest {generation, directory, name, snapshot, new_map,profile,reuse_base_revision} = request;
+                    let MapRequest {generation, directory, name, input, snapshot, new_map,profile,reuse_base_revision} = request;
                     let created = new_map.is_some();
                     let saved_snapshot = snapshot.clone();
                     let cancelled=||current.load(Ordering::Acquire)!=generation;
@@ -322,10 +341,20 @@ impl MapLoader {
                             previous=None;
                             previous_gpu=None;
                         }
+                        // MIX mappings retain their loaded bytes. A fresh archive
+                        // open/reload must observe replacements at the same path.
+                        if snapshot.is_none() && matches!(input, Some(MapInput::Archive { .. })) {
+                            cached = None;
+                            previous = None;
+                            previous_gpu = None;
+                            prewarmed = false;
+                            preloaded_for_request = false;
+                        }
                         let resources = if let Some(creation) = new_map.as_ref() {
                             creation.resources().cloned()
                         } else {
-                            MapResources::read(std::path::Path::new(&name))?
+                            input.as_ref().and_then(MapInput::disk_path)
+                                .map(MapResources::read).transpose()?.flatten()
                         };
                         applied_resources = resources.clone();
                         if cached.as_ref().is_none_or(|(path, _)| path != &directory) {
@@ -360,6 +389,7 @@ impl MapLoader {
                         decoding = Some(Instant::now());
                         stage("解析地图与地形图像…");
                         let install=&mut cached.as_mut().unwrap().1;
+                        let recovery_dialect = new_map.as_ref().and_then(|creation|match creation { MapCreation::PreparedSnapshot {reads_ares,..} => *reads_ares, _=>None });
                         let scene = if let Some(options) = new_map {
                             let bytes = match options {
                                 MapCreation::Blank(options, _) => {
@@ -367,6 +397,7 @@ impl MapLoader {
                                     options.bytes()?
                                 },
                                 MapCreation::Random(options, _) => ra2_map_scene::random_map::generate(install, &options, &cancelled, &stage)?,
+                                MapCreation::PreparedSnapshot { bytes, .. } => bytes.to_vec(),
                             };
                             load_scene_bytes_interactive_controlled(install, &name, "新建地图".into(), bytes, Instant::now(),profile,&cancelled)?
                         } else if let Some(snapshot)=snapshot {
@@ -412,7 +443,8 @@ impl MapLoader {
                                 scene.refresh_metrics.snapshot_serialize_ms = snapshot_serialize_ms;
                                 scene
                             }
-                        }else{load_scene_interactive_controlled(install, &name,&cancelled)?};
+                        }else{load_scene_input_interactive_controlled(install, input.as_ref().context("Map input is missing")?,&cancelled)?};
+                        anyhow::ensure!(recovery_dialect.is_none_or(|ares| ares==scene.source.reads_ares), "Recovery INI dialect differs from the active resources");
                         timings.scene_refresh = scene.refresh_metrics;
                         Ok(scene)
                     })();
@@ -548,7 +580,29 @@ impl MapLoader {
         self.cancel_resource_preload();
         self.latest.store(generation, Ordering::Release);
     }
+    #[cfg(test)]
     pub fn request(&self, generation: u64, directory: PathBuf, name: String) -> Result<()> {
+        self.request_input(generation, directory, Self::input_for_name(name))
+    }
+    /// Compatibility entry points classify syntax, never disk existence.
+    pub(crate) fn input_for_name(name: String) -> MapInput {
+        let path = std::path::Path::new(&name);
+        if path.is_absolute() || name.contains(['/', '\\', ':']) {
+            MapInput::Disk { path: name.into() }
+        } else if vera20k_core::map::source::bundled_map_bytes(&name).is_some() {
+            MapInput::Bundled { name }
+        } else {
+            MapInput::Archive { name }
+        }
+    }
+    pub fn request_input(
+        &self,
+        generation: u64,
+        directory: PathBuf,
+        input: MapInput,
+    ) -> Result<()> {
+        input.validate()?;
+        let name = input.name();
         self.cancel_resource_preload();
         self.latest.store(generation, Ordering::Release);
         self.requests
@@ -556,6 +610,7 @@ impl MapLoader {
                 generation,
                 directory,
                 name,
+                input: Some(input),
                 snapshot: None,
                 new_map: None,
                 profile: Default::default(),
@@ -598,6 +653,7 @@ impl MapLoader {
             .send(LoaderRequest::Map(Box::new(MapRequest {
                 generation,
                 directory,
+                input: Some(Self::input_for_name(name.clone())),
                 name,
                 snapshot: Some(snapshot),
                 new_map: None,
@@ -621,6 +677,7 @@ impl MapLoader {
                 generation,
                 directory,
                 name,
+                input: None,
                 snapshot: None,
                 new_map: Some(options),
                 profile: Default::default(),

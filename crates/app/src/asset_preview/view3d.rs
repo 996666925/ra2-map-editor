@@ -1,4 +1,8 @@
 //! Live geometry viewport; orbit/pose changes never reparse or remount resources.
+use super::scene_controls::{
+    CameraOperation as CameraOp, Preset as CameraPreset, Projection as CameraProjection,
+    Style as InspectionStyle,
+};
 use super::*;
 use ra2_map_assets::preview::scene3d::{Scene3d, Selection3d};
 use ra2_map_render::asset_preview3d::{Frame3d, Renderer3d, Style3d, part_matrix, role_matrix};
@@ -327,11 +331,14 @@ impl Browser {
             self.native3d(ui);
             return;
         }
+        let original_inspection = self.view3d.as_ref().map(|v| v.inspection_settings());
+        let mut inspection = original_inspection.clone();
         let mut reload = false;
         let mut request_game = false;
         let mut model_mode = None;
         let game_active = self.view3d.as_ref().and_then(View3d::active_game).is_some();
-        let mut target_frame = None;
+        let mut voxel_operation = None;
+        use super::scene_controls::PlaybackOperation as Playback;
         let mut export = false;
         let mut panes = layout::preview_panes(ui, "model3d");
         #[cfg(test)]
@@ -345,17 +352,18 @@ impl Browser {
                 .auto_shrink([false, false]).show(settings, |ui| {
         // Common tools and transport never belong to the metadata scroller.
         if let Some(view) = &mut self.view3d {
+            let inspection=inspection.as_mut().unwrap();
             let game_style_available = if is_model {
                 game_active
             } else {
                 !view.scene.vpl.is_empty()
             };
-            if view.style == Style3d::Game && is_model && !game_style_available {
-                view.style = Style3d::Studio;
+            if inspection.style == InspectionStyle::Game && is_model && !game_style_available {
+                inspection.style = InspectionStyle::Studio;
             }
             ui.horizontal_wrapped(|ui| {
                 ui.add_enabled_ui(game_style_available, |ui| {
-                    let response = ui.selectable_value(&mut view.style, Style3d::Game, if is_model {
+                    let response = ui.selectable_value(&mut inspection.style, InspectionStyle::Game, if is_model {
                         tr!("游戏光照")
                     } else {
                         tr!("游戏色表")
@@ -369,46 +377,37 @@ impl Browser {
                     }
                 });
                 for (style, label) in [
-                    (Style3d::Studio, tr!("工作室")),
-                    (Style3d::Unlit, tr!("无光照")),
-                    (Style3d::Normals, tr!("几何法线")),
+                    (InspectionStyle::Studio, tr!("工作室")),
+                    (InspectionStyle::Unlit, tr!("无光照")),
+                    (InspectionStyle::Normals, tr!("几何法线")),
                 ] {
-                    ui.selectable_value(&mut view.style, style, label);
+                    ui.selectable_value(&mut inspection.style, style, label);
                 }
                 let mut projection = view.camera.projection();
                 ui.selectable_value(&mut projection, Projection::Perspective, tr!("透视"));
                 ui.selectable_value(&mut projection, Projection::Orthographic, tr!("正交"));
-                view.camera.set_projection(projection);
+                let projection=if projection==Projection::Perspective {CameraProjection::Perspective}else{CameraProjection::Orthographic};
+                let _=view.inspection_camera_command(&CameraOp::Projection{projection},false);
             })
             .response
             .on_hover_text(tr!("渲染视图"));
             ui.horizontal_wrapped(|ui| {
                 if ui.button(tr!("适应视图")).clicked() {
-                    view.auto_fit = true;
-                    view.fit_dirty = true;
+                    let _=view.inspection_camera_command(&CameraOp::Fit,false);
                 }
                 // Explicit camera actions use Aircraft coordinates whenever
                 // ART is active, including Studio; they do not enable its pose.
                 // Merely changing the lighting style preserves the user's orbit.
                 if ui.button(tr!("重置镜头")).clicked() {
-                    view.camera = OrbitCamera::default();
-                    if aircraft_context && game_active {
-                        view.aircraft_game_camera();
-                    }
-                    view.auto_fit = true;
-                    view.fit_dirty = true;
+                    let _=view.inspection_camera_command(&CameraOp::Reset,aircraft_context&&game_active);
                 }
                 for (preset, label) in [
                     (Preset::Game, tr!("游戏视角")),
                     (Preset::Isometric, tr!("等距")),
                 ] {
                     if ui.button(label).clicked() {
-                        view.camera.preset(preset);
-                        if preset == Preset::Game && aircraft_context && game_active {
-                            view.aircraft_game_camera();
-                        }
-                        view.auto_fit = true;
-                        view.fit_dirty = true;
+                        let preset=if preset==Preset::Game {CameraPreset::Game}else{CameraPreset::Isometric};
+                        let _=view.inspection_camera_command(&CameraOp::Preset{preset},aircraft_context&&game_active);
                     }
                 }
                 export = ui
@@ -456,23 +455,20 @@ impl Browser {
                         .add_enabled(view.frame > 0, egui::Button::new(tr!("上一帧")))
                         .clicked()
                     {
-                        target_frame = Some(view.frame - 1);
-                        self.playing = false;
+                        voxel_operation = Some(Playback::Previous);
                     }
                     let mut frame = view.frame;
                     if ui
                         .add(egui::Slider::new(&mut frame, 0..=max).text(tr!("帧")))
                         .changed()
                     {
-                        target_frame = Some(frame);
-                        self.playing = false;
+                        voxel_operation = Some(Playback::Seek { frame: frame as u32 });
                     }
                     if ui
                         .add_enabled(view.frame < max, egui::Button::new(tr!("下一帧")))
                         .clicked()
                     {
-                        target_frame = Some(view.frame + 1);
-                        self.playing = false;
+                        voxel_operation = Some(Playback::Next);
                     }
                     if ui
                         .add_enabled(
@@ -485,14 +481,12 @@ impl Browser {
                         )
                         .clicked()
                     {
-                        self.playing = !self.playing;
-                        self.presented_at = Instant::now();
+                        voxel_operation = Some(if self.playing { Playback::Pause } else { Playback::Play });
                     }
-                    ui.add(
-                        egui::DragValue::new(&mut self.preferences.fps)
-                            .range(1. ..=30.)
-                            .suffix(" fps"),
-                    );
+                    let mut fps = self.preferences.fps;
+                    if ui.add(egui::DragValue::new(&mut fps).range(1. ..=30.).suffix(" fps")).changed() {
+                        voxel_operation = Some(Playback::Configure { fps });
+                    }
                 });
             }
         }
@@ -577,14 +571,14 @@ impl Browser {
                         ui.horizontal(|ui| {
                             ui.label("HVA");
                             let width = ui.available_width().min(240.);
-                            ui.add(egui::TextEdit::singleline(&mut self.options3d.hva)
+                            ui.add(egui::TextEdit::singleline(&mut self.options3d.hva).char_limit(256)
                                 .hint_text(tr!("留空自动匹配 HVA")).desired_width(width));
                         });
                     }
                     ui.horizontal(|ui| {
                         ui.label("VPL");
                         let width = ui.available_width().min(240.);
-                        ui.add(egui::TextEdit::singleline(&mut self.options3d.vpl)
+                        ui.add(egui::TextEdit::singleline(&mut self.options3d.vpl).char_limit(256)
                             .hint_text("voxels.vpl").desired_width(width));
                     });
                     reload |= ui.button(tr!("重新加载模型")).clicked();
@@ -600,6 +594,7 @@ impl Browser {
                     });
                     return;
                 };
+                let inspection=inspection.as_mut().unwrap();
                 if game_active && !aircraft_context && view.game_ground_ui(ui) {
                     view.fit_dirty = true;
                 }
@@ -608,8 +603,8 @@ impl Browser {
                     // the always-visible camera row: English compact layouts
                     // otherwise spend another whole row on these two toggles.
                     ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(&mut view.grid, tr!("地面网格"));
-                        ui.checkbox(&mut view.axes, tr!("坐标轴"));
+                        ui.checkbox(&mut inspection.grid, tr!("地面网格"));
+                        ui.checkbox(&mut inspection.axes, tr!("坐标轴"));
                     });
                     ui.horizontal_wrapped(|ui| {
                         for (preset, label) in [
@@ -620,23 +615,22 @@ impl Browser {
                             (Preset::Top, tr!("顶视")),
                         ] {
                             if ui.button(label).clicked() {
-                                view.camera.preset(preset);
-                                view.auto_fit = true;
-                                view.fit_dirty = true;
+                                let preset=match preset {Preset::Front=>CameraPreset::Front,Preset::Back=>CameraPreset::Back,Preset::Left=>CameraPreset::Left,Preset::Right=>CameraPreset::Right,_=>CameraPreset::Top};
+                                let _=view.inspection_camera_command(&CameraOp::Preset{preset},false);
                             }
                         }
                         ui.label(tr!("背景"));
                         ui.selectable_value(
-                            &mut view.background,
+                            &mut inspection.background_rgba,
                             [0.055, 0.065, 0.08, 1.],
                             tr!("深色"),
                         );
                         ui.selectable_value(
-                            &mut view.background,
+                            &mut inspection.background_rgba,
                             [0.85, 0.87, 0.9, 1.],
                             tr!("浅色"),
                         );
-                        ui.selectable_value(&mut view.background, [0.; 4], tr!("透明"));
+                        ui.selectable_value(&mut inspection.background_rgba, [0.; 4], tr!("透明"));
                     });
                 });
                 ui.collapsing(tr!("部件与检查光照"), |ui| {
@@ -646,35 +640,27 @@ impl Browser {
                     // its remaining width before that row can wrap it. Give
                     // each composite its own row inside the bounded inspector.
                     if !is_model {
-                        ui.add(
-                            egui::Slider::new(&mut view.turret_yaw, -180. ..=180.)
-                                .text(tr!("炮塔角度")),
-                        );
-                        ui.add(
-                            egui::Slider::new(&mut view.barrel_pitch, -45. ..=75.)
-                                .text(tr!("炮管俯仰")),
-                        );
+                        let mut yaw=view.turret_yaw;let mut pitch=view.barrel_pitch;
+                        ui.add(egui::Slider::new(&mut yaw,-180. ..=180.).text(tr!("炮塔角度")));
+                        ui.add(egui::Slider::new(&mut pitch,-45. ..=75.).text(tr!("炮管俯仰")));
+                        let _=view.inspection_voxel_pose(view.frame,yaw,pitch);
                     }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(&mut view.remap_enabled, tr!("阵营色检查"));
-                    });
-                    ui.add_enabled_ui(view.remap_enabled, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            for (value, label) in view.remap.iter_mut().zip(["H", "S", "V"]) {
-                                ui.add(egui::DragValue::new(value).range(0..=255).prefix(label));
-                            }
-                        });
-                    });
-                    ui.add_enabled_ui(view.style == Style3d::Studio, |ui| {
+                    let mut remap_enabled=view.remap_enabled;let mut hsv=view.remap;
+                    ui.horizontal_wrapped(|ui|{ui.checkbox(&mut remap_enabled,tr!("阵营色检查"));});
+                    ui.add_enabled_ui(remap_enabled,|ui|{ui.horizontal_wrapped(|ui|{
+                        for (value,label) in hsv.iter_mut().zip(["H","S","V"]) {ui.add(egui::DragValue::new(value).range(0..=255).prefix(label));}
+                    });});
+                    view.inspection_remap(remap_enabled,hsv);
+                    ui.add_enabled_ui(inspection.style == InspectionStyle::Studio, |ui| {
                         ui.add(
-                            egui::Slider::new(&mut view.light_angle, -180. ..=180.)
+                            egui::Slider::new(&mut inspection.light_angle_degrees, -180. ..=180.)
                                 .text(tr!("灯光方向")),
                         );
                         ui.add(
-                            egui::Slider::new(&mut view.light_intensity, 0. ..=2.)
+                            egui::Slider::new(&mut inspection.light_intensity, 0. ..=2.)
                                 .text(tr!("主光强度")),
                         );
-                        ui.add(egui::Slider::new(&mut view.ambient, 0. ..=1.).text(tr!("环境光")));
+                        ui.add(egui::Slider::new(&mut inspection.ambient, 0. ..=1.).text(tr!("环境光")));
                     });
                     if game_active {
                         if view.game_parts_ui(ui) {
@@ -683,6 +669,7 @@ impl Browser {
                         }
                         return;
                     }
+                    let mut part_change=None;
                     for (index, part) in view.scene.parts.iter().enumerate() {
                         let details = if let Some(model) = &view.scene.model {
                             let instance = &model.instances[index];
@@ -691,8 +678,10 @@ impl Browser {
                         } else {
                             format!("{} vertices / {} triangles", part.vertices.len(), part.indices.len() / 3)
                         };
-                        ui.checkbox(&mut view.visible[index], &part.name).on_hover_text(details);
+                        let mut visible=view.visible[index];
+                        if ui.checkbox(&mut visible,&part.name).on_hover_text(details).changed() {part_change=Some((index,visible));}
                     }
+                    if let Some((index,visible))=part_change {let _=view.inspection_part(index,visible);}
                 });
                 ui.collapsing(tr!("模型来源与诊断"), |ui| {
                     ui.label(&view.scene.name);
@@ -782,17 +771,29 @@ impl Browser {
             )
         });
         let ui = &mut panes.canvas;
+        if let (Some(view), Some(settings)) = (&mut self.view3d, inspection.as_ref()) {
+            if Some(settings) != original_inspection.as_ref() {
+                if let Err(error) = view.publish_inspection_settings(settings) {
+                    self.error = Some(format!("{error:#}"));
+                }
+            }
+        }
         if let Some(active) = model_mode {
             self.set_game_model_mode(active);
         }
         if request_game {
             self.request_game_model();
         }
-        if reload && let Some(selection) = self.selection.clone() {
-            self.submit_selection(selection, false);
+        if reload {
+            let configuration = self.scene_dependency_configuration();
+            if let Err(error) = self.reload_scene_dependencies(&configuration) {
+                self.error = Some(format!("{error:#}"));
+            }
         }
-        if let Some(frame) = target_frame {
-            self.frame(frame);
+        if let Some(operation) = voxel_operation {
+            if let Err(error) = self.publish_voxel_playback(&operation) {
+                self.error = Some(format!("{error:#}"));
+            }
         }
         let placement_error = self.active_aircraft_placement_error();
         let (aircraft_pose, model_shadows) = self.aircraft_frame_state();
@@ -876,13 +877,22 @@ impl Browser {
             if response.dragged_by(egui::PointerButton::Secondary)
                 || (response.dragged_by(egui::PointerButton::Primary) && shift)
             {
-                view.camera.pan([delta.x, delta.y], rect.height());
-                view.auto_fit = false;
+                let _ = view.inspection_camera_command(
+                    &CameraOp::Pan {
+                        delta_points: [delta.x, delta.y],
+                        viewport_height_points: rect.height(),
+                    },
+                    false,
+                );
             } else if response.dragged_by(egui::PointerButton::Primary) {
                 // Orbit moves the camera around the model; invert horizontal
                 // input so the visible model surface follows the pointer.
-                view.camera.orbit([-delta.x * 0.008, delta.y * 0.008]);
-                view.auto_fit = false;
+                let _ = view.inspection_camera_command(
+                    &CameraOp::Orbit {
+                        delta_radians: [-delta.x * 0.008, delta.y * 0.008],
+                    },
+                    false,
+                );
             }
             let scroll = if response.hovered() {
                 ui.input_mut(|i| {
@@ -895,8 +905,12 @@ impl Browser {
             };
             if scroll != 0. {
                 // egui reports point deltas; camera consumes normalized wheel units.
-                view.camera.zoom(scroll * 0.03);
-                view.auto_fit = false;
+                let _ = view.inspection_camera_command(
+                    &CameraOp::Zoom {
+                        scroll_units: (scroll * 0.03).clamp(-100., 100.),
+                    },
+                    false,
+                );
             }
             if response.double_clicked() {
                 view.auto_fit = true;

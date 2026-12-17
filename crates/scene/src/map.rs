@@ -1,8 +1,8 @@
 //! Derived terrain scenes, diagnostics, spatial indexing and pixel picking.
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::{assets::Install, catalog};
-use ra2_map_document::source::MAX_SOURCE_BYTES;
 pub use ra2_map_document::source::SourceMap;
+use ra2_map_document::source::{MAX_SOURCE_BYTES, MapInput};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -174,6 +174,18 @@ impl DerefMut for MapScene {
 }
 
 impl MapScene {
+    /// Effective include/inheritance objects also occupy authoring space.
+    pub fn included_records(&self) -> impl Iterator<Item = &ra2_map_document::document::Record> {
+        self.included_entities.iter().map(|(_, record)| record)
+    }
+    /// Read-only identities retain the scene's resolved include provenance.
+    pub fn included_record_entries(
+        &self,
+    ) -> impl Iterator<Item = (u64, &ra2_map_document::document::Record)> {
+        self.included_entities
+            .iter()
+            .map(|(id, record)| (*id, record))
+    }
     pub(crate) fn capture_shared_terrain_metrics(&mut self) {
         self.refresh_metrics.terrain_layer_reused = true;
         self.refresh_metrics.resolved_cells = self.resolved.as_ref().map_or(0, |v| v.cells().len());
@@ -589,6 +601,71 @@ pub fn load_scene_interactive_controlled(
     load_scene_controlled_with_sprite_mode(install, name, cancelled, true)
 }
 
+/// Read exactly the selected source. Missing disk, MIX and bundled inputs never
+/// change source kind, even when another kind has a map with the same name.
+pub fn read_map_input(
+    install: &Install,
+    input: &MapInput,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Vec<u8>, String)> {
+    crate::work::checkpoint(cancelled)?;
+    input.validate()?;
+    let (bytes, origin) = match input {
+        MapInput::Disk { path } => {
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .with_context(|| format!("无法读取地图：{}", path.display()))?
+                .take((MAX_SOURCE_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)?;
+            (bytes, path.display().to_string())
+        }
+        MapInput::Archive { name } => {
+            // The normal asset resolver includes loose files. Only registered
+            // archives participate here, in their actual name-lookup order.
+            let (origin, bytes) = install
+                .manager
+                .registered_archives()
+                .find_map(|(origin, archive)| {
+                    archive.get_by_name(name).map(|bytes| (origin, bytes))
+                })
+                .with_context(|| format!("归档中找不到地图：{name}"))?;
+            ensure!(bytes.len() <= MAX_SOURCE_BYTES, "地图超过 32 MiB");
+            (bytes.to_vec(), origin.to_owned())
+        }
+        MapInput::Bundled { name } => {
+            let bytes = vera20k_core::map::source::bundled_map_bytes(name)
+                .with_context(|| format!("找不到内置地图：{name}"))?;
+            (bytes.to_vec(), "VERA20k".to_owned())
+        }
+    };
+    ensure!(bytes.len() <= MAX_SOURCE_BYTES, "地图超过 32 MiB");
+    crate::work::checkpoint(cancelled)?;
+    Ok((bytes, origin))
+}
+
+pub fn load_scene_input_interactive_controlled(
+    install: &mut Install,
+    input: &MapInput,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<MapScene> {
+    let started = Instant::now();
+    let (bytes, origin) = read_map_input(install, input, cancelled)?;
+    let mut scene = load_scene_bytes_controlled_with_sprite_mode(
+        install,
+        &input.name(),
+        origin,
+        bytes,
+        started,
+        SceneBuildOptions {
+            profile: Default::default(),
+            interactive: true,
+        },
+        cancelled,
+    )?;
+    scene.source.input = Some(input.clone());
+    Ok(scene)
+}
+
 fn load_scene_controlled_with_sprite_mode(
     install: &mut Install,
     name: &str,
@@ -598,26 +675,36 @@ fn load_scene_controlled_with_sprite_mode(
     crate::work::checkpoint(cancelled)?;
     let started = Instant::now();
     let path = Path::new(name);
-    let (bytes, origin) = if path.is_file() {
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)?
-            .take((MAX_SOURCE_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)?;
-        (bytes, path.display().to_string())
+    let (bytes, origin, input) = if path.is_file() {
+        let input = MapInput::Disk { path: path.into() };
+        let (bytes, origin) = read_map_input(install, &input, cancelled)?;
+        (bytes, origin, input)
     } else {
         // A bare name can come from a MIX or an engine-bundled map.
         ensure!(path.components().count() == 1, "地图文件不存在：{name}");
-        let (bytes, source) = install
+        use vera20k_core::assets::asset_manager::ResolvedAssetFile;
+        let selected = install
             .manager
-            .get_with_source_ref(name)
-            .or_else(|| {
-                vera20k_core::map::source::bundled_map_bytes(name).map(|bytes| (bytes, "VERA20k"))
-            })
-            .with_context(|| format!("找不到地图：{name}"))?;
-        ensure!(bytes.len() <= MAX_SOURCE_BYTES, "地图超过 32 MiB");
-        (bytes.to_vec(), source.to_owned())
+            .resolve_file_with_limit(name, Some(MAX_SOURCE_BYTES))?;
+        match selected {
+            Some(ResolvedAssetFile::Loose { path, entry }) => (
+                entry.bytes.to_vec(),
+                entry.source_archive.to_owned(),
+                MapInput::Disk { path: path.into() },
+            ),
+            Some(ResolvedAssetFile::Mix(entry)) => (
+                entry.bytes.to_vec(),
+                entry.source_archive.to_owned(),
+                MapInput::Archive { name: name.into() },
+            ),
+            None => {
+                let input = MapInput::Bundled { name: name.into() };
+                let (bytes, origin) = read_map_input(install, &input, cancelled)?;
+                (bytes, origin, input)
+            }
+        }
     };
-    load_scene_bytes_controlled_with_sprite_mode(
+    let mut scene = load_scene_bytes_controlled_with_sprite_mode(
         install,
         name,
         origin,
@@ -628,7 +715,9 @@ fn load_scene_controlled_with_sprite_mode(
             interactive,
         },
         cancelled,
-    )
+    )?;
+    scene.source.input = Some(input);
+    Ok(scene)
 }
 pub fn load_scene_bytes(
     install: &mut Install,
@@ -1425,5 +1514,7 @@ fn same_projection_cell(a: &TerrainCell, b: &TerrainCell) -> bool {
         && a.radar_right == b.radar_right
 }
 
+#[cfg(test)]
+mod input_tests;
 #[cfg(test)]
 mod tests;

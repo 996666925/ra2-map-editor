@@ -111,7 +111,7 @@ fn ground(scene: &MapScene, tile: u16, sub: u8) -> bool {
         })
 }
 
-fn paintable(scene: &MapScene, v: TerrainValue) -> bool {
+pub fn paintable(scene: &MapScene, v: TerrainValue) -> bool {
     let tile = scene.palette.raw_ids.get(&v.tile).copied().or_else(|| {
         // Authored empty cells render using ClearTile, just like omitted records.
         matches!(v.tile, -1 | 65535)

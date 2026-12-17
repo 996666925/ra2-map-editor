@@ -2,6 +2,8 @@
 
 [返回 README](../README.md) · [使用指南](user-guide.md) · [Wasm 扩展命令](#wasm-扩展命令)
 
+通过 Agent 编辑地图时，MCP 客户端会通过 stdio 启动 `ra2-map-mcp`，连接运行中的编辑器。配置方法见 [Agent 连接指南](agent-guide.md)。离线检查和批处理使用下方命令。
+
 以下示例从仓库根目录执行。开发时使用 `cargo run --locked -- <参数>`，Windows 发布版本使用 `target/release/ra2-map-editor.exe <参数>`。
 
 ## 启动编辑器

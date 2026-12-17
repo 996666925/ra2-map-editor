@@ -352,8 +352,22 @@ pub struct Profile {
 }
 impl Profile {
     pub fn read(path: &Path) -> Result<Self> {
-        ensure!(std::fs::metadata(path)?.len() <= 65536, "Profile 文件过大");
-        let mut p: Self = serde_json::from_slice(&std::fs::read(path)?)?;
+        Self::read_with_digest(path).map(|(profile, _)| profile)
+    }
+    /// Freeze the bounded bytes once for inspection and later candidate validation.
+    pub fn read_with_digest(path: &Path) -> Result<(Self, String)> {
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)?
+            .take(65537)
+            .read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= 65536, "Profile 文件过大");
+        let digest = format!("{:016x}:{}", hash(&bytes), bytes.len());
+        Ok((Self::from_bytes(path, &bytes)?, digest))
+    }
+    /// Parse the exact bytes already captured by a file preparation command.
+    pub fn from_bytes(path: &Path, bytes: &[u8]) -> Result<Self> {
+        ensure!(bytes.len() <= 65536, "Profile 文件过大");
+        let mut p: Self = serde_json::from_slice(bytes)?;
         ensure!(
             p.version == 1 && matches!(p.schema.as_str(), SCHEMA | "vera20k-pinned-ares-v1"),
             "不支持的 profile/schema；不会把未知引擎能力当作 VERA20k"
@@ -376,6 +390,47 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bounded_profile_resolves_relative_paths_and_tracks_exact_source_bytes() {
+        let root = std::env::temp_dir().join(format!(
+            "profile-中文 空格-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("game")).unwrap();
+        let path = root.join("mod.json");
+        let value = serde_json::json!({"version":1,"name":"Mod","schema":SCHEMA,"game_dir":"game","playtest_exe":"engine.exe"});
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let (profile, digest) = Profile::read_with_digest(&path).unwrap();
+        assert_eq!(profile.game_dir, root.join("game"));
+        assert_eq!(profile.playtest_exe, Some(root.join("engine.exe")));
+        assert_eq!(Profile::read_with_digest(&path).unwrap().1, digest);
+        std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+        assert_ne!(Profile::read_with_digest(&path).unwrap().1, digest);
+        for (field, invalid) in [
+            ("version", serde_json::json!(2)),
+            ("schema", serde_json::json!("unknown")),
+            ("name", serde_json::json!(" ")),
+            ("extra", serde_json::json!(true)),
+            ("game_dir", serde_json::json!("missing")),
+        ] {
+            let mut invalid_profile = value.clone();
+            invalid_profile[field] = invalid;
+            std::fs::write(&path, serde_json::to_vec(&invalid_profile).unwrap()).unwrap();
+            assert!(Profile::read(&path).is_err());
+        }
+        std::fs::write(&path, vec![b' '; 65537]).unwrap();
+        assert!(
+            Profile::read(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("文件过大")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn schema_compatibility_is_explicit_and_survives_revision_roundtrip() {

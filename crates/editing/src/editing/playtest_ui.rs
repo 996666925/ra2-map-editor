@@ -166,6 +166,64 @@ fn resolution(ui: &mut egui::Ui, options: &mut PlayOptions, surface: [u32; 2]) {
 }
 
 impl Editor {
+    pub fn playtest_map_starts(&self) -> Vec<u8> {
+        self.session
+            .document
+            .as_ref()
+            .map(map_starts)
+            .unwrap_or_default()
+    }
+    /// Complete settings baseline. Long paths are paginated only by the caller.
+    pub fn playtest_control_state(&self) -> serde_json::Value {
+        serde_json::json!({"executable":self.executable,"options":self.play_options,"displays":self.play_displays.iter().enumerate().map(|(index,display)|serde_json::json!({"index":index,"id":display.id,"label":display.label,"size":display.size,"primary":display.primary})).collect::<Vec<_>>(),"launch_state":if self.playtest_recovery_pending{"recovering"}else if self.playtest_recovery_error.is_some(){"unavailable"}else if self.launching{"preparing"}else if self.has_active_playtest(){"running"}else{"idle"}})
+    }
+    /// GUI and external commands publish through the same complete validation.
+    /// Missing files and map-specific launch requirements remain launch checks.
+    pub fn configure_playtest(
+        &mut self,
+        executable: String,
+        options: PlayOptions,
+    ) -> anyhow::Result<()> {
+        use anyhow::ensure;
+        ensure!(
+            executable.chars().count() <= 4096 && !executable.chars().any(char::is_control),
+            "Game path must contain at most 4096 printable characters"
+        );
+        ensure!(
+            options.ai_bot == self.play_options.ai_bot,
+            "Select or remove the Bot through the extension controls"
+        );
+        ensure!(
+            options.zoom == 0
+                || ((100..=10000).contains(&options.zoom) && options.zoom.is_multiple_of(50)),
+            "Game zoom must be Auto or 100..10000 in steps of 50"
+        );
+        ensure!(
+            options.display == self.play_options.display
+                || options.display.is_none()
+                || self
+                    .play_displays
+                    .iter()
+                    .any(|display| Some(&display.id) == options.display.as_ref()),
+            "Display is unavailable; read the current display list"
+        );
+        ensure!(
+            options.mission_difficulty <= 2
+                && options.side <= 9
+                && options.color < PLAYER_COLOR_COUNT
+                && options.start < ra2_map_io::playtest::MAX_PLAYTEST_PLAYERS
+                && options.ai < ra2_map_io::playtest::MAX_PLAYTEST_PLAYERS
+                && options.ai_side <= 9
+                && options.difficulty <= 3
+                && options.tech <= 10
+                && options.credits <= i32::MAX as u32
+                && vera20k_core::sim::game_options::is_selectable_game_speed(options.speed),
+            "Playtest setting is outside the supported range"
+        );
+        self.executable = executable;
+        self.play_options = options;
+        Ok(())
+    }
     pub fn restore_playtest_settings(&mut self, storage: &dyn eframe::Storage) {
         if let Some(settings) = eframe::get_value::<PlaytestSettings>(storage, "playtest-settings")
         {
@@ -229,6 +287,8 @@ impl Editor {
     }
 
     pub fn playtest_controls(&mut self, ui: &mut egui::Ui) {
+        let previous_executable = self.executable.clone();
+        let previous_options = self.play_options.clone();
         ui.label(tr!("配置本次试玩，使用当前地图（包含未保存的修改）。"));
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(
@@ -411,6 +471,13 @@ impl Editor {
                     }
                 });
             });
+        if self.executable != previous_executable || self.play_options != previous_options {
+            let executable = std::mem::replace(&mut self.executable, previous_executable);
+            let options = std::mem::replace(&mut self.play_options, previous_options);
+            if let Err(error) = self.configure_playtest(executable, options) {
+                invalid = Some(error.to_string());
+            }
+        }
         if !Path::new(&self.executable).is_file() {
             invalid = Some(tr!("请在“游戏程序”中选择 vera20k.exe。").into());
         }
@@ -423,10 +490,7 @@ impl Editor {
         ui.separator();
         if ui
             .add_enabled(
-                invalid.is_none()
-                    && !self.launching
-                    && self.process.is_none()
-                    && !self.gesture_active(),
+                invalid.is_none() && self.can_start_playtest() && !self.gesture_active(),
                 theme::primary(if self.launching {
                     tr!("正在准备试玩…")
                 } else {
@@ -437,12 +501,104 @@ impl Editor {
         {
             self.play();
         }
-        if let Some(process) = &mut self.process {
-            let folder = tr!("日志：{arg0}", arg0 = process.folder.display());
+        if self.playtest_recovery_pending {
+            ui.label(tr!("正在检查上次试玩…"));
+        }
+        if let Some(error) = &self.playtest_recovery_error {
+            ui.colored_label(Color32::YELLOW, error);
+            if ui.button(tr!("重新检查试玩")).clicked() {
+                self.playtest_recovery_retry = true;
+            }
+        }
+        let unresolved: Vec<_> = self
+            .playtest_recovery_notices
+            .iter()
+            .filter(|(_, status, _)| status == "uncertain")
+            .map(|(saved, _, _)| (saved.client.clone(), saved.launch_id.clone()))
+            .collect();
+        for (client, launch_id) in unresolved {
+            ui.horizontal(|ui| {
+                ui.label(tr!("上次试玩未保存进程信息"));
+                if ui
+                    .push_id(&launch_id, |ui| ui.button(tr!("标记为已处理")))
+                    .inner
+                    .on_hover_text(tr!(
+                        "确认已检查上次试玩后，保存处理结果。此操作只处理记录。"
+                    ))
+                    .clicked()
+                    && let Err(error) = self.dismiss_uncertain_playtest(&client, &launch_id)
+                {
+                    self.status = error.to_string();
+                }
+            });
+        }
+        let record_errors: Vec<_> = self
+            .playtest_tracking
+            .iter()
+            .filter_map(|(id, tracking)| tracking.error().map(|error| format!("{id}：{error}")))
+            .collect();
+        if !record_errors.is_empty() {
+            ui.colored_label(Color32::YELLOW, tr!("试玩记录未保存"))
+                .on_hover_text(record_errors.join("\n"));
+            if ui.button(tr!("重试保存试玩记录")).clicked() {
+                self.retry_playtest_records();
+            }
+        }
+        let finished: Vec<_> = self
+            .playtest_tracking
+            .values()
+            .filter(|tracking| {
+                matches!(tracking.saved().phase.as_str(), "exited" | "failed")
+                    && self
+                        .playtest_record_status(&tracking.saved().launch_id)
+                        .is_some_and(|(saved, _)| saved)
+                    && !self.playtest_forget_status(&tracking.saved().launch_id).0
+            })
+            .map(|tracking| {
+                (
+                    tracking.saved().client.clone(),
+                    tracking.saved().launch_id.clone(),
+                )
+            })
+            .collect();
+        if !finished.is_empty()
+            && ui
+                .button(tr!("清除已结束记录"))
+                .on_hover_text(tr!("清除已结束的试玩记录，保留日志、输出文件和操作回执。"))
+                .clicked()
+        {
+            for (client, launch_id) in finished {
+                if let Err(error) = self.forget_playtest(&client, &launch_id) {
+                    self.status = error.to_string();
+                }
+            }
+        }
+        if self.playtest_forgetting.values().any(Option::is_none) {
+            ui.label(tr!("正在清理试玩记录…"));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(25));
+        }
+        for error in self.playtest_forgetting.values().flatten() {
+            ui.colored_label(Color32::YELLOW, tr!("清理试玩记录失败"))
+                .on_hover_text(error);
+        }
+        if self.playtest_tracking.len() >= 200 {
+            ui.colored_label(Color32::YELLOW, tr!("试玩记录已满，请先清除已结束记录。"));
+        }
+        for runtime in self
+            .playtest_observations()
+            .into_iter()
+            .filter(|runtime| runtime.phase == "running")
+        {
+            let folder = tr!("日志：{arg0}", arg0 = runtime.folder.display());
+            let launch_id = runtime.launch_id;
             ui.add(egui::Label::new(&folder).truncate())
                 .on_hover_text(&folder);
-            if ui.button(tr!("停止本次试玩")).clicked()
-                && let Err(e) = process.child.kill()
+            if ui
+                .push_id(&launch_id, |ui| ui.button(tr!("停止本次试玩")))
+                .inner
+                .clicked()
+                && let Err(e) = self.stop_playtest(&launch_id)
             {
                 self.status = e.to_string();
             }

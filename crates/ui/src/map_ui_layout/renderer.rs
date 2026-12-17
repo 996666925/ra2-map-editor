@@ -20,6 +20,18 @@ struct PreviewPicture {
 }
 
 impl PreviewArt {
+    pub(super) fn status(&self) -> (usize, usize) {
+        (
+            self.entries
+                .values()
+                .filter(|p| matches!(p.preview, ArtPreview::Pending))
+                .count(),
+            self.entries
+                .values()
+                .filter(|p| matches!(p.preview, ArtPreview::Unavailable))
+                .count(),
+        )
+    }
     /// Freeze the async results for this frame so layout and paint see the same
     /// intrinsic size. Textures share the picker's revision-aware bounded cache.
     pub(super) fn read(
@@ -74,6 +86,51 @@ impl PreviewArt {
 
     pub(super) fn size(&self, draft: &Draft, index: usize, depth: usize) -> egui::Vec2 {
         preview_size_with_art(draft, index, depth, self)
+    }
+
+    pub(super) fn natural_size(&self, draft: &Draft, index: usize) -> egui::Vec2 {
+        let mut natural = draft.clone();
+        natural.parts[index].fields.retain(|(key, _)| {
+            !key.eq_ignore_ascii_case("Width") && !key.eq_ignore_ascii_case("Height")
+        });
+        self.size(&natural, index, 0)
+    }
+
+    pub(super) fn art_status(&self, part: &Part) -> &'static str {
+        if !matches!(kind(part).to_ascii_lowercase().as_str(), "image" | "button")
+            || field(part, "Art").is_none_or(|name| name.trim().is_empty())
+        {
+            return "not_used";
+        }
+        match self.picture(part).map(|picture| &picture.preview) {
+            Some(ArtPreview::Ready(_)) => "ready",
+            Some(ArtPreview::Pending) => "pending",
+            Some(ArtPreview::Unavailable) => "unavailable",
+            None => "not_loaded",
+        }
+    }
+
+    pub(super) fn component_rect(
+        &self,
+        draft: &Draft,
+        index: usize,
+        screen: egui::Vec2,
+    ) -> anyhow::Result<egui::Rect> {
+        let part = &draft.parts[index];
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, screen);
+        if let Some(parent) = &part.parent {
+            let parent = draft.component_index(parent)?;
+            let origin = root_rect(&draft.parts[parent], self.size(draft, parent, 0), area, 1.).min;
+            let rect = preview_group_children_with_art(draft, parent, 0, self)
+                .0
+                .into_iter()
+                .find(|(child, _)| *child == index)
+                .map(|(_, rect)| rect)
+                .context("Component is not in its parent flow")?;
+            Ok(rect.translate(origin.to_vec2()))
+        } else {
+            Ok(root_rect(part, self.size(draft, index, 0), area, 1.))
+        }
     }
 
     fn paint(&self, painter: &egui::Painter, part: &Part, rect: egui::Rect, scale: f32) -> bool {
@@ -634,6 +691,148 @@ fn resize_from_start(
     }
 }
 
+/// Semantic access to the same integer geometry kernels used by pointer gestures.
+/// Exact Agent measurements never substitute the preview's font/art estimates.
+pub(super) fn explicit_size(part: &Part) -> anyhow::Result<egui::Vec2> {
+    let mut size = egui::Vec2::ZERO;
+    for (axis, key) in ["Width", "Height"].into_iter().enumerate() {
+        let value = field(part, key).and_then(|s| s.trim().parse::<i32>().ok());
+        anyhow::ensure!(
+            value.is_some_and(|v| (1..=FAR).contains(&v) && number(part, key, 1) == Some(v)),
+            "{} requires explicit {key}=1..{FAR}; natural font/art measurements are unavailable",
+            part.name
+        );
+        size[axis] = value.unwrap() as f32;
+    }
+    Ok(size)
+}
+
+pub(super) fn exact_rect(part: &Part, screen: egui::Vec2) -> anyhow::Result<egui::Rect> {
+    anyhow::ensure!(
+        part.parent.is_none(),
+        "Flow layout owns child position; operate on its parent"
+    );
+    Ok(root_rect(
+        part,
+        explicit_size(part)?,
+        egui::Rect::from_min_size(egui::Pos2::ZERO, screen),
+        1.,
+    ))
+}
+
+pub(super) fn exact_component_rect(
+    draft: &Draft,
+    index: usize,
+    screen: egui::Vec2,
+) -> anyhow::Result<egui::Rect> {
+    let part = &draft.parts[index];
+    if let Some(parent) = part.parent.as_deref() {
+        let parent = draft.component_index(parent)?;
+        let origin = exact_rect(&draft.parts[parent], screen)?.min;
+        for child in &draft.parts[parent].children {
+            explicit_size(&draft.parts[draft.component_index(child)?])?;
+        }
+        let local = preview_group_children_with_art(draft, parent, 0, &PreviewArt::default())
+            .0
+            .into_iter()
+            .find(|(child, _)| *child == index)
+            .map(|(_, rect)| rect)
+            .context("Component is not in its parent flow")?;
+        Ok(local.translate(origin.to_vec2()))
+    } else {
+        exact_rect(part, screen)
+    }
+}
+
+fn interaction_rect(
+    part: &Part,
+    rect: egui::Rect,
+    screen: egui::Rect,
+    scale: f32,
+    editing: bool,
+) -> egui::Rect {
+    if (rect.width() <= 1. || rect.height() <= 1.) && editing {
+        let proxy_size = rect.size().max(egui::vec2(32., 24.));
+        if part.parent.is_none() {
+            root_rect(part, proxy_size / scale, screen, scale)
+        } else {
+            egui::Rect::from_min_size(rect.min, proxy_size)
+        }
+    } else {
+        rect
+    }
+}
+
+pub(super) fn semantic_drag(
+    part: &mut Part,
+    delta: egui::Vec2,
+    snap: Option<f32>,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        part.parent.is_none(),
+        "Move the parent container; child position belongs to flow layout"
+    );
+    let anchor = hold(part);
+    for (key, along, delta) in [("X", anchor.x, delta.x), ("Y", anchor.y, delta.y)] {
+        if delta != 0. {
+            let value = number(part, key, -FAR).unwrap_or(0) as f32;
+            let next = rounded(
+                value + delta * if along == Along::End { -1. } else { 1. },
+                snap,
+            );
+            anyhow::ensure!(
+                (-FAR as f32..=FAR as f32).contains(&next),
+                "Geometry offset exceeds {FAR}"
+            );
+        }
+    }
+    let start = Gesture::new(part, egui::Rect::ZERO, egui::Rect::ZERO, 1.);
+    move_from_start(part, &start, delta, snap);
+    Ok(())
+}
+
+pub(super) fn semantic_resize(
+    part: &mut Part,
+    screen: egui::Vec2,
+    rect: egui::Rect,
+    edge: [i8; 2],
+    delta: egui::Vec2,
+    snap: Option<f32>,
+) -> anyhow::Result<()> {
+    let root = part.parent.is_none();
+    anyhow::ensure!(
+        root || (edge[0] >= 0 && edge[1] >= 0),
+        "Flow children only support right/bottom resize handles"
+    );
+    explicit_size(part)?;
+    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, screen);
+    let rect = interaction_rect(part, rect, area, 1., true);
+    let start = Gesture::new(part, rect, area, 1.);
+    let next = resize_rect(rect, edge, delta, snap);
+    if root {
+        let anchor = hold(part);
+        for (axis, along) in [(0, anchor.x), (1, anchor.y)] {
+            if edge[axis] == 0 {
+                continue;
+            }
+            let size = next.size()[axis] as i32;
+            let pos = next.min[axis] as i32;
+            let extent = screen[axis] as i32;
+            let offset = match along {
+                Along::Start => pos,
+                Along::Middle => pos - (extent - size) / 2,
+                Along::End => extent - size - pos,
+            };
+            anyhow::ensure!(
+                (-FAR..=FAR).contains(&offset),
+                "Resized geometry offset exceeds {FAR}"
+            );
+        }
+    }
+    resize_from_start(part, &start, edge, delta, snap, root);
+    Ok(())
+}
+
 fn tooltip(part: &Part, art: &PreviewArt) -> String {
     let mut text = format!("{} · {}", part.name, kind(part));
     if part.parent.is_some() {
@@ -949,16 +1148,7 @@ impl<'a> PreviewRenderer<'a> {
         // that proxy must not affect runtime natural sizes or group flow. Keep a
         // root proxy on the same screen anchor so right/bottom nodes stay pickable.
         let proxy = (rect.width() <= 1.0 || rect.height() <= 1.0) && editing;
-        let hit = if proxy {
-            let proxy_size = rect.size().max(egui::vec2(32.0, 24.0));
-            if root {
-                root_rect(&part, proxy_size / scale, screen, scale)
-            } else {
-                egui::Rect::from_min_size(rect.min, proxy_size)
-            }
-        } else {
-            rect
-        };
+        let hit = interaction_rect(&part, rect, screen, scale, editing);
         let children = if is_group(&part) {
             preview_group_children_with_art(draft, index, depth + 1, art).0
         } else {

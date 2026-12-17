@@ -205,3 +205,161 @@ fn frozen_occupancy_preserves_bridge_layers_subcells_and_failed_batches() {
             .is_ok()
     );
 }
+
+fn included_setup() -> (MapDocument, MapScene, Fixture) {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.0.join("placement-include.ini"),
+        b"[Structures]\n77=Neutral,BUILDING,256,20,20,0,None,0,0,1\n[Infantry]\n88=Neutral,E1,256,25,20,1,Guard,0,None,0,-1,0,1,1\n").unwrap();
+    let mut bytes = NewMapOptions {
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    bytes.extend_from_slice(b"\n[$Include]\n0=placement-include.ini\n");
+    let mut install = fixture.install();
+    install.catalog = Catalog::load(&install.manager, &install.theater);
+    let mut scene = crate::map::load_scene_bytes(
+        &mut install,
+        "include-placement.map",
+        "fixture".into(),
+        bytes,
+        Instant::now(),
+    )
+    .unwrap();
+    Arc::make_mut(&mut scene.catalog).art = Arc::new(ArtRegistry::from_ini(&IniFile::from_str(
+        "[BUILDING]\nFoundation=3x2\n",
+    )));
+    assert_eq!(scene.included_records().count(), 2);
+    let doc = MapDocument::new(scene.source.edit_base.as_ref().unwrap().clone());
+    (doc, scene, fixture)
+}
+
+#[test]
+fn included_foundations_occupy_every_cell_and_local_ignore_ids_never_hide_them() {
+    let (doc, scene, fixture) = included_setup();
+    let before = doc.snapshot().bytes().unwrap();
+    let source = std::fs::read(fixture.0.join("placement-include.ini")).unwrap();
+    let mut proposal = doc.fork();
+    let id = proposal
+        .add_record("Units", [22, 21], "Neutral", "HTNK")
+        .unwrap();
+    let record = proposal.record(id).unwrap().clone();
+    let ignored = scene.included_record_entries().map(|(id, _)| id).collect();
+    let occupancy = Occupancy::new(&doc, &scene, &ignored);
+    assert!(
+        occupancy
+            .validate(
+                &doc,
+                &scene,
+                std::slice::from_ref(&record),
+                false,
+                &BTreeMap::new()
+            )
+            .is_err()
+    );
+    assert!(
+        validate(
+            &doc,
+            &scene,
+            std::slice::from_ref(&record),
+            &ignored,
+            false,
+            &BTreeMap::new()
+        )
+        .is_err()
+    );
+    assert!(
+        validate(&doc, &scene, &[record], &ignored, true, &BTreeMap::new()).is_ok(),
+        "explicit overlap retains existing placement semantics"
+    );
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        std::fs::read(fixture.0.join("placement-include.ini")).unwrap(),
+        source
+    );
+    assert_eq!(
+        doc.record_iter()
+            .filter(|(_, r)| r.section == "Structures")
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn included_infantry_preserves_subcell_and_bridge_layer_rules() {
+    let (doc, scene, _fixture) = included_setup();
+    let record = scene
+        .included_records()
+        .find(|r| r.section == "Infantry")
+        .unwrap();
+    let occupancy = Occupancy::new(&doc, &scene, &BTreeSet::new());
+    assert!(
+        occupancy
+            .validate(
+                &doc,
+                &scene,
+                std::slice::from_ref(record),
+                false,
+                &BTreeMap::new()
+            )
+            .is_err()
+    );
+    let other_subcell = record.patched(&[(5, "2".into())]).unwrap();
+    assert!(
+        occupancy
+            .validate(&doc, &scene, &[other_subcell], false, &BTreeMap::new())
+            .is_ok()
+    );
+    let bridge = record.patched(&[(11, "1".into())]).unwrap();
+    assert!(
+        occupancy
+            .validate(&doc, &scene, &[bridge], false, &BTreeMap::new())
+            .is_ok()
+    );
+}
+
+#[test]
+fn shore_protection_includes_foundation_interiors_without_materializing_records() {
+    let (doc, scene, fixture) = included_setup();
+    let before = doc.snapshot().bytes().unwrap();
+    let source = std::fs::read(fixture.0.join("placement-include.ini")).unwrap();
+    let at = [22, 21];
+    let old = crate::terrain_tools::value(&doc, &scene, at);
+    let changed = TerrainValue {
+        level: old.level + 1,
+        ..old
+    };
+    let error =
+        crate::shore_tools::protect(&doc, &scene, &BTreeMap::from([(at, changed)])).unwrap_err();
+    assert!(error.to_string().contains("有对象或建筑占地"), "{error}");
+    assert!(crate::shore_tools::protect(&doc, &scene, &BTreeMap::from([(at, old)])).is_ok());
+    let free = [24, 21];
+    let old = crate::terrain_tools::value(&doc, &scene, free);
+    assert!(
+        crate::shore_tools::protect(
+            &doc,
+            &scene,
+            &BTreeMap::from([(
+                free,
+                TerrainValue {
+                    level: old.level + 1,
+                    ..old
+                }
+            )])
+        )
+        .is_ok()
+    );
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    assert_eq!(
+        std::fs::read(fixture.0.join("placement-include.ini")).unwrap(),
+        source
+    );
+    assert_eq!(
+        doc.record_iter()
+            .filter(|(_, r)| matches!(r.section.as_str(), "Structures" | "Infantry"))
+            .count(),
+        0
+    );
+}

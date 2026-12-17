@@ -144,6 +144,8 @@ impl Browser {
     }
 
     fn display_settings(&mut self, ui: &mut egui::Ui, map_available: bool) {
+        let original_settings = self.image_settings();
+        let raw = self.raw_image_mode();
         ui.horizontal_wrapped(|ui| {
             ui.label(tr!("环境"));
             let old = self.preferences.theater.clone();
@@ -218,7 +220,8 @@ impl Browser {
                 if before != self.preferences.palette {
                     self.palette_draft = self.preferences.palette.clone();
                 }
-                if before != self.preferences.palette
+                if !raw
+                    && before != self.preferences.palette
                     && let Some(mut selection) = self.selection.clone()
                 {
                     selection.palette = self.palette(selection.kind, &selection.name);
@@ -228,6 +231,9 @@ impl Browser {
             });
             ui.checkbox(&mut self.preferences.checkerboard, tr!("透明棋盘"));
         });
+        if raw {
+            self.finish_image_settings(original_settings);
+        }
     }
 
     pub(super) fn library(&mut self, ui: &mut egui::Ui) {
@@ -282,23 +288,7 @@ impl Browser {
             let name = self.preferences.name.trim().to_owned();
             self.open_name(name, self.manual_index);
         }
-        let key = (self.search.clone(), self.filter);
-        if self.filter_key.as_ref() != Some(&key) {
-            self.keyboard_row = None;
-            self.filtered = self
-                .catalog
-                .as_ref()
-                .map(|c| {
-                    c.entries
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, entry)| matches_entry(entry, &self.search, self.filter))
-                        .map(|(index, _)| index)
-                        .collect()
-                })
-                .unwrap_or_default();
-            self.filter_key = Some(key);
-        }
+        self.refresh_filter();
         ui.separator();
         ui.horizontal(|ui| {
             ui.small(tr!("{count} 个已知文件名", count = self.filtered.len()));

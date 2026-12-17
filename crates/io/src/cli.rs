@@ -58,6 +58,29 @@ impl Default for Preset {
         }
     }
 }
+impl Preset {
+    /// CLI and editor publication parse the same frozen preset representation.
+    pub fn from_bytes(path: &Path, bytes: &[u8]) -> Result<Self> {
+        ensure!(bytes.len() <= 65536, "preset too large");
+        let mut preset: Self = serde_json::from_slice(bytes)?;
+        ensure!(preset.version == 1, "unsupported preset version");
+        ensure!(preset.max_edge <= 16384, "max edge must be 0..16384");
+        let parent = path.parent().context("preset directory")?;
+        for value in [
+            &mut preset.game_dir,
+            &mut preset.profile,
+            &mut preset.output,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if value.is_relative() {
+                *value = parent.join(&*value);
+            }
+        }
+        Ok(preset)
+    }
+}
 struct Args {
     command: String,
     preset: Preset,
@@ -86,22 +109,12 @@ fn parse(args: Vec<OsString>) -> Result<Args> {
         }
     }
     if let Some(path) = &preset_file {
-        ensure!(std::fs::metadata(path)?.len() < 65536, "preset too large");
-        preset = serde_json::from_slice(&std::fs::read(path)?)?;
-        ensure!(preset.version == 1, "unsupported preset version");
-        let parent = path.parent().context("preset directory")?;
-        for value in [
-            &mut preset.game_dir,
-            &mut preset.profile,
-            &mut preset.output,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if value.is_relative() {
-                *value = parent.join(&*value);
-            }
-        }
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)?
+            .take(65537)
+            .read_to_end(&mut bytes)?;
+        preset = Preset::from_bytes(path, &bytes)?;
     }
     let mut out = Args {
         command,
@@ -187,7 +200,7 @@ fn output_path(args: &Args, name: &str) -> Result<PathBuf> {
         }))
 }
 // Resolve aliases even when the destination or its parents do not exist yet.
-fn path_identity(path: &Path) -> Result<String> {
+pub(crate) fn path_identity(path: &Path) -> Result<String> {
     let absolute = std::path::absolute(path)?;
     let mut normalized = PathBuf::new();
     for part in absolute.components() {
@@ -270,20 +283,20 @@ fn check_paths(args: &Args) -> Result<()> {
 }
 
 #[derive(Serialize)]
-struct Issue {
-    severity: &'static str,
-    code: String,
-    location: String,
-    message: String,
+pub(crate) struct Issue {
+    pub(crate) severity: &'static str,
+    pub(crate) code: String,
+    pub(crate) location: String,
+    pub(crate) message: String,
 }
 #[derive(Serialize)]
-struct MapReport {
-    input: String,
-    passed: bool,
-    issues: Vec<Issue>,
-    dependencies: Option<crate::campaign::Report>,
-    output: Option<PathBuf>,
-    elapsed_ms: f64,
+pub(crate) struct MapReport {
+    pub(crate) input: String,
+    pub(crate) passed: bool,
+    pub(crate) issues: Vec<Issue>,
+    pub(crate) dependencies: Option<crate::campaign::Report>,
+    pub(crate) output: Option<PathBuf>,
+    pub(crate) elapsed_ms: f64,
 }
 #[derive(Serialize)]
 struct BatchReport {
@@ -310,9 +323,13 @@ fn wasm_issue(bytes: &[u8]) -> Option<Issue> {
         })
 }
 
-fn run_map(args: &Args, install: &mut Install, name: &str) -> Result<MapReport> {
-    let started = std::time::Instant::now();
-    let scene = map::load_scene(install, name)?;
+pub(crate) fn validate_scene(
+    scene: &map::MapScene,
+    install: &Install,
+    name: &str,
+    strict: bool,
+    dependencies_enabled: bool,
+) -> Result<(Vec<Issue>, Option<crate::campaign::Report>, bool)> {
     let base = scene
         .source
         .edit_base
@@ -353,7 +370,7 @@ fn run_map(args: &Args, install: &mut Install, name: &str) -> Result<MapReport> 
         .file_name()
         .context("map file name")?
         .to_string_lossy();
-    let dependencies = if args.preset.dependencies {
+    let dependencies = if dependencies_enabled {
         Some(crate::campaign::audit_map(
             scene.source.bytes(),
             &file,
@@ -362,12 +379,34 @@ fn run_map(args: &Args, install: &mut Install, name: &str) -> Result<MapReport> 
     } else {
         None
     };
-    let mut passed = !issues
+    let passed = !issues
         .iter()
-        .any(|d| d.severity == "error" || (args.preset.strict && d.severity == "warning"))
+        .any(|d| d.severity == "error" || (strict && d.severity == "warning"))
         && dependencies
             .as_ref()
-            .is_none_or(|r| r.passed && (!args.preset.strict || r.warnings.is_empty()));
+            .is_none_or(|r| r.passed && (!strict || r.warnings.is_empty()));
+    if !passed {
+        issues.push(Issue {
+            severity: "error",
+            code: "VALIDATION_FAILED".into(),
+            location: String::new(),
+            message: "Inspect diagnostics and unresolved dependencies; no output was generated."
+                .into(),
+        });
+    }
+    Ok((issues, dependencies, passed))
+}
+
+fn run_map(args: &Args, install: &mut Install, name: &str) -> Result<MapReport> {
+    let started = std::time::Instant::now();
+    let scene = map::load_scene(install, name)?;
+    let (issues, dependencies, mut passed) = validate_scene(
+        &scene,
+        install,
+        name,
+        args.preset.strict,
+        args.preset.dependencies,
+    )?;
     let mut output = None;
     if passed && args.command != "validate" {
         ensure!(!scene.images.is_empty(), "no renderable terrain");
@@ -388,22 +427,12 @@ fn run_map(args: &Args, install: &mut Install, name: &str) -> Result<MapReport> 
             "output cannot overwrite input map"
         );
         if args.command == "export" {
-            let rect = scene.visual.bounds.context("empty scene")?;
-            let size = if args.preset.max_edge == 0 {
-                [rect.width().ceil() as u32, rect.height().ceil() as u32]
-            } else {
-                crate::publication::fit(rect, args.preset.max_edge)
-            };
-            ensure!(
-                u64::from(size[0]) * u64::from(size[1]) <= 64 * 1024 * 1024,
-                "PNG exceeds 64 Mi pixel budget; set --max-edge"
-            );
-            let rgba = scene.visual.raster(rect, size, ViewOptions::default())?;
-            let temp = path.with_extension("png.tmp");
-            image::RgbaImage::from_raw(size[0], size[1], rgba)
-                .context("raster size")?
-                .save_with_format(&temp, image::ImageFormat::Png)?;
-            std::fs::rename(temp, &path)?;
+            crate::publication::scene_png(
+                &scene,
+                &path,
+                args.preset.max_edge,
+                ViewOptions::default(),
+            )?;
             crate::provenance::write(
                 &crate::provenance::sidecar(&path),
                 scene.source.bytes(),
@@ -429,15 +458,6 @@ fn run_map(args: &Args, install: &mut Install, name: &str) -> Result<MapReport> 
             )?;
         }
         output = Some(path);
-    }
-    if !passed {
-        issues.push(Issue {
-            severity: "error",
-            code: "VALIDATION_FAILED".into(),
-            location: String::new(),
-            message: "Inspect diagnostics and unresolved dependencies; no output was generated."
-                .into(),
-        });
     }
     // Keep the branch explicit for consumers: capability notes alone never fail.
     passed &= !issues.iter().any(|i| i.severity == "error");

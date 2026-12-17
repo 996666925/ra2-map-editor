@@ -90,7 +90,14 @@ fn invalid_bot_is_reported_and_a_stale_result_cannot_validate_another_path() {
     assert!(!check.message.contains("AI module validated"));
     let (send, receive) = mpsc::channel();
     check.worker = Some(receive);
-    send.send((path, Ok(()))).unwrap();
+    send.send(BotResult {
+        path,
+        generation: check.generation,
+        digest: None,
+        bytes: None,
+        result: Ok(()),
+    })
+    .unwrap();
     check.poll(&ctx, "different.wasm");
     assert!(check.message.is_empty());
 }
@@ -209,4 +216,31 @@ fn ai_shares_the_module_list_and_removal_preserves_embedded_modules() {
             std::fs::remove_dir_all(editor_root).unwrap();
         }
     }
+}
+
+#[test]
+fn a_to_b_to_a_does_not_publish_an_old_validation() {
+    let ctx = egui::Context::default();
+    let mut check = BotCheck::default();
+    let mut path = "a.wasm".to_owned();
+    check.sync(&path);
+    let old_generation = check.generation;
+    let (send, receive) = mpsc::channel();
+    check.worker = Some(receive);
+    check.select(&mut path, "b.wasm".into());
+    check.select(&mut path, "a.wasm".into());
+    send.send(BotResult {
+        path: path.clone(),
+        generation: old_generation,
+        digest: Some("old".into()),
+        bytes: Some(8),
+        result: Ok(()),
+    })
+    .unwrap();
+    check.poll(&ctx, &path);
+    assert!(check.worker.is_none());
+    assert_eq!(check.status, "unchecked");
+    assert!(check.digest.is_none());
+    assert!(check.bytes.is_none());
+    assert!(check.message.is_empty());
 }

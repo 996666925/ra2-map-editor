@@ -10,6 +10,8 @@ ui-test-video = ["egui_kittest/video", "egui_kittest/wgpu", "ra2-map-ui/ui-test-
 smoke-test = ["ra2-map-editing/test-support"]
 
 [dependencies]
+ra2-map-mcp.workspace = true
+base64 = "0.22"
 rodio = { version = "=0.22.2", default-features = false, features = ["playback"] }
 ra2-map-document.workspace = true
 ra2-map-assets.workspace = true

@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn archive_identity_never_adopts_a_same_name_disk_target_and_save_as_changes_reload_only() {
+    use ra2_map_document::source::MapInput;
+    let (mut editor, _, root) = editor();
+    let path = root.join("same-name.map");
+    std::fs::write(&path, b"unrelated disk file").unwrap();
+    let mut scene = terrain_scene();
+    let input = MapInput::Archive {
+        name: "same-name.map".into(),
+    };
+    scene.source.name = path.display().to_string();
+    scene.source.input = Some(input.clone());
+    editor.attach(&scene);
+    assert!(editor.target().is_none());
+    assert_eq!(editor.reload_input(), Some(input.clone()));
+    let (loaded_name, loaded_bytes) = editor.loaded_source().unwrap();
+    let loaded_name = loaded_name.to_owned();
+    let doc = editor.document().unwrap();
+    let (document, state) = (doc.id, doc.state_id);
+    let saved = root.join("saved-copy.map");
+    let stamp = Stamp::bytes(b"saved bytes");
+    editor.complete_save(
+        document,
+        state,
+        saved.clone(),
+        Ok(crate::editor_io::Saved {
+            stamp,
+            warning: None,
+        }),
+    );
+    assert_eq!(editor.target(), Some(&saved));
+    assert_eq!(editor.reload_input(), Some(MapInput::Disk { path: saved }));
+    assert_eq!(editor.source_input(), Some(&input));
+    assert_eq!(
+        editor.loaded_source().unwrap(),
+        (loaded_name.as_str(), loaded_bytes)
+    );
+    editor.prepare_document_load(root.clone());
+    assert!(editor.reload_input().is_none());
+    assert!(editor.source_input().is_none());
+}
+
+#[test]
 fn late_save_receipt_does_not_clear_new_edits_and_undo_reaches_saved_state() {
     let (mut editor, ctx, root) = editor();
     let path = root.join("edited.map");

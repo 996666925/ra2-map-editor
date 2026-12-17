@@ -237,6 +237,17 @@ fn placed_request_is_cancelled_when_opening_a_resource_or_changing_source_mode()
     assert!(browser.placed_view.as_ref().unwrap().request.is_some());
     browser.open_name("gi.shp".into(), 0);
     assert!(browser.placed_view.is_none());
+    // A pending asynchronous decode legitimately keeps the spinner repainting.
+    // Wait for actual completion instead of asking the UI to become idle.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while harness.state().browser.request_id.is_some() {
+        harness.step();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "resource decode did not complete"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
     harness.run();
     click(&mut harness, tr!("地图对象"));
     click(&mut harness, tr!("资源来源"));

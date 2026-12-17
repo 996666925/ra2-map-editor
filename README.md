@@ -2,9 +2,9 @@
 
 为 [VERA20k](https://github.com/YuriPlanet/vera20k) 制作的《红警 2：尤里的复仇》地图编辑器，使用 Rust、egui 和 wgpu 构建。
 
-支持从地形与对象编辑、任务制作，到保存、试玩和地图发布的完整流程。编辑器需要用户自行提供合法的游戏资源，仓库不包含游戏素材。
+编辑器支持地形与对象编辑、任务制作、保存、试玩和地图交付。游戏资源需自行准备，仓库不包含游戏素材。
 
-[快速开始](#快速开始) · [使用指南](docs/user-guide.md) · [命令行与批处理](docs/cli.md) · [扩展开发](crates/create-vera-app/README.md)
+[快速开始](#快速开始) · [使用指南](docs/user-guide.md) · [连接 Agent](docs/agent-guide.md) · [命令行与批处理](docs/cli.md) · [扩展开发](crates/create-vera-app/README.md)
 
 ## 可以做什么
 
@@ -18,7 +18,8 @@
 | 任务制作 | House、触发器、Tag/CellTag、变量、特遣部队、脚本、小队、基地节点和 AI 触发器；扩展系统（C# / TS） |
 | 地图设置 | 名称、尺寸、可玩区域、光照、箱子规则和生产限制 |
 | 保存与交付 | 后台保存、备份、自动恢复、内嵌预览、PNG 导出、独立 VERA20k 试玩、战役目录和任务包发布 |
-| Mod 与自动化 | 资源配置、发布预设，以及无需窗口或 GPU 的地图校验、图片导出和批量发布 |
+| Mod 与自动化 | 地图创作、WASM 扩展，以及无需窗口或 GPU 的地图校验与图片导出 |
+| Agent 连接 | 通过 MCP 连接运行中的编辑器，编辑区域、散布对象、布置矿区和铺地；支持图片预览、调整与撤销 |
 
 六种环境为 `TEMPERATE`、`SNOW`、`URBAN`、`NEWURBAN`、`DESERT`、`LUNAR`；随机地图支持其中除月球外的五种。
 

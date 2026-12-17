@@ -4,7 +4,7 @@ use crate::i18n::tr;
 use ra2_map_document::region::{self, Clipboard, RegionLayers};
 use ra2_map_scene::placement;
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
-mod transfer;
+pub(crate) mod transfer;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum SelectionOp {
@@ -16,7 +16,9 @@ enum SelectionOp {
 #[derive(Default)]
 pub(super) struct RegionEdit {
     pub cells: BTreeSet<Cell>,
-    pub(super) clipboard: Option<Clipboard>,
+    pub(super) clipboard: Option<std::sync::Arc<Clipboard>>,
+    clipboard_text: Option<std::sync::Arc<str>>,
+    clipboard_summary: serde_json::Value,
     pub layers: RegionLayers,
     custom: bool,
     op: SelectionOp,
@@ -26,6 +28,7 @@ pub(super) struct RegionEdit {
     preview: Option<Preview>,
 }
 struct SelectionDrag {
+    interaction_id: String,
     start: Cell,
     last: Cell,
     before: BTreeSet<Cell>,
@@ -64,6 +67,13 @@ fn clear_tile(scene: &MapScene) -> i32 {
 }
 
 impl RegionEdit {
+    pub(super) fn interaction_summary(&self) -> Option<serde_json::Value> {
+        let drag = self.drag.as_ref()?;
+        Some(
+            serde_json::json!({"id":drag.interaction_id,"start":drag.start,"last":drag.last,
+            "before":super::gesture::interaction_cells(drag.before.iter().copied())}),
+        )
+    }
     pub fn active(&self) -> bool {
         self.drag.is_some()
     }
@@ -107,6 +117,81 @@ pub(super) enum Action {
     Clone,
 }
 impl Editor {
+    pub fn region_configuration(&self) -> ra2_map_mcp::contracts::RegionConfiguration {
+        use ra2_map_mcp::contracts::{RegionConfiguration, SelectionAction};
+        let r = &self.gesture.region;
+        RegionConfiguration {
+            custom: r.custom,
+            selection_action: match r.op {
+                SelectionOp::Replace => SelectionAction::Replace,
+                SelectionOp::Add => SelectionAction::Add,
+                SelectionOp::Subtract => SelectionAction::Subtract,
+            },
+            layers: Self::region_layer_contract(r.layers),
+        }
+    }
+    fn region_layer_contract(layers: RegionLayers) -> ra2_map_mcp::spatial::RegionLayers {
+        ra2_map_mcp::spatial::RegionLayers {
+            terrain: layers.terrain,
+            overlays: layers.overlays,
+            structures: layers.objects[0],
+            units: layers.objects[1],
+            infantry: layers.objects[2],
+            aircraft: layers.objects[3],
+            trees: layers.objects[4],
+            smudges: layers.objects[5],
+            waypoints: layers.waypoints,
+            cell_tags: layers.cell_tags,
+        }
+    }
+    pub fn effective_region_layers(&self) -> ra2_map_mcp::spatial::RegionLayers {
+        Self::region_layer_contract(self.region_operation_layers())
+    }
+    fn region_operation_layers(&self) -> RegionLayers {
+        self.gesture
+            .region
+            .layers
+            .visible(self.layers)
+            .with_cell_tags_visible(self.task_labels)
+    }
+    pub fn set_region_configuration(
+        &mut self,
+        configuration: &ra2_map_mcp::contracts::RegionConfiguration,
+    ) {
+        use ra2_map_mcp::contracts::SelectionAction;
+        let l = &configuration.layers;
+        self.publish_region_options(
+            RegionLayers {
+                terrain: l.terrain,
+                overlays: l.overlays,
+                objects: [
+                    l.structures,
+                    l.units,
+                    l.infantry,
+                    l.aircraft,
+                    l.trees,
+                    l.smudges,
+                ],
+                waypoints: l.waypoints,
+                cell_tags: l.cell_tags,
+            },
+            configuration.custom,
+            match configuration.selection_action {
+                SelectionAction::Replace => SelectionOp::Replace,
+                SelectionAction::Add => SelectionOp::Add,
+                SelectionAction::Subtract => SelectionOp::Subtract,
+            },
+        );
+    }
+    fn publish_region_options(&mut self, layers: RegionLayers, custom: bool, op: SelectionOp) {
+        let region = &mut self.gesture.region;
+        if region.layers != layers || region.custom != custom || region.op != op {
+            region.layers = layers;
+            region.custom = custom;
+            region.op = op;
+            region.invalidate_preview();
+        }
+    }
     pub fn region_modifiers(&mut self, modifiers: egui::Modifiers) {
         self.gesture.region.input_op = if modifiers.alt {
             Some(SelectionOp::Subtract)
@@ -141,12 +226,7 @@ impl Editor {
                 return Ok(());
             }
             let offset = self.symmetry_offset(scene);
-            let layers = self
-                .gesture
-                .region
-                .layers
-                .visible(self.layers)
-                .with_cell_tags_visible(self.task_labels);
+            let layers = self.region_operation_layers();
             let clip = Clipboard::capture(
                 self.session
                     .document
@@ -156,7 +236,7 @@ impl Editor {
                 layers,
             )?;
             if matches!(action, Action::Copy | Action::Cut) {
-                self.gesture.region.clipboard = Some(clip.clone());
+                self.publish_region_clipboard(Some(std::sync::Arc::new(clip.clone())));
             }
             if matches!(action, Action::Cut | Action::Delete) {
                 self.gesture.pending_symmetry = Some((self.symmetry, offset, Tool::Erase));
@@ -224,6 +304,7 @@ impl Editor {
                 .clipboard
                 .as_ref()
                 .context(tr!("请先复制区域"))?
+                .as_ref()
                 .clone()
         };
         clip.layers.cell_tags &= self.task_labels;
@@ -291,6 +372,7 @@ impl Editor {
                 .take()
                 .unwrap_or(self.gesture.region.op);
             self.gesture.region.drag = Some(SelectionDrag {
+                interaction_id: ra2_map_mcp::identity("interaction"),
                 start: at,
                 last: at,
                 before: self.gesture.region.cells.clone(),
@@ -307,6 +389,7 @@ impl Editor {
             before,
             op,
             custom,
+            ..
         }) = self.gesture.region.drag.as_mut()
             && let Some(at) = at
             && let Some(doc) = self.session.document.as_ref()
@@ -351,6 +434,9 @@ impl Editor {
         true
     }
     pub(super) fn region_options(&mut self, ui: &mut egui::Ui, scene: &MapScene) {
+        let mut layers = self.gesture.region.layers;
+        let mut custom = self.gesture.region.custom;
+        let mut op = self.gesture.region.op;
         let count = self.gesture.region.cells.len();
         if let Some([length, width]) = self.gesture.region.dimensions() {
             ui.label(tr!(
@@ -417,23 +503,20 @@ impl Editor {
             ui.small(tr!(
                 "按住 Shift 添加选区，Alt 减选；松开后恢复下方选择方式。"
             ));
-            ui.checkbox(
-                &mut self.gesture.region.custom,
-                tr!("自定义选区（拖动涂选）"),
-            );
+            ui.checkbox(&mut custom, tr!("自定义选区（拖动涂选）"));
             egui::ComboBox::from_id_salt("selection-op")
-                .selected_text(match self.gesture.region.op {
+                .selected_text(match op {
                     SelectionOp::Replace => tr!("重新选择"),
                     SelectionOp::Add => tr!("添加选区"),
                     SelectionOp::Subtract => tr!("减去选区"),
                 })
                 .show_ui(ui, |ui| {
-                    for (op, name) in [
+                    for (choice, name) in [
                         (SelectionOp::Replace, tr!("重新选择")),
                         (SelectionOp::Add, tr!("添加选区")),
                         (SelectionOp::Subtract, tr!("减去选区")),
                     ] {
-                        ui.selectable_value(&mut self.gesture.region.op, op, name);
+                        ui.selectable_value(&mut op, choice, name);
                     }
                 });
         }
@@ -441,16 +524,13 @@ impl Editor {
             .default_open(true)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.gesture.region.layers.terrain, tr!("地形与高度"));
+                    ui.checkbox(&mut layers.terrain, tr!("地形与高度"));
                     ui.add_enabled(
                         self.layers[0],
-                        egui::Checkbox::new(
-                            &mut self.gesture.region.layers.overlays,
-                            tr!("覆盖物 / 资源"),
-                        ),
+                        egui::Checkbox::new(&mut layers.overlays, tr!("覆盖物 / 资源")),
                     );
                 });
-                for (flags, names) in self.gesture.region.layers.objects.chunks_mut(2).zip([
+                for (flags, names) in layers.objects.chunks_mut(2).zip([
                     [tr!("建筑"), tr!("车辆")],
                     [tr!("步兵"), tr!("飞机")],
                     [tr!("树木"), tr!("污迹")],
@@ -463,20 +543,14 @@ impl Editor {
                 }
                 ui.add_enabled(
                     self.task_labels,
-                    egui::Checkbox::new(
-                        &mut self.gesture.region.layers.cell_tags,
-                        tr!("格子标签（共享标签引用）"),
-                    ),
+                    egui::Checkbox::new(&mut layers.cell_tags, tr!("格子标签（共享标签引用）")),
                 );
                 ui.small(tr!(
                     "标签层开启时，目的选区的格子标签会被剪贴板内容替换，包括空标签格。"
                 ));
                 ui.add_enabled(
                     self.layers[2],
-                    egui::Checkbox::new(
-                        &mut self.gesture.region.layers.waypoints,
-                        tr!("航点（复制时生成新编号）"),
-                    ),
+                    egui::Checkbox::new(&mut layers.waypoints, tr!("航点（复制时生成新编号）")),
                 );
             });
         ui.small(tr!("隐藏图层不参与选区操作。对象按锚点归入选区。"));
@@ -500,6 +574,7 @@ impl Editor {
         if matches!(self.tool, Tool::Paste | Tool::RegionMove) {
             ui.small(tr!("鼠标对齐选区的最小坐标角，点击放置；Esc 退出。"));
         }
+        self.publish_region_options(layers, custom, op);
     }
     fn make_preview(&self, scene: &MapScene, at: Cell) -> Result<PreviewGeometry> {
         let doc = self.session.document.as_ref().context(tr!("没有地图"))?;
@@ -508,11 +583,7 @@ impl Editor {
                 Clipboard::capture(
                     doc,
                     &self.gesture.region.cells,
-                    self.gesture
-                        .region
-                        .layers
-                        .visible(self.layers)
-                        .with_cell_tags_visible(self.task_labels),
+                    self.region_operation_layers(),
                 )?
             } else {
                 self.gesture
@@ -520,6 +591,7 @@ impl Editor {
                     .clipboard
                     .as_ref()
                     .context(tr!("请先复制区域"))?
+                    .as_ref()
                     .clone()
             };
             clip.layers.cell_tags &= self.task_labels;
@@ -793,7 +865,7 @@ impl Editor {
                             )
                             .ok()
                         } else {
-                            self.gesture.region.clipboard.clone()
+                            self.gesture.region.clipboard.as_deref().cloned()
                         };
                         clip.map(|clip| {
                             clip.cells
@@ -971,15 +1043,72 @@ impl Editor {
 
 const CLIPBOARD_PREFIX: &str = "RA2MAP_REGION_V1\n";
 impl Editor {
+    pub fn region_clipboard(&self) -> Option<std::sync::Arc<Clipboard>> {
+        self.gesture.region.clipboard.clone()
+    }
+    pub fn region_clipboard_summary(&self) -> serde_json::Value {
+        if self.gesture.region.clipboard.is_none() {
+            serde_json::json!({"present":false})
+        } else {
+            self.gesture.region.clipboard_summary.clone()
+        }
+    }
+    pub fn region_clipboard_text(&self) -> Option<&str> {
+        self.gesture.region.clipboard_text.as_deref()
+    }
+    pub fn encode_region_clipboard(clip: &Clipboard) -> Result<String> {
+        Ok(format!(
+            "{CLIPBOARD_PREFIX}{}",
+            serde_json::to_string(clip)?
+        ))
+    }
+    pub fn publish_region_clipboard(&mut self, clip: Option<std::sync::Arc<Clipboard>>) {
+        use sha2::{Digest, Sha256};
+        let region = &mut self.gesture.region;
+        let text = clip
+            .as_ref()
+            .map(|clip| Self::encode_region_clipboard(clip).expect("clipboard serialization"));
+        if text.as_deref() == region.clipboard_text.as_deref()
+            && clip.is_some() == region.clipboard.is_some()
+        {
+            return;
+        }
+        region.clipboard_summary = match (&clip, &text) {
+            (Some(clip), Some(text)) => serde_json::json!({"present":true,
+                "content_id":format!("{:x}",Sha256::digest(text.as_bytes())),"utf8_bytes":text.len(),
+                "cells":clip.cells.len(),"records":clip.records.len(),"theater":clip.theater,
+                "resource_profile":clip.resource_profile,"layers":Self::region_layer_contract(clip.layers)}),
+            _ => serde_json::json!({"present":false}),
+        };
+        region.clipboard_text = text.map(std::sync::Arc::from);
+        region.clipboard = clip;
+        region.invalidate_preview();
+    }
+    pub fn validate_agent_clipboard_budget(clip: &Clipboard) -> Result<()> {
+        ensure!(
+            clip.cells.len() <= 4096 && clip.records.len() <= 4096,
+            "Agent clipboard exceeds 4096 cells or records"
+        );
+        ensure!(
+            Self::encode_region_clipboard(clip)?.len() <= 1_048_576,
+            "Agent clipboard exceeds 1 MiB UTF8"
+        );
+        Ok(())
+    }
     pub(super) fn export_region_clipboard(&mut self, ctx: &egui::Context) {
         if let Some(clip) = &self.gesture.region.clipboard {
-            match serde_json::to_string(clip) {
-                Ok(text) => ctx.copy_text(format!("{CLIPBOARD_PREFIX}{text}")),
+            match Self::encode_region_clipboard(clip) {
+                Ok(text) => ctx.copy_text(text),
                 Err(e) => self.status = e.to_string(),
             }
         }
     }
     pub(super) fn import_region_clipboard(&mut self, text: &str) -> Result<()> {
+        let clip = self.parse_region_clipboard(text)?;
+        self.publish_region_clipboard(Some(std::sync::Arc::new(clip)));
+        Ok(())
+    }
+    pub fn parse_region_clipboard(&self, text: &str) -> Result<Clipboard> {
         let json = text
             .strip_prefix(CLIPBOARD_PREFIX)
             .context(tr!("剪贴板不是地图区域，请先复制区域"))?;
@@ -1014,10 +1143,56 @@ impl Editor {
                 .is_some_and(|doc| doc.resource_profile == clip.resource_profile),
             tr!("剪贴板来自不同 Mod 或旧版未知来源，请在当前资源中重新复制")
         );
-        self.gesture.region.clipboard = Some(clip);
-        self.gesture.region.preview = None;
-        self.gesture.region.revision += 1;
-        Ok(())
+        let cells: BTreeSet<_> = clip.cells.iter().map(|cell| cell.at).collect();
+        ensure!(
+            cells.len() == clip.cells.len(),
+            "Clipboard contains duplicate cells"
+        );
+        ensure!(
+            clip.origin
+                == [
+                    cells.iter().map(|c| c[0]).min().unwrap(),
+                    cells.iter().map(|c| c[1]).min().unwrap()
+                ],
+            "Clipboard origin must be its minimum coordinates"
+        );
+        let mut ids = BTreeSet::new();
+        let mut keys = BTreeSet::new();
+        for (id, record) in &clip.records {
+            ensure!(
+                ids.insert(*id) && keys.insert((&record.section, &record.key)),
+                "Clipboard contains duplicate record identities"
+            );
+            ensure!(
+                record.cell().is_some_and(|at| cells.contains(&at)),
+                "Clipboard record is outside captured cells"
+            );
+            ensure!(
+                [128, 1000].contains(&record.coordinate_radix)
+                    && record.key.len() <= 480
+                    && !record
+                        .key
+                        .bytes()
+                        .any(|b| matches!(b, b'\r' | b'\n' | 0 | b';' | b'='))
+                    && record.value.len() <= 65536
+                    && !record.value.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)),
+                "Invalid clipboard record fields"
+            );
+            ensure!(
+                clip.layers.includes(&record.section),
+                "Clipboard record excluded by its layers"
+            );
+        }
+        ensure!(
+            clip.cells
+                .iter()
+                .all(|cell| (clip.layers.terrain || cell.terrain.is_none())
+                    && (clip.layers.overlays || cell.overlay.is_none())
+                    && (clip.layers.cell_tags || cell.cell_tag.is_none())),
+            "Clipboard content excluded by its layers"
+        );
+        clip.validate_compatibility(self.document().context("No editable map")?)?;
+        Ok(clip)
     }
 }
 

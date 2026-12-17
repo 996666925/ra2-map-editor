@@ -202,6 +202,72 @@ fn saved_layout_never_overwrites_later_normal_edits_and_rejects_corrupt_payloads
 }
 
 #[test]
+fn source_provenance_survives_fork_rename_offset_reorder_and_layer_pack_restore() {
+    let base = document("TEMPERATE");
+    let source = document("SNOW");
+    let bytes = source.snapshot().bytes().unwrap();
+    let provenance = SourceProvenance::new("H:\\地图\\original.map".into(), &bytes).unwrap();
+    let mut workspace = Workspace::new(&base, "base".into()).unwrap();
+    workspace
+        .import_with_provenance("source".into(), &source, provenance.clone())
+        .unwrap();
+    workspace.import("legacy".into(), &source).unwrap();
+    let mut fork = workspace.fork();
+    fork.pieces[1].name = "renamed".into();
+    fork.pieces[1].offset = [-12, 7];
+    fork.pieces.swap(1, 2);
+    assert_eq!(workspace.pieces[1].name, "source");
+    assert_eq!(workspace.pieces[1].provenance.as_ref(), Some(&provenance));
+    let mut reopened = reopen(fork.compose(&Default::default()).unwrap().bytes);
+    for _ in 0..2 {
+        let (restored, _) = Workspace::restore(&reopened).unwrap().unwrap();
+        assert!(restored.pieces[0].provenance.is_none());
+        assert!(restored.pieces[1].provenance.is_none());
+        assert_eq!(restored.pieces[2].name, "renamed");
+        assert_eq!(restored.pieces[2].offset, [-12, 7]);
+        assert_eq!(restored.pieces[2].provenance.as_ref(), Some(&provenance));
+        reopened = reopen(restored.compose(&Default::default()).unwrap().bytes);
+    }
+}
+
+#[test]
+fn legacy_layer_pack_omits_provenance_and_invalid_provenance_cannot_mutate_workspace() {
+    use std::io::Read;
+    let base = document("TEMPERATE");
+    let source = document("SNOW");
+    let mut workspace = Workspace::new(&base, "base".into()).unwrap();
+    workspace.import("legacy".into(), &source).unwrap();
+    let composition = workspace.compose(&Default::default()).unwrap();
+    let raw = crate::raw_ini::RawIni::parse(composition.bytes.clone().into()).unwrap();
+    let packed = raw.packed(storage::SECTION).unwrap();
+    let mut json = Vec::new();
+    flate2::read::ZlibDecoder::new(packed.as_slice())
+        .read_to_end(&mut json)
+        .unwrap();
+    let layout: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(layout["version"], 1);
+    assert!(
+        layout["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("provenance").is_none())
+    );
+    let (restored, _) = Workspace::restore(&reopen(composition.bytes))
+        .unwrap()
+        .unwrap();
+    assert!(restored.pieces.iter().all(|p| p.provenance.is_none()));
+    let mut provenance = SourceProvenance::new("original.map".into(), b"original bytes").unwrap();
+    provenance.source_sha256 = "invalid".into();
+    assert!(
+        workspace
+            .import_with_provenance("invalid".into(), &source, provenance)
+            .is_err()
+    );
+    assert_eq!(workspace.pieces.len(), 2);
+}
+
+#[test]
 #[ignore = "opt-in whole-map finish performance audit"]
 fn finish_composition_performance() {
     let options = NewMapOptions {

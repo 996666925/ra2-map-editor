@@ -388,13 +388,10 @@ pub(super) fn show(
         response.request_focus();
         match picked {
             Some(name) if !current.eq_ignore_ascii_case(&name) => {
-                *field_mut_or_insert(part, "Art", "") = name;
-                changed = true;
+                changed = part.set_art_reference(Some(&name)).is_ok();
             }
             None => {
-                part.fields
-                    .retain(|(key, _)| !key.eq_ignore_ascii_case("Art"));
-                changed = true;
+                changed = part.set_art_reference(None).is_ok();
             }
             _ => {}
         }

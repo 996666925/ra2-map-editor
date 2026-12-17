@@ -1,11 +1,11 @@
 //! Artboard, view controls and canvas-only commands for the map UI workspace.
 use super::*;
 
-const CUSTOM_SIZE_ID: &str = "map-interface-custom-screen-size";
+pub(super) const CUSTOM_SIZE_ID: &str = "map-interface-custom-screen-size";
 const LAST_SCALE_ID: &str = "map-interface-canvas-scale";
 const LAST_FIT_ID: &str = "map-interface-canvas-fit";
-const PREVIEW_ONLY_ID: &str = "map-interface-preview-only";
-const PRESETS: &[(f32, f32, &str)] = &[
+pub(super) const PREVIEW_ONLY_ID: &str = "map-interface-preview-only";
+pub(super) const PRESETS: &[(f32, f32, &str)] = &[
     (800., 600., "800 × 600"),
     (1024., 768., "1024 × 768"),
     (1280., 720., "1280 × 720"),
@@ -43,26 +43,16 @@ pub(super) fn show(
 ) {
     let ctx = ui.ctx().clone();
     let art = PreviewArt::read(&ctx, draft, resources);
-    let mut zoom = ctx
-        .data(|data| data.get_temp::<f32>(egui::Id::unique(PREVIEW_ZOOM_ID)))
-        .unwrap_or(1.)
-        .clamp(0.1, 16.);
-    let mut pan = ctx
-        .data(|data| data.get_temp::<egui::Vec2>(egui::Id::unique(PREVIEW_PAN_ID)))
-        .unwrap_or(egui::Vec2::ZERO);
-    let mut preview_only = ctx
-        .data(|data| data.get_temp::<bool>(egui::Id::unique(PREVIEW_ONLY_ID)))
-        .unwrap_or(false);
-    let mut grid = ctx
-        .data(|data| data.get_temp::<bool>(egui::Id::unique(PREVIEW_GRID_ID)))
-        .unwrap_or(true);
-    let mut snap = ctx
-        .data(|data| data.get_temp::<bool>(egui::Id::unique(PREVIEW_SNAP_ID)))
-        .unwrap_or(true);
-    let mut grid_step = ctx
-        .data(|data| data.get_temp::<usize>(egui::Id::unique(PREVIEW_GRID_STEP_ID)))
-        .unwrap_or(1)
-        .min(2);
+    let initial = view::Configuration::read(&ctx);
+    let mut zoom = initial.zoom;
+    let mut pan = egui::vec2(initial.pan_points[0], initial.pan_points[1]);
+    let mut preview_only = initial.preview_only;
+    let mut grid = initial.grid;
+    let mut snap = initial.snap;
+    let mut grid_step = [4, 8, 16]
+        .iter()
+        .position(|v| *v == initial.grid_step)
+        .unwrap_or(1);
     let mut fit_view = false;
     let old_size = screen_size(&ctx);
     egui::Frame::new()
@@ -220,12 +210,6 @@ pub(super) fn show(
     if size != old_size {
         fit_view = true;
     }
-    ctx.data_mut(|data| {
-        data.insert_temp(egui::Id::unique(PREVIEW_ONLY_ID), preview_only);
-        data.insert_temp(egui::Id::unique(PREVIEW_GRID_ID), grid);
-        data.insert_temp(egui::Id::unique(PREVIEW_SNAP_ID), snap);
-        data.insert_temp(egui::Id::unique(PREVIEW_GRID_STEP_ID), grid_step);
-    });
 
     let available = ui.available_size().max(egui::vec2(1., 1.));
     let footer_height =
@@ -294,6 +278,7 @@ pub(super) fn show(
     } else if space_pan && response.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::Grab);
     }
+    let requested_pan = pan;
     pan = clamp_preview_pan(pan, bounds, size.x, size.y, fit_scale, zoom);
     let scale = fit_scale * zoom;
     if ctx
@@ -304,9 +289,20 @@ pub(super) fn show(
         // Refresh once after a resize so it reports the scale now on screen.
         ctx.request_repaint();
     }
+    view::Configuration {
+        screen: [size.x as u32, size.y as u32],
+        zoom,
+        pan_points: [requested_pan.x, requested_pan.y],
+        preview_only,
+        grid,
+        snap,
+        grid_step: [4, 8, 16][grid_step],
+    }
+    .publish(&ctx)
+    .expect("GUI view controls are bounded");
     ctx.data_mut(|data| {
-        data.insert_temp(egui::Id::unique(PREVIEW_ZOOM_ID), zoom);
         data.insert_temp(egui::Id::unique(PREVIEW_PAN_ID), pan);
+        data.insert_temp(egui::Id::unique("map-interface-last-actual-pan"), pan);
         data.insert_temp(egui::Id::unique(LAST_SCALE_ID), scale);
         data.insert_temp(egui::Id::unique(LAST_FIT_ID), fit_scale);
     });
@@ -387,6 +383,21 @@ pub(super) fn show(
             }
         });
     }
+    let (art_pending, art_unavailable) = art.status();
+    view::PaintedCanvas {
+        frame: ctx.cumulative_frame_nr(),
+        viewport: ctx.viewport_id(),
+        layer: ui.layer_id(),
+        visible: area.intersect(ui.clip_rect()).intersect(screen),
+        screen,
+        pixels_per_point: ctx.pixels_per_point(),
+        configuration: view::Configuration::read(&ctx),
+        draft: draft.clone(),
+        selected: view::selected(&ctx, draft),
+        art_pending,
+        art_unavailable,
+    }
+    .publish(&ctx);
     egui::Frame::new()
         .fill(crate::ui_theme::PANEL)
         .inner_margin(egui::Margin::symmetric(10, 3))
@@ -573,28 +584,8 @@ fn nudge_selection(
     if delta == egui::Vec2::ZERO {
         return;
     }
-    let part = &mut draft.parts[index];
-    let hold = field(part, "Hold")
-        .unwrap_or("TopLeft")
-        .to_ascii_lowercase();
-    let dx = if matches!(hold.as_str(), "topright" | "right" | "bottomright") {
-        -delta.x
-    } else {
-        delta.x
-    };
-    let dy = if matches!(hold.as_str(), "bottomleft" | "bottom" | "bottomright") {
-        -delta.y
-    } else {
-        delta.y
-    };
-    for (key, increment) in [("X", dx), ("Y", dy)] {
-        if increment != 0. {
-            let value = field(part, key)
-                .and_then(|value| value.parse::<f32>().ok())
-                .unwrap_or(0.);
-            *field_mut_or_insert(part, key, "0") = (value + increment).round().to_string();
-        }
-    }
+    let name = draft.parts[index].name.clone();
+    let _ = draft.nudge_component(&name, delta.x, delta.y);
 }
 
 fn empty_artboard(

@@ -57,6 +57,40 @@ impl Default for RandomMapOptions {
 }
 
 impl RandomMapOptions {
+    /// Apply the GUI landscape recommendation without resetting unrelated manual values.
+    pub fn recommend_landscape(&mut self) {
+        (self.terrain.water_amount, self.terrain.ruggedness) = match self.terrain.map_type {
+            0 => (65, 10),
+            1 => (40, 20),
+            2 => (60, 15),
+            3 => (20, 20),
+            _ => (10, 70),
+        };
+    }
+
+    /// Choose a fresh GUI seed; repeated protocol requests reuse their original receipt.
+    pub fn refresh_seed(&mut self) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64;
+        let mut mixed = time.wrapping_add(
+            SEQUENCE
+                .fetch_add(1, Ordering::Relaxed)
+                .wrapping_mul(0x9e3779b97f4a7c15),
+        );
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d049bb133111eb);
+        let seed = ((mixed ^ (mixed >> 31)) & 0xffff) as i32;
+        self.terrain.seed = if seed == self.terrain.seed {
+            (seed + 1) & 0xffff
+        } else {
+            seed
+        };
+    }
+
     /// Restore the complete editor recipe when reopening a generated map.
     pub fn from_source(source: &crate::source::SourceMap) -> Option<Self> {
         use vera20k_core::rules::{ares_switch::read_ares_way, ini_parser::IniFile};

@@ -8,6 +8,234 @@ use ra2_map_assets::{terrain_library::TerrainCategory, test_support::Fixture};
 use ra2_map_document::document::{Target, TerrainValue, Value};
 use std::time::Instant;
 
+fn facing_record(section: &str, facing: u8) -> crate::document::Record {
+    crate::document::Record {
+        section: section.into(),
+        key: "7".into(),
+        value: if section == "Infantry" {
+            format!("Neutral,TEST,256,40,25,1,Guard,{facing},opaque").into_bytes()
+        } else {
+            format!("Neutral,TEST,256,40,25,{facing},Guard,opaque").into_bytes()
+        },
+        coordinate_radix: 1000,
+        derelict: section == "Structures",
+    }
+}
+
+#[test]
+fn mirrored_object_facings_follow_native_compass_and_are_exact_involutions() {
+    use crate::editing::symmetry::mirror_record;
+    use vera20k_core::util::direction::{DIRECTION_DELTAS, direction_from_delta};
+    // Check the actual native cell directions, including all four diagonals.
+    for (mode, transform) in [(SymmetryMode::Horizontal, 0), (SymmetryMode::Vertical, 1)] {
+        for (direction, &(dx, dy)) in DIRECTION_DELTAS.iter().enumerate() {
+            let reflected = if transform == 0 { (-dy, -dx) } else { (dy, dx) };
+            let expected = direction_from_delta(reflected.0, reflected.1).unwrap() * 32;
+            for section in ["Units", "Structures", "Aircraft", "Infantry"] {
+                let record = facing_record(section, direction as u8 * 32);
+                let mirrored = mirror_record(&record, [25, 40], mode).unwrap();
+                let column = if section == "Infantry" { 7 } else { 5 };
+                assert_eq!(mirrored.fields()[column], expected.to_string());
+            }
+        }
+        for facing in 0..=u8::MAX {
+            for section in ["Units", "Structures", "Aircraft", "Infantry"] {
+                let mut record = facing_record(section, facing);
+                // Opaque legacy bytes after the facing are not rewritten.
+                record.value.extend([b',', 0x81, 0xfe]);
+                let mirrored = mirror_record(&record, [25, 40], mode).unwrap();
+                assert_eq!(mirror_record(&mirrored, [40, 25], mode).unwrap(), record);
+                let opposite = mirror_record(
+                    &mirrored,
+                    [40, 25],
+                    if mode == SymmetryMode::Horizontal {
+                        SymmetryMode::Vertical
+                    } else {
+                        SymmetryMode::Horizontal
+                    },
+                )
+                .unwrap();
+                let column = if section == "Infantry" { 7 } else { 5 };
+                assert_eq!(
+                    opposite.fields()[column],
+                    facing.wrapping_add(128).to_string()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn mirrored_records_without_facing_keep_their_payload() {
+    use crate::editing::symmetry::mirror_record;
+    for (section, key, value) in [
+        ("Terrain", "25040", "TREE,opaque"),
+        ("Smudge", "7", "CRATER,40,25,opaque"),
+        ("Waypoints", "7", "25040"),
+    ] {
+        let record = crate::document::Record {
+            section: section.into(),
+            key: key.into(),
+            value: value.as_bytes().to_vec(),
+            coordinate_radix: 1000,
+            derelict: false,
+        };
+        for mode in [SymmetryMode::Horizontal, SymmetryMode::Vertical] {
+            assert_eq!(
+                mirror_record(&record, [25, 40], mode).unwrap(),
+                record.moved([25, 40]).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn gui_and_region_mirror_share_facings_on_shifted_axes() {
+    use ra2_map_document::region::{Clipboard, RegionLayers};
+    use ra2_map_mcp::contracts::SymmetryAxis;
+    let scene = cliff_scene();
+    for (mode, axis, offset) in [
+        (SymmetryMode::Horizontal, SymmetryAxis::Horizontal, 5),
+        (SymmetryMode::Vertical, SymmetryAxis::Vertical, -7),
+    ] {
+        let (mut editor, _, root) = editor();
+        editor.attach(&scene);
+        let mut source_cells = BTreeSet::new();
+        for (index, section) in ["Units", "Structures", "Aircraft", "Infantry"]
+            .into_iter()
+            .enumerate()
+        {
+            let at = [40 + index as u16, 25];
+            source_cells.insert(at);
+            let record = facing_record(section, 11 + index as u8 * 32)
+                .moved(at)
+                .unwrap();
+            editor
+                .session
+                .document
+                .as_mut()
+                .unwrap()
+                .insert_record(record)
+                .unwrap();
+        }
+        let clipboard = Clipboard::capture(
+            editor.session.document.as_ref().unwrap(),
+            &source_cells,
+            RegionLayers {
+                terrain: false,
+                overlays: false,
+                objects: [true; 6],
+                waypoints: false,
+                cell_tags: false,
+            },
+        )
+        .unwrap();
+        let planned =
+            crate::editing::symmetry::mirror_region(&scene, &clipboard, axis, offset).unwrap();
+        assert_eq!(planned.records.len(), 4);
+        editor.gesture.pending_symmetry = Some((mode, offset, Tool::Place));
+        editor.apply_pending_symmetry(&scene);
+        let document = editor.session.document.as_ref().unwrap();
+        for (_, expected) in &planned.records {
+            let actual = document
+                .record_iter()
+                .find(|(_, record)| {
+                    record.section == expected.section && record.cell() == expected.cell()
+                })
+                .unwrap()
+                .1;
+            assert_eq!(actual.value, expected.value);
+            assert_eq!(actual.derelict, expected.derelict);
+        }
+        for (_, record) in &clipboard.records {
+            let at = record.cell().unwrap();
+            let target = Editor::mirror_cell(&scene, at, mode, offset).unwrap();
+            // The translated axis is a reflection through its actual midpoint.
+            assert_eq!(Editor::mirror_cell(&scene, target, mode, offset), Some(at));
+            let twice = crate::editing::symmetry::mirror_record(
+                &crate::editing::symmetry::mirror_record(record, target, mode).unwrap(),
+                at,
+                mode,
+            )
+            .unwrap();
+            assert_eq!(twice, *record);
+        }
+        drop(editor);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn moving_an_existing_mirror_pair_reflects_the_source_facing_only_once() {
+    let scene = cliff_scene();
+    let (mut editor, _, root) = editor();
+    editor.attach(&scene);
+    let original = facing_record("Units", 11);
+    let source = editor
+        .session
+        .document
+        .as_mut()
+        .unwrap()
+        .insert_record(original.clone())
+        .unwrap();
+    let counterpart = crate::editing::symmetry::mirror_record(
+        &original,
+        Editor::mirror_cell(&scene, [40, 25], SymmetryMode::Horizontal, 0).unwrap(),
+        SymmetryMode::Horizontal,
+    )
+    .unwrap()
+    .patched(&[(2, "100".into())])
+    .unwrap();
+    let pair = editor
+        .session
+        .document
+        .as_mut()
+        .unwrap()
+        .insert_record(counterpart)
+        .unwrap();
+    editor.commit(&scene, "pair");
+    for at in [[41, 25], [42, 25]] {
+        let moved = editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .record(source)
+            .unwrap()
+            .moved(at)
+            .unwrap();
+        editor
+            .session
+            .document
+            .as_mut()
+            .unwrap()
+            .set(Target::Record(source), Some(Value::Record(moved)))
+            .unwrap();
+        editor.gesture.pending_symmetry = Some((SymmetryMode::Horizontal, 0, Tool::Move));
+        editor.apply_pending_symmetry(&scene);
+        let mirrored = editor
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .record(pair)
+            .unwrap();
+        assert_eq!(
+            mirrored.cell(),
+            Editor::mirror_cell(&scene, at, SymmetryMode::Horizontal, 0)
+        );
+        assert_eq!(mirrored.fields()[5], "53");
+        assert_eq!(
+            mirrored.fields()[2],
+            "100",
+            "counterpart properties survive movement"
+        );
+        editor.commit(&scene, "move pair");
+    }
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn write_tunnel_template(path: &std::path::Path, width: u32, height: u32) {
     let count = (width * height) as usize;
     let mut bytes = Vec::new();
@@ -141,6 +369,37 @@ fn built_in_symmetry_mirrors_complete_cliff_and_tunnel_templates() {
                     .unwrap();
             }
             editor.gesture.pending_symmetry = Some((symmetry, 0, Tool::Terrain));
+            let clip = ra2_map_document::region::Clipboard::capture(
+                editor.session.document.as_ref().unwrap(),
+                &edits.iter().map(|(at, _, _, _)| *at).collect(),
+                ra2_map_document::region::RegionLayers {
+                    terrain: true,
+                    overlays: false,
+                    objects: [false; 6],
+                    waypoints: false,
+                    cell_tags: false,
+                },
+            )
+            .unwrap();
+            let axis = if symmetry == SymmetryMode::Horizontal {
+                ra2_map_mcp::contracts::SymmetryAxis::Horizontal
+            } else {
+                ra2_map_mcp::contracts::SymmetryAxis::Vertical
+            };
+            let mapped = crate::editing::symmetry::mirror_region(&scene, &clip, axis, 0).unwrap();
+            for (_, at, _, expected) in &edits {
+                assert_eq!(
+                    mapped.cells.iter().find(|c| c.at == *at).unwrap().terrain,
+                    Some(*expected)
+                );
+            }
+            if clip.cells.len() > 1 {
+                let mut incomplete = clip.clone();
+                incomplete.cells.pop();
+                assert!(
+                    crate::editing::symmetry::mirror_region(&scene, &incomplete, axis, 0).is_err()
+                );
+            }
             editor.apply_pending_symmetry(&scene);
             for (_, mirrored, _, expected) in edits {
                 assert_eq!(

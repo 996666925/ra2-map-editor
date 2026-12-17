@@ -238,6 +238,36 @@ fn combined_build_publishes_both_validated_artifacts() {
 }
 
 #[test]
+fn cancelled_build_does_not_publish_valid_compiler_outputs() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("extension");
+    create_project(&project).unwrap();
+    fs::create_dir(project.join("dist")).unwrap();
+    for kind in [ModuleKind::Rules, ModuleKind::Ui] {
+        fs::write(project.join("dist").join(kind.file_name()), kind.as_str()).unwrap();
+    }
+    let control = TaskControl::new(std::time::Duration::from_secs(10));
+    let result = control.run(|| {
+        build_modules_using(&project, |path, output| {
+            let kind = project_kind(path)?;
+            fs::write(output, module(kind))?;
+            if kind == ModuleKind::Ui {
+                control.cancel();
+            }
+            Ok(())
+        })
+    });
+    assert!(result.is_err());
+    for kind in [ModuleKind::Rules, ModuleKind::Ui] {
+        assert_eq!(
+            fs::read(project.join("dist").join(kind.file_name())).unwrap(),
+            kind.as_str().as_bytes()
+        );
+    }
+    assert_eq!(fs::read_dir(project.join("dist")).unwrap().count(), 2);
+}
+
+#[test]
 fn combined_build_failures_leave_both_previous_outputs_untouched() {
     for failure in ["compiler", "invalid", "wrong-abi"] {
         let root = tempfile::tempdir().unwrap();

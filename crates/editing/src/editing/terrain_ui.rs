@@ -726,7 +726,11 @@ impl Editor {
                                 }
                             );
                             if response.on_hover_text(hint).clicked() {
-                                self.select_terrain_material(index, subtiles);
+                                if let Err(error) =
+                                    self.select_prepared_terrain_material(scene, index, subtiles)
+                                {
+                                    self.status = error.to_string();
+                                }
                             }
                         }
                     });

@@ -325,6 +325,7 @@ enum Status {
 pub(crate) struct Updater {
     status: Status,
     show_dialog: bool,
+    show_check_result: bool,
     #[cfg(windows)]
     line: UpdateLine,
 }
@@ -334,13 +335,14 @@ impl Updater {
         let mut updater = Self {
             status: Status::Idle,
             show_dialog: false,
+            show_check_result: true,
             #[cfg(windows)]
             line: cc
                 .storage
                 .and_then(|storage| eframe::get_value(storage, UPDATE_LINE_STORAGE_KEY))
                 .unwrap_or_default(),
         };
-        updater.start_check(&cc.egui_ctx);
+        updater.start_check(&cc.egui_ctx, true);
         updater
     }
 
@@ -364,7 +366,8 @@ impl Updater {
         Ok(rx)
     }
 
-    fn start_check(&mut self, ctx: &egui::Context) {
+    fn start_check(&mut self, ctx: &egui::Context, show_result: bool) {
+        self.show_check_result = show_result;
         #[cfg(windows)]
         let line = self.line;
         self.status = match Self::worker(ctx, move || {
@@ -382,6 +385,30 @@ impl Updater {
     fn failed(error: anyhow::Error) -> Status {
         log::warn!("Editor update failed: {error:#}");
         Status::Failed(format!("{error:#}"))
+    }
+
+    fn start_install(&mut self, release: Release, ctx: &egui::Context) {
+        let version = release.version().to_owned();
+        let installed_version = version.clone();
+        let worker_release = release.clone();
+        let progress = Arc::new(Mutex::new(InstallProgress::Downloading {
+            bytes: 0,
+            total: None,
+        }));
+        let worker_progress = Arc::clone(&progress);
+        self.status = match Self::worker(ctx, move || {
+            install(worker_release, &std::env::current_exe()?, move |latest| {
+                *worker_progress.lock().unwrap() = latest;
+            })?;
+            Ok(Status::Installed(installed_version))
+        }) {
+            Ok(result) => Status::Installing {
+                result,
+                progress,
+                version,
+            },
+            Err(error) => Self::failed(error),
+        };
     }
 
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
@@ -405,7 +432,7 @@ impl Updater {
                 return;
             }
         };
-        self.show_dialog |= matches!(self.status, Status::Available(_));
+        self.show_dialog |= self.show_check_result && matches!(self.status, Status::Available(_));
     }
 
     pub(crate) fn button(&mut self, ui: &mut egui::Ui) {
@@ -418,7 +445,7 @@ impl Updater {
                 self.status,
                 Status::Idle | Status::UpToDate | Status::Failed(_)
             ) {
-                self.start_check(ui.ctx());
+                self.start_check(ui.ctx(), true);
             }
         }
     }
@@ -439,33 +466,14 @@ impl Updater {
         });
         #[cfg(windows)]
         if self.line != previous_line {
-            self.start_check(ctx);
+            self.start_check(ctx, true);
             return;
         }
         match response.inner {
             Some(DialogAction::Install(release)) => {
-                let version = release.version().to_owned();
-                let installed_version = version.clone();
-                let progress = Arc::new(Mutex::new(InstallProgress::Downloading {
-                    bytes: 0,
-                    total: None,
-                }));
-                let worker_progress = Arc::clone(&progress);
-                self.status = match Self::worker(ctx, move || {
-                    install(release, &std::env::current_exe()?, move |latest| {
-                        *worker_progress.lock().unwrap() = latest;
-                    })?;
-                    Ok(Status::Installed(installed_version))
-                }) {
-                    Ok(result) => Status::Installing {
-                        result,
-                        progress,
-                        version,
-                    },
-                    Err(error) => Self::failed(error),
-                };
+                self.start_install(release, ctx);
             }
-            Some(DialogAction::Retry) => self.start_check(ctx),
+            Some(DialogAction::Retry) => self.start_check(ctx, true),
             Some(DialogAction::Close) => self.show_dialog = false,
             None if !installing && response.should_close() => self.show_dialog = false,
             None => {}

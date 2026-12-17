@@ -9,7 +9,7 @@ use ra2_map_scene::{
 };
 use std::sync::Arc;
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Key {
     document: u64,
     palette: usize,
@@ -17,6 +17,7 @@ struct Key {
     style: RoadStyle,
 }
 
+#[derive(Clone)]
 struct Candidate {
     route: road_tools::RoadRoute,
     plan: Arc<PlateauPlan>,
@@ -26,7 +27,7 @@ type ResultCandidate = std::result::Result<Candidate, String>;
 
 /// Keeps confirmed route legs and the current hover candidate together so
 /// invalid previews can still display the last route that was accepted.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Draft {
     key: Option<Key>,
     // One checkpoint per placed endpoint after the start, including invalid
@@ -36,6 +37,11 @@ pub(super) struct Draft {
 }
 
 impl Draft {
+    pub(super) fn accepted_centerline(&self) -> Option<&[Cell]> {
+        self.last_valid()
+            .map(|(_, candidate)| candidate.route.centerline())
+    }
+
     fn last_valid(&self) -> Option<(usize, &Candidate)> {
         self.confirmed
             .iter()

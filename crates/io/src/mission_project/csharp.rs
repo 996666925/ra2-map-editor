@@ -62,7 +62,7 @@ fn check_output(output: Output) -> Result<()> {
 }
 
 pub(super) fn create_project(target: &Path) -> Result<()> {
-    create_using(target, |command| command.output())
+    create_using(target, super::process::output)
 }
 
 fn create_using(
@@ -137,7 +137,7 @@ pub(super) fn read_config(project: &Path) -> Result<ExtensionConfig> {
 }
 
 pub(super) fn compile(project: &Path, output: &Path) -> Result<()> {
-    compile_using(project, output, |command| command.output())
+    compile_using(project, output, super::process::output)
 }
 
 // MSBuild treats commas and semicolons as property separators even when

@@ -3,7 +3,7 @@ use ra2_map_document::region::OBJECT_SECTIONS;
 use ra2_map_scene::placement;
 
 #[derive(Clone, Copy)]
-pub(super) struct EraseLayers {
+pub(crate) struct EraseLayers {
     pub overlays: bool,
     pub terrain: bool,
     pub height: bool,
@@ -22,11 +22,11 @@ impl Default for EraseLayers {
 }
 
 impl EraseLayers {
-    pub(super) fn any(self) -> bool {
+    pub(crate) fn any(self) -> bool {
         self.overlays || self.terrain || self.height || self.objects
     }
 
-    pub(super) fn finish(
+    pub(crate) fn finish(
         self,
         doc: &mut MapDocument,
         scene: &MapScene,

@@ -189,14 +189,17 @@ impl MapView {
         }
     }
     pub(super) fn editing_blocked(&self) -> bool {
-        self.workbench.management.open
+        self.workbench.mission.open || self.editing_blocked_except_mission()
+    }
+    pub(super) fn editing_blocked_except_mission(&self) -> bool {
+        self.resource_committing
+            || self.workbench.management.open
             || self.pending.is_some()
             || self.workbench.new_map
             || self.workbench.random_map
             || self.workbench.settings
             || self.workbench.playtest
             || self.workbench.help
-            || self.workbench.mission.open
             || self.workbench.wasm_mission.open
             || self.workbench.mission.campaign.open
             || self.workbench.map_settings.open
@@ -207,6 +210,9 @@ impl MapView {
         self.workbench.overview.as_ref().map(|texture| texture.id())
     }
     pub fn show_project_settings(&mut self) {
+        if self.resource_committing {
+            return;
+        }
         self.workbench.resource_map = self.name.clone();
         self.workbench.resource_map_loaded.clear();
         self.workbench.resource_config = Default::default();
@@ -281,20 +287,14 @@ impl MapView {
             }
             if ui
                 .add_enabled(
-                    self.editor.target().is_some()
-                        || self.scene.is_some()
-                            && self
-                                .editor.document()
-                                .is_none_or(|doc| doc.saved_state.is_some()),
+                    self.editor.reload_input().is_some(),
                     egui::Button::new(tr!("重新加载地图")),
                 )
                 .clicked()
             {
-                let name = self
-                    .editor.target()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| self.name.clone());
-                self.open(PathBuf::from(directory.trim()), name);
+                if let Some(input) = self.editor.reload_input() {
+                    self.open_input(self.preview_directory.clone(), input);
+                }
                 ui.close();
             }
             ui.separator();
@@ -328,8 +328,8 @@ impl MapView {
                 )
                 .clicked()
             {
-                if let Some(scene) = &self.scene {
-                    self.editor.export_preview_png(scene.source.bytes());
+                if let Some((_,bytes)) = self.editor.loaded_source() {
+                    self.editor.export_preview_png(&bytes);
                 }
                 ui.close();
             }
@@ -467,7 +467,6 @@ impl MapView {
         {
             self.workbench.help = true;
         }
-        ui.separator();
         let target_name = self.editor.target().map(|p| p.display().to_string());
         let name = target_name
             .as_deref()
@@ -992,13 +991,20 @@ impl MapView {
         }
     }
     fn export_original(&mut self) {
-        if let Some(scene) = &self.scene
+        if let Some((_, bytes)) = self.editor.loaded_source()
             && let Some(path) = rfd::FileDialog::new()
                 .set_file_name("map-original.map")
                 .save_file()
         {
-            self.status = match scene.source.export_new(&path) {
-                Ok(()) => tr!("已导出原文：{arg0}", arg0 = path.display()),
+            self.status = match ra2_map_io::prepared_export::PreparedExport::prepare(
+                &bytes,
+                ra2_map_io::prepared_export::ExportKind::LoadedOriginal,
+                path.clone(),
+                false,
+            )
+            .and_then(|prepared| prepared.apply())
+            {
+                Ok(_) => tr!("已导出原文：{arg0}", arg0 = path.display()),
                 Err(e) => tr!("导出失败：{e}", e = format!("{:#}", e)),
             };
         }
@@ -1060,14 +1066,13 @@ impl MapView {
             ui.horizontal_wrapped(|ui| {
                 let dirty = workbench.resource_config != workbench.resource_config_saved;
                 if ui.button(tr!("保存资源配置并刷新")).clicked() {
-                    let result = if workbench.resource_config.is_empty() {
-                        MapResources::remove(map)
-                    } else {
-                        workbench.resource_config.for_map(map).and_then(|config| {
-                            config.paths(std::path::Path::new(directory.trim()))?;
-                            config.write(map)
-                        })
-                    };
+                    let result = ra2_map_io::prepared_resources::PreparedResourceConfig::prepare(
+                        map,
+                        std::path::Path::new(directory.trim()),
+                        workbench.resource_config.clone(),
+                    )
+                    .and_then(|prepared| prepared.apply())
+                    .map(|_| ());
                     match result {
                         Ok(()) => {
                             workbench.resource_error.clear();
@@ -1106,11 +1111,8 @@ impl MapView {
         &mut self,
         ctx: &egui::Context,
         directory: &mut String,
-        frame: &eframe::Frame,
+        _frame: &eframe::Frame,
     ) {
-        if self.workbench.playtest {
-            self.editor.refresh_play_displays(frame);
-        }
         self.settings_dialogs(ctx, directory);
     }
     pub(super) fn settings_dialogs(&mut self, ctx: &egui::Context, directory: &mut String) {
@@ -1155,48 +1157,7 @@ impl MapView {
             .open(&mut self.workbench.help)
             .vscroll(true)
             .show(ctx, |ui| {
-                ui.heading(tr!("地图导航"));
-                for text in [
-                    tr!("中键 / 右键拖动，或空格 + 左键拖动：平移地图"),
-                    tr!("滚轮：围绕鼠标缩放；Home：适应地图；1：原始像素比例"),
-                    tr!("F2：切换 2D 地形视图，铺平地形并显示高度与模板边界；对象与区域工具自动返回立体视图"),
-                    tr!("Ctrl+F：框架模式，同步简化画布、地形素材栏和放置预览；与 2D 地形互斥"),
-                    tr!("F：定位当前对象或格子；小地图单击 / 拖动：快速定位"),
-                ] {
-                    ui.label(text);
-                }
-                ui.separator();
-                ui.heading(tr!("工具切换"));
-                for &(_, tool, key) in &crate::editing::interaction::TOOL_KEYS {
-                    ui.label(format!("{key}  —  {}", tool.name()))
-                        .on_hover_text(tool.hint());
-                }
-                ui.label(tr!("B  —  地形画笔；G  —  铺地；C  —  围合悬崖；H  —  矩形高台"));
-                ui.label(tr!("[ / ]  —  缩小 / 放大子块、矿石和覆盖物画笔"));
-                ui.separator();
-                ui.heading(tr!("选择与编辑"));
-                for text in [
-                    tr!("Shift + 框选：添加；Alt + 框选：减去；按下鼠标时确定本笔方式"),
-                    tr!("Shift + 放置 / 对象 / 资源画笔：锁轴；连续坡面工具 Shift 陡坡，A 顶点模式"),
-                    tr!("Ctrl+C / X / V：复制 / 剪切 / 粘贴区域；Ctrl+D：克隆选中对象"),
-                    tr!("Delete：删除选中对象或当前区域所选数据层"),
-                    tr!("Esc / 右键：取消当前绘制或放置；空闲时 Esc 返回选择工具"),
-                    tr!("Ctrl+Z：撤销；绘制中先取消本笔，保留上一笔；Ctrl+Y / Ctrl+Shift+Z：重做"),
-                    tr!("右键单击：常用操作菜单；右键拖动：平移地图"),
-                ] {
-                    ui.label(text);
-                }
-                ui.separator();
-                ui.heading(tr!("文件与试玩"));
-                for text in [
-                    tr!("Ctrl+N / O：新建 / 打开地图"),
-                    tr!("Ctrl+S / Ctrl+Shift+S：保存 / 另存为；地形模式 F5/F6/F7：升高 / 降低 / 平整；其他模式 F5：试玩"),
-                    tr!("对象属性、任务参数和光照结束输入后自动生效；撤销可恢复修改"),
-                    tr!("编辑文字、下拉菜单和浮动设置窗口时，地图工具快捷键暂停"),
-                    tr!("窗口失去焦点时取消未完成的一笔，已完成的修改保留"),
-                ] {
-                    ui.label(text);
-                }
+                crate::help::show(ui);
             });
         }
         if self.workbench.new_map {
@@ -1319,7 +1280,7 @@ impl MapView {
                             match ra2_map_assets::profile::Profile::read(&path) {
                                 Ok(p) => {
                                     *directory = p.game_dir.display().to_string();
-                                    if let Some(exe) = p.playtest_exe { self.editor.executable = exe.display().to_string(); }
+                                    self.apply_profile_preferences(&p);
                                     self.refresh_resources(p.game_dir);
                                 }
                                 Err(e) => self.status = format!("{e:#}"),

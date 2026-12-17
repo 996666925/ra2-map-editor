@@ -46,6 +46,7 @@ struct Preview {
     result: std::result::Result<Arc<FillPlan>, String>,
 }
 struct Gesture {
+    interaction_id: String,
     start: Cell,
     last: Cell,
     material: Material,
@@ -94,6 +95,13 @@ impl Gesture {
 }
 
 impl FillEdit {
+    pub(super) fn interaction_summary(&self) -> Option<serde_json::Value> {
+        let g = self.gesture.as_ref()?;
+        Some(
+            serde_json::json!({"id":g.interaction_id,"start":g.start,"last":g.last,
+            "content_id":super::gesture::interaction_cells(g.brushed.iter().copied())}),
+        )
+    }
     pub fn active(&self) -> bool {
         self.gesture.is_some()
     }
@@ -234,14 +242,7 @@ impl Editor {
     }
     pub(super) fn prepare_fill_material(&mut self, scene: &MapScene) {
         if !self.gesture_active()
-            && scene
-                .brushes
-                .get(self.brush)
-                .is_none_or(|b| fill_tools::material(scene, b).is_err())
-            && let Some(index) = scene
-                .brushes
-                .iter()
-                .position(|b| fill_tools::material(scene, b).is_ok())
+            && let Ok(index) = Self::fill_material_index(scene, self.brush)
         {
             self.brush = index;
         }
@@ -270,6 +271,7 @@ impl Editor {
             self.gesture.fill.cancel();
             self.gesture.feedback.clear();
             self.gesture.fill.gesture = Some(Gesture {
+                interaction_id: ra2_map_mcp::identity("interaction"),
                 start: at,
                 last: at,
                 material: self.fill_material(),

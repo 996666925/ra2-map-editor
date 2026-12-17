@@ -3,23 +3,6 @@ use crate::i18n::tr;
 use crate::ui_theme as theme;
 use ra2_map_document::random_map::{ENVIRONMENTS, LANDSCAPES, RandomMapOptions, SIZES};
 
-fn fresh_seed() -> i32 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let time = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos() as u64;
-    let mut mixed = time.wrapping_add(
-        SEQUENCE
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_mul(0x9e3779b97f4a7c15),
-    );
-    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d049bb133111eb);
-    ((mixed ^ (mixed >> 31)) & 0xffff) as i32
-}
-
 fn choice(ui: &mut egui::Ui, label: &str, value: &mut i32, labels: &[&str]) {
     ui.label(crate::i18n::text(label));
     egui::ComboBox::from_id_salt(label)
@@ -118,6 +101,8 @@ impl MapView {
                     ui.label(tr!("地图名称"));
                     ui.add(egui::TextEdit::singleline(&mut options.title).desired_width(f32::INFINITY));
                     egui::Grid::new("random-map-fields").num_columns(2).spacing([20., 8.]).show(ui, |ui| {
+                        let mut recommend = false;
+                        let mut refresh_seed = false;
                         let t = &mut options.terrain;
                         choice(ui, "地图环境", &mut t.theater, &ENVIRONMENTS);
                         choice(ui, "地貌类型", &mut t.map_type, &LANDSCAPES);
@@ -125,10 +110,7 @@ impl MapView {
                         if ui.button(tr!("应用推荐参数"))
                             .on_hover_text(tr!("按当前地貌重设水域规模和地形崎岖度，保留其他参数和种子。"))
                             .clicked() {
-                            (t.water_amount, t.ruggedness) = match t.map_type {
-                                0 => (65, 10), 1 => (40, 20), 2 => (60, 15),
-                                3 => (20, 20), _ => (10, 70),
-                            };
+                            recommend = true;
                         }
                         ui.end_row();
                         choice(ui, "宽度档位", &mut t.width, &SIZES);
@@ -171,9 +153,11 @@ impl MapView {
                         ui.label(tr!("随机种子"));
                         ui.horizontal(|ui| {
                             crate::form_edit::number(ui, egui::DragValue::new(&mut t.seed).range(0..=65535), tr!("随机种子"));
-                            if ui.button(tr!("换一个")).clicked() { t.seed = fresh_seed(); }
+                            if ui.button(tr!("换一个")).clicked() { refresh_seed = true; }
                         });
                         ui.end_row();
+                        if recommend { options.recommend_landscape(); }
+                        if refresh_seed { options.refresh_seed(); }
                     });
                     egui::CollapsingHeader::new(tr!("高级生成设置")).show(ui, |ui| {
                         egui::Grid::new("random-map-advanced").num_columns(2).spacing([20., 8.]).show(ui, |ui| {

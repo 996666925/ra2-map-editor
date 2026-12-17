@@ -34,6 +34,19 @@ pub fn position(at: Cell) -> Pos2 {
     radar::cell_position(at)
 }
 
+pub fn converted_center(
+    editor: &crate::editing::Editor,
+    scene: &MapScene,
+    center: Pos2,
+    enabled: bool,
+) -> Pos2 {
+    if enabled {
+        radar::radar_position(scene, center)
+    } else {
+        radar::canvas_position(scene, editor.document(), center)
+    }
+}
+
 pub fn set_enabled(
     editor: &mut crate::editing::Editor,
     scene: &MapScene,
@@ -43,11 +56,7 @@ pub fn set_enabled(
     if editor.flat_view == enabled || editor.gesture_active() {
         return;
     }
-    *center = if enabled {
-        radar::radar_position(scene, *center)
-    } else {
-        radar::canvas_position(scene, editor.document(), *center)
-    };
+    *center = converted_center(editor, scene, *center, enabled);
     editor.flat_view = enabled;
     if enabled {
         editor.set_framework(false);

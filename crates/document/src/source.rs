@@ -1,9 +1,50 @@
 //! Original map bytes and metadata, independent of rendering and game resources.
 use anyhow::{Context, Result, ensure};
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use vera20k_core::map::map_file::{self, MapFile, MapHeader};
 
 pub const MAX_SOURCE_BYTES: usize = 32 * 1024 * 1024;
+
+/// Explicit reload identity. Display names never determine where map bytes live.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MapInput {
+    Disk { path: PathBuf },
+    Archive { name: String },
+    Bundled { name: String },
+}
+impl MapInput {
+    pub fn name(&self) -> String {
+        match self {
+            Self::Disk { path } => path.display().to_string(),
+            Self::Archive { name } | Self::Bundled { name } => name.clone(),
+        }
+    }
+    pub fn disk_path(&self) -> Option<&Path> {
+        match self {
+            Self::Disk { path } => Some(path),
+            _ => None,
+        }
+    }
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            Self::Disk { path } => ensure!(!path.as_os_str().is_empty(), "Map path is empty"),
+            Self::Archive { name } | Self::Bundled { name } => {
+                ensure!(
+                    !name.is_empty()
+                        && name != "."
+                        && name != ".."
+                        && !name.contains(['/', '\\', ':', '\0']),
+                    "Archive or bundled map requires a single member name"
+                );
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Same launch default as the engine's INI reader; explicit resource loads
 /// pass their manager's mode instead of depending on another worker's launch.
@@ -16,6 +57,7 @@ pub struct SourceMap {
     bytes: Arc<[u8]>,
     pub name: String,
     pub origin: String,
+    pub input: Option<MapInput>,
     pub header: MapHeader,
     pub title: String,
     pub reads_ares: bool,
@@ -101,6 +143,7 @@ impl SourceMap {
             bytes,
             name,
             origin,
+            input: None,
             reads_ares: ares,
             bundled_ice: vera20k_core::map::theater::map_requests_bundled_ice(
                 &map.header.theater,

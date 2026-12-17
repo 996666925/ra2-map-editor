@@ -8,6 +8,9 @@ use ra2_map_scene::road_tools::{self, RoadStyle};
 use ra2_map_scene::shore_tools;
 use std::sync::Weak;
 mod road_route;
+mod terrain_path;
+pub use terrain_path::TerrainPathDraft;
+pub(crate) use terrain_path::{PreparedTerrainPath, TerrainPathCompletion};
 
 fn click_polyline(mode: TerrainMode) -> bool {
     matches!(
@@ -63,8 +66,8 @@ pub(super) enum PlateauCutMethod {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct CutOptions {
-    side: CutSide,
-    target: Option<u8>,
+    pub(super) side: CutSide,
+    pub(super) target: Option<u8>,
 }
 
 impl CutOptions {
@@ -139,6 +142,9 @@ fn cut_ray(start: Cell, end: Cell) -> [i32; 2] {
 }
 
 struct Gesture {
+    interaction_id: String,
+    path_change_id: String,
+    path_configuration: Option<ra2_map_mcp::contracts::TerrainPathConfiguration>,
     mode: TerrainMode,
     symmetry: (SymmetryMode, i16),
     start: Cell,
@@ -259,6 +265,19 @@ impl PreviewDrawOrder {
 }
 
 impl PlateauEdit {
+    pub(super) fn interaction_summary(&self) -> Option<serde_json::Value> {
+        let g = self.gesture.as_ref()?;
+        Some(
+            serde_json::json!({"id":g.interaction_id,"mode":Editor::terrain_mode_identity(g.mode),
+            "points":g.path.len(),"content_id":super::gesture::interaction_cells(g.path.iter().copied()),
+            "start":g.start,"base":g.base,"cut_base":g.cut_base,
+            "cut_probe":g.cut.as_ref().and_then(|cut|cut.probe.as_ref().map(|(at,_)|*at)),
+            "repair_cells":g.repair_brush.as_ref().map(|brush|super::gesture::interaction_cells(brush.cells.iter().copied()))}),
+        )
+    }
+    pub(super) fn invalidate_preview(&mut self) {
+        self.preview = None;
+    }
     pub fn active(&self) -> bool {
         self.gesture.is_some()
     }
@@ -623,6 +642,7 @@ impl Editor {
             let g = self.gesture.plateau.gesture.as_mut().unwrap();
             if g.path.len() > 1 {
                 g.path.pop();
+                g.path_change_id = ra2_map_mcp::identity("terrain-path-change");
                 self.gesture.plateau.preview = None;
                 self.gesture.plateau.road_draft.truncate(g.path.len());
             } else {
@@ -801,6 +821,7 @@ impl Editor {
                     && g.path.last() != Some(&at)
                 {
                     g.path.push(at);
+                    g.path_change_id = ra2_map_mcp::identity("terrain-path-change");
                 }
                 return true;
             }
@@ -813,6 +834,7 @@ impl Editor {
                     }
                 } else if g.path.last() != Some(&at) {
                     g.path.push(at);
+                    g.path_change_id = ra2_map_mcp::identity("terrain-path-change");
                     if at == g.start && g.path.len() >= 4 {
                         self.finish_plateau(scene);
                     }
@@ -846,6 +868,10 @@ impl Editor {
             self.gesture.feedback.clear();
 
             self.gesture.plateau.gesture = Some(Gesture {
+                interaction_id: ra2_map_mcp::identity("interaction"),
+                path_change_id: ra2_map_mcp::identity("terrain-path-change"),
+                path_configuration: click_polyline(self.terrain_mode)
+                    .then(|| terrain_path::gui_configuration(self, scene)),
                 mode: self.terrain_mode,
                 symmetry: (self.symmetry, self.symmetry_offset(scene)),
                 base: if two_point_cut {
@@ -916,26 +942,7 @@ impl Editor {
         let Some(doc) = &self.session.document else {
             return scene.source.header.level as u8;
         };
-        if doc.contains_cell(at) {
-            return terrain_tools::value(doc, scene, at).level;
-        }
-        let width = doc.base.header.width as i32;
-        let height = doc.base.header.height as i32;
-        if width <= 0 || height <= 0 {
-            return scene.source.header.level as u8;
-        }
-        // In projected coordinates Size bounds the sum (row) and the
-        // difference (column) independently. Clamp to the nearest valid
-        // row/column pair to sample terrain at the edge, not missing data.
-        let [x, y] = at.map(i32::from);
-        let column = (x - y).clamp(1 - width, width - 1);
-        let last_row = width + 2 * height;
-        let mut row = (x + y).clamp(width + 1, last_row);
-        if (row - column) % 2 != 0 {
-            row += if row == last_row { -1 } else { 1 };
-        }
-        let edge = [((row + column) / 2) as u16, ((row - column) / 2) as u16];
-        terrain_tools::value(doc, scene, edge).level
+        terrain_path::reference_level(doc, scene, at)
     }
 
     fn plateau_base_for_click(&self, doc: &MapDocument, scene: &MapScene, at: Cell) -> u8 {
@@ -1639,28 +1646,43 @@ impl Editor {
     }
 
     pub(super) fn plateau_options(&mut self, ui: &mut egui::Ui, scene: &MapScene) {
+        let mut configuration = self.terrain_configuration();
+        self.plateau_options_controls(ui, scene, &mut configuration);
+        self.publish_terrain_configuration(&configuration);
+    }
+    fn plateau_options_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        scene: &MapScene,
+        configuration: &mut ra2_map_mcp::contracts::TerrainConfiguration,
+    ) {
+        use ra2_map_mcp::contracts::{
+            CutHeight, PlateauCutMethod as Method, RoadStyle as Style, TerrainSide,
+        };
         if self.terrain_mode == TerrainMode::PlateauCut {
             ui.add_enabled_ui(!self.gesture_active(), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(tr!("切除方式"));
                     ui.selectable_value(
-                        &mut self.plateau_cut_method,
-                        PlateauCutMethod::Rectangle,
+                        &mut configuration.plateau_cut_method,
+                        Method::Rectangle,
                         tr!("矩形拖选"),
                     );
                     ui.selectable_value(
-                        &mut self.plateau_cut_method,
-                        PlateauCutMethod::TwoPoint,
+                        &mut configuration.plateau_cut_method,
+                        Method::TwoPoint,
                         tr!("两点切线"),
                     );
                 });
             });
         }
-        if self.two_point_cut_selected() {
+        if self.terrain_mode == TerrainMode::PlateauCut
+            && configuration.plateau_cut_method == Method::TwoPoint
+        {
             ui.horizontal_wrapped(|ui| {
                 ui.label(tr!("削切方向"));
-                ui.selectable_value(&mut self.cliff_cut.side, CutSide::Left, tr!("左侧"));
-                ui.selectable_value(&mut self.cliff_cut.side, CutSide::Right, tr!("右侧"));
+                ui.selectable_value(&mut configuration.cut_side, TerrainSide::Left, tr!("左侧"));
+                ui.selectable_value(&mut configuration.cut_side, TerrainSide::Right, tr!("右侧"));
             });
             let base = self
                 .gesture
@@ -1669,11 +1691,15 @@ impl Editor {
                 .as_ref()
                 .and_then(|g| g.cut.as_ref())
                 .and_then(CutDraft::base);
-            let mut manual = self.cliff_cut.target.is_some();
+            let mut target = match configuration.cut_height {
+                CutHeight::Auto => None,
+                CutHeight::Fixed { level } => Some(level),
+            };
+            let mut manual = target.is_some();
             if ui.checkbox(&mut manual, tr!("指定削切高度")).changed() {
-                self.cliff_cut.target = manual.then_some(base.unwrap_or(0));
+                target = manual.then_some(base.unwrap_or(0));
             }
-            if let Some(height) = &mut self.cliff_cut.target {
+            if let Some(height) = &mut target {
                 let bounds = base.map_or(0..=cliff_tools::MAX_CLIFF_LEVEL - 1, |b| b..=b + 3);
                 ui.add(
                     egui::Slider::new(height, bounds)
@@ -1685,6 +1711,8 @@ impl Editor {
             } else {
                 ui.small(tr!("默认削至崖脚"));
             }
+            configuration.cut_height =
+                target.map_or(CutHeight::Auto, |level| CutHeight::Fixed { level });
             ui.small(tr!(
                 "先点悬崖下方的低地，再移动鼠标让切线穿过悬崖。左右以第一点看向第二点为准。"
             ));
@@ -1697,15 +1725,23 @@ impl Editor {
             ui.add_enabled_ui(!self.gesture_active(), |ui| {
                 let label = ui.label(tr!("高侧方向"));
                 egui::ComboBox::from_id_salt("cliff-polyline-high-side")
-                    .selected_text(if self.cliff_high_left {
+                    .selected_text(if configuration.cliff_high_side == TerrainSide::Left {
                         tr!("绘制方向左侧")
                     } else {
                         tr!("绘制方向右侧")
                     })
                     .width(ui.available_width())
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.cliff_high_left, true, tr!("绘制方向左侧"));
-                        ui.selectable_value(&mut self.cliff_high_left, false, tr!("绘制方向右侧"));
+                        ui.selectable_value(
+                            &mut configuration.cliff_high_side,
+                            TerrainSide::Left,
+                            tr!("绘制方向左侧"),
+                        );
+                        ui.selectable_value(
+                            &mut configuration.cliff_high_side,
+                            TerrainSide::Right,
+                            tr!("绘制方向右侧"),
+                        );
                     })
                     .response
                     .labelled_by(label.id);
@@ -1717,7 +1753,7 @@ impl Editor {
         if self.terrain_mode == TerrainMode::CliffRepair {
             ui.add_enabled(
                 !self.gesture_active(),
-                egui::Slider::new(&mut self.cliff_brush_width, 1..=MAX_BRUSH_SIZE)
+                egui::Slider::new(&mut configuration.cliff_brush_width, 1..=MAX_BRUSH_SIZE)
                     .text(tr!("画笔宽度（格）")),
             );
             ui.small(tr!("按住左键涂抹缺口或错接处，松开修复；Esc 或右键取消。支持缺失子块、断线、转角和手工斜向错接，未填高的悬崖线也能连接。"));
@@ -1725,7 +1761,10 @@ impl Editor {
             return;
         }
         if self.terrain_mode == TerrainMode::CliffHeightRepair {
-            ui.add(egui::Slider::new(&mut self.cliff_repair_base, 0..=123).text(tr!("低地高度")));
+            ui.add(
+                egui::Slider::new(&mut configuration.cliff_repair_base, 0..=123)
+                    .text(tr!("低地高度")),
+            );
             ui.small(tr!(
                 "拖框选中已有悬崖，按低地基准修正各子块高度；不改变图块、轮廓或内部平地。"
             ));
@@ -1749,24 +1788,28 @@ impl Editor {
                 self.terrain_mode,
                 TerrainMode::Road | TerrainMode::RoadPolyline | TerrainMode::RoadCut
             ) {
-                let styles: Vec<_> = road_tools::supported_styles(scene).collect();
+                let styles: Vec<_> = Self::supported_road_styles(scene);
                 let Some(&first) = styles.first() else {
                     ui.colored_label(Color32::LIGHT_RED, tr!("当前环境没有可自动绘制的道路素材"));
                     return;
                 };
-                if !styles.contains(&self.road_style) {
-                    self.road_style = first;
+                if !styles.contains(&configuration.road_style) {
+                    configuration.road_style = first;
                 }
                 let label = |style| match style {
-                    RoadStyle::Paved => tr!("铺装公路（3 格宽）"),
-                    RoadStyle::Dirt => tr!("土路（2 格宽）"),
+                    Style::Paved => tr!("铺装公路（3 格宽）"),
+                    Style::Dirt => tr!("土路（2 格宽）"),
                 };
                 ui.add_enabled_ui(self.gesture.plateau.road_draft_end().is_none(), |ui| {
                     egui::ComboBox::from_id_salt("road_style")
-                        .selected_text(label(self.road_style))
+                        .selected_text(label(configuration.road_style))
                         .show_ui(ui, |ui| {
                             for style in styles {
-                                ui.selectable_value(&mut self.road_style, style, label(style));
+                                ui.selectable_value(
+                                    &mut configuration.road_style,
+                                    style,
+                                    label(style),
+                                );
                             }
                         });
                 });
@@ -1789,7 +1832,7 @@ impl Editor {
                 TerrainMode::ShoreRepair => {
                     ui.add_enabled(
                         !self.gesture_active(),
-                        egui::Slider::new(&mut self.shore_brush_width, 1..=MAX_BRUSH_SIZE)
+                        egui::Slider::new(&mut configuration.shore_brush_width, 1..=MAX_BRUSH_SIZE)
                             .text(tr!("画笔宽度（格）")),
                     );
                     tr!(

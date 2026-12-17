@@ -36,6 +36,7 @@ fn recovery_worker_retains_the_document_ini_dialect() {
             .unwrap()
     };
     assert!(matches!(receive(), Done::Scan(Ok(_))));
+    assert!(matches!(receive(), Done::PlaytestScan(Ok(_))));
     let path = root.join("ares.yrrec");
     io.send(Job::Recover {
         snapshot: doc.snapshot(),
@@ -941,6 +942,7 @@ fn save_worker_preserves_named_maps_with_and_without_preview_resources() {
             .unwrap()
     };
     assert!(matches!(receive(), Done::Scan(Ok(_))));
+    assert!(matches!(receive(), Done::PlaytestScan(Ok(_))));
     for (index, directory) in [None, Some(resources.0.clone())].into_iter().enumerate() {
         let path = root.join(format!("named-{index}.yrm"));
         io.send(Job::Save {

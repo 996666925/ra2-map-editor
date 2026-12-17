@@ -7,6 +7,14 @@ use ra2_map_document::{
     source::SourceMap,
 };
 
+static COMPOSITION_WORKER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn composition_worker_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    COMPOSITION_WORKER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn doc(width: u16, height: u16, level: u8, theater: &str) -> MapDocument {
     let (source, _) = SourceMap::parse(
         "test.yrm".into(),
@@ -227,6 +235,8 @@ fn preview_doc(view: &MapView) -> MapDocument {
     MapDocument::new(source.edit_base.unwrap())
 }
 
+mod agent;
+mod commands;
 mod gestures;
 mod layout;
 mod lifecycle;

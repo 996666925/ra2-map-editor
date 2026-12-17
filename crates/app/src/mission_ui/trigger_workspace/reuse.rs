@@ -157,7 +157,13 @@ pub(super) fn show(
         state.message = format!("{error:#}");
     }
     if let Some(id) = remove {
-        match state.store.remove(&id) {
+        let result = state
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .ok_or_else(|| anyhow::anyhow!("Template list changed; refresh the library"))
+            .and_then(|entry| state.store.remove_checked(&id, &entry.file_sha256));
+        match result {
             Ok(()) => {
                 state.deleting = None;
                 state.scan();

@@ -663,7 +663,7 @@ fn delete_part(draft: &mut Draft, index: usize) -> Option<usize> {
 struct TreePayload(String);
 
 #[derive(Clone, Copy, Debug)]
-enum DropTarget {
+pub(super) enum DropTarget {
     Before(usize),
     After(usize),
     Inside(usize),
@@ -758,7 +758,7 @@ fn drop_zone(
 
 /// Commit only on release. Resolve identities before reordering the flat storage,
 /// and compare complete sibling lists so adjacent/self drops create no history.
-fn apply_drop(draft: &mut Draft, source: &str, target: DropTarget) -> Option<usize> {
+pub(super) fn apply_drop(draft: &mut Draft, source: &str, target: DropTarget) -> Option<usize> {
     let index = find_part_index(draft, source)?;
     if matches!(target, DropTarget::Before(i) | DropTarget::After(i) | DropTarget::Inside(i) if i == index)
     {

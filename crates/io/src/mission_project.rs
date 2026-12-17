@@ -9,8 +9,11 @@ use crate::wasm_mission::{self, ModuleKind};
 use anyhow::{Context, Result, ensure};
 
 mod csharp;
+mod inspection;
 mod process;
+pub use process::TaskControl;
 mod typescript;
+pub use inspection::{BuiltSnapshot, FrozenModule, build_snapshot, inspect_project};
 
 /// 新建扩展的源码语言；默认使用 .NET 模板。
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +150,7 @@ fn build_modules_with(
     mut compile: impl FnMut(&Path, &Path) -> Result<()>,
     compile_csharp: impl FnOnce(&Path, &Path) -> Result<()>,
 ) -> Result<Vec<BuiltModule>> {
+    process::check()?;
     let project = project
         .canonicalize()
         .context("Open the extension project directory")?;
@@ -162,6 +166,7 @@ fn build_modules_with(
     }
     let mut modules = Vec::new();
     for (path, module_config) in &config.modules {
+        process::check()?;
         let wasm = workspace.path().join(module_config.kind.file_name());
         if config.language == ProjectLanguage::TypeScript {
             compile(path, &wasm)?;
@@ -194,7 +199,8 @@ fn build_modules_with(
         previous.push(existed.then_some(backup));
     }
     for (index, module) in modules.iter().enumerate() {
-        if let Err(error) = fs::rename(workspace.path().join(module.kind.file_name()), &module.path)
+        if let Err(error) = process::check()
+            .and_then(|()| fs::rename(workspace.path().join(module.kind.file_name()), &module.path))
         {
             let mut failures = Vec::new();
             for (module, backup) in modules[..index].iter().zip(&previous).rev() {

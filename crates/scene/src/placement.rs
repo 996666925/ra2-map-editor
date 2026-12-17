@@ -106,10 +106,12 @@ impl Occupancy {
     ) -> Self {
         let mut trees = BTreeSet::new();
         let mut occupied: HashMap<Cell, Vec<Occupant>> = HashMap::new();
-        for (id, r) in doc.record_iter() {
-            if ignored.contains(&id) {
-                continue;
-            }
+        for r in doc
+            .record_iter()
+            .filter(|(id, _)| !ignored.contains(id))
+            .map(|(_, record)| record)
+            .chain(scene.included_records())
+        {
             if r.section == "Terrain"
                 && let Some(at) = r.cell()
             {

@@ -173,6 +173,10 @@ impl MapResources {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."))
             .canonicalize()?;
+        self.relativize_lists_to(&parent)
+    }
+    pub(crate) fn relativize_lists_to(&mut self, parent: &Path) -> Result<()> {
+        ensure!(parent.is_absolute(), "资源配置目标目录必须是绝对路径");
         for item in self
             .high_priority
             .iter_mut()
@@ -181,7 +185,7 @@ impl MapResources {
             .chain(&mut self.low_priority)
         {
             if item.base == PathBase::Map
-                && let Some(relative) = relative_to(&item.path, &parent)
+                && let Some(relative) = relative_to(&item.path, parent)
             {
                 item.path = if relative.as_os_str().is_empty() {
                     ".".into()

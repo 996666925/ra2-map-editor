@@ -211,35 +211,46 @@ impl Editor {
         };
         ui.add_space(4.);
         theme::section(ui, tr!("对称绘制"), "");
+        let mut configuration = self.symmetry_configuration(scene);
         ui.add_enabled_ui(!self.gesture_active(), |ui| {
+            use ra2_map_mcp::contracts::SymmetryMode as Mode;
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.symmetry, SymmetryMode::Off, tr!("关闭"));
-                ui.selectable_value(&mut self.symmetry, SymmetryMode::Horizontal, tr!("水平轴"));
-                ui.selectable_value(&mut self.symmetry, SymmetryMode::Vertical, tr!("垂直轴"));
+                ui.selectable_value(&mut configuration.mode, Mode::Off, tr!("关闭"));
+                ui.selectable_value(&mut configuration.mode, Mode::Horizontal, tr!("水平轴"));
+                ui.selectable_value(&mut configuration.mode, Mode::Vertical, tr!("垂直轴"));
             });
-            if let Some((_, limit)) = self.symmetry_offset_slot(scene) {
-                let mut offset = self.symmetry_offset(scene);
+            let axis = match configuration.mode {
+                Mode::Off => None,
+                Mode::Horizontal => Some((
+                    &mut configuration.horizontal_offset,
+                    (scene.source.header.height as i16 - 1).max(0),
+                )),
+                Mode::Vertical => Some((
+                    &mut configuration.vertical_offset,
+                    (scene.source.header.width as i16 - 1).max(0),
+                )),
+            };
+            if let Some((offset, limit)) = axis {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(tr!("轴偏移"));
+                    ui.add(egui::DragValue::new(&mut *offset).range(-limit..=limit));
                     if ui
-                        .add(egui::DragValue::new(&mut offset).range(-limit..=limit))
-                        .changed()
-                    {
-                        self.set_symmetry_offset(scene, offset);
-                    }
-                    if ui
-                        .add_enabled(offset != 0, egui::Button::new(tr!("居中")))
+                        .add_enabled(*offset != 0, egui::Button::new(tr!("居中")))
                         .clicked()
                     {
-                        self.set_symmetry_offset(scene, 0);
+                        *offset = 0;
                     }
                 });
-                ui.small(match self.symmetry {
-                    SymmetryMode::Horizontal => tr!("按地图行移动，正值向下。"),
+                ui.small(match configuration.mode {
+                    Mode::Horizontal => tr!("按地图行移动，正值向下。"),
                     _ => tr!("按地图列移动，正值向右。"),
                 });
             }
         });
+        if configuration != self.symmetry_configuration(scene) {
+            self.set_symmetry_configuration(scene, configuration)
+                .expect("GUI symmetry range");
+        }
         if self.tool != Tool::Select {
             ui.add_space(4.);
             ui.add_enabled_ui(!self.gesture_active(), |ui| {
@@ -455,15 +466,16 @@ impl Editor {
                                                 })
                                                 .clicked()
                                             {
-                                                self.type_id = id.clone();
-                                                if !animations {
-                                                    self.section = section.into();
-                                                }
-                                                self.tool = if animations {
-                                                    Tool::Select
+                                                if animations {
+                                                    self.type_id = id.clone();
+                                                    self.tool = Tool::Select;
                                                 } else {
-                                                    Tool::Place
-                                                };
+                                                    if let Err(error) = self
+                                                        .select_object_material(scene, section, id)
+                                                    {
+                                                        self.status = error.to_string();
+                                                    }
+                                                }
                                             }
                                         },
                                     );
@@ -545,9 +557,11 @@ impl Editor {
                                                     scene.catalog.object_label(id)
                                                 ));
                                             if response.clicked() {
-                                                self.overlay_id = index as u8;
-                                                self.overlay_frame = 0;
-                                                self.tool = Tool::Overlay;
+                                                if let Err(error) =
+                                                    self.select_overlay_material(scene, id)
+                                                {
+                                                    self.status = error.to_string();
+                                                }
                                             }
                                         },
                                     );
@@ -742,22 +756,28 @@ impl Editor {
                     ui.checkbox(&mut self.auto_lat, tr!("自动地表过渡（LAT）"));
                 }
                 if self.terrain_mode == TerrainMode::Bridge {
+                    let mut configuration = self.terrain_configuration();
                     egui::ComboBox::from_id_salt("bridge-kind")
                         .selected_text(crate::i18n::text(self.bridge_kind.name()))
                         .width(ui.available_width())
                         .show_ui(ui, |ui| {
                             for kind in ra2_map_scene::bridge_tools::BridgeKind::ALL {
+                                let identity = Self::bridge_kind_identity(kind);
                                 ui.selectable_value(
-                                    &mut self.bridge_kind,
-                                    kind,
+                                    &mut configuration.bridge_kind,
+                                    identity,
                                     crate::i18n::text(kind.name()),
                                 );
                             }
                         });
-                    ui.checkbox(&mut self.bridge_repair_huts, tr!("添加桥梁维修小屋"))
-                        .on_hover_text(tr!(
-                            "在桥梁两端各放置一个中立维修小屋；需要桥头旁有平坦空地。"
-                        ));
+                    ui.checkbox(
+                        &mut configuration.bridge_repair_huts,
+                        tr!("添加桥梁维修小屋"),
+                    )
+                    .on_hover_text(tr!(
+                        "在桥梁两端各放置一个中立维修小屋；需要桥头旁有平坦空地。"
+                    ));
+                    self.publish_terrain_configuration(&configuration);
                     if self.bridge_kind.high() {
                         ui.small(tr!("从一侧高地或悬崖拖到另一侧，端点自动贴合崖边。两岸等高，桥下地形可以继续降低。"));
                     } else {
@@ -838,7 +858,8 @@ impl Editor {
                         .color(theme::MUTED)
                         .size(11.),
                 );
-                ui.add(egui::Slider::new(&mut self.overlay_frame, 0..=11));
+                let frame_max = self.tool_overlay_frame_max(scene, self.tool);
+                ui.add(egui::Slider::new(&mut self.overlay_frame, 0..=frame_max));
             }
             Tool::Overlay => {
                 let id = scene
@@ -848,20 +869,12 @@ impl Editor {
                     .map(String::as_str)
                     .unwrap_or(tr!("未知"));
                 theme::field(ui, tr!("覆盖物"), scene.catalog.object_label(id));
-                let count = scene
-                    .sprites
-                    .get("Overlay", id)
-                    .and_then(|p| p.image.as_ref())
-                    .map_or(256, |i| i.info.count)
-                    .clamp(1, 256);
+                let frame_max = self.tool_overlay_frame_max(scene, self.tool);
                 // Keep a long translated label from widening the sidebar and
                 // pushing the restored catalog under the canvas.
                 ui.label(tr!("帧 / 连接阶段"));
-                ui.add(egui::Slider::new(
-                    &mut self.overlay_frame,
-                    0..=(count - 1) as u8,
-                ))
-                .accessible_name(tr!("帧 / 连接阶段"));
+                ui.add(egui::Slider::new(&mut self.overlay_frame, 0..=frame_max))
+                    .accessible_name(tr!("帧 / 连接阶段"));
                 ui.checkbox(&mut self.auto_walls, tr!("自动连接同类墙体"));
                 ui.small(tr!("拖动放置；桥梁连接帧需手动选择。"));
             }

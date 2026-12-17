@@ -33,7 +33,7 @@ impl Default for Draft {
 }
 
 impl Draft {
-    pub(super) fn load(&mut self, doc: Option<&MapDocument>, record: Option<&Record>) {
+    pub(crate) fn load(&mut self, doc: Option<&MapDocument>, record: Option<&Record>) {
         self.extra.clear();
         self.startup_owner = None;
         self.startup_garrison = None;

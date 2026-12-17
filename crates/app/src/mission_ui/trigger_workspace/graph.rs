@@ -3,6 +3,7 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+mod agent;
 mod auto_layout;
 #[cfg(test)]
 mod layout_tests;
@@ -14,6 +15,7 @@ const MAX_EDGES: usize = 512;
 const MIN_ZOOM: f32 = 0.001;
 const MAX_ZOOM: f32 = 2.0;
 
+#[derive(Clone)]
 pub(super) struct GraphState {
     pub query: String,
     focus: Option<NodeKey>,
@@ -600,6 +602,10 @@ pub(super) fn show(
     doc: &MapDocument,
     state: &mut GraphState,
 ) -> Option<GraphTarget> {
+    let model = synchronize(doc, state);
+    show_model(ui, state, model)
+}
+fn synchronize(doc: &MapDocument, state: &mut GraphState) -> Arc<Model> {
     if state
         .cache
         .as_ref()
@@ -631,6 +637,9 @@ pub(super) fn show(
     {
         state.selected = None;
     }
+    model
+}
+fn show_model(ui: &mut egui::Ui, state: &mut GraphState, model: Arc<Model>) -> Option<GraphTarget> {
     let mut target = None;
     let previous_filter = (state.query.clone(), state.focus.clone(), state.direction);
     ui.push_id("mission-reference-graph", |ui| {
@@ -643,19 +652,17 @@ pub(super) fn show(
             .accessible_name(tr!("搜索关系节点"));
         ui.horizontal_wrapped(|ui| {
             if button(ui, tr!("恢复全图")).clicked() {
-                state.query.clear(); state.focus = None; state.selected = None; state.direction = Direction::Both;
-                state.node_page = 0; state.edge_page = 0; state.prepared = None;
-                state.fit = true; state.reset_camera = true;
+                state.reset_view();
             }
             if !compact { direction_controls(ui, state); }
-            if button(ui, tr!("自动布局")).clicked() { state.prepared = None; state.fit = true; state.reset_camera = true; }
-            if button(ui, tr!("适应视图")).clicked() { state.fit = true; state.reset_camera = true; }
-            if !compact && button(ui, tr!("实际大小")).clicked() { state.zoom = 1.0; state.fit = false; state.reset_camera = true; }
+            if button(ui, tr!("自动布局")).clicked() { state.auto_layout(); }
+            if button(ui, tr!("适应视图")).clicked() { state.fit_view(); }
+            if !compact && button(ui, tr!("实际大小")).clicked() { state.one_to_one(); }
             if compact {
                 ui.menu_button(tr!("图形选项"), |ui| {
                     crate::mission_ui::picker_spacing(ui);
                     if button(ui, tr!("实际大小")).clicked() {
-                        state.zoom = 1.0; state.fit = false; state.reset_camera = true;
+                        state.one_to_one();
                         ui.close();
                     }
                     direction_controls(ui, state);

@@ -51,6 +51,7 @@ fn retail_tank_enters_and_exits_editor_authored_tunnel() {
     if input.is_some() {
         let tunnel = rows(editor.session.document.as_ref().unwrap()).remove(0);
         state.draft = Some(TunnelDraft {
+            interaction_id: ra2_map_mcp::identity("interaction"),
             replace: Some(tunnel.target.clone()),
             points: route(tunnel.entry, &tunnel.steps),
             direction: exit_facing(&tunnel).unwrap(),
@@ -58,6 +59,7 @@ fn retail_tank_enters_and_exits_editor_authored_tunnel() {
         state.save_draft(&mut editor, &scene).unwrap();
     } else {
         state.draft = Some(TunnelDraft {
+            interaction_id: ra2_map_mcp::identity("interaction"),
             replace: None,
             points: (40..=48).map(|x| [x, 40]).collect(),
             direction: 2,

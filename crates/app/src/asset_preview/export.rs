@@ -160,7 +160,7 @@ fn rgba_len([width, height]: [u32; 2]) -> Result<usize> {
         .context("RGBA dimensions overflow the address space")
 }
 
-fn compose(image: &DecodedImage, canvas: [u32; 2], origin: [i32; 2]) -> Result<Vec<u8>> {
+pub(super) fn compose(image: &DecodedImage, canvas: [u32; 2], origin: [i32; 2]) -> Result<Vec<u8>> {
     let source = [image.info.width, image.info.height];
     ensure!(
         image.rgba.len() == rgba_len(source)?,
@@ -198,13 +198,22 @@ fn compose(image: &DecodedImage, canvas: [u32; 2], origin: [i32; 2]) -> Result<V
 }
 
 fn export_png(image: &DecodedImage, canvas: [u32; 2], origin: [i32; 2], path: &Path) -> Result<()> {
+    let bytes = encode_png(image, canvas, origin)?;
+    write_atomically(path, |writer| writer.write_all(&bytes).context("Write PNG"))
+        .with_context(|| format!("Export PNG to {}", path.display()))
+}
+
+pub(super) fn encode_png(
+    image: &DecodedImage,
+    canvas: [u32; 2],
+    origin: [i32; 2],
+) -> Result<Vec<u8>> {
     let rgba = compose(image, canvas, origin)?;
-    write_atomically(path, |writer| {
-        PngEncoder::new(writer)
-            .write_image(&rgba, canvas[0], canvas[1], ExtendedColorType::Rgba8)
-            .context("Encode PNG")
-    })
-    .with_context(|| format!("Export PNG to {}", path.display()))
+    let mut bytes = Vec::new();
+    PngEncoder::new(&mut bytes)
+        .write_image(&rgba, canvas[0], canvas[1], ExtendedColorType::Rgba8)
+        .context("Encode PNG")?;
+    Ok(bytes)
 }
 
 fn write_atomically(path: &Path, encode: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {

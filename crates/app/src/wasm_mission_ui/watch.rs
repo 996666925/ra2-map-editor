@@ -67,6 +67,8 @@ pub(super) struct SourceWatch {
     revision: Option<u64>,
     sources: Vec<WatchedSource>,
     worker: Option<mpsc::Receiver<Readings>>,
+    generation: u64,
+    worker_generation: u64,
     next_scan: Option<Instant>,
     worker_failed: bool,
 }
@@ -75,8 +77,14 @@ impl SourceWatch {
     pub fn sync_document(&mut self, doc: Option<&MapDocument>) {
         let document_id = doc.map(|doc| doc.id);
         if self.document_id != document_id {
+            let worker = self.worker.take();
+            let worker_generation = self.worker_generation;
+            let generation = self.generation.wrapping_add(1);
             *self = Self {
                 document_id,
+                worker,
+                generation,
+                worker_generation,
                 ..Default::default()
             };
         }
@@ -113,8 +121,38 @@ impl SourceWatch {
     }
 
     fn invalidate_scan(&mut self) {
-        self.worker = None;
+        self.generation = self.generation.wrapping_add(1);
         self.next_scan = None;
+    }
+
+    pub(super) fn stop(&mut self, kind: Option<ModuleKind>) {
+        self.sources
+            .retain(|source| kind.is_some_and(|kind| source.acknowledged.kind != kind));
+        self.invalidate_scan();
+    }
+    pub(super) fn source_path(&self, kind: ModuleKind) -> Option<&std::path::Path> {
+        self.sources
+            .iter()
+            .find(|source| source.acknowledged.kind == kind)
+            .map(|source| source.acknowledged.path.as_path())
+    }
+    pub(super) fn pending_kind(&self, kind: ModuleKind) -> Option<Source> {
+        self.sources
+            .iter()
+            .find(|source| source.acknowledged.kind == kind)
+            .and_then(|source| {
+                source.pending.as_ref().map(|bytes| Source {
+                    bytes: Arc::clone(bytes),
+                    ..source.acknowledged.clone()
+                })
+            })
+    }
+    pub(super) fn agent_state(&self) -> serde_json::Value {
+        use vera20k_core::util::sha256::sha256_hex;
+        serde_json::json!({"document_id":self.document_id.map(|id|id.to_string()),"sources":self.sources.iter().map(|source|{
+            let path=source.acknowledged.path.to_string_lossy();
+            serde_json::json!({"kind":source.acknowledged.kind.as_str(),"path":{"value":path.chars().take(96).collect::<String>(),"sha256":sha256_hex(path.as_bytes()),"total_chars":path.chars().count(),"truncated":path.chars().count()>96},"acknowledged_sha256":sha256_hex(&source.acknowledged.bytes),"pending_sha256":source.pending.as_ref().map(|bytes|sha256_hex(bytes)),"invalid_sha256":source.invalid.as_ref().map(|bytes|sha256_hex(bytes)),"pending_bytes":source.pending.as_ref().map(|bytes|bytes.len())})
+        }).collect::<Vec<_>>(),"scan_failed":self.worker_failed})
     }
 
     pub fn pending(&self) -> Option<Source> {
@@ -145,7 +183,9 @@ impl SourceWatch {
                 Ok(readings) => {
                     self.worker = None;
                     self.worker_failed = false;
-                    self.observe(readings);
+                    if self.worker_generation == self.generation {
+                        self.observe(readings);
+                    }
                 }
                 Err(error @ mpsc::TryRecvError::Disconnected) => {
                     self.worker = None;
@@ -155,12 +195,16 @@ impl SourceWatch {
             }
         }
         if self.sources.is_empty() {
+            if self.worker.is_some() {
+                ctx.request_repaint_after(SCAN_INTERVAL);
+            }
             return;
         }
         let now = Instant::now();
         if self.worker.is_none() && self.next_scan.is_none_or(|next| now >= next) {
             let probes = self.probes();
             self.next_scan = Some(now + SCAN_INTERVAL);
+            self.worker_generation = self.generation;
             self.worker =
                 match ra2_map_ui::background::spawn(ctx, "mission-source-watch", move || {
                     read_sources(probes)

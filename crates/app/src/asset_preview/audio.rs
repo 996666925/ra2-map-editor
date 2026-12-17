@@ -1,4 +1,5 @@
 //! Audio metadata, indexed sound banks and callback-owned transport.
+use super::media_controls::{AudioOp, BagLayout as AssetBagLayout};
 use super::*;
 use std::num::NonZero;
 
@@ -14,6 +15,138 @@ pub(super) struct AudioView {
 }
 
 impl Browser {
+    pub(super) fn pause_audio(&mut self) {
+        if let Some(playback) = &self.audio_playback {
+            playback.play(false);
+        }
+    }
+    fn audio_command(&mut self, operation: &AudioOp, ctx: &egui::Context) -> Result<()> {
+        ensure!(
+            self.selection
+                .as_ref()
+                .is_some_and(|s| matches!(s.kind, AssetKind::Audio | AssetKind::SoundBag)),
+            "Audio command requires audio/BAG file mode"
+        );
+        if let AudioOp::Retry = operation {
+            ensure!(self.request_id.is_none(), "Audio request is still pending");
+            if self
+                .audio_view
+                .as_ref()
+                .is_some_and(|v| v.resource.clip.is_some())
+            {
+                self.load_audio_output(ctx)?;
+            } else if let Some(entry) = self.audio_view.as_ref().and_then(|v| v.resource.entry) {
+                self.request_audio_entry(Some(entry));
+            } else {
+                let selection = self.selection.clone().context("No audio selection")?;
+                self.submit_selection(selection, false);
+            }
+            return Ok(());
+        }
+        if let AudioOp::Layout { layout } = operation {
+            ensure!(
+                self.selection
+                    .as_ref()
+                    .is_some_and(|s| s.kind == AssetKind::SoundBag),
+                "IDX layout requires BAG"
+            );
+            let layout = match layout {
+                AssetBagLayout::Auto => None,
+                AssetBagLayout::Stock => Some(preview::audio::BagLayout::Stock),
+                AssetBagLayout::Ares => Some(preview::audio::BagLayout::Ares),
+            };
+            if self.audio_layout != layout {
+                self.audio_layout = layout;
+                let selection = self.selection.clone().unwrap();
+                self.submit_selection(selection, false);
+            }
+            return Ok(());
+        }
+        let view = self.audio_view.as_ref().context("Audio has not decoded")?;
+        match operation {
+            AudioOp::Filter { query } => {
+                ensure!(query.len() <= 1024, "Audio filter exceeds UTF8 budget");
+                ensure!(
+                    view.resource.directory.is_some(),
+                    "Current audio has no BAG directory"
+                );
+                if view.query != *query {
+                    let view = self.audio_view.as_mut().unwrap();
+                    view.query = query.clone();
+                    view.filtered = filter_entries(&view.resource, query);
+                }
+            }
+            AudioOp::Entry { index } => {
+                ensure!(self.request_id.is_none(), "Audio request is still pending");
+                let directory = view
+                    .resource
+                    .directory
+                    .as_ref()
+                    .context("Current audio has no BAG directory")?;
+                ensure!(
+                    (*index as usize) < directory.entries().len(),
+                    "Audio entry index exceeds directory"
+                );
+                self.request_audio_entry(Some(*index as usize));
+            }
+            AudioOp::Volume { volume } => {
+                ensure!(
+                    volume.is_finite() && (0. ..=1.).contains(volume),
+                    "Audio volume must be finite and 0..1"
+                );
+                if view.volume != *volume {
+                    self.audio_view.as_mut().unwrap().volume = *volume;
+                    if let Some(playback) = &self.audio_playback {
+                        playback.volume(*volume);
+                    }
+                }
+            }
+            AudioOp::Play | AudioOp::Pause | AudioOp::Stop | AudioOp::Seek { .. } => {
+                ensure!(
+                    self.request_id.is_none() && view.resource.clip.is_some(),
+                    "Audio clip is not ready"
+                );
+                let duration = view
+                    .resource
+                    .clip
+                    .as_ref()
+                    .unwrap()
+                    .metadata
+                    .duration_seconds;
+                if let AudioOp::Seek { seconds } = operation {
+                    ensure!(
+                        seconds.is_finite() && (0. ..=duration).contains(seconds),
+                        "Audio seek must be finite and within actual clip duration"
+                    );
+                }
+                if matches!(operation, AudioOp::Play) {
+                    ensure!(
+                        self.preview_visible,
+                        "Audio preview is hidden; explicitly switch application page to resources"
+                    );
+                    if self.audio_playback.is_none() {
+                        self.load_audio_output(ctx)?;
+                    }
+                }
+                let playback = self
+                    .audio_playback
+                    .as_ref()
+                    .context("Audio output is unavailable; retry")?;
+                match operation {
+                    AudioOp::Play => playback.play(true),
+                    AudioOp::Pause => playback.play(false),
+                    AudioOp::Stop => {
+                        playback.play(false);
+                        playback.seek(0.);
+                    }
+                    AudioOp::Seek { seconds } => playback.seek(*seconds),
+                    _ => unreachable!(),
+                }
+            }
+            AudioOp::Layout { .. } | AudioOp::Retry => unreachable!(),
+        }
+        Ok(())
+    }
     pub(super) fn clear_audio(&mut self) {
         self.audio_view = None;
         if let Some(playback) = &self.audio_playback {
@@ -77,6 +210,7 @@ impl Browser {
             entry,
             bag_layout: self.audio_layout,
         };
+        view.resource.entry = entry;
         view.resource.clip = None;
         view.resource.waveform.clear();
         if let Some(playback) = &self.audio_playback {
@@ -99,24 +233,32 @@ impl Browser {
                         .is_some_and(|s| s.kind == AssetKind::SoundBag)
                     {
                         let old = self.audio_layout;
+                        let mut layout = old;
                         ui.horizontal_wrapped(|ui| {
                             ui.label(tr!("IDX 布局"));
-                            ui.selectable_value(&mut self.audio_layout, None, tr!("自动"));
+                            ui.selectable_value(&mut layout, None, tr!("自动"));
                             ui.selectable_value(
-                                &mut self.audio_layout,
+                                &mut layout,
                                 Some(preview::audio::BagLayout::Stock),
                                 "Stock",
                             );
                             ui.selectable_value(
-                                &mut self.audio_layout,
+                                &mut layout,
                                 Some(preview::audio::BagLayout::Ares),
                                 "Ares",
                             );
                         });
-                        if old != self.audio_layout
-                            && let Some(selection) = self.selection.clone()
-                        {
-                            self.submit_selection(selection, false);
+                        if old != layout {
+                            let layout = match layout {
+                                None => AssetBagLayout::Auto,
+                                Some(preview::audio::BagLayout::Stock) => AssetBagLayout::Stock,
+                                Some(preview::audio::BagLayout::Ares) => AssetBagLayout::Ares,
+                            };
+                            if let Err(error) =
+                                self.audio_command(&AudioOp::Layout { layout }, ui.ctx())
+                            {
+                                self.error = Some(format!("{error:#}"));
+                            }
                         }
                     }
                     if let Some(error) = &self.error {
@@ -142,11 +284,10 @@ impl Browser {
             } else {
                 tr!("音频尚未加载。")
             });
-            if !pending
-                && ui.button(tr!("重试")).clicked()
-                && let Some(selection) = self.selection.clone()
-            {
-                self.submit_selection(selection, false);
+            if !pending && ui.button(tr!("重试")).clicked() {
+                if let Err(error) = self.audio_command(&AudioOp::Retry, ui.ctx()) {
+                    self.error = Some(format!("{error:#}"));
+                }
             }
             return;
         };
@@ -168,6 +309,8 @@ impl Browser {
         let mut stop = false;
         let mut seek = None;
         let mut entry = None;
+        let mut query = view.query.clone();
+        let mut volume = view.volume;
         if let Some(settings) = panes.settings.as_mut() {
             egui::ScrollArea::vertical()
                 .id_salt("audio-settings")
@@ -193,17 +336,12 @@ impl Browser {
                     if let Some(directory) = &view.resource.directory {
                         ui.horizontal_wrapped(|ui| {
                             let label = ui.label(tr!("搜索声音条目"));
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut view.query)
-                                        .desired_width(ui.available_width().max(60.))
-                                        .hint_text(tr!("搜索声音条目")),
-                                )
-                                .labelled_by(label.id)
-                                .changed()
-                            {
-                                view.filtered = filter_entries(&view.resource, &view.query);
-                            }
+                            ui.add(
+                                egui::TextEdit::singleline(&mut query)
+                                    .desired_width(ui.available_width().max(60.))
+                                    .hint_text(tr!("搜索声音条目")),
+                            )
+                            .labelled_by(label.id);
                         });
                         let rows_height = (ui.available_height() * 0.38).clamp(32., 220.);
                         let row_height = ui.text_style_height(&egui::TextStyle::Body).max(22.);
@@ -241,16 +379,7 @@ impl Browser {
                             if playing && status.as_ref().is_some_and(|status| !status.ready) {
                                 ui.spinner();
                             }
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut view.volume, 0.0..=1.0)
-                                        .text(tr!("音量")),
-                                )
-                                .changed()
-                                && let Some(playback) = &self.audio_playback
-                            {
-                                playback.volume(view.volume);
-                            }
+                            ui.add(egui::Slider::new(&mut volume, 0.0..=1.0).text(tr!("音量")));
                         });
                         if ui
                             .add(
@@ -309,8 +438,23 @@ impl Browser {
         if pending || playing {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
         }
+        let query_changed = query != view.query;
+        let volume_changed = volume != view.volume;
+        if query_changed {
+            let _ = self.audio_command(&AudioOp::Filter { query }, ui.ctx());
+        }
+        if volume_changed {
+            let _ = self.audio_command(&AudioOp::Volume { volume }, ui.ctx());
+        }
         if let Some(index) = entry {
-            self.request_audio_entry(Some(index));
+            if let Err(error) = self.audio_command(
+                &AudioOp::Entry {
+                    index: index as u32,
+                },
+                ui.ctx(),
+            ) {
+                self.error = Some(format!("{error:#}"));
+            }
         } else {
             let transport_allowed = {
                 #[cfg(feature = "smoke-test")]
@@ -323,22 +467,23 @@ impl Browser {
                 }
             };
             if toggle && transport_allowed {
-                if self.audio_playback.is_none()
-                    && let Err(error) = self.load_audio_output(ui.ctx())
-                {
+                let operation = if playing {
+                    AudioOp::Pause
+                } else {
+                    AudioOp::Play
+                };
+                if let Err(error) = self.audio_command(&operation, ui.ctx()) {
                     self.error = Some(format!("{error:#}"));
                 }
-                if let Some(playback) = &self.audio_playback {
-                    playback.play(!playing);
+            }
+            if stop {
+                if let Err(error) = self.audio_command(&AudioOp::Stop, ui.ctx()) {
+                    self.error = Some(format!("{error:#}"));
                 }
             }
-            if let Some(playback) = &self.audio_playback {
-                if stop {
-                    playback.play(false);
-                    playback.seek(0.);
-                }
-                if let Some(seconds) = seek {
-                    playback.seek(seconds);
+            if let Some(seconds) = seek {
+                if let Err(error) = self.audio_command(&AudioOp::Seek { seconds }, ui.ctx()) {
+                    self.error = Some(format!("{error:#}"));
                 }
             }
         }

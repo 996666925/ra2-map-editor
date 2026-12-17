@@ -205,8 +205,10 @@ fn bridge_option_adds_two_neutral_repair_huts_in_the_same_undo_step() {
     let scene = scene();
     editor.attach(&scene);
     editor.activate_terrain_mode(TerrainMode::Bridge);
-    editor.bridge_kind = ra2_map_scene::bridge_tools::BridgeKind::LowWood;
-    editor.bridge_repair_huts = true;
+    let mut configuration = editor.terrain_configuration();
+    configuration.bridge_kind = ra2_map_mcp::contracts::BridgeKind::LowWood;
+    configuration.bridge_repair_huts = true;
+    editor.publish_terrain_configuration(&configuration);
     let before = editor
         .session
         .document

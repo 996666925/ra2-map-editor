@@ -1,3 +1,4 @@
+mod agent;
 mod bots;
 mod vscode;
 mod watch;
@@ -36,6 +37,7 @@ struct EmbeddedModules {
 
 #[derive(Default)]
 pub(super) struct WasmMissionUi {
+    agent: agent::Control,
     pub(super) open: bool,
     message: String,
     bot_check: bots::BotCheck,
@@ -99,7 +101,7 @@ impl WasmMissionUi {
                     self.embedded = Some(EmbeddedModules { revision, modules });
                 }
                 let mut update = None;
-                let can_update = self.worker.is_none() && self.embed_after_build.is_none();
+                let can_update = !self.shared_busy();
                 for (kind, embedded) in [ModuleKind::Rules, ModuleKind::Ui]
                     .into_iter()
                     .zip(&self.embedded.as_ref().unwrap().modules)
@@ -131,8 +133,8 @@ impl WasmMissionUi {
                                         .set_file_name(kind.file_name())
                                         .save_file()
                                 {
-                                    self.message = match std::fs::write(path, module) {
-                                        Ok(()) => tr!("已导出 {arg0}", arg0 = kind.file_name()),
+                                    self.message = match agent::export_module(module, &path, true) {
+                                        Ok(_) => tr!("已导出 {arg0}", arg0 = kind.file_name()),
                                         Err(error) => error.to_string(),
                                     };
                                 }
@@ -173,7 +175,7 @@ impl WasmMissionUi {
     }
 
     fn reimport_prompt(&mut self, ctx: &egui::Context, editor: &Editor, scene: Option<&MapScene>) {
-        if self.worker.is_some() || self.embed_after_build.is_some() {
+        if self.shared_busy() {
             return;
         }
         let Some(doc) = editor.document().filter(|_| scene.is_some()) else {
@@ -221,75 +223,69 @@ impl WasmMissionUi {
             .document()
             .filter(|_| scene.is_some())
             .map(|doc| doc.id);
-        ui.add_enabled_ui(
-            self.build_worker.is_none() && self.create_worker.is_none(),
-            |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add(egui::Button::new(tr!("新建项目…")).selected(self.creating_project))
-                        .clicked()
-                    {
-                        self.creating_project = !self.creating_project;
-                    }
-                    if ui.button(tr!("打开项目…")).clicked()
-                        && let Some(path) = rfd::FileDialog::new().pick_folder()
-                    {
-                        match mission_project::project_type(&path) {
-                            Ok(kind) => {
-                                self.selected_project = Some(path);
-                                self.selected_project_kind = Some(kind);
-                                self.creating_project = false;
-                                self.project_message.clear();
-                            }
-                            Err(error) => {
-                                self.project_message =
-                                    tr!("无法打开项目：{arg0}", arg0 = format!("{error:#}"));
-                            }
-                        }
-                    }
-                    let selected = self.selected_project.clone();
-                    if ui
-                        .add_enabled(selected.is_some(), egui::Button::new(tr!("打开 VS Code")))
-                        .on_hover_text(tr!("在 VS Code 中打开当前扩展项目（需要已安装 VS Code）"))
-                        .clicked()
-                        && let Some(path) = selected.as_ref()
-                    {
-                        match vscode::open_project(path) {
-                            Ok(()) => self.project_message.clear(),
-                            Err(error) => {
-                                self.project_message =
-                                    tr!("无法打开 VS Code：{arg0}", arg0 = format!("{error:#}"));
-                            }
-                        }
-                    }
-                    if ui
-                        .add_enabled(selected.is_some(), egui::Button::new(tr!("构建")))
-                        .clicked()
-                        && let Some(path) = selected.as_ref()
-                    {
-                        self.begin_build(ctx, path.clone(), None);
-                    }
-                    if ui
-                        .add_enabled(
-                            selected.is_some() && embed_target.is_some() && self.worker.is_none(),
-                            egui::Button::new(tr!("构建并嵌入")),
-                        )
-                        .clicked()
-                        && let Some(path) = selected
-                    {
-                        self.begin_build(ctx, path, embed_target);
-                    }
-                });
-                if self.creating_project {
-                    egui::Frame::new()
-                        .fill(crate::ui_theme::BACKGROUND)
-                        .stroke(egui::Stroke::new(1., crate::ui_theme::BORDER))
-                        .corner_radius(8)
-                        .inner_margin(12)
-                        .show(ui, |ui| self.create_project_controls(ui, ctx));
+        ui.add_enabled_ui(!self.shared_busy(), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add(egui::Button::new(tr!("新建项目…")).selected(self.creating_project))
+                    .clicked()
+                {
+                    self.creating_project = !self.creating_project;
                 }
-            },
-        );
+                if ui.button(tr!("打开项目…")).clicked()
+                    && let Some(path) = rfd::FileDialog::new().pick_folder()
+                {
+                    match mission_project::project_type(&path) {
+                        Ok(kind) => {
+                            self.select_project(path, kind);
+                        }
+                        Err(error) => {
+                            self.project_message =
+                                tr!("无法打开项目：{arg0}", arg0 = format!("{error:#}"));
+                        }
+                    }
+                }
+                let selected = self.selected_project.clone();
+                if ui
+                    .add_enabled(selected.is_some(), egui::Button::new(tr!("打开 VS Code")))
+                    .on_hover_text(tr!("在 VS Code 中打开当前扩展项目（需要已安装 VS Code）"))
+                    .clicked()
+                    && let Some(path) = selected.as_ref()
+                {
+                    match vscode::open_project(path) {
+                        Ok(()) => self.project_message.clear(),
+                        Err(error) => {
+                            self.project_message =
+                                tr!("无法打开 VS Code：{arg0}", arg0 = format!("{error:#}"));
+                        }
+                    }
+                }
+                if ui
+                    .add_enabled(selected.is_some(), egui::Button::new(tr!("构建")))
+                    .clicked()
+                    && let Some(path) = selected.as_ref()
+                {
+                    self.begin_build(ctx, path.clone(), None);
+                }
+                if ui
+                    .add_enabled(
+                        selected.is_some() && embed_target.is_some() && self.worker.is_none(),
+                        egui::Button::new(tr!("构建并嵌入")),
+                    )
+                    .clicked()
+                    && let Some(path) = selected
+                {
+                    self.begin_build(ctx, path, embed_target);
+                }
+            });
+            if self.creating_project {
+                egui::Frame::new()
+                    .fill(crate::ui_theme::BACKGROUND)
+                    .stroke(egui::Stroke::new(1., crate::ui_theme::BORDER))
+                    .corner_radius(8)
+                    .inner_margin(12)
+                    .show(ui, |ui| self.create_project_controls(ui, ctx));
+            }
+        });
         if let Some(path) = &self.selected_project {
             ui.add(
                 egui::Label::new(
@@ -645,18 +641,7 @@ impl WasmMissionUi {
             Err(error) => Err(error.into()),
         };
         self.worker = None;
-        let result = result.and_then(|prepared| {
-            scene.context(tr!("缺少地图"))?;
-            editor
-                .replace_document_state(|doc| {
-                    let changed = doc.replace_prepared(prepared.replacement, "Map extension")?;
-                    for (kind, source) in prepared.sources {
-                        self.sources.imported(doc, kind, source);
-                    }
-                    Ok((changed, ()))
-                })
-                .map(|(changed, ())| changed)
-        });
+        let result = result.and_then(|prepared| self.apply_prepared(editor, scene, prepared));
         if std::mem::take(&mut self.reimporting)
             && let Err(error) = &result
         {
@@ -673,6 +658,31 @@ impl WasmMissionUi {
                 message
             }
         };
+    }
+
+    fn select_project(&mut self, path: PathBuf, kind: ProjectKind) {
+        self.selected_project = Some(path);
+        self.selected_project_kind = Some(kind);
+        self.creating_project = false;
+        self.project_message.clear();
+    }
+
+    fn apply_prepared(
+        &mut self,
+        editor: &mut Editor,
+        scene: Option<&MapScene>,
+        prepared: PreparedModule,
+    ) -> Result<bool> {
+        scene.context(tr!("缺少地图"))?;
+        editor
+            .replace_document_state(|doc| {
+                let changed = doc.replace_prepared(prepared.replacement, "Map extension")?;
+                for (kind, source) in prepared.sources {
+                    self.sources.imported(doc, kind, source);
+                }
+                Ok((changed, ()))
+            })
+            .map(|(changed, ())| changed)
     }
 }
 

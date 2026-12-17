@@ -8,7 +8,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Child,
     sync::{Arc, mpsc},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -40,6 +40,16 @@ impl Stamp {
 pub enum Expected {
     Exact(Option<Stamp>),
     Capture,
+}
+/// Compare normalized destinations, including paths whose final file was removed.
+/// This preserves the original load-time fingerprint when an Agent uses an absolute path.
+pub fn same_destination(a: &Path, b: &Path) -> bool {
+    fn normalize(path: &Path) -> Option<PathBuf> {
+        path.canonicalize()
+            .ok()
+            .or_else(|| Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?)))
+    }
+    a == b || normalize(a).zip(normalize(b)).is_some_and(|(a, b)| a == b)
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RecoveryMeta {
@@ -99,10 +109,17 @@ pub enum Job {
         source: Option<PathBuf>,
         root: PathBuf,
     },
+    PlaytestCheckpoint(crate::playtest_recovery::Checkpoint),
+    PlaytestForget(crate::playtest_recovery::Removal),
+    PlaytestScan {
+        retained: std::collections::BTreeSet<(String, String)>,
+    },
 }
 pub struct PlayProcess {
     pub child: Child,
     pub folder: PathBuf,
+    pub runtime: crate::playtest_runtime::Runtime,
+    pub tracking: Option<crate::playtest_recovery::Tracking>,
 }
 pub struct Saved {
     pub stamp: Stamp,
@@ -131,6 +148,16 @@ pub enum Done {
         result: Result<(Arc<Baseline>, RecoveryMeta)>,
     },
     Play(Result<PlayProcess>),
+    PlaytestCheckpoint {
+        launch_id: String,
+        revision: u64,
+        result: Result<()>,
+    },
+    PlaytestScan(Result<Vec<crate::playtest_recovery::RecoveredLaunch>>),
+    PlaytestForget {
+        launch_id: String,
+        result: Result<()>,
+    },
     Discard(Result<()>),
 }
 pub struct EditorIo {
@@ -148,10 +175,29 @@ impl EditorIo {
             .name("editor-io".into())
             .spawn(move || {
                 let _ = tx.send(Done::Scan(scan(&work_root)));
+                let _ = tx.send(Done::PlaytestScan(
+                    crate::playtest_recovery::Store::new(work_root.join("playtest-records"))
+                        .recover(&Default::default()),
+                ));
                 ctx.request_repaint();
                 let mut publisher = crate::publication::Publisher::default();
                 while let Ok(job) = requests.recv() {
                     let done = match job {
+                        Job::PlaytestScan { retained } => Done::PlaytestScan(
+                            crate::playtest_recovery::Store::new(
+                                work_root.join("playtest-records"),
+                            )
+                            .recover(&retained),
+                        ),
+                        Job::PlaytestCheckpoint(checkpoint) => Done::PlaytestCheckpoint {
+                            launch_id: checkpoint.saved.launch_id.clone(),
+                            revision: checkpoint.revision,
+                            result: checkpoint.write(),
+                        },
+                        Job::PlaytestForget(removal) => Done::PlaytestForget {
+                            launch_id: removal.saved.launch_id.clone(),
+                            result: removal.write(),
+                        },
                         Job::Save {
                             directory,
                             source,
@@ -161,77 +207,16 @@ impl EditorIo {
                         } => Done::Save {
                             document: snapshot.document_id,
                             state: snapshot.state_id,
-                            result: (|| {
-                                let _dialect = vera20k_core::rules::ares_switch::read_ares_way(
-                                    snapshot.base.reads_ares,
-                                );
-                                let expected = match expected {
-                                    Expected::Exact(v) => v,
-                                    Expected::Capture => Stamp::file(&path)?,
-                                };
-                                let bytes = snapshot.bytes()?;
-                                let resources = source
-                                    .as_deref()
-                                    .map(MapResources::read)
-                                    .transpose()?
-                                    .flatten();
-                                let save_as = source.as_deref() != Some(path.as_path());
-                                if save_as && MapResources::sidecar(&path).is_file() {
-                                    ensure!(
-                                        MapResources::read(&path)? == resources,
-                                        "目标地图已有不同的素材配置：{}",
-                                        path.display()
-                                    );
-                                }
-                                let revision = directory
-                                    .as_ref()
-                                    .map(|d| {
-                                        publisher.check_profile_with_resources(
-                                            d,
-                                            resources.as_ref(),
-                                            snapshot.resource_profile.as_deref(),
-                                        )
-                                    })
-                                    .transpose()?;
-                                let bytes = if let Some(directory) = directory {
-                                    let scene = publisher.scene_with_resources(
-                                        bytes,
-                                        &directory,
-                                        resources.clone(),
-                                    )?;
-                                    crate::publication::embed_scene_preview(&scene)?
-                                } else {
-                                    ra2_map_document::digest::embed(&bytes)?
-                                };
-                                validate(&bytes)?;
-                                let stamp = replace_map_with_resources(
-                                    &path,
-                                    &bytes,
-                                    expected,
-                                    resources.as_ref(),
-                                    save_as,
-                                )?;
-                                let provenance_warning = if let Some(revision) = revision {
-                                    crate::provenance::write(
-                                        &crate::provenance::sidecar(&path),
-                                        &bytes,
-                                        &revision,
-                                        None,
-                                    )
-                                    .err()
-                                    .map(|e| format!("版本记录写入失败：{e:#}"))
-                                } else {
-                                    None
-                                };
-                                let warning = [provenance_warning]
-                                    .into_iter()
-                                    .flatten()
-                                    .collect::<Vec<_>>();
-                                Ok(Saved {
-                                    stamp,
-                                    warning: (!warning.is_empty()).then(|| warning.join(" / ")),
-                                })
-                            })(),
+                            result: crate::prepared_save::PreparedSave::prepare(
+                                &mut publisher,
+                                snapshot,
+                                directory,
+                                source,
+                                path.clone(),
+                                expected,
+                                true,
+                            )
+                            .and_then(|prepared| prepared.apply(&mut publisher)),
                             path,
                         },
                         Job::Recover {
@@ -419,6 +404,25 @@ pub fn replace_map_with_resources(
     if !carry {
         return replace_map(path, bytes, expected);
     }
+    let resources = resources
+        .map(|resources| resources.stored_bytes(path))
+        .transpose()?;
+    replace_map_with_resource_bytes(path, bytes, expected, resources.as_deref(), carry)
+}
+/// Apply a map and its already validated, frozen resource sidecar as one transaction.
+pub fn replace_map_with_resource_bytes(
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<Stamp>,
+    resources: Option<&[u8]>,
+    carry: bool,
+) -> Result<Stamp> {
+    if !carry {
+        return replace_map(path, bytes, expected);
+    }
+    if let Some(resources) = resources {
+        MapResources::validate_stored(resources)?;
+    }
     validate(bytes)?;
     ensure!(Stamp::file(path)? == expected, "地图已被外部修改");
     let sidecar = MapResources::sidecar(path);
@@ -428,7 +432,7 @@ pub fn replace_map_with_resources(
         Err(e) => return Err(e.into()),
     };
     if let Some(resources) = resources {
-        resources.write(path)?;
+        MapResources::write_stored(path, resources)?;
     } else {
         MapResources::remove(path)?;
     }
@@ -562,6 +566,11 @@ pub fn write_recovery(path: &Path, meta: &RecoveryMeta, bytes: &[u8]) -> Result<
     fs::rename(temp, path).context("替换恢复快照失败")
 }
 pub fn read_recovery(path: &Path) -> Result<(RecoveryMeta, Vec<u8>)> {
+    let (meta, bytes, _) = read_recovery_stamped(path)?;
+    Ok((meta, bytes))
+}
+/// Bind recovery metadata and map bytes to the exact file read by the worker.
+pub fn read_recovery_stamped(path: &Path) -> Result<(RecoveryMeta, Vec<u8>, Stamp)> {
     let file = fs::File::open(path)?;
     ensure!(file.metadata()?.len() <= 33 * 1024 * 1024, "恢复文件过大");
     let mut bytes = Vec::new();
@@ -574,7 +583,8 @@ pub fn read_recovery(path: &Path) -> Result<(RecoveryMeta, Vec<u8>)> {
     ensure!(len <= 65536 && 12 + len <= bytes.len(), "恢复文件截断");
     let meta: RecoveryMeta = serde_json::from_slice(&bytes[12..12 + len])?;
     ensure!(meta.version == 1, "恢复版本不支持");
-    Ok((meta, bytes[12 + len..].to_vec()))
+    let stamp = Stamp::bytes(&bytes);
+    Ok((meta, bytes[12 + len..].to_vec(), stamp))
 }
 fn scan(root: &Path) -> Result<Vec<RecoveryEntry>> {
     let directory = root.join("recovery");
@@ -615,44 +625,16 @@ fn launch_with_resources(
     root: &Path,
     options: &crate::playtest::PlayOptions,
 ) -> Result<PlayProcess> {
-    let exe = fs::canonicalize(exe).context("VERA20k 可执行文件不存在")?;
-    let folder = root.join("playtest").join(unique());
-    fs::create_dir_all(&folder)?;
-    let folder = fs::canonicalize(folder)?;
-    let game_dir = resources.prepare(bytes, &folder, options)?;
-    let spawn = game_dir.spawn_ini(options)?;
-    fs::write(folder.join("spawnmap.ini"), bytes)?;
-    fs::write(folder.join("spawn.ini"), spawn)?;
-    crate::provenance::write(
-        &folder.join("editor-session.json"),
-        bytes,
-        &resources.revision,
-        Some(&exe),
-    )?;
-    let out = fs::File::create(folder.join("stdout.log"))?;
-    let err = fs::File::create(folder.join("stderr.log"))?;
-    let mut command = Command::new(exe);
-    command
-        .arg("-SPAWN")
-        .current_dir(&folder)
-        .env("RA2_DIR", game_dir.directory)
-        .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(err);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    let child = command.spawn().context("启动 VERA20k 试玩失败")?;
-    Ok(PlayProcess { child, folder })
+    crate::prepared_playtest::prepare_with_resources(bytes, exe, resources, root, options)?
+        .launch_gui(root)
 }
 
+#[derive(Clone)]
 pub(crate) struct SessionResources {
     directory: PathBuf,
     map: Option<MapResources>,
     base_revision: ra2_map_assets::profile::Revision,
-    revision: ra2_map_assets::profile::Revision,
+    pub(crate) revision: ra2_map_assets::profile::Revision,
 }
 pub(crate) struct PreparedSession {
     bot: Option<crate::playtest::PlaytestBot>,
@@ -677,6 +659,14 @@ impl PreparedSession {
 }
 
 impl SessionResources {
+    pub(crate) fn recheck(&self) -> Result<()> {
+        ra2_map_assets::profile::Revision::scan_with_resources(
+            &self.directory,
+            self.map.as_ref(),
+            &|| false,
+        )?
+        .check(Some(&self.revision.id()))
+    }
     pub(crate) fn read(
         directory: &Path,
         source: Option<&Path>,

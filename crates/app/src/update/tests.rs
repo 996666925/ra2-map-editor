@@ -35,6 +35,7 @@ fn update_dialog_keeps_version_comparison_and_actions_visible_after_resize() {
                 Some(HELLO_HASH),
             )),
             show_dialog: true,
+            show_check_result: true,
             #[cfg(windows)]
             line: UpdateLine::default(),
         };
@@ -80,6 +81,7 @@ fn update_dialog_switches_between_named_lines() {
     let updater = Updater {
         status: Status::UpToDate,
         show_dialog: true,
+        show_check_result: true,
         line: UpdateLine::default(),
     };
     let mut harness = egui_kittest::Harness::builder()
@@ -122,6 +124,7 @@ fn install_dialog_displays_download_progress_and_install_stages() {
             version: "0.9.0".into(),
         },
         show_dialog: true,
+        show_check_result: true,
         #[cfg(windows)]
         line: UpdateLine::default(),
     };

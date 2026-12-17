@@ -8,9 +8,12 @@ use std::collections::HashSet;
 pub mod art_import;
 mod art_picker;
 mod canvas;
+mod commands;
+mod geometry;
 mod hierarchy;
 mod inspector;
 mod renderer;
+pub mod view;
 
 use renderer::{PreviewArt, PreviewRenderer};
 #[cfg(test)]
@@ -992,6 +995,8 @@ pub fn begin_session(ctx: &egui::Context, document_id: u64) {
             data.remove::<String>(egui::Id::unique(COMPONENT_FILTER_ID));
             data.remove::<f32>(egui::Id::unique(PREVIEW_ZOOM_ID));
             data.remove::<egui::Vec2>(egui::Id::unique(PREVIEW_PAN_ID));
+            data.remove::<egui::Vec2>(egui::Id::unique("map-interface-requested-pan"));
+            data.remove::<egui::Vec2>(egui::Id::unique("map-interface-last-actual-pan"));
             data.remove::<bool>(egui::Id::unique("map-interface-preview-only"));
         });
     }

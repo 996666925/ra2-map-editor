@@ -1,6 +1,53 @@
 //! Runtime layout geometry and canvas gesture regressions.
 use super::*;
 
+#[test]
+fn measured_art_geometry_uses_original_size_and_same_anchor_as_canvas() {
+    let mut draft = Draft::default();
+    draft.create_component("Image", "Image", None).unwrap();
+    draft
+        .set_art_reference("Image", Some("picture.pcx"))
+        .unwrap();
+    draft
+        .patch_component(
+            "Image",
+            &[
+                ("Hold".into(), Some("BottomRight".into())),
+                ("X".into(), Some("10".into())),
+                ("Y".into(), Some("20".into())),
+                ("Width".into(), Some("50".into())),
+            ],
+        )
+        .unwrap();
+    let mut art = PreviewArt::default();
+    art.entries.insert(
+        "picture.pcx".into(),
+        PreviewPicture {
+            preview: ArtPreview::Ready(std::sync::Arc::new(ra2_map_assets::ui_art::PreviewImage {
+                image: egui::ColorImage::filled([2, 1], egui::Color32::WHITE),
+                original_size: [320, 160],
+                frames: 1,
+            })),
+            texture: None,
+        },
+    );
+    assert_eq!(art.natural_size(&draft, 0), egui::vec2(320., 160.));
+    assert_eq!(art.size(&draft, 0, 0), egui::vec2(50., 160.));
+    assert_eq!(art.art_status(&draft.parts[0]), "ready");
+    let screen = egui::vec2(800., 600.);
+    let rect = art.component_rect(&draft, 0, screen).unwrap();
+    assert_eq!(
+        rect,
+        root_rect(
+            &draft.parts[0],
+            art.size(&draft, 0, 0),
+            egui::Rect::from_min_size(egui::Pos2::ZERO, screen),
+            1.
+        )
+    );
+    assert_eq!(rect.min, egui::pos2(740., 420.));
+}
+
 fn part(name: &str, typ: &str, fields: &[(&str, &str)]) -> Part {
     Part {
         name: name.into(),

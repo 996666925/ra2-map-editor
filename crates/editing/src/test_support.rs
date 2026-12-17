@@ -53,6 +53,16 @@ pub fn editor() -> (Editor, egui::Context, PathBuf) {
         Done::Scan(result) => assert!(result.unwrap().is_empty()),
         _ => panic!("expected initial recovery scan"),
     }
+    match editor
+        .io
+        .results
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+    {
+        Done::PlaytestScan(result) => assert!(result.unwrap().is_empty()),
+        _ => panic!("expected initial playtest recovery scan"),
+    }
+    editor.set_playtest_recovery_status(false, None);
     editor.replace_document_for_test(Some(document()));
     editor.set_recovery_path_for_test(Some(root.join("recovery/current.yrrec")));
     (editor, ctx, root)

@@ -18,12 +18,91 @@ fn reopen(doc: &MapDocument) -> MapDocument {
 fn draw_test_tunnel(editor: &mut Editor, scene: &MapScene, points: Vec<Cell>) {
     let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     state.draft = Some(TunnelDraft {
+        interaction_id: ra2_map_mcp::identity("interaction"),
         replace: None,
         points,
         direction: 2,
     });
     state.save_draft(editor, scene).unwrap();
     editor.gesture.tunnel_edit = state;
+}
+
+#[test]
+fn draft_commands_use_actual_selection_redraw_and_gui_route_interpolation() {
+    use ra2_map_mcp::contracts::{TunnelArt, TunnelConfiguration, TunnelDraftOperation as Op};
+    let (mut e, _, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    draw_test_tunnel(&mut e, &scene, vec![[20, 20], [21, 20], [22, 20]]);
+    let bytes = e.document().unwrap().snapshot().bytes().unwrap();
+    let history = e.document().unwrap().history_token(false);
+    let key = query(e.document().unwrap())[0]["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut draft = e.tunnel_draft();
+    draft
+        .plan_operation(
+            e.document().unwrap(),
+            &scene,
+            &Op::Select {
+                key: Some(key.clone()),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        draft.state(e.document().unwrap(), &scene)["selected_key"],
+        key
+    );
+    assert!(
+        draft
+            .plan_operation(
+                e.document().unwrap(),
+                &scene,
+                &Op::Redraw { key: key.clone() }
+            )
+            .unwrap()
+    );
+    assert_eq!(
+        draft.state(e.document().unwrap(), &scene)["draft"]["replace_key"],
+        key
+    );
+    draft
+        .plan_operation(
+            e.document().unwrap(),
+            &scene,
+            &Op::Path {
+                points: vec![[20, 20], [23, 20], [23, 22]],
+                exit_facing: 6,
+            },
+        )
+        .unwrap();
+    let state = draft.state(e.document().unwrap(), &scene);
+    assert_eq!(state["draft"]["path"].as_array().unwrap().len(), 6);
+    assert_eq!(state["draft"]["exit_facing"], 6);
+    assert_eq!(state["draft"]["path_valid"], true);
+    assert!(
+        draft
+            .plan_operation(e.document().unwrap(), &scene, &Op::New)
+            .is_err()
+    );
+    draft
+        .plan_operation(
+            e.document().unwrap(),
+            &scene,
+            &Op::Configuration {
+                configuration: TunnelConfiguration {
+                    auto_art: false,
+                    art: TunnelArt::Auto,
+                },
+            },
+        )
+        .unwrap();
+    e.publish_tunnel_draft(draft);
+    assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), bytes);
+    assert_eq!(e.document().unwrap().history_token(false), history);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -161,6 +240,7 @@ fn deleting_or_moving_a_tunnel_cannot_strand_a_route_using_its_portal() {
 
     let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     state.draft = Some(TunnelDraft {
+        interaction_id: ra2_map_mcp::identity("interaction"),
         replace: Some(owner.target.clone()),
         points: vec![[20, 20], [21, 20]],
         direction: 2,
@@ -849,6 +929,7 @@ fn tunnel_assets_are_added_for_a_declared_tunnels_group_and_undo_with_the_route(
     let mut state = std::mem::take(&mut editor.gesture.tunnel_edit);
     state.art_family = Some(42);
     state.draft = Some(TunnelDraft {
+        interaction_id: ra2_map_mcp::identity("interaction"),
         replace: None,
         points: (20..=28).map(|x| [x, 20]).collect(),
         direction: 2,

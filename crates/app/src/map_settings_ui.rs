@@ -686,6 +686,23 @@ impl MapSettingsUi {
         }
     }
 
+    pub(crate) fn agent_view_draft(&self, doc: &MapDocument) -> crate::map_ui_layout::Draft {
+        if self.identity == Some((doc.id, doc.state_id)) {
+            self.ui_layout
+                .clone()
+                .unwrap_or_else(|| crate::map_ui_layout::Draft::read(doc))
+        } else {
+            crate::map_ui_layout::Draft::read(doc)
+        }
+    }
+    pub(crate) fn agent_view_blocked(&self) -> bool {
+        self.dirty()
+            || self.layout_geometry_active
+            || self.layout_confirm_leave
+            || self.layout_art_import.is_some()
+            || self.layout_command.is_some()
+            || self.worker.is_some()
+    }
     pub(crate) fn layout_workspace_active(&self) -> bool {
         self.open && self.tab == 7
     }

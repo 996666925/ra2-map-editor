@@ -26,6 +26,18 @@ pub(crate) fn export_with_resources(
     root: &Path,
     path: &Path,
 ) -> Result<[u32; 2]> {
+    let image = render_with_resources(bytes, exe, resources, root)?;
+    let size = [image.width(), image.height()];
+    crate::publication::write_png(&image, path)?;
+    Ok(size)
+}
+
+pub(crate) fn render_with_resources(
+    bytes: &[u8],
+    exe: &Path,
+    resources: &SessionResources,
+    root: &Path,
+) -> Result<image::RgbaImage> {
     let exe = fs::canonicalize(exe)
         .context("VERA20k 可执行文件不存在；请在试玩设置中选择支持 --map-picture 的版本")?;
     let folder = root.join("map-pictures").join(crate::editor_io::unique());
@@ -91,9 +103,7 @@ pub(crate) fn export_with_resources(
                 && image.height() <= 4096,
             "VERA20k 高清预览尺寸无效"
         );
-        let size = [image.width(), image.height()];
-        crate::publication::write_png(&image, path)?;
-        Ok(size)
+        Ok(image)
     })();
     // Failed runs retain their engine logs. Only our own successful session is removed.
     if result.is_ok() {

@@ -37,6 +37,7 @@ struct SegmentCheckpoint {
 /// Rewinding a constrained segment restores both the document savepoint and
 /// the gesture's sampled/feedback sets, so a rerouted line can be replayed.
 pub(super) struct BrushStroke {
+    pub(super) interaction_id: String,
     settings: StrokeSettings,
     cells: BTreeSet<Cell>,
     last: Option<Cell>,
@@ -53,6 +54,7 @@ pub(super) struct StrokeSummary {
 impl BrushStroke {
     pub(super) fn new(settings: StrokeSettings) -> Self {
         Self {
+            interaction_id: ra2_map_mcp::identity("interaction"),
             settings,
             cells: BTreeSet::new(),
             last: None,

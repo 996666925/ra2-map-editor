@@ -8,10 +8,11 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc,
 };
+mod project_helpers;
 
 enum Done {
     Loaded(Project, PathBuf),
-    Saved(PathBuf),
+    Saved(Project, PathBuf),
     Report(Report),
     Exported(Report, PathBuf),
 }
@@ -85,12 +86,16 @@ impl CampaignUi {
         self.current_file = file;
         self.open = true;
     }
-    fn dirty(&self) -> bool {
+    pub(crate) fn dirty(&self) -> bool {
         serde_json::to_string(&self.project).unwrap_or_default() != self.saved
             && self.project.version == 1
     }
     pub fn allow_leave(&mut self) -> bool {
-        if self.dirty() {
+        if self.worker.is_some() {
+            self.open = true;
+            self.message = tr!("战役任务正在处理，请稍后继续。").into();
+            false
+        } else if self.dirty() {
             self.open = true;
             self.message = tr!("战役项目尚未保存，请保存或放弃项目修改后继续。").into();
             false
@@ -127,7 +132,8 @@ impl CampaignUi {
                             self.report = None;
                             self.message = tr!("已读取战役项目；源文件相对项目位置解析。").into();
                         }
-                        Ok(Done::Saved(path)) => {
+                        Ok(Done::Saved(project, path)) => {
+                            self.project = project;
                             self.path = Some(path);
                             self.saved = serde_json::to_string(&self.project).unwrap();
                             self.message = tr!("战役项目已保存。").into();
@@ -164,9 +170,7 @@ impl CampaignUi {
                 ui.horizontal_wrapped(|ui| {
                     if ui.add_enabled(!self.dirty(),egui::Button::new(tr!("从当前地图新建项目"))).clicked() {
                         if let Some(path)=editor.target() {
-                            let name=campaign_map_name(path).to_ascii_uppercase();
-                            self.project=Project {version:1,id:"EDITOR_CAMPAIGN".into(),entry:name.clone(),missions:vec![Mission {file:name.clone(),source:path.to_string_lossy().into(),side:"GDI".into(),..Default::default()}],..Default::default()};
-                            self.current_file=name; self.path=None; self.selected=0; self.saved=String::new(); self.report=None;
+                            self.new_from_map(path);
                         } else { self.message=tr!("请先将当前地图保存为 .map 文件。").into(); }
                     }
                     if ui.add_enabled(!self.dirty(),egui::Button::new(tr!("打开项目…"))).clicked()
@@ -175,16 +179,11 @@ impl CampaignUi {
                     }
                     if ui.button(tr!("保存项目…")).clicked() && self.project.version == 1
                         && let Some(path)=rfd::FileDialog::new().add_filter(tr!("战役项目"), &["json"]).set_file_name("campaign.json").save_file() {
-                        let mut project=self.project.clone();
-                        let root=self.path.as_ref().and_then(|p|p.parent()).unwrap_or(Path::new("."));
-                        for m in &mut project.missions { m.source=root.join(&m.source).to_string_lossy().into(); }
-                        for a in &mut project.assets { a.source=root.join(&a.source).to_string_lossy().into(); }
-                        self.project=project.clone();
-                        self.start(ctx,move || {campaign::save_project(&path,&project)?;Ok(Done::Saved(path))});
+                        let project=self.project_for_save(&path);
+                        self.start(ctx,move || {campaign::save_project(&path,&project)?;Ok(Done::Saved(project,path))});
                     }
                     if ui.add_enabled(self.dirty(),egui::Button::new(tr!("放弃项目修改"))).clicked() {
-                        if self.saved.is_empty() {self.project=Project::default();} else if let Ok(p)=serde_json::from_str(&self.saved) {self.project=p;}
-                        self.report=None;
+                        self.discard_project();
                     }
                 });
                 if self.project.version!=1 { return; }
@@ -240,7 +239,7 @@ impl CampaignUi {
                         if !export || output.is_some() {
                             let snapshot=if self.current_file.is_empty(){None}else{editor.document().map(|d|d.snapshot())};
                             let current_file=self.current_file.clone();let project=self.project.clone();let directory=directory.to_owned();
-                            let root=self.path.as_ref().and_then(|p|p.parent()).unwrap_or(Path::new(".")).to_owned();
+                            let root=match self.source_root() { Ok(root)=>root, Err(error)=>{self.message=error.to_string(); return;} };
                             self.start(ctx,move || {let bytes=snapshot.map(|s|s.bytes()).transpose()?;let prepared=campaign::prepare(&project,&root,&directory,bytes.as_ref().map(|b|(current_file.as_str(),b.as_slice())))?;
                                 if let Some(output)=output {if !prepared.report.passed{return Ok(Done::Report(prepared.report));}let r=campaign::export(prepared,&output)?;Ok(Done::Exported(r,output))}else{Ok(Done::Report(prepared.report))}});
                         }

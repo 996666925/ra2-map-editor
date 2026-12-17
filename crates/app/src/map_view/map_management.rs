@@ -3,9 +3,15 @@
 use super::*;
 use crate::{document::MapDocument, i18n::tr, ui_theme as theme};
 use ra2_map_document::region::Clipboard;
-use ra2_map_document::{document::PreparedReplacement, stitch::Workspace};
+use ra2_map_document::{
+    document::PreparedReplacement,
+    stitch::{SourceProvenance, Workspace},
+};
 use std::collections::HashMap;
 use std::sync::mpsc;
+mod commands;
+use commands::LayerCommand;
+mod agent;
 
 struct ResidentLayer {
     source: Arc<Clipboard>,
@@ -99,13 +105,71 @@ struct Prepared {
     revision: u64,
     shift: [i32; 2],
     replacement: PreparedReplacement,
+    id: String,
+    output: serde_json::Value,
+}
+
+fn prepare_composition(
+    workspace: Workspace,
+    revision: u64,
+    snapshot: ra2_map_document::document::Snapshot,
+    edit_revision: u64,
+    footprints: ra2_map_document::map_settings::Footprints,
+) -> Result<Prepared> {
+    let composition = workspace.compose(&footprints)?;
+    let shift = composition.shift;
+    let id = ra2_map_mcp::identity("composition-preparation");
+    let output = serde_json::json!({"preparation_id":id,"size":composition.size,"shift":shift,
+        "snapshot_sha256":vera20k_core::util::sha256::sha256_hex(&composition.bytes),
+        "byte_length":composition.bytes.len(),"draft_revision":revision.to_string()});
+    let replacement = PreparedReplacement::prepare(snapshot, edit_revision, composition.bytes)?;
+    Ok(Prepared {
+        revision,
+        shift,
+        replacement,
+        id,
+        output,
+    })
+}
+
+fn read_import(path: &Path, reads_ares: bool) -> Result<(String, MapDocument, SourceProvenance)> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    anyhow::ensure!(
+        file.metadata()?.is_file(),
+        "Import source must be a regular file"
+    );
+    let mut bytes = Vec::new();
+    file.take(ra2_map_document::source::MAX_SOURCE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() <= ra2_map_document::source::MAX_SOURCE_BYTES,
+        "Import source exceeds map source limit"
+    );
+    let name = path
+        .file_name()
+        .context("Import source needs a filename")?
+        .to_string_lossy()
+        .into_owned();
+    let provenance = SourceProvenance::new(path.display().to_string(), &bytes)?;
+    let (source, _) = ra2_map_document::source::SourceMap::parse_with_ares(
+        name.clone(),
+        path.display().to_string(),
+        bytes,
+        reads_ares,
+    )?;
+    Ok((
+        name,
+        MapDocument::new(source.edit_base.map_err(anyhow::Error::msg)?),
+        provenance,
+    ))
 }
 
 #[derive(Default)]
 pub(super) struct MapManagement {
     pub open: bool,
     workspace: Option<Workspace>,
-    applied_layout: Vec<(Arc<Clipboard>, [i32; 2])>,
+    applied_layout: Vec<(Arc<Clipboard>, [i32; 2], String)>,
     selected: usize,
     drag: Option<(egui::Pos2, [i32; 2])>,
     revision: u64,
@@ -127,6 +191,12 @@ pub(super) struct MapManagement {
     layer_pending: bool,
     layer_failed: bool,
     layer_keys: Vec<usize>,
+    draft_id: String,
+    agent_entry: Option<Box<agent::Entry>>,
+    agent_task: Option<agent::Task>,
+    agent_jobs: std::collections::VecDeque<serde_json::Value>,
+    ready_client: Option<String>,
+    ready_resources: Option<serde_json::Value>,
     #[cfg(test)]
     composition_jobs: usize,
 }
@@ -139,6 +209,49 @@ pub(super) fn translation(shift: [i32; 2]) -> egui::Vec2 {
 }
 
 impl MapManagement {
+    fn apply_ready(&mut self, editor: &mut crate::editing::Editor) -> Result<bool> {
+        let prepared = self
+            .ready
+            .as_ref()
+            .context("Prepare the current composition first")?;
+        anyhow::ensure!(
+            prepared.revision == self.revision
+                && self
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|w| w.matches(editor.document().unwrap())),
+            "Composition changed; prepare it again"
+        );
+        let prepared = self.ready.take().unwrap();
+        self.ready_client = None;
+        self.ready_resources = None;
+        let shift = prepared.shift;
+        let workspace = self.workspace.as_mut().unwrap();
+        let (changed, ()) = editor.replace_document_state(|doc| {
+            workspace
+                .apply_prepared(doc, prepared.replacement)
+                .map(|changed| (changed, ()))
+        })?;
+        self.applied_layout = self
+            .workspace
+            .as_ref()
+            .unwrap()
+            .pieces
+            .iter()
+            .map(|p| (p.clip.clone(), p.offset, p.name.clone()))
+            .collect();
+        self.camera_shift += translation(shift);
+        self.document_shift = shift;
+        self.open = false;
+        self.dirty = false;
+        self.worker = None;
+        self.restore_requested = true;
+        self.preserve_view = true;
+        self.apply_requested = false;
+        self.agent_entry = None;
+        self.message = tr!("地图图层已应用，可整笔撤销。").into();
+        Ok(changed)
+    }
     pub(super) fn presenting_layers(&self) -> bool {
         self.open || self.preserve_view
     }
@@ -165,13 +278,14 @@ impl MapManagement {
             let applied_layout = workspace
                 .pieces
                 .iter()
-                .map(|p| (p.clip.clone(), p.offset))
+                .map(|p| (p.clip.clone(), p.offset, p.name.clone()))
                 .collect();
             *self = Self {
                 workspace: Some(workspace),
                 applied_layout,
                 document_shift: shift,
                 gpu_state: self.gpu_state.clone(),
+                draft_id: ra2_map_mcp::identity("composition"),
                 ..Default::default()
             };
         }
@@ -197,8 +311,10 @@ impl MapManagement {
                 && w.pieces
                     .iter()
                     .zip(&self.applied_layout)
-                    .all(|(piece, (clip, offset))| {
-                        Arc::ptr_eq(&piece.clip, clip) && piece.offset == *offset
+                    .all(|(piece, (clip, offset, name))| {
+                        Arc::ptr_eq(&piece.clip, clip)
+                            && piece.offset == *offset
+                            && piece.name == *name
                     })
         })
     }
@@ -206,13 +322,28 @@ impl MapManagement {
     fn changed(&mut self) {
         self.revision += 1;
         self.dirty = true;
+        self.ready = None;
+        self.ready_client = None;
+        self.ready_resources = None;
     }
 
+    #[cfg(test)]
     fn import_document(&mut self, name: String, source: &MapDocument) -> Result<()> {
         self.workspace
             .as_mut()
             .context(tr!("没有可编辑地图"))?
             .import(name, source)?;
+        self.selected = self.workspace.as_ref().unwrap().pieces.len() - 1;
+        self.changed();
+        Ok(())
+    }
+
+    fn import_source(&mut self, path: &Path, reads_ares: bool) -> Result<()> {
+        let (name, source, provenance) = read_import(path, reads_ares)?;
+        self.workspace
+            .as_mut()
+            .context(tr!("没有可编辑地图"))?
+            .import_with_provenance(name, &source, provenance)?;
         self.selected = self.workspace.as_ref().unwrap().pieces.len() - 1;
         self.changed();
         Ok(())
@@ -226,34 +357,14 @@ impl MapManagement {
             return;
         };
         let mut errors = Vec::new();
+        let reads_ares = scene
+            .source
+            .edit_base
+            .as_ref()
+            .map(|base| base.reads_ares)
+            .unwrap_or(false);
         for path in paths {
-            let result = (|| -> Result<()> {
-                use std::io::Read;
-                let mut bytes = Vec::new();
-                std::fs::File::open(&path)?
-                    .take(ra2_map_document::source::MAX_SOURCE_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)?;
-                let name = path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                let (source, _) = ra2_map_document::source::SourceMap::parse_with_ares(
-                    name.clone(),
-                    path.display().to_string(),
-                    bytes,
-                    scene
-                        .source
-                        .edit_base
-                        .as_ref()
-                        .map(|base| base.reads_ares)
-                        .unwrap_or(false),
-                )?;
-                self.import_document(
-                    name,
-                    &MapDocument::new(source.edit_base.map_err(anyhow::Error::msg)?),
-                )
-            })();
+            let result = self.import_source(&path, reads_ares);
             if let Err(error) = result {
                 errors.push(format!("{}: {error:#}", path.display()));
             }
@@ -265,8 +376,12 @@ impl MapManagement {
         let Some((_, offset)) = self.drag.take() else {
             return false;
         };
-        self.workspace.as_mut().unwrap().pieces[self.selected].offset = offset;
-        self.changed();
+        if let Err(error) = self.layer_commands(&[LayerCommand::Offset {
+            index: self.selected,
+            value: offset,
+        }]) {
+            self.message = format!("{error:#}");
+        }
         true
     }
 
@@ -321,6 +436,7 @@ impl MapManagement {
             self.worker = None;
             self.ready = None;
             self.apply_requested = false;
+            self.agent_entry = None;
             return;
         }
         if self.apply_requested
@@ -329,38 +445,9 @@ impl MapManagement {
                 .as_ref()
                 .is_some_and(|p| p.revision == self.revision)
         {
-            let prepared = self.ready.take().unwrap();
-            let shift = prepared.shift;
-            let workspace = self.workspace.as_mut().unwrap();
-            let result = editor.replace_document_state(|doc| {
-                workspace
-                    .apply_prepared(doc, prepared.replacement)
-                    .map(|changed| (changed, ()))
-            });
-            match result {
-                Ok((_changed, ())) => {
-                    self.applied_layout = self
-                        .workspace
-                        .as_ref()
-                        .unwrap()
-                        .pieces
-                        .iter()
-                        .map(|p| (p.clip.clone(), p.offset))
-                        .collect();
-                    self.camera_shift += translation(shift);
-                    self.document_shift = shift;
-                    self.open = false;
-                    self.dirty = false;
-                    self.worker = None;
-                    self.restore_requested = true;
-                    self.preserve_view = true;
-                    self.apply_requested = false;
-                    self.message = tr!("地图图层已应用，可整笔撤销。").into();
-                }
-                Err(error) => {
-                    self.apply_requested = false;
-                    self.message = format!("{error:#}");
-                }
+            if let Err(error) = self.apply_ready(editor) {
+                self.apply_requested = false;
+                self.message = format!("{error:#}");
             }
         }
         if self.open
@@ -392,15 +479,7 @@ impl MapManagement {
                 })
                 .collect();
             self.worker = match ra2_map_ui::background::spawn(ctx, "map-composition", move || {
-                let composition = workspace.compose(&footprints)?;
-                let shift = composition.shift;
-                let replacement =
-                    PreparedReplacement::prepare(snapshot, edit_revision, composition.bytes)?;
-                Ok(Prepared {
-                    revision,
-                    shift,
-                    replacement,
-                })
+                prepare_composition(workspace, revision, snapshot, edit_revision, footprints)
             }) {
                 Ok(receiver) => Some(receiver),
                 Err(error) => {
@@ -599,51 +678,64 @@ impl MapManagement {
         theme::section(ui, tr!("地图图层"), "");
         ui.small(tr!("在右侧大地图上按住左键，整体拖动所选地图。"));
         ui.add_enabled_ui(!self.apply_requested && self.drag.is_none(), |ui| {
-            let mut changed = false;
-            let workspace = self.workspace.as_mut().unwrap();
+            let mut commands = Vec::new();
+            let workspace = self.workspace.as_ref().unwrap();
             for (index, piece) in workspace.pieces.iter().enumerate() {
+                let hover = piece.provenance.as_ref().map_or_else(
+                    || piece.name.clone(),
+                    |p| {
+                        format!(
+                            "{}\n{}\nSHA256: {}\n{} bytes",
+                            piece.name, p.source, p.source_sha256, p.byte_length
+                        )
+                    },
+                );
                 if ui
                     .add(
                         egui::Button::new(&piece.name)
                             .selected(self.selected == index)
                             .wrap_mode(egui::TextWrapMode::Truncate),
                     )
-                    .on_hover_text(&piece.name)
+                    .on_hover_text(hover)
                     .clicked()
                 {
-                    self.selected = index;
+                    commands.push(LayerCommand::Select(index));
                 }
                 ui.small(format!("{} · {}", piece.theater, piece.clip.cells.len()));
             }
             ui.separator();
             theme::section(ui, tr!("图层位置"), "");
+            let mut offset = workspace.pieces[self.selected].offset;
+            let mut position_changed = false;
             for (axis, label) in [tr!("地图 X 偏移"), tr!("地图 Y 偏移")]
                 .into_iter()
                 .enumerate()
             {
                 ui.horizontal(|ui| {
                     ui.label(label);
-                    changed |= ui
-                        .add(
-                            egui::DragValue::new(&mut workspace.pieces[self.selected].offset[axis])
-                                .range(-1024..=1024),
-                        )
+                    position_changed |= ui
+                        .add(egui::DragValue::new(&mut offset[axis]).range(-1024..=1024))
                         .changed();
                 });
             }
+            if position_changed {
+                commands.push(LayerCommand::Offset {
+                    index: self.selected,
+                    value: offset,
+                });
+            }
             if self.selected > 0 && ui.button(tr!("移除所选地图")).clicked() {
-                workspace.pieces.remove(self.selected);
-                self.selected = self.selected.min(workspace.pieces.len() - 1);
-                changed = true;
+                commands.push(LayerCommand::Remove(self.selected));
             }
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(self.selected > 1, egui::Button::new(tr!("下移一层")))
                     .clicked()
                 {
-                    workspace.pieces.swap(self.selected, self.selected - 1);
-                    self.selected -= 1;
-                    changed = true;
+                    commands.push(LayerCommand::Reorder {
+                        index: self.selected,
+                        to: self.selected - 1,
+                    });
                 }
                 if ui
                     .add_enabled(
@@ -652,16 +744,19 @@ impl MapManagement {
                     )
                     .clicked()
                 {
-                    workspace.pieces.swap(self.selected, self.selected + 1);
-                    self.selected += 1;
-                    changed = true;
+                    commands.push(LayerCommand::Reorder {
+                        index: self.selected,
+                        to: self.selected + 1,
+                    });
                 }
             });
             ui.small(tr!(
                 "列表靠后的地图覆盖前面的地图；移除图层会露出下方地图。"
             ));
-            if changed {
-                self.changed();
+            if !commands.is_empty()
+                && let Err(error) = self.layer_commands(&commands)
+            {
+                self.message = format!("{error:#}");
             }
         });
         if !self.message.is_empty() {
@@ -752,7 +847,10 @@ impl MapManagement {
                             .find(|&i| self.contains(i, at))
                     });
                 if let Some(selected) = selected {
-                    self.selected = selected;
+                    if let Err(error) = self.layer_commands(&[LayerCommand::Select(selected)]) {
+                        self.message = format!("{error:#}");
+                        return;
+                    }
                     self.drag = Some((
                         world,
                         self.workspace.as_ref().unwrap().pieces[selected].offset,
@@ -770,8 +868,12 @@ impl MapManagement {
                 (offset[1] + (d.y / 30. - d.x / 60.).round() as i32).clamp(-1024, 1024),
             ];
             if next != self.workspace.as_ref().unwrap().pieces[self.selected].offset {
-                self.workspace.as_mut().unwrap().pieces[self.selected].offset = next;
-                self.changed();
+                if let Err(error) = self.layer_commands(&[LayerCommand::Offset {
+                    index: self.selected,
+                    value: next,
+                }]) {
+                    self.message = format!("{error:#}");
+                }
             }
         }
         if release || !down {
@@ -848,6 +950,7 @@ impl MapView {
     }
 
     pub(super) fn poll_map_management(&mut self, ctx: &egui::Context) {
+        self.poll_agent_composition(ctx);
         let Some(scene) = &self.scene else { return };
         self.workbench.management.poll(ctx, &mut self.editor, scene);
         if let Err(error) = self.workbench.management.poll_layers(ctx, &self.directory) {

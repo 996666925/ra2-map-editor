@@ -3,9 +3,10 @@ use super::*;
 use crate::i18n::tr;
 use ra2_map_document::object_properties::{self, Kind};
 use ra2_map_document::{startup_garrison, startup_owner};
+mod agent_drafts;
 mod draft;
-mod plan;
-pub(super) use draft::Draft;
+pub(crate) mod plan;
+pub(crate) use draft::Draft;
 
 impl Editor {
     pub fn check_property_draft(&mut self) -> bool {

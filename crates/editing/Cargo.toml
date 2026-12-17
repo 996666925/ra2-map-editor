@@ -10,16 +10,19 @@ test-support = ["ra2-map-document/test-support", "ra2-map-assets/test-support"]
 ui-test-video = ["egui_kittest/video", "egui_kittest/wgpu", "ra2-map-ui/ui-test-video"]
 
 [dependencies]
+ra2-map-mcp.workspace = true
 ra2-map-document.workspace = true
 ra2-map-assets.workspace = true
 ra2-map-scene.workspace = true
 ra2-map-io.workspace = true
 ra2-map-ui.workspace = true
 anyhow.workspace = true
+base64 = "0.22"
 eframe.workspace = true
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 vera20k-core.workspace = true
 
 [dev-dependencies]

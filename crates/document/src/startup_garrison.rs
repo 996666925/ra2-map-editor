@@ -266,7 +266,9 @@ fn remove(doc: &mut MapDocument, record: &Record, deployment: &Deployment) -> Re
     Ok(())
 }
 
-pub(crate) fn owns_waypoint(doc: &MapDocument, record: &Record) -> bool {
+/// Whether this waypoint is an internal target managed by a starting garrison.
+/// Region capture and selection filters omit these implementation records alike.
+pub fn owns_waypoint(doc: &MapDocument, record: &Record) -> bool {
     record.section == "Waypoints"
         && record.key.parse::<u32>().is_ok_and(|waypoint| {
             doc.ini_entries(SECTION).iter().any(|(_, _, bytes)| {

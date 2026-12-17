@@ -238,6 +238,7 @@ static class V
         {
             UseShellExecute = false,
             CreateNoWindow = true,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             WorkingDirectory = cwd ?? Environment.CurrentDirectory

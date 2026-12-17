@@ -5,7 +5,7 @@ use super::*;
 /// Preparing the plan checks field constraints, placement, startup metadata,
 /// and wall effects before the document is changed. Applying it performs all
 /// resulting document writes atomically.
-pub(super) struct Plan {
+pub(crate) struct Plan {
     id: u64,
     record: Record,
     startup_owner: Option<Option<u8>>,
@@ -14,7 +14,7 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         doc: &MapDocument,
         scene: &MapScene,
         record: &Record,
@@ -154,7 +154,7 @@ impl Plan {
         })
     }
 
-    pub(super) fn apply(self, doc: &mut MapDocument, scene: &MapScene) -> Result<()> {
+    pub(crate) fn apply(self, doc: &mut MapDocument, scene: &MapScene) -> Result<()> {
         doc.atomic(|doc| {
             if self.startup_garrison == Some(None) {
                 startup_garrison::set(doc, self.id, None)?;

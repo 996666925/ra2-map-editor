@@ -246,7 +246,7 @@ impl Clipboard {
         Ok(())
     }
 
-    pub fn plan(&self, doc: &MapDocument, anchor: Cell) -> Result<PastePlan> {
+    pub fn validate_compatibility(&self, doc: &MapDocument) -> Result<()> {
         ensure!(
             self.theater.eq_ignore_ascii_case(&doc.base.header.theater),
             "剪贴板来自不同地形环境，请重新复制"
@@ -255,7 +255,11 @@ impl Clipboard {
             self.resource_profile == doc.resource_profile,
             "剪贴板资源版本不匹配或缺少来源；请在当前 Mod 中重新复制"
         );
-        self.validate_vera_ice(doc)?;
+        self.validate_vera_ice(doc)
+    }
+
+    pub fn plan(&self, doc: &MapDocument, anchor: Cell) -> Result<PastePlan> {
+        self.validate_compatibility(doc)?;
         let translate = |at: Cell| -> Result<Cell> {
             let [x, y] = [0, 1].map(|axis| {
                 i32::from(at[axis]) + i32::from(anchor[axis]) - i32::from(self.origin[axis])

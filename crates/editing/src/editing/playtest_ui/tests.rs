@@ -1,6 +1,161 @@
 use super::*;
 use egui_kittest::kittest::NodeT as _;
 
+#[test]
+fn startup_checks_saved_launches_without_a_map_and_does_not_adopt_another_editor_lease() {
+    use ra2_map_io::playtest_recovery::{SavedLaunch, Store, Tracking};
+    let (initial, ctx, root) = crate::test_support::editor();
+    drop(initial);
+    let store = Store::new(root.join("playtest-records"));
+    let digest = "a".repeat(64);
+    let saved = SavedLaunch {
+        version: 1,
+        client: "editor-gui".into(),
+        launch_id: "pending".into(),
+        job_id: "gui-job".into(),
+        report_sha256: digest.clone(),
+        request: serde_json::json!({"source":"editor-gui","launch_id":"pending","job_id":"gui-job","report_sha256":digest}),
+        inputs: serde_json::json!({}),
+        phase: "starting".into(),
+        runtime: None,
+        last_error: None,
+    };
+    let owner = Tracking::begin(store, saved).unwrap();
+    let mut editor = Editor::new(ctx.clone(), root.clone()).unwrap();
+    assert!(!editor.can_start_playtest());
+    let started = std::time::Instant::now();
+    while editor.playtest_recovery_pending {
+        editor.poll(&ctx);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        std::thread::yield_now();
+    }
+    assert!(editor.document().is_none());
+    assert!(editor.can_start_playtest());
+    assert_eq!(editor.playtest_recovery_notices()[0].1, "other_editor");
+    drop(owner);
+    editor.recheck_playtests().unwrap();
+    while editor.playtest_recovery_pending {
+        editor.poll(&ctx);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        std::thread::yield_now();
+    }
+    assert_eq!(editor.playtest_recovery_notices()[0].1, "uncertain");
+    assert!(!editor.can_start_playtest());
+    assert!(editor.reserve_playtest().is_err());
+    assert!(editor.document().is_none() && editor.process.is_none());
+    assert!(
+        editor
+            .dismiss_uncertain_playtest("foreign", "pending")
+            .is_err()
+    );
+    editor
+        .dismiss_uncertain_playtest("editor-gui", "pending")
+        .unwrap();
+    assert!(!editor.can_start_playtest());
+    assert!(editor.recheck_playtests().is_err());
+    while !editor.can_start_playtest() {
+        editor.poll(&ctx);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        Store::new(root.join("playtest-records"))
+            .load("editor-gui", "pending")
+            .unwrap()
+            .unwrap()
+            .phase,
+        "failed"
+    );
+    assert!(editor.document().is_none() && editor.process.is_none());
+    assert!(editor.forget_playtest("foreign", "pending").is_err());
+    let retained_output = root.join("retained-output.log");
+    std::fs::write(&retained_output, b"retained").unwrap();
+    editor.forget_playtest("editor-gui", "pending").unwrap();
+    assert!(editor.playtest_forget_status("pending").0);
+    assert!(editor.recheck_playtests().is_err());
+    while editor.playtest_forget_status("pending").0 {
+        editor.poll(&ctx);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        std::thread::yield_now();
+    }
+    assert!(editor.playtest_records().is_empty());
+    assert!(editor.playtest_recovery_notices().is_empty());
+    assert_eq!(editor.take_forgotten_playtests(), vec!["pending"]);
+    assert_eq!(std::fs::read(retained_output).unwrap(), b"retained");
+    assert!(
+        Store::new(root.join("playtest-records"))
+            .load("editor-gui", "pending")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn recovery_checks_and_errors_block_launch_without_changing_the_map_or_preferences() {
+    let (mut editor, _ctx, _root) = crate::test_support::editor();
+    let state = editor.playtest_control_state();
+    let document = editor
+        .document()
+        .map(|document| document.snapshot().bytes().unwrap());
+    editor.set_playtest_recovery_status(true, None);
+    assert!(!editor.can_start_playtest());
+    assert!(editor.reserve_playtest().is_err());
+    assert!(!editor.launching && editor.process.is_none());
+    assert_eq!(
+        editor.playtest_control_state()["launch_state"],
+        "recovering"
+    );
+    editor.set_playtest_recovery_status(false, Some("Saved process needs inspection".into()));
+    assert!(editor.reserve_playtest().is_err());
+    assert_eq!(
+        editor.playtest_control_state()["launch_state"],
+        "unavailable"
+    );
+    editor.set_playtest_recovery_status(false, None);
+    assert!(editor.can_start_playtest());
+    assert_eq!(editor.playtest_control_state(), state);
+    assert_eq!(
+        editor
+            .document()
+            .map(|document| document.snapshot().bytes().unwrap()),
+        document
+    );
+}
+
+#[test]
+fn shared_playtest_configuration_checks_before_publishing_and_uses_existing_storage() {
+    let (mut editor, _ctx, _root) = crate::test_support::editor();
+    let previous = editor.play_options.clone();
+    let mut invalid = previous.clone();
+    invalid.zoom = 101;
+    invalid.seed = 99;
+    assert!(
+        editor
+            .configure_playtest("new.exe".into(), invalid)
+            .is_err()
+    );
+    assert_eq!(editor.play_options, previous);
+    assert!(editor.executable.is_empty());
+    let mut invalid = previous.clone();
+    invalid.ai_bot = "other.wasm".into();
+    assert!(editor.configure_playtest("".into(), invalid).is_err());
+    editor.play_displays = vec![monitor(1, [1920, 1080])];
+    let mut chosen = previous;
+    chosen.display = Some(r"\\.\DISPLAY1".into());
+    chosen.zoom = 150;
+    chosen.full_screen = true;
+    chosen.seed = -12;
+    editor
+        .configure_playtest("D:/游戏/vera.exe".into(), chosen.clone())
+        .unwrap();
+    let mut storage = SettingsStorage::default();
+    editor.save_playtest_settings(&mut storage);
+    let (mut reopened, _ctx, _root) = crate::test_support::editor();
+    reopened.restore_playtest_settings(&storage);
+    assert_eq!(reopened.play_options, chosen);
+    assert_eq!(reopened.executable, editor.executable);
+}
+
 #[derive(Default)]
 struct SettingsStorage(BTreeMap<String, String>);
 

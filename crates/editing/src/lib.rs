@@ -8,6 +8,7 @@ use ra2_map_io::editor_io;
 use ra2_map_scene::{camera, map};
 use ra2_map_ui::{completion, form_edit, i18n, labels, ui_theme};
 
+pub mod agent;
 mod brush_direction;
 pub mod editing;
 pub mod flat_view;

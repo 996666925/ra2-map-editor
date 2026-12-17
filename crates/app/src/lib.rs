@@ -16,6 +16,7 @@ mod app_preview_objects_smoke;
 mod asset_preview;
 mod base_nodes_ui;
 mod campaign_ui;
+mod help;
 mod map_boundary;
 mod map_information_ui;
 mod map_loader;
