@@ -369,7 +369,10 @@ fn portals(
     let mut seen = BTreeSet::new();
     let mut protected = BTreeSet::new();
     let mut nearby = BTreeSet::new();
-    for &at in core.iter() {
+    for &at in core.iter().chain(selection) {
+        if !doc.contains_cell(at) {
+            continue;
+        }
         for x in -1..=1 {
             for y in -1..=1 {
                 if let Some(p) = offset(at, x, y) {
@@ -378,7 +381,10 @@ fn portals(
             }
         }
     }
-    for at in nearby {
+    for at in nearby.iter().copied() {
+        if !doc.contains_cell(at) {
+            continue;
+        }
         let v = value(doc, scene, at);
         let Some(id) = tile(scene, v.tile) else {
             continue;
@@ -456,6 +462,14 @@ fn portals(
             }
         }
     }
+    for at in ramp_join::slope_cells(doc, scene, nearby.iter().copied(), base)? {
+        ensure!(
+            !selection.contains(&at),
+            "所选区域触及已有坡道，请调整高台区域以保留完整坡道"
+        );
+        core.remove(&at);
+        protected.insert(at);
+    }
     Ok(protected)
 }
 
@@ -491,6 +505,46 @@ fn preserve_portals(scene: &MapScene, p: &mut PlateauPlan, protected: &BTreeSet<
     }
 }
 
+/// Refuse plateau edits that touch an existing cliff entrance. Entrances are
+/// composed of both endpoint CliffSet templates and single-cell ramp slopes;
+/// checking only the endpoint templates can leave a broken slope behind.
+fn reject_selected_ramp_slopes(
+    doc: &MapDocument,
+    scene: &MapScene,
+    selected: &BTreeSet<Cell>,
+    base: u8,
+) -> Result<()> {
+    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
+    let end_base = u16::try_from(ids.slope_set_pieces)
+        .ok()
+        .or(ids.cliffs.cliff_ramps);
+
+    for &at in selected {
+        if !doc.contains_cell(at) {
+            continue;
+        }
+        let v = value(doc, scene, at);
+        let Some(id) = tile(scene, v.tile) else {
+            continue;
+        };
+        let endpoint = end_base.is_some_and(|base| id.checked_sub(base).is_some_and(|n| n < 10));
+        ensure!(
+            !endpoint,
+            "所选区域触及已有坡道，请调整高台区域以保留完整坡道"
+        );
+    }
+
+    // ramp_base templates also represent ordinary terrain slopes. Only treat
+    // them as an entrance when their complete saved shape and endpoint caps
+    // recover as a ramp at this tier.
+    let slopes = ramp_join::slope_cells(doc, scene, selected.iter().copied(), base)?;
+    ensure!(
+        selected.is_disjoint(&slopes),
+        "所选区域触及已有坡道，请调整高台区域以保留完整坡道"
+    );
+    Ok(())
+}
+
 /// Union/subtraction rebuilds the touched connected components, including old
 /// complete stamps, so expanding or cutting cannot leave a former cliff inside.
 pub fn reshape(
@@ -518,6 +572,7 @@ fn reshape_tier(
     base: u8,
     cut: bool,
 ) -> Result<PlateauPlan> {
+    reject_selected_ramp_slopes(doc, scene, &selection, base)?;
     let mut topology = existing(doc, scene, &selection, base, 2)?;
     let protected = portals(doc, scene, &mut topology.core, &selection, base)?;
     if cut {

@@ -110,6 +110,252 @@ fn stacking_plateaus_can_cross_the_previous_fourteen_level_limit() {
 }
 
 #[test]
+fn expanding_a_plateau_beside_a_ramp_preserves_the_complete_entrance() {
+    let (mut doc, scene) = setup();
+    cliff_tools::plan(&doc, &scene, cliff_tools::rectangle([40, 40], [58, 58]), 4)
+        .unwrap()
+        .apply(&mut doc)
+        .unwrap();
+    doc.commit("plateau");
+
+    let entrance = ramp(&doc, &scene, [49, 58], [53, 58], 4).unwrap();
+    entrance.apply(&mut doc).unwrap();
+    doc.commit("ramp");
+
+    let ids = scene.palette.tile_ids.unwrap();
+    let slopes: BTreeSet<_> = entrance
+        .edits
+        .keys()
+        .filter_map(|&at| {
+            let id = scene.palette.raw_ids[&value(&doc, &scene, at).tile];
+            (ids.ramp_base..ids.ramp_base + 8)
+                .contains(&i32::from(id))
+                .then_some(at)
+        })
+        .collect();
+    assert!(!slopes.is_empty(), "the entrance has ramp-slope templates");
+    let slope = *slopes.first().unwrap();
+    assert_eq!(
+        super::super::ramp_join::slope_cells(&doc, &scene, entrance.edits.keys().copied(), 4)
+            .unwrap(),
+        slopes,
+        "recover the complete slope run from its saved terrain templates"
+    );
+    let before = doc.snapshot().bytes().unwrap();
+    let error = reshape(&doc, &scene, cliff_tools::rectangle(slope, slope), 4, false)
+        .err()
+        .expect("plateau selection must not overwrite an entrance slope");
+
+    assert!(error.to_string().contains("已有坡道"), "{error:#}");
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    for (&at, &terrain) in &entrance.edits {
+        assert_eq!(value(&doc, &scene, at), terrain, "ramp changed at {at:?}");
+    }
+
+    let redraw = reshape(
+        &doc,
+        &scene,
+        cliff_tools::rectangle([44, 54], [44, 54]),
+        4,
+        false,
+    )
+    .unwrap();
+    assert!(redraw.edits.is_empty(), "the existing plateau is unchanged");
+
+    let expansion = reshape(
+        &doc,
+        &scene,
+        cliff_tools::rectangle([59, 58], [59, 58]),
+        4,
+        false,
+    )
+    .unwrap();
+    assert!(
+        !expansion.edits.is_empty(),
+        "the plateau expansion is applied"
+    );
+    expansion.apply(&mut doc).unwrap();
+    assert_eq!(value(&doc, &scene, [59, 58]).level, 8);
+    for (&at, &terrain) in &entrance.edits {
+        assert_eq!(value(&doc, &scene, at), terrain, "ramp changed at {at:?}");
+    }
+}
+
+#[test]
+fn selected_ramp_toe_is_protected_and_ordinary_slopes_remain_editable() {
+    let (mut doc, scene) = setup();
+    cliff_tools::plan(&doc, &scene, cliff_tools::rectangle([40, 40], [58, 58]), 4)
+        .unwrap()
+        .apply(&mut doc)
+        .unwrap();
+    doc.commit("plateau");
+    let entrance = ramp(&doc, &scene, [49, 58], [53, 58], 4).unwrap();
+    entrance.apply(&mut doc).unwrap();
+    doc.commit("ramp");
+
+    let ids = scene.palette.tile_ids.unwrap();
+    let toe = entrance
+        .edits
+        .keys()
+        .copied()
+        .filter(|&at| {
+            let terrain = value(&doc, &scene, at);
+            let id = scene.palette.raw_ids[&terrain.tile];
+            (ids.ramp_base..ids.ramp_base + 8).contains(&i32::from(id)) && terrain.level == 4
+        })
+        .next()
+        .expect("the entrance has a low ramp cell");
+    let before = doc.snapshot().bytes().unwrap();
+    let error = reshape(&doc, &scene, BTreeSet::from([toe]), 4, false)
+        .err()
+        .expect("selecting the low end must not overwrite the entrance");
+    assert!(error.to_string().contains("已有坡道"), "{error:#}");
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+
+    let ordinary_slope = scene
+        .cells
+        .iter()
+        .map(|cell| [cell.rx, cell.ry])
+        .find(|&at| {
+            doc.check_cell(at).is_ok()
+                && value(&doc, &scene, at).level == 4
+                && !entrance.edits.contains_key(&at)
+        })
+        .expect("fixture has ordinary low ground outside the entrance");
+    let raw = scene.catalog.raw_tiles[&(ids.ramp_base as u16)];
+    let old = value(&doc, &scene, ordinary_slope);
+    doc.set(
+        Target::Terrain(ordinary_slope),
+        Some(Value::Terrain(TerrainValue {
+            tile: raw,
+            sub: 0,
+            level: 4,
+            ..old
+        })),
+    )
+    .unwrap();
+    assert!(
+        super::super::ramp_join::slope_cells(&doc, &scene, [ordinary_slope], 4)
+            .unwrap()
+            .is_empty()
+    );
+    super::super::reject_selected_ramp_slopes(&doc, &scene, &BTreeSet::from([ordinary_slope]), 4)
+        .expect("a standalone terrain slope is not a cliff entrance");
+}
+
+#[test]
+fn expanding_beside_a_ramp_without_existing_core_keeps_the_entrance_intact() {
+    let (mut doc, scene) = setup();
+    cliff_tools::plan(&doc, &scene, cliff_tools::rectangle([40, 40], [58, 58]), 4)
+        .unwrap()
+        .apply(&mut doc)
+        .unwrap();
+    doc.commit("plateau");
+    let entrance = ramp(&doc, &scene, [49, 58], [53, 58], 4).unwrap();
+    entrance.apply(&mut doc).unwrap();
+    doc.commit("ramp");
+
+    let entrance_cells: BTreeSet<_> = entrance.edits.keys().copied().collect();
+    let slope_cells: Vec<_> = entrance
+        .edits
+        .keys()
+        .copied()
+        .filter(|&at| {
+            let terrain = value(&doc, &scene, at);
+            let id = scene.palette.raw_ids[&terrain.tile];
+            (scene.palette.tile_ids.unwrap().ramp_base
+                ..scene.palette.tile_ids.unwrap().ramp_base + 8)
+                .contains(&i32::from(id))
+        })
+        .collect();
+    let selection = slope_cells
+        .iter()
+        .flat_map(|&at| {
+            (-2..=1).flat_map(move |dx| {
+                (-2..=1).filter_map(move |dy| {
+                    let x = i32::from(at[0]) + dx;
+                    let y = i32::from(at[1]) + dy;
+                    (x >= 0 && y >= 0).then_some([x as u16, y as u16])
+                })
+            })
+        })
+        .map(|at| cliff_tools::rectangle(at, [at[0] + 1, at[1] + 1]))
+        .find(|selection| {
+            selection.is_disjoint(&entrance_cells)
+                && slope_cells.iter().any(|&slope| {
+                    selection
+                        .iter()
+                        .any(|&at| at[0].abs_diff(slope[0]) <= 1 && at[1].abs_diff(slope[1]) <= 1)
+                })
+                && selection
+                    .iter()
+                    .all(|&at| doc.contains_cell(at) && value(&doc, &scene, at).level == 4)
+                && existing(&doc, &scene, selection, 4, 2)
+                    .is_ok_and(|topology| topology.core.is_empty())
+        })
+        .expect("fixture has a flat 2x2 expansion beside the ramp toe");
+    assert!(
+        existing(&doc, &scene, &selection, 4, 2)
+            .unwrap()
+            .core
+            .is_empty()
+    );
+
+    let expansion = reshape(&doc, &scene, selection, 4, false).unwrap();
+    assert!(!expansion.edits.is_empty());
+    expansion.apply(&mut doc).unwrap();
+    complete(&doc, &scene, &expansion);
+    for (&at, &terrain) in &entrance.edits {
+        assert_eq!(value(&doc, &scene, at), terrain, "ramp changed at {at:?}");
+    }
+}
+
+#[test]
+fn recoverable_ramp_slopes_are_found_for_all_edges_and_corners() {
+    let (mut doc, scene) = setup();
+    cliff_tools::plan(&doc, &scene, cliff_tools::rectangle([40, 40], [58, 58]), 4)
+        .unwrap()
+        .apply(&mut doc)
+        .unwrap();
+    doc.commit("plateau");
+
+    for (start, end) in [
+        ([49, 58], [53, 58]),
+        ([58, 49], [58, 53]),
+        ([49, 40], [53, 40]),
+        ([40, 49], [40, 53]),
+        ([40, 40], [40, 40]),
+        ([58, 40], [58, 40]),
+        ([40, 58], [40, 58]),
+        ([58, 58], [58, 58]),
+    ] {
+        let entrance = ramp(&doc, &scene, start, end, 4)
+            .unwrap_or_else(|e| panic!("recover entrance at {start:?} to {end:?}: {e:#}"));
+        entrance.apply(&mut doc).unwrap();
+        let expected: BTreeSet<_> = entrance
+            .edits
+            .keys()
+            .copied()
+            .filter(|&at| {
+                let terrain = value(&doc, &scene, at);
+                let id = scene.palette.raw_ids[&terrain.tile];
+                (scene.palette.tile_ids.unwrap().ramp_base
+                    ..scene.palette.tile_ids.unwrap().ramp_base + 8)
+                    .contains(&i32::from(id))
+            })
+            .collect();
+        assert_eq!(
+            super::super::ramp_join::slope_cells(&doc, &scene, entrance.edits.keys().copied(), 4)
+                .unwrap(),
+            expected,
+            "recover entrance slopes from {start:?} to {end:?}"
+        );
+        doc.commit("entrance");
+        doc.undo();
+    }
+}
+
+#[test]
 fn cutting_lower_nested_tiers_keeps_the_higher_cliff_templates_intact() {
     let (mut doc, scene) = setup_size_at(100, 0);
     for (bounds, base) in [

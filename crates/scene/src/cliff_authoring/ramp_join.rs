@@ -293,6 +293,39 @@ fn recover(
     shapes
 }
 
+/// Find complete existing ramp bodies beside plateau cells being remeshed.
+/// Their single-cell slope templates do not appear in the endpoint scan.
+pub(super) fn slope_cells(
+    doc: &MapDocument,
+    scene: &MapScene,
+    seeds: impl IntoIterator<Item = Cell>,
+    base: u8,
+) -> Result<BTreeSet<Cell>> {
+    let Some(ids) = scene.palette.tile_ids else {
+        return Ok(BTreeSet::new());
+    };
+    let seeds: BTreeSet<_> = seeds
+        .into_iter()
+        .filter(|&at| doc.contains_cell(at) && body_at(doc, scene, at).is_some())
+        .collect();
+    if seeds.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let mut cells = BTreeSet::new();
+    let shapes = recover(doc, scene, seeds, base);
+    for shape in &shapes {
+        for (at, terrain) in (*shape).geometry(doc, scene, base)?.edits {
+            let Some(id) = tile(scene, terrain.tile) else {
+                continue;
+            };
+            if ids.ramp_base >= 0 && (ids.ramp_base..ids.ramp_base + 8).contains(&i32::from(id)) {
+                cells.insert(at);
+            }
+        }
+    }
+    Ok(cells)
+}
+
 pub(super) struct PreparedRamp {
     shape: Shape,
     pub(super) plan: PlateauPlan,
