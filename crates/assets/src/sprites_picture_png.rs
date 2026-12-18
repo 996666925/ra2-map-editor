@@ -250,33 +250,13 @@ fn walk(
     Ok(())
 }
 
-const fn crc_table() -> [u32; 256] {
-    let mut table = [0; 256];
-    let mut i = 0;
-    while i < 256 {
-        let mut crc = i as u32;
-        let mut bit = 0;
-        while bit < 8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
-            bit += 1;
-        }
-        table[i] = crc;
-        i += 1;
-    }
-    table
-}
-
-const CRC_TABLE: [u32; 256] = crc_table();
-
 fn crc32(bytes: &[u8], cancelled: &dyn Fn() -> bool) -> Result<u32> {
-    let mut crc = !0u32;
+    let mut crc = crc32fast::Hasher::new();
     for block in bytes.chunks(64 << 10) {
         check_picture_cancelled(cancelled)?;
-        for &byte in block {
-            crc = (crc >> 8) ^ CRC_TABLE[((crc as u8) ^ byte) as usize];
-        }
+        crc.update(block);
     }
-    Ok(!crc)
+    Ok(crc.finalize())
 }
 
 #[cfg(test)]

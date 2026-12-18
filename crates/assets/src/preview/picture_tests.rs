@@ -1,4 +1,5 @@
 use super::*;
+use crate::picture_input::test_support::append_chunk as chunk;
 use std::cell::Cell;
 use vera20k_core::assets::{
     pcx_file::encode_direct_rgb,
@@ -384,20 +385,6 @@ fn png_chunks(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
         offset += len + 12;
     }
     chunks
-}
-
-fn chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    out.extend_from_slice(tag);
-    out.extend_from_slice(data);
-    let mut crc = !0u32;
-    for byte in tag.iter().chain(data) {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
-        }
-    }
-    out.extend_from_slice(&(!crc).to_be_bytes());
 }
 
 type RegionFrame = ([u32; 4], u8, u8, Vec<u8>);

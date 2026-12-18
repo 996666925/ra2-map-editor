@@ -11,6 +11,8 @@ test-support = ["vera20k-core/test-support"]
 [dependencies]
 ra2-map-document.workspace = true
 anyhow.workspace = true
+crc = "3.4.0"
+crc32fast = "1.5.6"
 egui.workspace = true
 glam.workspace = true
 log.workspace = true

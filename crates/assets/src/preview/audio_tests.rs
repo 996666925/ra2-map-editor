@@ -612,7 +612,7 @@ fn bag_directory_checks_count_table_ranges_memory_and_cancel() {
     );
 }
 
-// Independent bitwise CRC builder to exercise the table-based production CRC.
+// Keep the fixture checksum independent of the production CRC library.
 fn stamp_crc(page: &mut [u8]) {
     page[22..26].fill(0);
     let mut crc = 0u32;
@@ -649,6 +649,24 @@ fn ogg_page(flags: u8, granule: i64, sequence: u32, packets: &[&[u8]]) -> Vec<u8
     page.extend(payload);
     stamp_crc(&mut page);
     page
+}
+
+#[test]
+fn ogg_crc_ignores_stored_checksum_and_checks_cancellation_at_4_kib() {
+    // 27 header bytes + 16 laces + 4054 payload bytes cross the boundary by one.
+    let mut page = ogg_page(0, 960, 2, &[&[0x5a; 4054]]);
+    assert_eq!(page.len(), 4097);
+    let expected = word32(&page, 22);
+    page[22..26].fill(0xff);
+    assert_eq!(ogg_crc(&page, &|| false).unwrap(), expected);
+    assert_eq!(&page[22..26], &[0xff; 4]);
+    let calls = Cell::new(0);
+    let cancelled = || {
+        calls.set(calls.get() + 1);
+        calls.get() == 2
+    };
+    let err = ogg_crc(&page, &cancelled).unwrap_err();
+    assert_eq!(err.to_string(), "audio preview cancelled");
 }
 
 fn opus(channels: u8, skip: u16, end: i64, packets: &[&[u8]]) -> Vec<u8> {

@@ -58,14 +58,8 @@ fn broken_pixels(mut png: Vec<u8>) -> Vec<u8> {
         let end = at + 8 + len;
         if &png[at + 4..at + 8] == b"IDAT" {
             png[at + 8..end].fill(0);
-            let mut crc = !0u32;
-            for byte in &png[at + 4..end] {
-                crc ^= u32::from(*byte);
-                for _ in 0..8 {
-                    crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
-                }
-            }
-            png[end..end + 4].copy_from_slice(&(!crc).to_be_bytes());
+            let crc = crate::picture_input::test_support::fixture_crc(&png[at + 4..end]);
+            png[end..end + 4].copy_from_slice(&crc.to_be_bytes());
             assert!(PictureHeader::read(&png).is_ok());
             assert!(PictureFrames::decode(&png).is_err());
             return png;

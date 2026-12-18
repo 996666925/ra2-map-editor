@@ -921,37 +921,25 @@ fn opus_packet_frames(prefix: &[u8; 19], len: usize) -> Result<usize> {
     Ok(frames)
 }
 
-const OGG_CRC_TABLE: [u32; 256] = {
-    let mut table = [0u32; 256];
-    let mut i = 0;
-    while i < 256 {
-        let mut crc = (i as u32) << 24;
-        let mut bit = 0;
-        while bit < 8 {
-            crc = if crc & 0x8000_0000 != 0 {
-                (crc << 1) ^ 0x04c1_1db7
-            } else {
-                crc << 1
-            };
-            bit += 1;
-        }
-        table[i] = crc;
-        i += 1;
-    }
-    table
-};
-
 fn ogg_crc(page: &[u8], cancelled: &dyn Fn() -> bool) -> Result<u32> {
-    let mut crc = 0u32;
-    for (chunk_index, chunk) in page.chunks(4096).enumerate() {
+    // Ogg uses the non-reflected MPEG-2 polynomial with an initial value of zero.
+    static CRC: crc::Crc<u32> = crc::Crc::<u32>::new(&crc::CRC_32_MPEG_2);
+    let mut digest = CRC.digest_with_initial(0);
+    let mut blocks = page.chunks(4096);
+    let first = blocks
+        .next()
+        .filter(|b| b.len() >= 27)
+        .context("truncated Ogg page header")?;
+    check(cancelled)?;
+    // Include four zero bytes in place of the stored checksum without copying the page.
+    digest.update(&first[..22]);
+    digest.update(&[0; 4]);
+    digest.update(&first[26..]);
+    for block in blocks {
         check(cancelled)?;
-        for (index, &byte) in chunk.iter().enumerate() {
-            let at = chunk_index * 4096 + index;
-            let byte = if (22..26).contains(&at) { 0 } else { byte };
-            crc = (crc << 8) ^ OGG_CRC_TABLE[usize::from((crc >> 24) as u8 ^ byte)];
-        }
+        digest.update(block);
     }
-    Ok(crc)
+    Ok(digest.finalize())
 }
 
 // The core stream returns false for both errors and EOF, including errors in

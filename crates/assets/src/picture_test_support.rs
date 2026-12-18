@@ -1,17 +1,46 @@
 //! Shared adversarial PNG fixtures. Never inflate metadata while authoring tests.
 pub(crate) fn chunk(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-    let mut out = (payload.len() as u32).to_be_bytes().to_vec();
+    let mut out = Vec::with_capacity(payload.len() + 12);
+    append_chunk(&mut out, kind, payload);
+    out
+}
+
+pub(crate) fn append_chunk(out: &mut Vec<u8>, kind: &[u8; 4], payload: &[u8]) {
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    let start = out.len();
     out.extend_from_slice(kind);
     out.extend_from_slice(payload);
+    let crc = fixture_crc(&out[start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+// Keep the fixture checksum independent of the production CRC library.
+pub(crate) fn fixture_crc(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
-    for &byte in &out[4..] {
+    for &byte in bytes {
         crc ^= u32::from(byte);
         for _ in 0..8 {
             crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
         }
     }
-    out.extend_from_slice(&(!crc).to_be_bytes());
-    out
+    !crc
+}
+
+#[test]
+fn png_crc_matches_iend_and_checks_cancellation_at_64_kib() {
+    assert_eq!(super::crc32(b"IEND", &|| false).unwrap(), 0xae42_6082);
+    let bytes = vec![0x5a; (64 << 10) + 1];
+    assert_eq!(
+        super::crc32(&bytes, &|| false).unwrap(),
+        fixture_crc(&bytes)
+    );
+    let calls = std::cell::Cell::new(0);
+    let cancelled = || {
+        calls.set(calls.get() + 1);
+        calls.get() == 2
+    };
+    let err = super::crc32(&bytes, &cancelled).unwrap_err();
+    assert_eq!(err.to_string(), "operation cancelled");
 }
 
 pub(crate) fn with_metadata(png: &[u8], metadata: &[Vec<u8>]) -> Vec<u8> {
