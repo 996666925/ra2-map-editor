@@ -1229,22 +1229,23 @@ fn wasm_cli_round_trip_carries_the_resource_sidecar() {
     };
     resources.write(&input).unwrap();
     let run = |command: &str, paths: &[&std::path::Path]| {
-        crate::cli::run(
-            std::iter::once(command.into()).chain(paths.iter().map(|p| p.as_os_str().to_owned())),
-        )
+        use clap::Parser;
+        crate::cli::Headless::try_parse_from(
+            [
+                std::ffi::OsStr::new("editor"),
+                std::ffi::OsStr::new(command),
+            ]
+            .into_iter()
+            .chain(paths.iter().map(|p| p.as_os_str())),
+        )?
+        .run()
     };
-    assert_eq!(
-        run("wasm-embed", &[&input, &module, &output]).unwrap(),
-        Some(0)
-    );
-    assert_eq!(run("wasm-check", &[&output]).unwrap(), Some(0));
-    assert_eq!(
-        run("wasm-extract", &[&output, &extracted]).unwrap(),
-        Some(0)
-    );
+    assert_eq!(run("wasm-embed", &[&input, &module, &output]).unwrap(), 0);
+    assert_eq!(run("wasm-check", &[&output]).unwrap(), 0);
+    assert_eq!(run("wasm-extract", &[&output, &extracted]).unwrap(), 0);
     assert!(run("wasm-extract", &[&output, &extracted]).is_err());
     assert_eq!(fs::read(&extracted).unwrap(), wasm);
-    assert_eq!(run("wasm-remove", &[&output, &cleaned]).unwrap(), Some(0));
+    assert_eq!(run("wasm-remove", &[&output, &cleaned]).unwrap(), 0);
     assert!(
         crate::wasm_mission::extract(&fs::read(&cleaned).unwrap())
             .unwrap()

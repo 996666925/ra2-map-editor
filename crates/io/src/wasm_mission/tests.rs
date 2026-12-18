@@ -1,4 +1,7 @@
 use super::*;
+use crate::cli::Headless;
+use clap::Parser;
+use std::ffi::OsString;
 const EMPTY: &[u8] = b"\0asm\x01\0\0\0";
 
 #[test]
@@ -314,9 +317,9 @@ fn cli_supports_ui_and_rules_without_overwriting_other_modules_or_extractions() 
     )
     .unwrap();
     let run = |command: &str, arguments: Vec<OsString>| {
-        let mut args = vec![command.into()];
+        let mut args = vec![OsString::from("editor"), command.into()];
         args.extend(arguments);
-        run_cli(&args)
+        Headless::try_parse_from(args)?.run()
     };
     for kind in [ModuleKind::Rules, ModuleKind::Ui] {
         let module = root.path().join(kind.file_name());
@@ -330,7 +333,7 @@ fn cli_supports_ui_and_rules_without_overwriting_other_modules_or_extractions() 
         if kind == ModuleKind::Ui {
             args.extend(["--kind".into(), "ui".into()]);
         }
-        assert_eq!(run("wasm-embed", args).unwrap(), Some(0));
+        assert_eq!(run("wasm-embed", args).unwrap(), 0);
         for input in [&map, &module] {
             assert_eq!(
                 run(
@@ -342,7 +345,7 @@ fn cli_supports_ui_and_rules_without_overwriting_other_modules_or_extractions() 
                     ]
                 )
                 .unwrap(),
-                Some(0)
+                0
             );
         }
         assert!(
@@ -362,7 +365,7 @@ fn cli_supports_ui_and_rules_without_overwriting_other_modules_or_extractions() 
             extracted.clone().into_os_string(),
             format!("--kind={}", kind.as_str()).into(),
         ];
-        assert_eq!(run("wasm-extract", args.clone()).unwrap(), Some(0));
+        assert_eq!(run("wasm-extract", args.clone()).unwrap(), 0);
         assert_eq!(fs::read(&extracted).unwrap(), importing(kind));
         assert!(run("wasm-extract", args).is_err());
         assert_eq!(fs::read(&extracted).unwrap(), importing(kind));
@@ -377,7 +380,7 @@ fn cli_supports_ui_and_rules_without_overwriting_other_modules_or_extractions() 
                 map.clone().into_os_string(),
                 map.clone().into_os_string(),
             ];
-            assert_eq!(run("wasm-remove", args).unwrap(), Some(0));
+            assert_eq!(run("wasm-remove", args).unwrap(), 0);
             assert!(
                 extract_kind(kind, &fs::read(&map).unwrap())
                     .unwrap()
@@ -413,25 +416,26 @@ fn cli_supports_ui_and_rules_without_overwriting_other_modules_or_extractions() 
 fn cli_rejects_invalid_duplicate_and_missing_kind_options() {
     for args in [
         vec!["--kind"],
-        vec!["--kind", "typo"],
-        vec!["--kind", "ui", "--kind", "rules"],
+        vec!["--kind", "typo", "input"],
+        vec!["--kind", "ui", "--kind", "rules", "input"],
         vec!["--unknown", "rules"],
     ] {
-        let args: Vec<_> = args.into_iter().map(OsString::from).collect();
-        assert!(cli_arguments(&args).is_err());
+        assert!(
+            Headless::try_parse_from(["editor", "wasm-check"].into_iter().chain(args)).is_err()
+        );
     }
-    let args = ["--", "--kind", "ui"].map(OsString::from);
-    assert_eq!(
-        cli_arguments(&args).unwrap(),
-        (None, vec!["--kind".into(), "ui".into()])
-    );
-    let args = ["wasm-build", "--kind", "ui", "project"].map(OsString::from);
-    assert!(
-        run_cli(&args)
-            .unwrap_err()
-            .to_string()
-            .contains("project configuration")
-    );
+    let parsed =
+        Headless::try_parse_from(["editor", "wasm-extract", "--", "--kind", "ui"]).unwrap();
+    let Headless::Wasm(WasmCommand::WasmExtract { kind, map, out }) = parsed else {
+        panic!("wrong command")
+    };
+    assert_eq!(kind, ModuleKind::Rules);
+    assert_eq!(map, Path::new("--kind"));
+    assert_eq!(out, Path::new("ui"));
+    let err =
+        Headless::try_parse_from(["editor", "wasm-build", "--kind", "ui", "project"]).unwrap_err();
+    assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
+    assert!(err.to_string().contains("--kind"));
 }
 
 #[test]

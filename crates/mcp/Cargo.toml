@@ -10,6 +10,7 @@ name = "ra2-map-mcp"
 path = "src/main.rs"
 
 [dependencies]
+clap.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

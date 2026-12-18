@@ -1,5 +1,6 @@
 //! The user's Agent starts this official-SDK stdio server. Stdout belongs to rmcp.
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
+use clap::Parser;
 use ra2_map_mcp::{
     Call, failure, tools,
     transport::{self, Endpoint},
@@ -177,32 +178,34 @@ impl ServerHandler for Bridge {
     }
 }
 
+#[derive(Parser, Debug)]
+#[command(
+    name = "ra2-map-mcp",
+    args_override_self = true,
+    version = format!("{} / bridge {}", env!("CARGO_PKG_VERSION"), ra2_map_mcp::PROTOCOL),
+    about = "Official rmcp stdio server. Enable Agent access in the editor and configure this executable in your Agent."
+)]
+struct Cli {
+    /// Stable name for this client.
+    #[arg(long, value_name = "NAME", default_value = "user-agent")]
+    client_id: String,
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    let mut client = "user-agent".to_owned();
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--client-id" => client = args.next().context("--client-id requires a stable name")?,
-            "--version" => {
-                eprintln!(
-                    "ra2-map-mcp {} / bridge {}",
-                    env!("CARGO_PKG_VERSION"),
-                    ra2_map_mcp::PROTOCOL
-                );
-                return Ok(());
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            // Even help and version output must stay off the MCP transport.
+            eprint!("{error}");
+            if error.use_stderr() {
+                std::process::exit(1);
             }
-            "--help" => {
-                eprintln!(
-                    "ra2-map-mcp [--client-id NAME]\nOfficial rmcp stdio server. Enable Agent access in the editor and configure this executable in your Agent."
-                );
-                return Ok(());
-            }
-            _ => bail!("Unknown option: {arg}"),
+            return Ok(());
         }
-    }
+    };
     Bridge {
-        client,
+        client: cli.client_id,
         bound: Arc::new(Mutex::new(None)),
     }
     .serve(rmcp::transport::stdio())
@@ -215,6 +218,22 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_parses_stable_client_name_and_rejects_incomplete_options() {
+        assert_eq!(
+            Cli::try_parse_from(["bridge"]).unwrap().client_id,
+            "user-agent"
+        );
+        assert_eq!(
+            Cli::try_parse_from(["bridge", "--client-id", "test"])
+                .unwrap()
+                .client_id,
+            "test"
+        );
+        assert!(Cli::try_parse_from(["bridge", "--client-id"]).is_err());
+        assert!(Cli::try_parse_from(["bridge", "--invalid"]).is_err());
+    }
 
     #[test]
     fn mcp_catalog_contains_only_map_and_wasm_workflows() {

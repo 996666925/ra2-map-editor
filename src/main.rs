@@ -7,10 +7,14 @@ use std::sync::{Arc, Mutex};
 #[cfg(feature = "smoke-test")]
 use anyhow::bail;
 use anyhow::{Context, Result, ensure};
+use clap::{CommandFactory, FromArgMatches};
 #[cfg(feature = "smoke-test")]
 use ra2_map_app::app::SmokeOutcome;
 use ra2_map_app::app::{EditorApp, LaunchOptions};
-use ra2_map_document::new_map::{MAX_MAP_DIMENSION, MAX_MAP_SPAN, MAX_PLAYERS, MIN_MAP_DIMENSION};
+use ra2_map_document::new_map::{
+    MAX_MAP_DIMENSION, MAX_MAP_SPAN, MAX_PLAYERS, MIN_MAP_DIMENSION, NewMapOptions,
+};
+use ra2_map_io::cli::Headless;
 
 fn main() -> Result<()> {
     // The isolated worker blocks on its first framed request before opening any
@@ -42,11 +46,18 @@ fn main() -> Result<()> {
             .default_filter_or("ra2_map_app=info,ra2_map_assets=info,ra2_map_scene=info,ra2_map_render=info,ra2_map_io=info,vera20k_core=warn,wgpu=warn"),
     )
     .init();
-    let mut args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    if let Some(index) = args.iter().position(|arg| arg == "--wait-for-parent-lock") {
-        ensure!(index + 1 < args.len(), "Missing restart handoff lock path");
-        let lock_path = PathBuf::from(args.remove(index + 1));
-        args.remove(index);
+    let cli = match Cli::read(std::env::args_os()) {
+        Ok(cli) => cli,
+        Err(error) => {
+            // The batch contract reserves exit code 2 for per-map failures.
+            error.print()?;
+            if error.use_stderr() {
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+    };
+    if let Some(lock_path) = cli.wait_for_parent_lock {
         let lock = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -75,12 +86,10 @@ fn main() -> Result<()> {
     restart_lock
         .lock()
         .context("Could not acquire editor lifecycle lock")?;
-    if let Some(code) = ra2_map_io::cli::run(args.clone())? {
-        std::process::exit(code);
+    if let Some(command) = cli.command {
+        std::process::exit(command.run()?);
     }
-    let Some(options) = arguments(args)? else {
-        return Ok(());
-    };
+    let options = cli.window.launch()?;
     #[cfg(feature = "smoke-test")]
     if let Some(output) = &options.smoke_output {
         std::fs::create_dir_all(output)?;
@@ -140,194 +149,192 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn arguments(arguments: Vec<std::ffi::OsString>) -> Result<Option<LaunchOptions>> {
-    let mut options = LaunchOptions::default();
-    #[cfg(feature = "smoke-test")]
-    let mut smoke = false;
-    #[cfg(feature = "smoke-test")]
-    let mut smoke_output = None;
-    let mut new_players = None;
-    let mut new_theater = None;
-    let mut args = arguments.into_iter();
-    while let Some(arg) = args.next() {
-        let arg = arg.to_str().context("参数名不是有效 Unicode")?;
-        #[cfg(not(feature = "smoke-test"))]
-        ensure!(
-            !matches!(arg, "--smoke-test" | "--p2-smoke-test" | "--smoke-output"),
-            "窗口烟测未编入当前二进制，请使用 `cargo run --features smoke-test -- ...`"
-        );
-        if matches!(arg, "--version" | "-V") {
-            println!("YR Map Editor {}", env!("CARGO_PKG_VERSION"));
-            return Ok(None);
-        }
-        if matches!(arg, "--help" | "-h") {
-            #[cfg(not(feature = "smoke-test"))]
-            println!("Window smoke options below require `--features smoke-test`.");
-            println!(
-                "YR Map Editor — P2 basic editing\n\nUsage: ra2-map-editor [OPTIONS]\n  --version, -V        Display the editor version\n  --game-dir PATH      YR game resources (or RA2_DIR; otherwise use the folder picker)\n  --profile FILE       Mod profile JSON (resources, schema, executable)\n  --map PATH_OR_NAME   Open a map file or MIX resource\n  --new-map WxH       Create map ({MIN_MAP_DIMENSION}..{MAX_MAP_DIMENSION} per dimension, W+H <= {MAX_MAP_SPAN})\n  --theater NAME      TEMPERATE, SNOW, URBAN, NEWURBAN, DESERT or LUNAR\n  --players N         Player starts for --new-map (2..{MAX_PLAYERS}; default: 2)\n  --playtest-exe PATH  VERA20k executable for isolated -SPAWN playtests\n  --tmp NAME           TMP resource (default: clear01.tem)\n  --sub-tile INDEX     TMP sub-tile (default: 0)\n  --shp NAME           Unit-palette SHP resource (default: gi.shp)\n  --frame INDEX        SHP frame (default: 0)\n  --font PATH          CJK font override\n  --smoke-test         Verify P1 map when --map is set; otherwise verify P0 assets\n  --p2-smoke-test      Edit, undo/redo, recover, save, reopen, capture; needs --map or --new-map\n                      With --playtest-exe: also run the snapshot in VERA20k for 8s\n  --smoke-output PATH  Artifact directory (default: target/p0-smoke, p1-smoke or p2-smoke)"
-            );
-            println!("{}", ra2_map_io::cli::HELP);
-            println!("{}", ra2_map_io::wasm_mission::HELP);
-            return Ok(None);
-        }
-        #[cfg(feature = "smoke-test")]
-        {
-            if arg == "--p2-smoke-test" {
-                smoke = true;
-                options.p2_smoke = true;
-                continue;
-            }
-            if arg == "--smoke-test" {
-                smoke = true;
-                continue;
-            }
-        }
-        ensure!(
-            matches!(
-                arg,
-                "--game-dir"
-                    | "--profile"
-                    | "--map"
-                    | "--new-map"
-                    | "--players"
-                    | "--theater"
-                    | "--tmp"
-                    | "--sub-tile"
-                    | "--shp"
-                    | "--frame"
-                    | "--font"
-                    | "--playtest-exe"
-                    | "--smoke-output"
-            ),
-            "未知参数：{arg}"
-        );
-        let value = args.next().with_context(|| format!("{arg} 缺少参数值"))?;
-        match arg {
-            "--profile" => {
-                let p = ra2_map_assets::profile::Profile::read(&PathBuf::from(value))?;
-                options.game_dir = Some(p.game_dir);
-                options.playtest_exe = p.playtest_exe;
-            }
-            "--new-map" => {
-                let text = value.to_str().context("尺寸无效")?;
-                let (width, height) = text
-                    .split_once(['x', 'X'])
-                    .context("--new-map 使用 WIDTHxHEIGHT，例如 80x80")?;
-                let new = ra2_map_document::new_map::NewMapOptions {
-                    width: width.parse().context("地图宽度无效")?,
-                    height: height.parse().context("地图高度无效")?,
-                    ..Default::default()
-                };
-                new.validate()?;
-                options.new_map = Some(new);
-            }
-            "--game-dir" => options.game_dir = Some(value.into()),
-            "--players" => {
-                new_players = Some(
-                    value
-                        .to_str()
-                        .context("玩家数量无效")?
-                        .parse::<u8>()
-                        .with_context(|| format!("玩家数量须为 2～{MAX_PLAYERS} 的整数"))?,
-                );
-            }
-            "--theater" => {
-                new_theater = Some(value.to_str().context("环境名称无效")?.to_ascii_uppercase())
-            }
-            "--map" => options.map = Some(cli_map_argument(value)?),
-            "--font" => options.font = Some(value.into()),
-            "--playtest-exe" => options.playtest_exe = Some(value.into()),
-            #[cfg(feature = "smoke-test")]
-            "--smoke-output" => smoke_output = Some(PathBuf::from(value)),
-            "--tmp" => {
-                options.tmp = Some(
-                    value
-                        .into_string()
-                        .map_err(|_| anyhow::anyhow!("TMP 名称无效"))?,
-                )
-            }
-            "--shp" => {
-                options.shp = Some(
-                    value
-                        .into_string()
-                        .map_err(|_| anyhow::anyhow!("SHP 名称无效"))?,
-                )
-            }
-            "--sub-tile" => {
-                options.sub_tile = Some(
-                    value
-                        .to_str()
-                        .context("子块索引无效")?
-                        .parse()
-                        .context("子块索引应为非负整数")?,
-                )
-            }
-            "--frame" => {
-                options.frame = Some(
-                    value
-                        .to_str()
-                        .context("帧索引无效")?
-                        .parse()
-                        .context("帧索引应为非负整数")?,
-                )
-            }
-            _ => unreachable!(),
-        }
-    }
-    if let Some(theater) = new_theater {
-        let new = options
-            .new_map
-            .as_mut()
-            .context("--theater 需要与 --new-map 一起使用")?;
-        new.theater = theater;
-        new.validate()?;
-    }
-    if let Some(players) = new_players {
-        let new = options
-            .new_map
-            .as_mut()
-            .context("--players 需要与 --new-map 一起使用")?;
-        new.players = players;
-        new.validate()?;
-    }
-    ensure!(
-        options.map.is_none() || options.new_map.is_none(),
-        "--map 与 --new-map 不能同时使用"
-    );
-    #[cfg(feature = "smoke-test")]
-    if smoke {
-        ensure!(
-            !options.p2_smoke || options.map.is_some() || options.new_map.is_some(),
-            "P2 烟测需要 --map 或 --new-map"
-        );
-        ensure!(
-            options.new_map.is_none() || options.p2_smoke,
-            "新建地图烟测请使用 --p2-smoke-test"
-        );
-        if options.game_dir.is_none() {
-            options.game_dir = std::env::var_os("RA2_DIR").map(PathBuf::from);
-        }
-        ensure!(
-            options.game_dir.is_some(),
-            "烟测需要 --game-dir PATH 或 RA2_DIR"
-        );
-        options.smoke_output = Some(smoke_output.unwrap_or_else(|| {
-            PathBuf::from(if options.p2_smoke {
-                "target/p2-smoke"
-            } else if options.map.is_some() {
-                "target/p1-smoke"
-            } else {
-                "target/p0-smoke"
-            })
-        }));
-    }
-    Ok(Some(options))
+#[derive(clap::Parser, Debug)]
+#[command(
+    name = "ra2-map-editor",
+    display_name = "YR Map Editor",
+    version,
+    about = "Open the map editor or run a headless command."
+)]
+struct Cli {
+    #[arg(long, hide = true, global = true)]
+    wait_for_parent_lock: Option<PathBuf>,
+    #[command(flatten)]
+    window: WindowArgs,
+    #[command(subcommand)]
+    command: Option<Headless>,
 }
 
-fn cli_map_argument(value: std::ffi::OsString) -> Result<String> {
-    let name = value
-        .into_string()
-        .map_err(|_| anyhow::anyhow!("地图路径无效"))?;
+impl Cli {
+    fn read(args: impl IntoIterator<Item = std::ffi::OsString>) -> clap::error::Result<Self> {
+        let mut command = Self::command();
+        let mut matches = command.try_get_matches_from_mut(args)?;
+        if matches.subcommand_name().is_some() && matches.contains_id("WindowArgs") {
+            return Err(command.error(
+                clap::error::ErrorKind::ArgumentConflict,
+                "Place batch options after the command. Window options apply only to the GUI.",
+            ));
+        }
+        // A profile sets both paths at its position on the command line.
+        let profile = matches.index_of("profile");
+        for path in ["game_dir", "playtest_exe"] {
+            if matches.index_of(path) < profile {
+                matches.remove_one::<PathBuf>(path);
+            }
+        }
+        Self::from_arg_matches_mut(&mut matches)
+    }
+}
+
+#[derive(clap::Args, Debug)]
+struct WindowArgs {
+    /// Game resources (or RA2_DIR, otherwise the folder picker).
+    #[arg(long, value_name = "PATH", overrides_with = "game_dir")]
+    game_dir: Option<PathBuf>,
+    /// Mod profile JSON (resources, schema and executable).
+    #[arg(long, value_name = "FILE", overrides_with = "profile")]
+    profile: Option<PathBuf>,
+    /// Open a disk file or MIX resource.
+    #[arg(
+        long,
+        value_name = "PATH_OR_NAME",
+        conflicts_with = "new_map",
+        overrides_with = "map"
+    )]
+    map: Option<String>,
+    #[arg(
+        long, overrides_with = "new_map", value_name = "WxH", value_parser = parse_size,
+        help = format!("Create a map ({MIN_MAP_DIMENSION}..{MAX_MAP_DIMENSION} per dimension, W+H <= {MAX_MAP_SPAN})")
+    )]
+    new_map: Option<NewMapOptions>,
+    /// TEMPERATE, SNOW, URBAN, NEWURBAN, DESERT or LUNAR.
+    #[arg(
+        long,
+        requires = "new_map",
+        value_name = "NAME",
+        overrides_with = "theater"
+    )]
+    theater: Option<String>,
+    #[arg(
+        long, overrides_with = "players", requires = "new_map", value_name = "N",
+        help = format!("Player starts for --new-map (2..{MAX_PLAYERS}, default 2)")
+    )]
+    players: Option<u8>,
+    /// VERA20k executable for isolated playtests.
+    #[arg(long, value_name = "PATH", overrides_with = "playtest_exe")]
+    playtest_exe: Option<PathBuf>,
+    /// TMP resource (default clear01.tem).
+    #[arg(long, value_name = "NAME", overrides_with = "tmp")]
+    tmp: Option<String>,
+    /// TMP sub-tile (default 0).
+    #[arg(long, value_name = "INDEX", overrides_with = "sub_tile")]
+    sub_tile: Option<usize>,
+    /// Unit-palette SHP resource (default gi.shp).
+    #[arg(long, value_name = "NAME", overrides_with = "shp")]
+    shp: Option<String>,
+    /// SHP frame (default 0).
+    #[arg(long, value_name = "INDEX", overrides_with = "frame")]
+    frame: Option<usize>,
+    /// CJK font override.
+    #[arg(long, value_name = "PATH", overrides_with = "font")]
+    font: Option<PathBuf>,
+    /// Verify assets or the map specified by --map.
+    #[arg(long, hide = !cfg!(feature = "smoke-test"), overrides_with = "smoke_test")]
+    smoke_test: bool,
+    /// Exercise editing, undo/redo, recovery, save, reopen and capture.
+    #[arg(long, hide = !cfg!(feature = "smoke-test"), overrides_with = "p2_smoke_test")]
+    p2_smoke_test: bool,
+    /// Directory for smoke test artifacts.
+    #[arg(long, value_name = "PATH", hide = !cfg!(feature = "smoke-test"), overrides_with = "smoke_output")]
+    smoke_output: Option<PathBuf>,
+}
+
+fn parse_size(text: &str) -> Result<NewMapOptions> {
+    let (width, height) = text
+        .split_once(['x', 'X'])
+        .context("--new-map 使用 WIDTHxHEIGHT，例如 80x80")?;
+    Ok(NewMapOptions {
+        width: width.parse().context("地图宽度无效")?,
+        height: height.parse().context("地图高度无效")?,
+        ..Default::default()
+    })
+}
+
+impl WindowArgs {
+    fn launch(self) -> Result<LaunchOptions> {
+        #[cfg(not(feature = "smoke-test"))]
+        ensure!(
+            !self.smoke_test && !self.p2_smoke_test && self.smoke_output.is_none(),
+            "窗口烟测未编入当前二进制，请使用 cargo run --features smoke-test -- ..."
+        );
+        let profile = self
+            .profile
+            .as_deref()
+            .map(ra2_map_assets::profile::Profile::read)
+            .transpose()?;
+        let mut new_map = self.new_map;
+        if let Some(new) = &mut new_map {
+            if let Some(theater) = self.theater {
+                new.theater = theater.to_ascii_uppercase();
+            }
+            if let Some(players) = self.players {
+                new.players = players;
+            }
+            new.validate()?;
+        }
+        let options = LaunchOptions {
+            game_dir: self
+                .game_dir
+                .or_else(|| profile.as_ref().map(|p| p.game_dir.clone())),
+            playtest_exe: self
+                .playtest_exe
+                .or_else(|| profile.and_then(|p| p.playtest_exe)),
+            map: self.map.map(cli_map_argument).transpose()?,
+            new_map,
+            tmp: self.tmp,
+            sub_tile: self.sub_tile,
+            shp: self.shp,
+            frame: self.frame,
+            font: self.font,
+            #[cfg(feature = "smoke-test")]
+            p2_smoke: self.p2_smoke_test,
+            #[cfg(feature = "smoke-test")]
+            smoke_output: None,
+        };
+        #[cfg(feature = "smoke-test")]
+        let mut options = options;
+        #[cfg(feature = "smoke-test")]
+        if self.smoke_test || self.p2_smoke_test {
+            ensure!(
+                !options.p2_smoke || options.map.is_some() || options.new_map.is_some(),
+                "P2 烟测需要 --map 或 --new-map"
+            );
+            ensure!(
+                options.new_map.is_none() || options.p2_smoke,
+                "新建地图烟测请使用 --p2-smoke-test"
+            );
+            if options.game_dir.is_none() {
+                options.game_dir = std::env::var_os("RA2_DIR").map(PathBuf::from);
+            }
+            ensure!(
+                options.game_dir.is_some(),
+                "烟测需要 --game-dir PATH 或 RA2_DIR"
+            );
+            options.smoke_output = Some(self.smoke_output.unwrap_or_else(|| {
+                PathBuf::from(if options.p2_smoke {
+                    "target/p2-smoke"
+                } else if options.map.is_some() {
+                    "target/p1-smoke"
+                } else {
+                    "target/p0-smoke"
+                })
+            }));
+        }
+        Ok(options)
+    }
+}
+
+fn cli_map_argument(name: String) -> Result<String> {
     let path = std::path::Path::new(&name);
     if path.is_file() {
         // CLI accepts both disk paths and archive member names. Preserve bare
@@ -345,6 +352,139 @@ fn cli_map_argument(value: std::ffi::OsString) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(args: &[&str]) -> clap::error::Result<Cli> {
+        Cli::read(
+            std::iter::once("editor")
+                .chain(args.iter().copied())
+                .map(Into::into),
+        )
+    }
+
+    #[test]
+    fn window_options_validate_combinations_and_types() {
+        assert!(read(&[]).unwrap().command.is_none());
+        for args in [
+            &["--players", "3"][..],
+            &["--theater", "snow"],
+            &["--map", "a", "--new-map", "80x80"],
+            &["--frame", "bad"],
+            &["--map", "--players"],
+            &["--game-dir", ".", "validate", "a.map"],
+        ] {
+            assert!(read(args).is_err(), "{args:?}");
+        }
+        let options = read(&["--players", "8", "--new-map", "80X60", "--theater", "snow"])
+            .unwrap()
+            .window
+            .launch()
+            .unwrap();
+        let map = options.new_map.unwrap();
+        assert_eq!(
+            (map.width, map.height, map.players, map.theater.as_str()),
+            (80, 60, 8, "SNOW")
+        );
+        assert!(
+            read(&["--new-map", "1x1"])
+                .unwrap()
+                .window
+                .launch()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn restart_option_respects_end_of_options_and_command_position() {
+        let cli = read(&["validate", "--", "--wait-for-parent-lock", "map.map"]).unwrap();
+        assert!(cli.wait_for_parent_lock.is_none());
+        assert!(matches!(cli.command, Some(Headless::Validate(_))));
+        for args in [
+            ["--wait-for-parent-lock", "lock", "validate", "a.map"],
+            ["validate", "--wait-for-parent-lock", "lock", "a.map"],
+        ] {
+            assert_eq!(
+                read(&args).unwrap().wait_for_parent_lock,
+                Some("lock".into())
+            );
+        }
+        assert!(read(&["--wait-for-parent-lock"]).is_err());
+        let cli = read(&["wasm-check", "--", "--wait-for-parent-lock"]).unwrap();
+        assert!(cli.wait_for_parent_lock.is_none());
+    }
+
+    #[test]
+    fn repeated_window_options_do_not_relax_subcommand_constraints() {
+        assert_eq!(
+            read(&["--frame", "1", "--frame", "2"])
+                .unwrap()
+                .window
+                .frame,
+            Some(2)
+        );
+        for args in [
+            &["wasm-check", "--kind", "rules", "--kind", "ui", "map"][..],
+            &["validate", "--preset", "a", "--preset", "b", "map"],
+        ] {
+            assert_eq!(
+                read(args).unwrap_err().kind(),
+                clap::error::ErrorKind::ArgumentConflict
+            );
+        }
+    }
+
+    #[test]
+    fn profile_sets_only_paths_not_overridden_later() {
+        let cli = read(&[
+            "--game-dir",
+            "before",
+            "--profile",
+            "p.json",
+            "--playtest-exe",
+            "after",
+        ])
+        .unwrap();
+        assert!(cli.window.game_dir.is_none());
+        assert_eq!(cli.window.playtest_exe, Some("after".into()));
+        let cli = read(&[
+            "--playtest-exe",
+            "before",
+            "--profile",
+            "p.json",
+            "--game-dir",
+            "after",
+        ])
+        .unwrap();
+        assert!(cli.window.playtest_exe.is_none());
+        assert_eq!(cli.window.game_dir, Some("after".into()));
+    }
+
+    #[test]
+    fn smoke_options_require_the_feature_and_support_p2() {
+        let args = read(&[
+            "--game-dir",
+            ".",
+            "--new-map",
+            "80x80",
+            "--p2-smoke-test",
+            "--smoke-output",
+            "artifacts",
+        ])
+        .unwrap();
+        let opts = args.window.launch();
+        #[cfg(feature = "smoke-test")]
+        {
+            let opts = opts.unwrap();
+            assert!(opts.p2_smoke);
+            assert_eq!(opts.smoke_output, Some("artifacts".into()));
+        }
+        #[cfg(not(feature = "smoke-test"))]
+        assert!(
+            opts.err()
+                .unwrap()
+                .to_string()
+                .contains("--features smoke-test")
+        );
+    }
 
     #[test]
     fn map_argument_normalizes_an_existing_bare_disk_file() {
@@ -369,9 +509,7 @@ mod tests {
             .open(&path)
             .unwrap();
         let _cleanup = FileCleanup(path.clone());
-        let options = arguments(vec!["--map".into(), name.into()])
-            .unwrap()
-            .unwrap();
+        let options = read(&["--map", &name]).unwrap().window.launch().unwrap();
         assert_eq!(
             options.map,
             Some(path.canonicalize().unwrap().to_str().unwrap().to_owned())
@@ -383,9 +521,7 @@ mod tests {
         let absent = format!("absent-cli-map-{}.map", std::process::id());
         assert!(!std::path::Path::new(&absent).exists());
         for name in [absent.clone(), format!("./{absent}")] {
-            let options = arguments(vec!["--map".into(), name.clone().into()])
-                .unwrap()
-                .unwrap();
+            let options = read(&["--map", &name]).unwrap().window.launch().unwrap();
             assert_eq!(options.map, Some(name));
         }
     }

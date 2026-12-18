@@ -1,5 +1,5 @@
 //! Stable, display-free batch validation and publication. No egui context/device.
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use ra2_map_assets::{
     assets::Install,
     profile::{Profile, Revision},
@@ -10,29 +10,56 @@ use ra2_map_document::{
 };
 use ra2_map_scene::{map, visual::ViewOptions};
 use serde::{Deserialize, Serialize};
-use std::{
-    ffi::OsString,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
-pub const HELP: &str = "Headless commands (no window/GPU required):
-  ra2-map-editor validate [OPTIONS] MAP...
-  ra2-map-editor export   [OPTIONS] MAP...    # full-map PNG
-  ra2-map-editor publish  [OPTIONS] MAP...    # .map with PreviewPack + version sidecar
-Options:
-  --game-dir PATH       Resource installation (or RA2_DIR)
-  --profile FILE        Version 1 Mod profile; pinned VERA20k schema
-  --preset FILE         Version 1 JSON preset; explicit flags override it
-  --report FILE         Version 1 JSON batch report (also printed to stdout)
-  --output DIR          Required for export/publish
-  --max-edge N          PNG edge limit, 0 = native size (default 4096)
-  --strict              Warnings also fail validation
-  --no-dependencies     Skip known mission/media dependencies
-  --overwrite           Replace existing output artifacts
-  --                    Remaining arguments are map paths/names
-Exit codes: 0 passed, 2 per-map validation/load/output failures,
-            1 setup/arguments/report IO failure.
-Input maps are never overwritten; output names must be unique.";
+/// Commands that run without starting a window or GPU.
+#[derive(clap::Parser, Debug)]
+pub enum Headless {
+    /// Validate maps and their dependencies.
+    Validate(BatchOptions),
+    /// Export full-map PNG images.
+    Export(BatchOptions),
+    /// Publish maps with PreviewPack and version sidecars.
+    Publish(BatchOptions),
+    #[command(flatten)]
+    Wasm(crate::wasm_mission::WasmCommand),
+}
+
+#[derive(clap::Args, Debug)]
+#[command(
+    after_help = "Use -- before map names beginning with a dash.\nExit codes: 0 success, 1 setup or arguments, 2 per-map failure."
+)]
+pub struct BatchOptions {
+    /// Resource installation (defaults to RA2_DIR).
+    #[arg(long, value_name = "PATH", overrides_with = "game_dir")]
+    game_dir: Option<PathBuf>,
+    /// Version 1 Mod profile.
+    #[arg(long, value_name = "FILE", overrides_with = "profile")]
+    profile: Option<PathBuf>,
+    /// Version 1 JSON preset. Explicit options override it.
+    #[arg(long, value_name = "FILE")]
+    preset: Option<PathBuf>,
+    /// Write a JSON batch report in addition to stdout.
+    #[arg(long, value_name = "FILE", overrides_with = "report")]
+    report: Option<PathBuf>,
+    /// Destination directory required for export and publish.
+    #[arg(long, value_name = "DIR", overrides_with = "output")]
+    output: Option<PathBuf>,
+    /// PNG edge limit (0 for native size, default 4096).
+    #[arg(long, value_name = "N", overrides_with = "max_edge")]
+    max_edge: Option<u32>,
+    /// Fail validation on warnings.
+    #[arg(long, overrides_with = "strict")]
+    strict: bool,
+    /// Skip known mission and media dependencies.
+    #[arg(long, overrides_with = "no_dependencies")]
+    no_dependencies: bool,
+    /// Replace existing output artifacts. Inputs remain protected.
+    #[arg(long, overrides_with = "overwrite")]
+    overwrite: bool,
+    #[arg(required = true, value_name = "MAP")]
+    maps: Vec<String>,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -89,101 +116,59 @@ struct Args {
     maps: Vec<String>,
     preset_file: Option<PathBuf>,
 }
-fn parse(args: Vec<OsString>) -> Result<Args> {
-    let command = args[0]
-        .to_str()
-        .context("command is not Unicode")?
-        .to_owned();
-    let mut preset = Preset::default();
-    let mut preset_file = None;
-    let mut scan = args.iter().skip(1);
-    while let Some(arg) = scan.next() {
-        if arg == "--" {
-            break;
+
+impl BatchOptions {
+    fn resolve(self, command: &'static str) -> Result<Args> {
+        let mut preset = if let Some(path) = &self.preset {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)?
+                .take(65537)
+                .read_to_end(&mut bytes)?;
+            Preset::from_bytes(path, &bytes)?
+        } else {
+            Preset::default()
+        };
+        preset.game_dir = self.game_dir.or(preset.game_dir);
+        preset.profile = self.profile.or(preset.profile);
+        preset.output = self.output.or(preset.output);
+        preset.max_edge = self.max_edge.unwrap_or(preset.max_edge);
+        preset.strict |= self.strict;
+        preset.dependencies &= !self.no_dependencies;
+        let mut out = Args {
+            command: command.to_owned(),
+            preset,
+            report: self.report,
+            overwrite: self.overwrite,
+            maps: self.maps,
+            preset_file: self.preset,
+        };
+        ensure!(out.preset.max_edge <= 16384, "max edge must be 0..16384");
+        if let Some(path) = &out.preset.profile {
+            let p = Profile::read(path)?;
+            ensure!(
+                out.preset
+                    .game_dir
+                    .as_ref()
+                    .is_none_or(|d| std::fs::canonicalize(d).ok()
+                        == std::fs::canonicalize(&p.game_dir).ok()),
+                "--profile and --game-dir conflict"
+            );
+            out.preset.game_dir = Some(p.game_dir);
         }
-        if arg == "--preset" {
-            ensure!(preset_file.is_none(), "only one --preset is allowed");
-            preset_file = Some(PathBuf::from(
-                scan.next().context("--preset requires a value")?,
-            ));
+        if out.preset.game_dir.is_none() {
+            out.preset.game_dir = std::env::var_os("RA2_DIR").map(PathBuf::from);
         }
-    }
-    if let Some(path) = &preset_file {
-        use std::io::Read;
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)?
-            .take(65537)
-            .read_to_end(&mut bytes)?;
-        preset = Preset::from_bytes(path, &bytes)?;
-    }
-    let mut out = Args {
-        command,
-        preset,
-        report: None,
-        overwrite: false,
-        maps: Vec::new(),
-        preset_file,
-    };
-    let mut iter = args.into_iter().skip(1);
-    while let Some(arg) = iter.next() {
-        let text = arg.to_str().context("argument is not Unicode")?;
-        match text {
-            "--" => {
-                out.maps.extend(
-                    iter.map(|s| {
-                        s.into_string()
-                            .map_err(|_| anyhow::anyhow!("map is not Unicode"))
-                    })
-                    .collect::<Result<Vec<_>>>()?,
-                );
-                break;
-            }
-            "--strict" => out.preset.strict = true,
-            "--no-dependencies" => out.preset.dependencies = false,
-            "--overwrite" => out.overwrite = true,
-            "--game-dir" | "--profile" | "--output" | "--report" | "--max-edge" | "--preset" => {
-                let value = iter
-                    .next()
-                    .with_context(|| format!("{text} requires a value"))?;
-                match text {
-                    "--game-dir" => out.preset.game_dir = Some(value.into()),
-                    "--profile" => out.preset.profile = Some(value.into()),
-                    "--output" => out.preset.output = Some(value.into()),
-                    "--report" => out.report = Some(value.into()),
-                    "--max-edge" => {
-                        out.preset.max_edge = value.to_str().context("max edge")?.parse()?
-                    }
-                    _ => {}
-                }
-            }
-            _ if text.starts_with('-') => bail!("unknown headless option: {text}"),
-            _ => out.maps.push(text.into()),
-        }
-    }
-    ensure!(!out.maps.is_empty(), "at least one map is required");
-    ensure!(out.preset.max_edge <= 16384, "max edge must be 0..16384");
-    if let Some(path) = &out.preset.profile {
-        let p = Profile::read(path)?;
         ensure!(
-            out.preset.game_dir.as_ref().is_none_or(
-                |d| std::fs::canonicalize(d).ok() == std::fs::canonicalize(&p.game_dir).ok()
-            ),
-            "--profile and --game-dir conflict"
+            out.preset.game_dir.is_some(),
+            "--game-dir, --profile or RA2_DIR is required"
         );
-        out.preset.game_dir = Some(p.game_dir);
+        ensure!(
+            out.command == "validate" || out.preset.output.is_some(),
+            "--output is required"
+        );
+        Ok(out)
     }
-    if out.preset.game_dir.is_none() {
-        out.preset.game_dir = std::env::var_os("RA2_DIR").map(PathBuf::from);
-    }
-    ensure!(
-        out.preset.game_dir.is_some(),
-        "--game-dir, --profile or RA2_DIR is required"
-    );
-    ensure!(
-        out.command == "validate" || out.preset.output.is_some(),
-        "--output is required"
-    );
-    Ok(out)
 }
 
 fn output_path(args: &Args, name: &str) -> Result<PathBuf> {
@@ -471,27 +456,22 @@ fn run_map(args: &Args, install: &mut Install, name: &str) -> Result<MapReport> 
     })
 }
 
-/// None means normal GUI arguments. A headless invocation never initializes UI.
-pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<Option<i32>> {
-    let raw: Vec<_> = arguments.into_iter().collect();
-    if let Some(code) = crate::wasm_mission::run_cli(&raw)? {
-        return Ok(Some(code));
+impl Headless {
+    pub fn run(self) -> Result<i32> {
+        let args = match self {
+            Self::Wasm(cmd) => {
+                cmd.run()?;
+                return Ok(0);
+            }
+            Self::Validate(opts) => opts.resolve("validate")?,
+            Self::Export(opts) => opts.resolve("export")?,
+            Self::Publish(opts) => opts.resolve("publish")?,
+        };
+        run_batch(args)
     }
-    if !raw
-        .first()
-        .is_some_and(|a| a == "validate" || a == "export" || a == "publish")
-    {
-        return Ok(None);
-    }
-    if raw
-        .iter()
-        .take_while(|a| *a != "--")
-        .any(|a| a == "--help" || a == "-h")
-    {
-        println!("{HELP}");
-        return Ok(Some(0));
-    }
-    let args = parse(raw)?;
+}
+
+fn run_batch(args: Args) -> Result<i32> {
     check_paths(&args)?;
     let mut report = BatchReport {
         schema_version: 1,
@@ -566,18 +546,68 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<Option<i32>>
         std::fs::write(path, &text)?;
     }
     println!("{text}");
-    Ok(Some(if report.error.is_some() {
+    Ok(if report.error.is_some() {
         1
     } else if report.passed {
         0
     } else {
         2
-    }))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
+
+    fn parse(input: &str) -> Result<Args> {
+        let cmd =
+            Headless::try_parse_from(std::iter::once("editor").chain(input.split_whitespace()))?;
+        match cmd {
+            Headless::Validate(o) => o.resolve("validate"),
+            Headless::Export(o) => o.resolve("export"),
+            Headless::Publish(o) => o.resolve("publish"),
+            Headless::Wasm(_) => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn preset_is_applied_before_flags_and_separator_stops_option_parsing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("测试 preset.json");
+        std::fs::write(&path, r#"{"game_dir":".","max_edge":256,"output":"out"}"#).unwrap();
+        let file = path.to_str().unwrap();
+        let Headless::Export(options) = Headless::try_parse_from([
+            "editor",
+            "export",
+            "--max-edge",
+            "512",
+            "--preset",
+            file,
+            "--no-dependencies",
+            "--",
+            "--preset",
+            "--wait-for-parent-lock",
+            "--help",
+        ])
+        .unwrap() else {
+            panic!("expected export")
+        };
+        let args = options.resolve("export").unwrap();
+        assert_eq!(args.preset.max_edge, 512);
+        assert_eq!(args.preset.output, Some(dir.path().join("out")));
+        assert!(!args.preset.dependencies);
+        assert_eq!(args.maps, ["--preset", "--wait-for-parent-lock", "--help"]);
+        assert!(
+            Headless::try_parse_from([
+                "editor", "validate", "--preset", file, "--preset", file, "map"
+            ])
+            .is_err()
+        );
+        let args = parse("validate --game-dir . --max-edge 128 --max-edge 256 map").unwrap();
+        assert_eq!(args.preset.max_edge, 256);
+    }
+
     #[test]
     fn batch_validation_reports_invalid_rules_and_ui_modules() {
         use crate::wasm_mission::{self, ModuleKind};
@@ -606,8 +636,7 @@ mod tests {
 
     #[test]
     fn paths_protect_sources_reports_presets_and_output_aliases() {
-        let parse_str =
-            |s: &str| parse(s.split_whitespace().map(OsString::from).collect()).unwrap();
+        let parse_str = |s: &str| parse(s).unwrap();
         for command in [
             "validate --game-dir . --report source.map source.map",
             "publish --game-dir . --overwrite --output . source.map",
@@ -626,11 +655,10 @@ mod tests {
     }
     #[test]
     fn parser_rejects_unknown_flags_and_requires_input_and_output() {
-        let parse_str = |s: &str| parse(s.split_whitespace().map(OsString::from).collect());
-        assert!(parse_str("validate --game-dir . --mistake map.map").is_err());
-        assert!(parse_str("export --game-dir . map.map").is_err());
-        assert!(parse_str("validate --game-dir .").is_err());
-        let a = parse_str("validate --game-dir . --strict -- --map.map").unwrap();
+        assert!(parse("validate --game-dir . --mistake map.map").is_err());
+        assert!(parse("export --game-dir . map.map").is_err());
+        assert!(parse("validate --game-dir .").is_err());
+        let a = parse("validate --game-dir . --strict -- --map.map").unwrap();
         assert!(a.preset.strict);
         assert_eq!(a.maps, ["--map.map"]);
     }

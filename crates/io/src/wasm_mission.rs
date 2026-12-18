@@ -4,10 +4,9 @@ use anyhow::{Context, Result, anyhow, ensure};
 use ra2_map_assets::map_resources::MapResources;
 use ra2_map_document::document::{MapDocument, PreparedReplacement, Snapshot};
 use std::{
-    ffi::OsString,
     fs,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use vera20k_core::{
     map::ext_module_pack as pack,
@@ -23,7 +22,7 @@ const VERSION_PREVIOUS: &str = "EditorPreviousMinVersion";
 const MIN_VERSION: &str = "VeraMinVersion";
 
 /// 引擎支持的地图扩展类型；逻辑与本机界面分别使用独立 ABI。
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum ModuleKind {
     #[default]
     Rules,
@@ -74,8 +73,6 @@ impl ModuleKind {
         .map_err(anyhow::Error::msg)
     }
 }
-
-pub const HELP: &str = "Wasm extensions:\n  wasm-build <extension-project>\n  wasm-check [--kind rules|ui] <module.wasm | map>\n  wasm-embed [--kind rules|ui] <map> <module.wasm> <out-map>\n  wasm-extract [--kind rules|ui] <map> <out.wasm>\n  wasm-remove [--kind rules|ui] <map> <out-map>\n\nModule kind defaults to rules; wasm-build uses the project configuration.";
 
 pub fn read_module(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -290,113 +287,88 @@ fn write_map(input: &Path, output: &Path, bytes: &[u8], expected: Option<Stamp>)
     Ok(())
 }
 
-fn cli_arguments(args: &[OsString]) -> Result<(Option<ModuleKind>, Vec<OsString>)> {
-    let mut kind = None;
-    let mut positional = Vec::new();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        if arg == "--" {
-            positional.extend(args.cloned());
-            break;
-        }
-        let value = if arg == "--kind" {
-            Some(
-                args.next()
-                    .and_then(|value| value.to_str())
-                    .context("--kind requires rules or ui")?,
-            )
-        } else {
-            arg.to_str().and_then(|arg| arg.strip_prefix("--kind="))
-        };
-        if let Some(value) = value {
-            ensure!(kind.is_none(), "--kind must be specified only once");
-            kind = Some(match value {
-                "rules" => ModuleKind::Rules,
-                "ui" => ModuleKind::Ui,
-                _ => anyhow::bail!("--kind requires rules or ui"),
-            });
-        } else {
-            ensure!(
-                !arg.to_str().is_some_and(|arg| arg.starts_with("--")),
-                "unknown option: {}",
-                arg.to_string_lossy()
-            );
-            positional.push(arg.clone());
-        }
-    }
-    Ok((kind, positional))
+#[derive(clap::Subcommand, Debug)]
+pub enum WasmCommand {
+    /// Build the modules selected by the project configuration.
+    WasmBuild { project: PathBuf },
+    /// Verify a standalone Wasm module or an embedded map module.
+    WasmCheck {
+        #[arg(long, value_enum, default_value = "rules")]
+        kind: ModuleKind,
+        input: PathBuf,
+    },
+    /// Embed a Wasm module in a map.
+    WasmEmbed {
+        #[arg(long, value_enum, default_value = "rules")]
+        kind: ModuleKind,
+        map: PathBuf,
+        module: PathBuf,
+        out: PathBuf,
+    },
+    /// Extract a module to a new file.
+    WasmExtract {
+        #[arg(long, value_enum, default_value = "rules")]
+        kind: ModuleKind,
+        map: PathBuf,
+        out: PathBuf,
+    },
+    /// Remove an embedded module from a map.
+    WasmRemove {
+        #[arg(long, value_enum, default_value = "rules")]
+        kind: ModuleKind,
+        map: PathBuf,
+        out: PathBuf,
+    },
 }
 
-pub(crate) fn run_cli(args: &[OsString]) -> Result<Option<i32>> {
-    let Some(command) = args.first().and_then(|arg| arg.to_str()) else {
-        return Ok(None);
-    };
-    if !matches!(
-        command,
-        "wasm-build" | "wasm-check" | "wasm-embed" | "wasm-extract" | "wasm-remove"
-    ) {
-        return Ok(None);
-    }
-    if args
-        .iter()
-        .skip(1)
-        .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "--help" || arg == "-h")
-    {
-        println!("{HELP}");
-        return Ok(Some(0));
-    }
-    let (explicit_kind, args) = cli_arguments(&args[1..])?;
-    let kind = explicit_kind.unwrap_or_default();
-    match (command, args.as_slice()) {
-        ("wasm-build", [project]) => {
-            ensure!(
-                explicit_kind.is_none(),
-                "wasm-build uses the project configuration; do not pass --kind"
-            );
-            for built in crate::mission_project::build_modules(Path::new(project))? {
-                println!("{}", built.path.display());
+impl WasmCommand {
+    pub(crate) fn run(self) -> Result<()> {
+        match self {
+            Self::WasmBuild { project } => {
+                for built in crate::mission_project::build_modules(&project)? {
+                    println!("{}", built.path.display());
+                }
+            }
+            Self::WasmCheck { kind, input } => {
+                let bytes = crate::campaign::read_bounded(&input)?;
+                let module = if bytes.starts_with(b"\0asm") {
+                    bytes
+                } else {
+                    extract_kind(kind, &bytes)?
+                        .with_context(|| format!("map has no {}", kind.file_name()))?
+                };
+                verify_kind(kind, &module)?;
+                println!(
+                    "{}",
+                    serde_json::json!({"ok": true, "bytes": module.len(), "kind": kind.as_str()})
+                );
+            }
+            Self::WasmEmbed {
+                kind,
+                map,
+                module,
+                out,
+            } => {
+                // Capture before reading: an external save must never be overwritten.
+                let expected = Stamp::file(&out)?;
+                let input = crate::campaign::read_bounded(&map)?;
+                let bytes = embed_kind(kind, &input, &read_module(&module)?)?;
+                write_map(&map, &out, &bytes, expected)?;
+            }
+            Self::WasmExtract { kind, map, out } => {
+                let input = crate::campaign::read_bounded(&map)?;
+                let module = extract_kind(kind, &input)?
+                    .with_context(|| format!("map has no {}", kind.file_name()))?;
+                fs::File::create_new(out)?.write_all(&module)?;
+            }
+            Self::WasmRemove { kind, map, out } => {
+                let expected = Stamp::file(&out)?;
+                let input = crate::campaign::read_bounded(&map)?;
+                write_map(&map, &out, &remove_kind(kind, &input)?, expected)?;
             }
         }
-        ("wasm-check", [input]) => {
-            let bytes = crate::campaign::read_bounded(Path::new(input))?;
-            let module = if bytes.starts_with(b"\0asm") {
-                bytes
-            } else {
-                extract_kind(kind, &bytes)?
-                    .with_context(|| format!("map has no {}", kind.file_name()))?
-            };
-            verify_kind(kind, &module)?;
-            println!(
-                "{}",
-                serde_json::json!({"ok": true, "bytes": module.len(), "kind": kind.as_str()})
-            );
-        }
-        ("wasm-embed", [map, module, out]) => {
-            let map = Path::new(map);
-            let out = Path::new(out);
-            // Capture before reading: an external save must never be overwritten.
-            let expected = Stamp::file(out)?;
-            let input = crate::campaign::read_bounded(map)?;
-            let bytes = embed_kind(kind, &input, &read_module(Path::new(module))?)?;
-            write_map(map, out, &bytes, expected)?;
-        }
-        ("wasm-extract", [map, out]) => {
-            let input = crate::campaign::read_bounded(Path::new(map))?;
-            let module = extract_kind(kind, &input)?
-                .with_context(|| format!("map has no {}", kind.file_name()))?;
-            fs::File::create_new(out)?.write_all(&module)?;
-        }
-        ("wasm-remove", [map, out]) => {
-            let map = Path::new(map);
-            let out = Path::new(out);
-            let expected = Stamp::file(out)?;
-            let input = crate::campaign::read_bounded(map)?;
-            write_map(map, out, &remove_kind(kind, &input)?, expected)?;
-        }
-        _ => anyhow::bail!("{HELP}"),
+        Ok(())
     }
-    Ok(Some(0))
 }
 
 #[cfg(test)]
