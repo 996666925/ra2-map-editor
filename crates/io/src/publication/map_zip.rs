@@ -1,0 +1,381 @@
+//! A single map and its additional assets at the ZIP root.
+use super::*;
+use crate::editor_io::{same_destination, validate};
+use ra2_map_document::document::Snapshot;
+use std::{
+    fs,
+    io::{self, Write},
+};
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+impl Publisher {
+    pub fn publish_zip(
+        &mut self,
+        snapshot: Snapshot,
+        directory: &Path,
+        source: Option<&Path>,
+        path: &Path,
+    ) -> Result<usize> {
+        ensure!(
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zip")),
+            "发布文件需要使用 .zip 扩展名"
+        );
+        ensure!(
+            !source.is_some_and(|p| same_destination(p, path)),
+            "发布路径不能覆盖原地图"
+        );
+        let expected = fingerprint(path)?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let _dialect = vera20k_core::rules::ares_switch::read_ares_way(snapshot.base.reads_ares);
+        let read_config = || {
+            source
+                .map(MapResources::read)
+                .transpose()
+                .map(Option::flatten)
+        };
+        let resources = read_config()?;
+        let revision = self.check_profile_with_resources(
+            directory,
+            resources.as_ref(),
+            snapshot.resource_profile.as_deref(),
+        )?;
+        let scene = self.scene_with_resources(snapshot.bytes()?, directory, resources.clone())?;
+        let bytes = embed_scene_preview(&scene)?;
+        drop(scene);
+        let map = validate(&bytes)?;
+        crate::wasm_mission::verify_map(&map.ini)?;
+        let (_, install) = self.cached.as_ref().context("地图资源尚未加载")?;
+        ensure!(
+            *install.revision == revision,
+            "资源已变化，请刷新地图后重试"
+        );
+        let scratch = tempfile::tempdir()?;
+        let files = install.package_files(&map, scratch.path())?;
+        let stem = source
+            .unwrap_or(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .context("无效的地图文件名")?
+            .trim_start_matches('.');
+        // The launcher skips hidden entries, including a hidden map.
+        ensure!(!stem.is_empty(), "无效的地图文件名");
+        let map_name = format!("{stem}.yrm");
+        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        let mut zip = ZipWriter::new(temp.as_file_mut());
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        safe_name(&map_name)?;
+        zip.start_file(&map_name, options)?;
+        zip.write_all(&bytes)?;
+        for (name, input) in &files {
+            safe_name(name)?;
+            let mut file = fs::File::open(input).with_context(|| format!("读取发布素材 {name}"))?;
+            let len = file.metadata()?.len();
+            zip.start_file(name, options.large_file(len >= u64::from(u32::MAX)))?;
+            ensure!(
+                io::copy(&mut file, &mut zip)? == len,
+                "打包期间素材已变化：{name}"
+            );
+        }
+        zip.finish()?.sync_all()?;
+        ensure!(
+            read_config()? == resources,
+            "地图资源配置已变化，请刷新后重新发布"
+        );
+        self.check_profile_with_resources(directory, resources.as_ref(), Some(&revision.id()))?;
+        ensure!(
+            fingerprint(path)? == expected,
+            "发布期间目标文件已变化，已保留现有文件"
+        );
+        if expected.is_some() {
+            temp.persist(path)
+        } else {
+            temp.persist_noclobber(path)
+        }
+        .map_err(|e| e.error)
+        .context("写入地图压缩包失败")?;
+        Ok(files.len())
+    }
+}
+
+fn fingerprint(path: &Path) -> Result<Option<u64>> {
+    path.try_exists()?
+        .then(|| ra2_map_assets::profile::file_hash(path))
+        .transpose()
+}
+
+fn safe_name(name: &str) -> Result<()> {
+    ensure!(
+        name.split('/').all(|part| !part.is_empty()
+            && !matches!(part, "." | "..")
+            && !part.contains(['\\', ':', '\0'])
+            && !part.ends_with(['.', ' '])
+            && !part.eq_ignore_ascii_case("mod.ini")),
+        "无法发布此文件名：{name}"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ra2_map_assets::{map_resources::ResourcePath, test_support::Fixture};
+    use ra2_map_document::{
+        document::{Baseline, MapDocument},
+        new_map::NewMapOptions,
+    };
+    use std::io::Read;
+    use zip::ZipArchive;
+
+    fn document() -> MapDocument {
+        let bytes = NewMapOptions {
+            width: 20,
+            height: 20,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap();
+        let map = validate(&bytes).unwrap();
+        MapDocument::new(Baseline::parse(bytes.into(), &map).unwrap())
+    }
+
+    #[test]
+    fn publish_zip_captures_edits_and_overrides_without_mod_manifest_or_source_writes() {
+        let game = Fixture::with_startup_archives();
+        let root = tempfile::tempdir().unwrap();
+        let assets = root.path().join("assets");
+        fs::create_dir_all(assets.join("art")).unwrap();
+        for name in [
+            "MOD.INI",
+            "art/Mod.ini",
+            "other.yrm",
+            "tools.exe",
+            "VERA.INI",
+            "art/image.png",
+        ] {
+            fs::write(assets.join(name), b"test").unwrap();
+        }
+        let source = root.path().join("named.map");
+        let mut doc = document();
+        let original = doc.snapshot().bytes().unwrap();
+        fs::write(&source, &original).unwrap();
+        MapResources {
+            directories: vec![ResourcePath::map(&assets)],
+            ..Default::default()
+        }
+        .write(&source)
+        .unwrap();
+        doc.waypoint(7, [20, 20]).unwrap();
+        doc.commit("edit");
+        let path = root.path().join("release.zip");
+        fs::write(&path, b"old").unwrap();
+        let mut publisher = Publisher::default();
+        assert_eq!(
+            publisher
+                .publish_zip(doc.snapshot(), &game.0, Some(&source), &path)
+                .unwrap(),
+            1
+        );
+        let mut zip = ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+        assert_eq!(zip.len(), 2);
+        let mut bytes = Vec::new();
+        zip.by_name("named.yrm")
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        let map = validate(&bytes).unwrap();
+        assert!(map.waypoints.contains_key(&7));
+        assert!(map.preview.decoded.is_some());
+        assert_eq!(bytes, ra2_map_document::digest::embed(&bytes).unwrap());
+        let mut image = Vec::new();
+        zip.by_name("art/image.png")
+            .unwrap()
+            .read_to_end(&mut image)
+            .unwrap();
+        assert_eq!(image, b"test");
+        assert_eq!(fs::read(source).unwrap(), original);
+    }
+
+    #[test]
+    fn publish_zip_contains_only_the_mounted_mix_entries_and_resolves_custom_ini() {
+        use vera20k_core::assets::{
+            asset_manager::{
+                AssetManager, MediaArchiveMode, test_support::make_new_format_mix_bytes,
+            },
+            mix_archive::MixArchive,
+        };
+        let game = Fixture::with_startup_archives();
+        let root = tempfile::tempdir().unwrap();
+        let assets = root.path().join("art");
+        fs::create_dir(&assets).unwrap();
+        let source = root.path().join("example.yrm");
+        let doc = document();
+        fs::write(&source, doc.snapshot().bytes().unwrap()).unwrap();
+        let mix = root.path().join("custom.mix");
+        fs::write(&mix, make_new_format_mix_bytes("extra.shp", b"custom")).unwrap();
+        fs::write(
+            game.0.join("expandmd99.mix"),
+            make_new_format_mix_bytes("game.shp", b"game"),
+        )
+        .unwrap();
+        fs::write(game.0.join("rulesmd.ini"), b"[General]\n").unwrap();
+        fs::write(game.0.join("aimd.ini"), b"[AITriggerTypes]\n").unwrap();
+        let ini = b"[Movies]\nINTRO=intro\n".to_vec();
+        fs::write(assets.join("custom.ini"), &ini).unwrap();
+        MapResources {
+            directories: vec![ResourcePath::map(&assets)],
+            archives: vec![ResourcePath::map(&mix)],
+            ini: [("art".into(), "custom.ini".into())].into(),
+            ..Default::default()
+        }
+        .write(&source)
+        .unwrap();
+        let path = root.path().join("example.zip");
+        Publisher::default()
+            .publish_zip(doc.snapshot(), &game.0, Some(&source), &path)
+            .unwrap();
+        let mut zip = ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+        assert!(zip.by_name("langmd.mix").is_err());
+        assert!(zip.by_name("expandmd99.mix").is_err());
+        assert!(zip.by_name("custom.ini").is_err());
+        let mut data = Vec::new();
+        zip.by_name("ecache-map-assets.mix")
+            .unwrap()
+            .read_to_end(&mut data)
+            .unwrap();
+        let imported = tempfile::tempdir().unwrap();
+        fs::write(imported.path().join("ecache-map-assets.mix"), &data).unwrap();
+        let manager = AssetManager::with_mod(
+            &game.0,
+            Some(imported.path()),
+            MediaArchiveMode::STOCK_DIGITAL,
+        )
+        .unwrap();
+        assert_eq!(manager.get_ref("extra.shp"), Some(b"custom".as_slice()));
+        assert_eq!(manager.get_ref("game.shp"), Some(b"game".as_slice()));
+        let archive = MixArchive::from_bytes(data).unwrap();
+        assert_eq!(archive.entries().len(), 1);
+        assert_eq!(
+            archive.get_by_id(archive.entries()[0].id),
+            Some(b"custom".as_slice())
+        );
+        let mut published = Vec::new();
+        zip.by_name("artmd.ini")
+            .unwrap()
+            .read_to_end(&mut published)
+            .unwrap();
+        assert_eq!(published, ini);
+    }
+
+    #[test]
+    fn publish_zip_keeps_compacted_terrain_separate_from_installed_assets() {
+        use vera20k_core::assets::{
+            asset_manager::test_support::make_new_format_mix_bytes, mix_archive::MixArchive,
+            mix_hash::mix_hash,
+        };
+        let game = Fixture::with_startup_archives();
+        let root = tempfile::tempdir().unwrap();
+        let assets = root.path().join("tiles");
+        fs::create_dir(&assets).unwrap();
+        fs::write(game.0.join("loose.tem"), b"installed").unwrap();
+        fs::write(assets.join("loose.tem"), b"override").unwrap();
+        fs::write(
+            game.0.join("expandmd99.mix"),
+            make_new_format_mix_bytes("stock.shp", b"stock"),
+        )
+        .unwrap();
+        for i in 0..257 {
+            fs::write(assets.join(format!("tile{i:03}.tem")), b"tile").unwrap();
+        }
+        let source = root.path().join(".draft.yrm");
+        let doc = document();
+        fs::write(&source, doc.snapshot().bytes().unwrap()).unwrap();
+        let extra = root.path().join("extra.mix");
+        fs::write(&extra, make_new_format_mix_bytes("extra.shp", b"extra")).unwrap();
+        for with_extra in [false, true] {
+            MapResources {
+                directories: vec![ResourcePath::map(&assets)],
+                archives: with_extra
+                    .then(|| ResourcePath::map(&extra))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            }
+            .write(&source)
+            .unwrap();
+            let path = root.path().join("draft.zip");
+            Publisher::default()
+                .publish_zip(doc.snapshot(), &game.0, Some(&source), &path)
+                .unwrap();
+            let mut zip = ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+            assert_eq!(zip.len(), 3);
+            assert!(zip.by_name("draft.yrm").is_ok());
+            assert!(zip.by_name("loose.tem").is_ok());
+            let mut bytes = Vec::new();
+            zip.by_name("ecache-map-assets.mix")
+                .unwrap()
+                .read_to_end(&mut bytes)
+                .unwrap();
+            let mix = MixArchive::from_bytes(bytes).unwrap();
+            assert_eq!(mix.entries().len(), 257 + usize::from(with_extra));
+            assert_eq!(
+                mix.get_by_id(mix_hash("tile256.tem")),
+                Some(b"tile".as_slice())
+            );
+            assert!(mix.get_by_id(mix_hash("stock.shp")).is_none());
+            assert_eq!(mix.get_by_id(mix_hash("extra.shp")).is_some(), with_extra);
+        }
+    }
+
+    #[test]
+    fn publish_zip_plain_map_and_failure_preserve_existing_output() {
+        let game = Fixture::with_startup_archives();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("plain.zip");
+        let mut publisher = Publisher::default();
+        let mut snap = document().snapshot();
+        assert_eq!(
+            publisher
+                .publish_zip(snap.clone(), &game.0, None, &path)
+                .unwrap(),
+            0
+        );
+        let bytes = fs::read(&path).unwrap();
+        let mut zip = ZipArchive::new(io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(zip.len(), 1);
+        assert!(zip.by_name("plain.yrm").is_ok());
+        snap.resource_profile = Some("obsolete".into());
+        assert!(publisher.publish_zip(snap, &game.0, None, &path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert!(safe_name("../file").is_err());
+        assert!(safe_name("side/MOD.INI").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires retail RA2_DIR, RA2_MAP and a new MAP_ZIP_OUTPUT path"]
+    fn publish_zip_retail_map() {
+        let env = |name| PathBuf::from(std::env::var_os(name).unwrap());
+        let source = env("RA2_MAP");
+        let path = env("MAP_ZIP_OUTPUT");
+        assert!(!path.exists());
+        let original = fs::read(&source).unwrap();
+        let map = validate(&original).unwrap();
+        let doc = MapDocument::new(Baseline::parse(original.clone().into(), &map).unwrap());
+        let count = Publisher::default()
+            .publish_zip(doc.snapshot(), &env("RA2_DIR"), Some(&source), &path)
+            .unwrap();
+        let mut zip = ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+        assert_eq!(zip.len(), count + 1);
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).unwrap();
+            let name = entry.name().unwrap();
+            println!("{name}");
+            safe_name(&name).unwrap();
+            io::copy(&mut entry, &mut io::sink()).unwrap();
+        }
+        assert_eq!(fs::read(source).unwrap(), original);
+    }
+}

@@ -4712,6 +4712,7 @@ dependencies = [
  "vera20k-core",
  "vera20k-wasm-ext",
  "windows-sys 0.59.0",
+ "zip",
 ]
 
 [[package]]

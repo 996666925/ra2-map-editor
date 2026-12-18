@@ -79,6 +79,12 @@ pub enum Job {
     },
     Restore(PathBuf),
     Discard(PathBuf),
+    PublishZip {
+        snapshot: Snapshot,
+        directory: PathBuf,
+        source: Option<PathBuf>,
+        path: PathBuf,
+    },
     ExportPreview {
         bytes: Arc<[u8]>,
         path: PathBuf,
@@ -123,6 +129,10 @@ pub struct Saved {
     pub warning: Option<String>,
 }
 pub enum Done {
+    PublishZip {
+        path: PathBuf,
+        result: Result<usize>,
+    },
     Export {
         path: PathBuf,
         result: Result<[u32; 2]>,
@@ -254,6 +264,20 @@ impl EditorIo {
                             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                             Err(e) => Err(e.into()),
                         }),
+                        Job::PublishZip {
+                            snapshot,
+                            directory,
+                            source,
+                            path,
+                        } => Done::PublishZip {
+                            result: publisher.publish_zip(
+                                snapshot,
+                                &directory,
+                                source.as_deref(),
+                                &path,
+                            ),
+                            path,
+                        },
                         Job::ExportPreview { bytes, path } => Done::Export {
                             result: crate::publication::preview_png(&bytes, &path),
                             path,

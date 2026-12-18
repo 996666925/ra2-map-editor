@@ -22,6 +22,7 @@ toml_writer = "1.2"
 vera20k-core.workspace = true
 
 tempfile = "3"
+zip = { version = "=9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 # Headless audit examples restore internal checkpoints, not player save files.

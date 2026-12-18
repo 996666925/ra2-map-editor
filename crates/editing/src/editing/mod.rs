@@ -764,6 +764,17 @@ impl Editor {
                 }
             };
             match done {
+                Done::PublishZip { path, result } => {
+                    self.exporting = false;
+                    self.status = match result {
+                        Ok(count) => tr!(
+                            "已发布地图和 {count} 个资源文件到 {path}",
+                            count = count,
+                            path = path.display()
+                        ),
+                        Err(e) => tr!("发布地图失败：{error}", error = format!("{e:#}")),
+                    };
+                }
                 Done::Export { path, result } => {
                     self.exporting = false;
                     self.status = match result {
@@ -1631,6 +1642,49 @@ impl Editor {
                     self.status = e.to_string();
                 }
             }
+        }
+    }
+    pub fn publish_map(&mut self) {
+        if self.saving || self.exporting || self.gesture_active() || !self.check_property_draft() {
+            return;
+        }
+        let Some(doc) = &self.session.document else {
+            return;
+        };
+        let stem = self
+            .session
+            .target
+            .as_deref()
+            .unwrap_or_else(|| Path::new(&self.session.name))
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("map");
+        let Some(mut path) = rfd::FileDialog::new()
+            .set_title(tr!("发布地图"))
+            .add_filter(tr!("ZIP 压缩包"), &["zip"])
+            .set_file_name(format!("{stem}.zip"))
+            .save_file()
+        else {
+            return;
+        };
+        if path.extension().is_none() {
+            path.set_extension("zip");
+            if path.exists() {
+                self.status = tr!("目标 ZIP 已存在，请重新选择完整文件名。").into();
+                return;
+            }
+        }
+        match self.io.send(Job::PublishZip {
+            snapshot: doc.snapshot(),
+            directory: self.session.directory.clone(),
+            source: self.session.target.clone(),
+            path,
+        }) {
+            Ok(()) => {
+                self.exporting = true;
+                self.status = tr!("正在打包地图和附加素材…").into();
+            }
+            Err(error) => self.status = error.to_string(),
         }
     }
     pub fn export_preview_png(&mut self, bytes: &[u8]) {

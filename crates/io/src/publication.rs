@@ -11,6 +11,8 @@ use std::{
     time::Instant,
 };
 
+mod map_zip;
+
 #[derive(Default)]
 pub struct Publisher {
     cached: Option<(PathBuf, Install)>,

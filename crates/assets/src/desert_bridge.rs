@@ -84,6 +84,10 @@ const STOCK: &[(&str, &str)] = &[
     ),
 ];
 
+pub(crate) fn is_bridge_base(name: &str) -> bool {
+    STOCK[2..].iter().any(|&(file, _)| file == name)
+}
+
 /// A native resource generated from a byte-identical retail bridgehead.
 pub struct BridgeBaseOverride {
     pub name: String,

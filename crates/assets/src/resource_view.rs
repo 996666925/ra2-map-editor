@@ -24,6 +24,7 @@ use vera20k_core::{
 
 #[path = "resource_cache.rs"]
 mod cache;
+mod package;
 
 pub struct ResourceView {
     /// Source installation, never a generated cache path.

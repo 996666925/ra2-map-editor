@@ -287,6 +287,17 @@ impl MapView {
             }
             if ui
                 .add_enabled(
+                    self.can_publish_map(),
+                    egui::Button::new(tr!("发布地图…")),
+                )
+                .on_hover_text(Self::publish_hint())
+                .clicked()
+            {
+                self.editor.publish_map();
+                ui.close();
+            }
+            if ui
+                .add_enabled(
                     self.editor.reload_input().is_some(),
                     egui::Button::new(tr!("重新加载地图")),
                 )
@@ -429,6 +440,20 @@ impl MapView {
         }
     }
 
+    fn can_publish_map(&self) -> bool {
+        self.editor.document().is_some()
+            && !self.loading
+            && !self.editor.saving
+            && !self.editor.exporting
+            && !self.editor.gesture_active()
+            && !self.workbench.mission.has_draft()
+            && !self.editing_blocked_except_mission()
+    }
+
+    fn publish_hint() -> &'static str {
+        tr!("将当前地图和附加素材打包为 ZIP，包含未保存的修改。")
+    }
+
     pub fn action_bar(&mut self, ui: &mut egui::Ui, directory: &str) {
         theme::toolbar_style(ui);
         let toolbar_button_height = 26.;
@@ -463,10 +488,31 @@ impl MapView {
                 });
             }
             ui.separator();
+            let play_width = theme::icon_button_width(ui, tr!("试玩"), 62.);
+            let publish_width = theme::icon_button_width(ui, tr!("发布地图"), 88.);
+            let actions_width = play_width + publish_width + ui.spacing().item_spacing.x;
             ui.add_enabled_ui(!self.editing_blocked(), |ui| {
+                ui.set_max_width((ui.available_width() - actions_width).max(0.));
                 self.editor.quick_tools(ui, toolbar_button_height)
             });
             theme::right_to_left(ui, |ui| {
+                if ui
+                    .add_enabled_ui(self.can_publish_map(), |ui| {
+                        theme::button_with_height(
+                            ui,
+                            Icon::Publish,
+                            tr!("发布地图"),
+                            publish_width,
+                            toolbar_button_height,
+                            false,
+                        )
+                    })
+                    .inner
+                    .on_hover_text(Self::publish_hint())
+                    .clicked()
+                {
+                    self.editor.publish_map();
+                }
                 if ui
                     .add_enabled_ui(
                         self.editor.document().is_some() && !self.editor.gesture_active(),
@@ -475,7 +521,7 @@ impl MapView {
                                 ui,
                                 Icon::Play,
                                 tr!("试玩"),
-                                62.,
+                                play_width,
                                 toolbar_button_height,
                                 false,
                             )

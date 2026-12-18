@@ -523,7 +523,25 @@ fn action_bar_keeps_tools_on_one_row_and_terrain_menu_activates_brush() {
             harness.set_size(egui::vec2(width, 600.));
             harness.run();
             let play = harness.get_by_label(tr!("试玩")).rect();
-            assert!(play.right() <= width, "{language:?} {width} {play:?}");
+            let publish = harness.get_by_label(tr!("发布地图")).rect();
+            assert!(
+                (0.0..=8.0).contains(&(publish.left() - play.right()))
+                    && (0.0..=12.0).contains(&(width - publish.right()))
+                    && (publish.center().y - play.center().y).abs() < 1.,
+                "{language:?} {width} {play:?} {publish:?}"
+            );
+            // An icon-only button also has an accessible name. Check what is painted.
+            let shapes = &harness.output().shapes;
+            assert!(!shapes.iter().any(|s| matches!(
+                &s.shape, egui::Shape::Rect(r)
+                if r.fill != egui::Color32::TRANSPARENT && r.rect == publish
+            )));
+            assert!(shapes.iter().any(|s| matches!(
+                &s.shape, egui::Shape::Text(t)
+                if t.galley.text() == tr!("发布地图")
+                    && publish.intersect(s.clip_rect)
+                        .contains_rect(t.galley.rect.translate(t.pos.to_vec2()))
+            )));
             let mut previous = harness.get_by_label(tr!("重做")).rect();
             for label in [
                 tr!("选择"),
@@ -597,6 +615,7 @@ fn document_history_icons_match_toolbar_buttons_in_each_history_state() {
                 tr!("保存"),
                 tr!("撤销"),
                 tr!("重做"),
+                tr!("发布地图"),
                 tr!("试玩"),
             ] {
                 let rect = harness.get_by_label(label).rect();
@@ -1137,5 +1156,50 @@ fn docking_keeps_navigator_extent_until_canvas_is_actually_hidden() {
         "inactive canvas must not expose stale geometry"
     );
     drop(view);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn publish_map_button_and_file_menu_follow_export_state() {
+    use egui_kittest::kittest::NodeT as _;
+    let (mut view, root) = view();
+    let scene = terrain_scene();
+    view.editor.attach(&scene);
+    view.scene = Some(scene);
+    let mut harness = egui_kittest::Harness::<MapView>::builder()
+        .with_accessibility_check(false)
+        .with_context_setup(setup)
+        .with_size([1280., 800.])
+        .build_ui_state(
+            |ui, view| {
+                ui.horizontal(|ui| view.toolbar(ui, "D:/YR"));
+                view.action_bar(ui, "D:/YR");
+            },
+            view,
+        );
+    harness.run();
+    assert!(
+        !harness
+            .get_by_label("发布地图")
+            .accesskit_node()
+            .is_disabled()
+    );
+    harness.get_by_label("文件").click();
+    harness.run();
+    assert!(
+        !harness
+            .get_by_label("发布地图…")
+            .accesskit_node()
+            .is_disabled()
+    );
+    harness.state_mut().editor.exporting = true;
+    harness.run();
+    assert!(
+        harness
+            .get_by_label("发布地图…")
+            .accesskit_node()
+            .is_disabled()
+    );
+    drop(harness);
     std::fs::remove_dir_all(root).unwrap();
 }

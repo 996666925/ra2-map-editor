@@ -148,7 +148,7 @@ impl Editor {
                     (Tool::Tunnel, Icon::Tunnel, tr!("隧道")),
                     (Tool::Erase, Icon::Erase, tr!("擦除")),
                 ];
-                // Measure the actual translations, including the trailing menu and play button.
+                // Measure the translated tools and their trailing menu.
                 let menu = tr!("地形工具 ▾");
                 let spacing = ui.spacing().item_spacing.x;
                 let labels: f32 = tools
@@ -165,22 +165,29 @@ impl Editor {
                     .size()
                     .x
                     + 2. * ui.spacing().button_padding.x;
-                let play_width = theme::icon_button_width(ui, tr!("试玩"), 62.);
-                let separators = 5. * (ui.spacing().interact_size.x + spacing);
-                let compact = ui.available_width()
-                    < labels + menu_width + play_width + separators + 2. * spacing;
+                const SEPARATOR_WIDTH: f32 = 5.;
+                let separators = 5. * (SEPARATOR_WIDTH + spacing);
+                // Leave a gap before the right-aligned actions, including room for
+                // pixel rounding across the row of individually sized controls.
+                let actions_gap = 12.;
+                let tool_space = ui.available_width() - menu_width - separators - actions_gap;
+                let compact = tool_space < labels;
+                // Keep the publication label and play button visible on narrow windows.
+                let icon_width = (tool_space / tools.len() as f32 - spacing)
+                    .floor()
+                    .clamp(26., 32.);
                 for (tool, icon, label) in tools {
                     if matches!(
                         tool,
                         Tool::Terrain | Tool::Place | Tool::Waypoint | Tool::Erase
                     ) {
-                        ui.separator();
+                        ui.add(egui::Separator::default().spacing(SEPARATOR_WIDTH));
                     }
                     if theme::button_with_height(
                         ui,
                         icon,
                         if compact { "" } else { label },
-                        if compact { 32. } else { 61. },
+                        if compact { icon_width } else { 61. },
                         button_height,
                         self.tool == tool,
                     )
@@ -196,7 +203,7 @@ impl Editor {
                         self.activate_tool(tool);
                     }
                 }
-                ui.separator();
+                ui.add(egui::Separator::default().spacing(SEPARATOR_WIDTH));
                 ui.menu_button(menu, |ui| {
                     for (mode, label) in [
                         (TerrainMode::Subtile, tr!("画笔")),

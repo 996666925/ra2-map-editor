@@ -229,7 +229,7 @@ pub struct Install {
     base_revision: crate::profile::Revision,
     directory: PathBuf,
     resources: Option<MapResources>,
-    view: Option<std::sync::Arc<crate::resource_view::ResourceView>>,
+    pub(crate) view: Option<std::sync::Arc<crate::resource_view::ResourceView>>,
     pub manager: AssetManager,
     pub theater: TheaterData,
     pub theater_name: String,

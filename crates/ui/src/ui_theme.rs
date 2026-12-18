@@ -157,7 +157,7 @@ impl StyleProvider<ButtonStyle> for EditorButtons {
         style
     }
 }
-/// In toolbars only the hovered and selected commands need a background.
+/// Keep ordinary toolbar commands transparent until hovered or selected.
 pub fn toolbar_style(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.x = 3.;
     ui.spacing_mut().button_padding = egui::vec2(6., 3.);
@@ -370,6 +370,7 @@ pub enum Icon {
     Undo,
     Redo,
     Play,
+    Publish,
 }
 pub fn icon(p: &egui::Painter, rect: Rect, kind: Icon, color: Color32) {
     let r = Rect::from_center_size(rect.center(), Vec2::splat(16.));
@@ -520,6 +521,11 @@ pub fn icon(p: &egui::Painter, rect: Rect, kind: Icon, color: Color32) {
             line(&[[5., 2.], [5., 6.], [11., 6.], [11., 2.]]);
             line(&[[5., 14.], [5., 9.], [12., 9.], [12., 14.]]);
         }
+        Icon::Publish => {
+            line(&[[2., 9.], [2., 14.], [14., 14.], [14., 9.]]);
+            line(&[[4., 6.], [8., 2.], [12., 6.]]);
+            line(&[[8., 2.], [8., 11.]]);
+        }
         Icon::Undo => {
             line(&[[6., 2.], [2., 6.], [6., 10.]]);
             line(&[[2., 6.], [10., 6.], [14., 9.], [14., 14.]]);
@@ -585,6 +591,7 @@ pub fn button_with_height(
             Icon::Pick => tr!("吸管"),
             Icon::Folder => tr!("打开"),
             Icon::Save => tr!("保存"),
+            Icon::Publish => tr!("发布地图"),
             Icon::Play => tr!("试玩"),
         }
     } else {
