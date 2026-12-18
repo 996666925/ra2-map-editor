@@ -286,10 +286,7 @@ impl EditorApp {
                     && !app.smoke.p2_smoke),
             "Independent video smoke modes cannot be combined; do not combine smoke modes"
         );
-        #[cfg(feature = "smoke-test")]
-        if app.smoke.smoke_output.is_none()
-            && let Some(storage) = cc.storage
-        {
+        if !smoke_mode && let Some(storage) = cc.storage {
             app.map.editor.restore_playtest_settings(storage);
         }
         if let Some(exe) = options.playtest_exe {
