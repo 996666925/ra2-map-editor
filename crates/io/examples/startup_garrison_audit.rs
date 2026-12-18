@@ -123,7 +123,7 @@ fn main() -> Result<()> {
             let infantry = sim.entities().get(id).context("garrison member")?;
             ensure!(
                 infantry.owner() == building.owner()
-                    && infantry.in_limbo()
+                    && sim.entities().in_limbo(id)
                     && sim.interner().resolve(infantry.type_ref()) == *kind,
                 "wrong garrison member"
             );

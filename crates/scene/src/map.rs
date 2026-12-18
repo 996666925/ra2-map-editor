@@ -18,6 +18,7 @@ use vera20k_core::map::{
     terrain::{self, TerrainCell},
     theater::{self, TileImage, TileKey},
 };
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[derive(Clone, Serialize)]
 pub struct Diagnostic {
@@ -136,8 +137,8 @@ impl Default for TerrainLayer {
 pub struct MapScene {
     pub(crate) terrain: Arc<TerrainLayer>,
     pub(crate) resolved: Option<Arc<ResolvedTerrainGrid>>,
-    pub(crate) authored_bridge_decks: Arc<BTreeMap<[u16; 2], (u8, i16)>>,
-    pub(crate) high_bridge_overlay_ids: Vec<u8>,
+    pub(crate) authored_bridge_decks: Arc<BTreeMap<[u16; 2], (u16, i16)>>,
+    pub(crate) high_bridge_overlay_ids: Vec<u16>,
     pub revision: Arc<ra2_map_assets::profile::Revision>,
     pub mission_resources: Arc<ra2_map_assets::mission_resources::MissionResources>,
     pub mission_definitions: Arc<ra2_map_document::mission::ExternalDefinitions>,
@@ -254,7 +255,7 @@ impl MapScene {
         &self,
         record: &ra2_map_document::document::Record,
         terrain: ra2_map_document::document::TerrainValue,
-        overlay: u8,
+        overlay: u16,
     ) -> Option<&ra2_map_assets::map_sprites::ObjectSprite> {
         let id = record.type_id();
         let base = self.object_sprite_for_terrain(
@@ -290,7 +291,7 @@ impl MapScene {
         section: &str,
         id: &str,
         terrain: ra2_map_document::document::TerrainValue,
-        overlay: u8,
+        overlay: u16,
         on_bridge: bool,
     ) -> Option<&ra2_map_assets::map_sprites::ObjectSprite> {
         use vera20k_core::rules::terrain_rules::{LandType, tmp_terrain_to_land_type};
@@ -913,7 +914,7 @@ fn scenario_catalog(
         ) {
             Ok(mut registries) => {
                 let catalog = Arc::make_mut(&mut catalog);
-                catalog.radar = registries.radar;
+                catalog.install_radar(registries.radar);
                 let production = if multiplayer_modes {
                     ra2_map_assets::mission_resources::include_multiplayer_production_types(
                         &install.manager,
@@ -942,6 +943,7 @@ fn scenario_catalog(
                 catalog.alternate_theater_shps = registries.alternate_theater_shps;
                 catalog.water_images = registries.water_images;
                 catalog.phobos = registries.phobos;
+                catalog.voxel_light = registries.voxel_light;
                 catalog.wall_buildings = registries.wall_buildings;
                 catalog.mission_country_indices = registries.countries;
                 catalog.mission_country_names = registries.country_names;
@@ -1003,7 +1005,7 @@ pub(crate) fn sprite_plan(
         let Some(name) = catalog.overlays.get(usize::from(overlay.overlay_id)) else {
             continue;
         };
-        if overlay.overlay_id == 255 {
+        if overlay.overlay_id == NO_OVERLAY_ID {
             continue;
         }
         let high_bridge =

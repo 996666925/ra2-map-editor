@@ -19,6 +19,7 @@ use ra2_map_voxel::{
     native_z::{self, ZGradient},
 };
 use vera20k_core::rules::locomotor_type::LocomotorKind;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[path = "voxel_context.rs"]
 mod voxel;
@@ -521,7 +522,7 @@ fn aircraft_depth_adjust(
                 None
             } else {
                 let (id, _) = document.overlay(coord.map(|v| v as u16));
-                (id != 255).then_some(id)
+                (id != NO_OVERLAY_ID).then_some(id)
             };
             id.map(|id| {
                 catalog

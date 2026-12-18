@@ -2,6 +2,7 @@
 use super::*;
 use crate::editing::{Editor, SymmetryMode, symmetry};
 use ra2_map_mcp::contracts::{SymmetryConfiguration, SymmetryMode as ContractMode};
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 fn axes(configuration: SymmetryConfiguration) -> (SymmetryMode, i16) {
     match configuration.mode {
@@ -260,8 +261,8 @@ fn apply_ordinary(
                 .overlays
                 .iter()
                 .position(|id| id == type_id)
-                .and_then(|id| u8::try_from(id).ok())
-                .filter(|id| *id < 255)
+                .and_then(|id| u16::try_from(id).ok())
+                .filter(|id| *id < NO_OVERLAY_ID)
                 .context("Unknown overlay type; query overlay_types")?;
             let both = expanded_cells(doc, scene, cells.clone(), mode, offset)?;
             let mut candidate = doc.fork();

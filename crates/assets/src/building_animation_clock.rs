@@ -266,7 +266,7 @@ pub fn sample_building_animations(
             .with_context(|| format!("construct offline building animation {animation_type}"))?;
         let initial = sim.anim(id).context("constructed animation disappeared")?;
         ensure!(
-            initial.in_logic_vector(),
+            sim.in_logic_vector(id),
             "animation was not admitted to Logic"
         );
         let metadata = BuildingAnimationMetadata {

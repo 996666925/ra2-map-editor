@@ -32,7 +32,7 @@ struct Presentation {
     section: String,
     type_id: String,
     owner: String,
-    overlay_id: u8,
+    overlay_id: u16,
     brush: usize,
     subtiles: bool,
     parameters: ra2_map_mcp::contracts::ToolParameters,

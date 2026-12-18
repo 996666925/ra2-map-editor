@@ -262,6 +262,7 @@ impl ModelAircraftPose3d {
         let canonical_facing = voxel_facing_step_u16(facing16) * 8;
         let body_tilt = match self.locomotor {
             LocomotorKind::Fly => Some(BodyTilt::FlyNormal {
+                aircraft_pitch: 0.0,
                 pitch: self.pitch,
                 roll: self.roll,
             }),

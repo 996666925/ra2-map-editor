@@ -559,10 +559,7 @@ fn low_deck_variation_uses_absolute_coordinates_and_short_bridges_are_supported(
             let p = plan(&doc, &scene, a, b, kind).unwrap();
             for (&at, &(id, _)) in &p.overlays {
                 if at[axis] > a[axis] && at[axis] < b[axis] {
-                    assert_eq!(
-                        id,
-                        first + if axis == 0 { 0 } else { 9 } + (at[axis] % 4) as u8
-                    );
+                    assert_eq!(id, first + if axis == 0 { 0 } else { 9 } + (at[axis] % 4));
                 }
             }
         }

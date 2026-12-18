@@ -181,11 +181,7 @@ fn run(
             members.extend(team.members());
             cursors.insert(team.cursor());
         }
-        if sim
-            .entities()
-            .get(initial)
-            .is_none_or(|e| e.health.current() <= 0)
-        {
+        if !sim.entities().is_alive(initial) {
             destroyed.get_or_insert(frame);
         }
         if destroyed.is_some()
@@ -193,8 +189,8 @@ fn run(
                 *id != initial
                     && e.type_ref() == barracks_type
                     && e.owner() == owner
-                    && e.health.current() > 0
-                    && !e.lifecycle.in_limbo()
+                    && sim.entities().is_alive(*id)
+                    && !sim.entities().in_limbo(*id)
             })
         {
             rebuilt.get_or_insert((frame, id, [e.position.rx(), e.position.ry()]));

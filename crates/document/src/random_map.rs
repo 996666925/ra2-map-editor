@@ -199,9 +199,11 @@ impl RandomMapOptions {
             map.waypoints.len() == self.terrain.num_players as usize,
             "未能生成全部玩家起点，请减少水量、玩家数或更换种子"
         );
+        let wide = map.overlays.iter().any(|o| o.overlay_id >= 255);
+        let format = if wide { 5 } else { 4 };
         let mut out = format!(
             "; Created by YR Map Editor random map generator\r\n\
-             [Basic]\r\nName={}\r\nNewINIFormat=4\r\nMultiplayerOnly=yes\r\nMinPlayers=2\r\nMaxPlayers={}\r\n\
+             [Basic]\r\nName={}\r\nNewINIFormat={format}\r\nMultiplayerOnly=yes\r\nMinPlayers=2\r\nMaxPlayers={}\r\n\
              [Map]\r\nTheater={}\r\nSize=0,0,{},{}\r\nLocalSize={},{},{},{}\r\nLevel=0\r\nFill=Clear\r\n",
             self.title.trim(), self.terrain.num_players, h.theater, h.width, h.height,
             h.local_left, h.local_top, h.local_width, h.local_height
@@ -241,7 +243,7 @@ impl RandomMapOptions {
         out.extend_from_slice(b"[IsoMapPack5]\r\n");
         out.extend(pack_lines(&lzo::compress_chunks(&terrain, 8192), b"\r\n"));
         let side = usize::from(map.header.cell_grid().side());
-        let mut overlay = vec![255; side * side];
+        let mut overlay = vec![crate::document::NO_OVERLAY_ID; side * side];
         let mut density = vec![0; overlay.len()];
         for entry in &map.overlays {
             ensure!(
@@ -252,7 +254,13 @@ impl RandomMapOptions {
             overlay[at] = entry.overlay_id;
             density[at] = entry.frame;
         }
-        for (section, data) in [("OverlayPack", overlay), ("OverlayDataPack", density)] {
+        for (section, data) in [
+            (
+                "OverlayPack",
+                crate::document::overlay_bytes(overlay, wide)?,
+            ),
+            ("OverlayDataPack", density),
+        ] {
             out.extend_from_slice(format!("[{section}]\r\n").as_bytes());
             out.extend(pack_lines(&lcw_encode(&data), b"\r\n"));
         }

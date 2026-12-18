@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 const MAX_BRUSH_SIZE: u16 = 50;
 
@@ -135,7 +136,7 @@ pub struct Editor {
     bridge_repair_huts: bool,
     pub auto_walls: bool,
     pub overlay_frame: u8,
-    pub overlay_id: u8,
+    pub overlay_id: u16,
     pub section: String,
     pub type_id: String,
     pub owner: String,
@@ -144,7 +145,7 @@ pub struct Editor {
     pub(crate) records: BTreeMap<u64, Record>,
     pub(super) marker_cache: object_markers::MarkerCache,
     pub(crate) visual_revision: u64,
-    pub(crate) overlays: HashMap<Cell, (u8, u8)>,
+    pub(crate) overlays: HashMap<Cell, (u16, u8)>,
     pub refresh: bool,
     pub(crate) structural_refresh: bool,
     pub status: String,
@@ -193,7 +194,7 @@ impl Editor {
         &self.marker_cache.markers
     }
 
-    pub fn overlays(&self) -> &HashMap<Cell, (u8, u8)> {
+    pub fn overlays(&self) -> &HashMap<Cell, (u16, u8)> {
         &self.overlays
     }
 
@@ -570,7 +571,7 @@ impl Editor {
             for cell in &scene.cells {
                 let at = [cell.rx, cell.ry];
                 let value = doc.overlay(at);
-                if value.0 != 255 {
+                if value.0 != NO_OVERLAY_ID {
                     self.overlays.insert(at, value);
                 }
             }

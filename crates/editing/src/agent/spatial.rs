@@ -14,6 +14,7 @@ use ra2_map_scene::{
     bridge_tools, cliff_authoring, cliff_tools::PlateauPlan, coastal_cliffs, height_tools,
     ice_tools, road_tools, shore_tools,
 };
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 mod clipboard;
 mod mirrored;
@@ -622,7 +623,10 @@ fn remove_overlays(
         if let Some(plan) = bridge_tools::erase_head(doc, scene, cell)? {
             touched.extend(plan.apply(doc)?);
         }
-        doc.set(Target::Overlay(cell), Some(Value::Overlay(255, 0)))?;
+        doc.set(
+            Target::Overlay(cell),
+            Some(Value::Overlay(NO_OVERLAY_ID, 0)),
+        )?;
     }
     if walls {
         terrain_tools::connect_walls(doc, scene, &touched)?;
@@ -1030,8 +1034,8 @@ pub(super) fn terrain_with_path(
                     .overlays
                     .iter()
                     .position(|id| id == type_id)
-                    .and_then(|id| u8::try_from(id).ok())
-                    .filter(|id| *id < 255)
+                    .and_then(|id| u16::try_from(id).ok())
+                    .filter(|id| *id < NO_OVERLAY_ID)
                     .context("Unknown overlay type; query overlay_types")?;
                 for &cell in cells {
                     doc.set(Target::Overlay(cell), Some(Value::Overlay(id, *frame)))?;

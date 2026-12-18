@@ -12,6 +12,7 @@ use anyhow::{Context, Result, ensure};
 use ra2_map_document::document::{Cell, MapDocument, Target, TerrainValue, Value, cell_line};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 pub(crate) fn offset(at: Cell, dx: i32, dy: i32) -> Option<Cell> {
     let (x, y) = (i32::from(at[0]) + dx, i32::from(at[1]) + dy);
@@ -156,7 +157,7 @@ pub(crate) fn protect(
                 at[1]
             );
             ensure!(
-                doc.overlay(at).0 == 255,
+                doc.overlay(at).0 == NO_OVERLAY_ID,
                 "{},{} 有覆盖物或桥面，未修改地图",
                 at[0],
                 at[1]
@@ -1519,7 +1520,7 @@ pub(crate) fn join_ramp(
                     && !ramp.edits.contains_key(&p)
                     && doc.check_cell(p).is_ok()
                     && water_available(p)
-                    && doc.overlay(p).0 == 255
+                    && doc.overlay(p).0 == NO_OVERLAY_ID
             })
         {
             for lane in [flank, turn] {

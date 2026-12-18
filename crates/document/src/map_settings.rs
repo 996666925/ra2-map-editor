@@ -379,11 +379,16 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
             bytes.resize(old_side * old_side, default);
             Ok(bytes)
         };
-        let overlays = decode("OverlayPack", 255)?;
+        let wide = map.basic.new_ini_format.unwrap_or(0) >= 5;
+        let overlays = crate::document::overlay_ids(&raw, old_side * old_side, wide)?;
         let frames = decode("OverlayDataPack", 0)?;
-        let mut target = vec![255; new_side * new_side];
+        let mut target = vec![crate::document::NO_OVERLAY_ID; new_side * new_side];
         let mut data = vec![0; new_side * new_side];
-        for (i, &id) in overlays.iter().enumerate().filter(|(_, id)| **id != 255) {
+        for (i, &id) in overlays
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| **id != crate::document::NO_OVERLAY_ID)
+        {
             let at = [(i % old_side) as u16, (i / old_side) as u16];
             if let Some(next) = options.translated(at, delta) {
                 let n = usize::from(next[1]) * new_side + usize::from(next[0]);
@@ -399,7 +404,10 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
                 );
             }
         }
-        for (section, bytes) in [("OverlayPack", target), ("OverlayDataPack", data)] {
+        for (section, bytes) in [
+            ("OverlayPack", crate::document::overlay_bytes(target, wide)?),
+            ("OverlayDataPack", data),
+        ] {
             packs.insert(
                 section.into(),
                 pack_lines(&lcw_encode(&bytes), &raw.newline),

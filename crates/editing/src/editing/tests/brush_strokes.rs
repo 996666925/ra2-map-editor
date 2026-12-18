@@ -1,5 +1,6 @@
 use super::*;
 use crate::document::cell_line;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
 fn interaction_summary_tracks_uncommitted_brush_and_tunnel_paths() {
@@ -393,7 +394,7 @@ fn shift_can_toggle_during_a_brush_stroke_and_reentry_starts_a_new_constraint() 
     assert!(!e.gesture.feedback.contains(&[26, 24]));
     assert_eq!(
         e.session.document.as_ref().unwrap().overlay([26, 24]).0,
-        255
+        NO_OVERLAY_ID
     );
     assert!(!e.overlays.contains_key(&[26, 24]));
     let painted = e.gesture.feedback.clone();
@@ -410,12 +411,46 @@ fn shift_can_toggle_during_a_brush_stroke_and_reentry_starts_a_new_constraint() 
     e.history(false, &scene);
     assert_eq!(
         e.session.document.as_ref().unwrap().overlay([28, 23]).0,
-        255
+        NO_OVERLAY_ID
     );
     // A new stroke with Shift still held must choose its own origin and axis.
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     e.pointer(&scene, Some([24, 21]), false, false, true, None);
     assert_eq!(e.gesture.feedback, (20..=24).map(|x| [x, 20]).collect());
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn wide_overlay_brush_keeps_type_255_through_erase_and_history() {
+    let (mut e, _, root) = editor();
+    let mut scene = terrain_scene();
+    Arc::make_mut(&mut scene.catalog).overlays = (0..=300).map(|i| format!("TYPE{i}")).collect();
+    Arc::make_mut(&mut scene.sprites).complete = true;
+    e.attach(&scene);
+    for (x, id) in [(20, 255), (21, 300)] {
+        e.select_overlay_material(&scene, &format!("TYPE{id}"))
+            .unwrap();
+        e.pointer(&scene, Some([x, 20]), true, true, false, None);
+        e.pointer(&scene, Some([x, 20]), false, false, true, None);
+        assert_eq!(e.overlays[&[x, 20]], (id, 0));
+    }
+    let bytes = e.document().unwrap().snapshot().bytes().unwrap();
+    let map = vera20k_core::map::map_file::load_from_bytes(bytes).unwrap();
+    assert_eq!(map.basic.new_ini_format, Some(5));
+    assert_eq!(
+        map.overlays
+            .iter()
+            .map(|o| o.overlay_id)
+            .collect::<Vec<_>>(),
+        [255, 300]
+    );
+    e.tool = Tool::Erase;
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    e.pointer(&scene, Some([20, 20]), false, false, true, None);
+    assert!(!e.overlays.contains_key(&[20, 20]));
+    e.history(false, &scene);
+    assert_eq!(e.overlays[&[20, 20]], (255, 0));
     drop(e);
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -453,7 +488,11 @@ fn shift_erase_retraction_restores_original_overlays_under_a_wide_brush() {
     e.pointer(&scene, Some([22, 21]), false, false, true, None);
     for x in 19..=26 {
         for y in 19..=20 {
-            let expected = if x <= 22 { (255, 0) } else { (102, 7) };
+            let expected = if x <= 22 {
+                (NO_OVERLAY_ID, 0)
+            } else {
+                (102, 7)
+            };
             assert_eq!(
                 e.session.document.as_ref().unwrap().overlay([x, y]),
                 expected
@@ -524,7 +563,7 @@ fn eraser_checkboxes_combine_terrain_and_object_erase_in_one_stroke() {
     e.erase_brush_size = 1;
     e.pointer(&scene, Some(start), true, false, true, None);
     let doc = e.session.document.as_ref().unwrap();
-    assert_eq!(doc.overlay(start), (255, 0));
+    assert_eq!(doc.overlay(start), (NO_OVERLAY_ID, 0));
     assert_eq!(doc.terrain(start), Some(original));
     e.history(false, &scene);
 

@@ -4,6 +4,7 @@ use crate::{
     new_map::NewMapOptions,
     source::SourceMap,
 };
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
 fn resident_layers_preserve_spatial_content_and_use_current_rules_and_lighting() {
@@ -454,7 +455,7 @@ fn later_maps_replace_terrain_overlays_and_objects_but_keep_current_waypoint_ids
     w.pieces[1].offset = [0, 0];
     let result = reopen(w.compose(&Footprints::new()).unwrap().bytes);
     assert_eq!(result.terrain([20, 20]).unwrap().tile, 0);
-    assert_eq!(result.overlay([20, 20]), (255, 0));
+    assert_eq!(result.overlay([20, 20]), (NO_OVERLAY_ID, 0));
     assert!(!result.record_iter().any(|(_, r)| r.section == "Units"));
     assert_eq!(
         result

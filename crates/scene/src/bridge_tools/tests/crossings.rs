@@ -1,4 +1,5 @@
 use super::*;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
 fn double_bridges_replace_only_the_low_crossing_in_either_order_and_survive_history() {
@@ -59,7 +60,7 @@ fn double_bridges_replace_only_the_low_crossing_in_either_order_and_survive_hist
                             );
                             assert_eq!(
                                 edited.overlay(at),
-                                hp.overlays.get(&at).copied().unwrap_or((255, 0))
+                                hp.overlays.get(&at).copied().unwrap_or((NO_OVERLAY_ID, 0))
                             );
                         } else {
                             assert_eq!(edited.overlay(at), v, "keep low bridge outside crossing");

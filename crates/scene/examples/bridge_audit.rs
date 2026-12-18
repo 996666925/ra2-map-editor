@@ -20,6 +20,7 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 fn document(scene: &MapScene) -> MapDocument {
     MapDocument::new(scene.source.edit_base.as_ref().unwrap().clone())
 }
@@ -339,8 +340,8 @@ fn audit(install: &mut Install, theater: &str, out: &Path) -> Result<serde_json:
                 };
                 let mut scratch = doc.fork();
                 for &at in p.overlays.keys() {
-                    scratch.set(Target::Overlay(at), Some(Value::Overlay(255, 0)))?;
-                    erased.overlays.insert(at, (255, 0));
+                    scratch.set(Target::Overlay(at), Some(Value::Overlay(NO_OVERLAY_ID, 0)))?;
+                    erased.overlays.insert(at, (NO_OVERLAY_ID, 0));
                 }
                 let heads: Vec<_> = p
                     .cliffs

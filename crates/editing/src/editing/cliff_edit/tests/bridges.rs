@@ -1,4 +1,5 @@
 use super::*;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
 fn mirrored_high_bridges_use_directional_heads_and_decks_in_one_transaction() {
@@ -388,7 +389,7 @@ fn eraser_removes_whole_bridgeheads_and_undoes_the_complete_drag() {
                 }
             }
             for at in bridge.overlays.keys() {
-                assert_eq!(doc.overlay(*at), (255, 0));
+                assert_eq!(doc.overlay(*at), (NO_OVERLAY_ID, 0));
                 assert!(!e.overlays.contains_key(at));
             }
             let after = doc.snapshot().bytes().unwrap();
@@ -432,7 +433,7 @@ fn eraser_removes_whole_bridgeheads_and_undoes_the_complete_drag() {
                     bridge
                         .overlays
                         .keys()
-                        .all(|&at| doc.overlay(at) == (255, 0))
+                        .all(|&at| doc.overlay(at) == (NO_OVERLAY_ID, 0))
                 );
                 e.history(false, &scene);
                 assert_eq!(

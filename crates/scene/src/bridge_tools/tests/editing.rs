@@ -1,4 +1,5 @@
 use super::*;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
 fn reordered_wooden_heads_match_both_banks_and_survive_later_cliff_edits() {
@@ -264,7 +265,7 @@ fn saved_high_bridge_rebuilds_deck_from_heads_after_ordinary_ground_edit() {
                 .collect();
             let mut bare = doc.fork();
             for &at in bridge.overlays.keys() {
-                bare.set(Target::Overlay(at), Some(Value::Overlay(255, 0)))
+                bare.set(Target::Overlay(at), Some(Value::Overlay(NO_OVERLAY_ID, 0)))
                     .unwrap();
             }
             let lowered = flatten_tools::plan(&doc, &scene, &chosen, 0, true).unwrap();

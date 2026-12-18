@@ -2,6 +2,7 @@ use super::*;
 use crate::{document::MapDocument, source::SourceMap};
 use std::collections::HashSet;
 use vera20k_core::map::playfield::{PlayfieldBounds, size_diamond_contains};
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
 fn elevated_small_maps_reject_empty_start_intervals_before_generation() {
@@ -118,7 +119,7 @@ fn blank_maps_cover_the_exact_diamond_and_have_distinct_playable_starts() {
         }));
         assert_eq!(doc.snapshot().bytes().unwrap(), bytes);
         for cell in &map.cells {
-            assert_eq!(doc.overlay([cell.rx, cell.ry]), (255, 0));
+            assert_eq!(doc.overlay([cell.rx, cell.ry]), (NO_OVERLAY_ID, 0));
             assert!(doc.terrain([cell.rx, cell.ry]).is_some());
         }
     }

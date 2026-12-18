@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
 use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::map::theater::TileKey;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Options {
@@ -314,7 +315,7 @@ pub fn plan(
     {
         let old = value(doc, scene, at);
         // Protected water must not count toward the ice being added.
-        if doc.overlay(at).0 == 255
+        if doc.overlay(at).0 == NO_OVERLAY_ID
             && !occupied.contains(&at)
             && (flat_water(scene, old) || ice_tile(scene, sets, old).is_some())
         {
@@ -341,7 +342,7 @@ pub fn plan(
     );
     for at in affected.into_iter().filter(|&at| {
         doc.check_cell(at).is_ok()
-            && doc.overlay(at).0 == 255
+            && doc.overlay(at).0 == NO_OVERLAY_ID
             && !occupied.contains(&at)
             && !result.skipped.contains(&at)
     }) {
@@ -456,10 +457,9 @@ pub(crate) fn refresh_after_water(
     let occupied = occupied_cells(doc, scene);
     let fitted = |at| edits.get(&at).copied().unwrap_or_else(|| original(at));
     let mut refreshed = BTreeMap::new();
-    for at in affected
-        .into_iter()
-        .filter(|&at| doc.contains_cell(at) && doc.overlay(at).0 == 255 && !occupied.contains(&at))
-    {
+    for at in affected.into_iter().filter(|&at| {
+        doc.contains_cell(at) && doc.overlay(at).0 == NO_OVERLAY_ID && !occupied.contains(&at)
+    }) {
         let mut v = fitted(at);
         let existing = ice_tile(scene, sets, v);
         let painted = replaced.contains(&at);

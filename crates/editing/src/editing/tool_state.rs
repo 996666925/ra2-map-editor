@@ -179,14 +179,17 @@ impl Editor {
         self.tool = Tool::Place;
         Ok(())
     }
-    pub fn resolve_overlay_material(scene: &MapScene, type_id: &str) -> Result<u8> {
+    pub fn resolve_overlay_material(scene: &MapScene, type_id: &str) -> Result<u16> {
         let index = scene
             .catalog
             .overlays
             .iter()
             .position(|id| id == type_id)
             .context("Unknown overlay material; query overlay_types")?;
-        ensure!(index < 255, "Overlay material index is not writable");
+        ensure!(
+            index < usize::from(u16::MAX),
+            "Overlay material index is not writable"
+        );
         ensure!(
             scene.sprites.complete
                 || scene
@@ -195,7 +198,7 @@ impl Editor {
                     .contains_key(&(type_id.into(), 0)),
             "Overlay material is not prepared"
         );
-        Ok(index as u8)
+        Ok(index as u16)
     }
     pub fn select_overlay_material(&mut self, scene: &MapScene, type_id: &str) -> Result<()> {
         let index = Self::resolve_overlay_material(scene, type_id)?;
@@ -300,7 +303,7 @@ impl Editor {
         section: String,
         type_id: String,
         owner: String,
-        overlay_id: u8,
+        overlay_id: u16,
         brush: usize,
         subtiles: bool,
     ) {
@@ -445,7 +448,7 @@ impl Editor {
     pub fn tool_overlay_frame_max(&self, scene: &MapScene, tool: Tool) -> u8 {
         Self::overlay_frame_max(scene, tool, self.overlay_id)
     }
-    pub fn overlay_frame_max(scene: &MapScene, tool: Tool, overlay_id: u8) -> u8 {
+    pub fn overlay_frame_max(scene: &MapScene, tool: Tool, overlay_id: u16) -> u8 {
         if matches!(tool, Tool::Ore | Tool::Gems) {
             return 11;
         }
@@ -468,7 +471,7 @@ impl Editor {
         tool: Tool,
         mode: TerrainMode,
         scene: &MapScene,
-        overlay_id: u8,
+        overlay_id: u16,
     ) -> Result<()> {
         let p = parameters;
         for size in [p.brush_size, p.erase_brush_size, p.fill_brush_size] {

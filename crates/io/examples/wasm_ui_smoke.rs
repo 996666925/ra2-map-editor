@@ -89,6 +89,7 @@ impl ClientHost for ProbeHost {
     }
 
     unsupported_calls! {
+        fn rules_get(_section: &str, _key: &str) -> Result<(Option<String>, Status), Invalid>;
         fn lookup(_kind: i32, _name: &str) -> Result<(i32, Status), Invalid>;
         fn name_of(_kind: i32, _id: i32) -> Result<(String, Status), Invalid>;
         fn get(_reference: i64, _prop: i32) -> Result<(i64, Status), Invalid>;

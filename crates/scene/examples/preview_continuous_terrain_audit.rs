@@ -18,6 +18,7 @@ use vera20k_core::map::{
     corner_heights::{CornerCells, CornerGrid},
     rmg::phases::hills_corners::RMG_HEIGHTS,
 };
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 struct Patch<'a> {
     scene: &'a MapScene,
@@ -99,7 +100,7 @@ fn main() -> Result<()> {
         if base > 6
             || !apron.iter().all(|&at| {
                 !occupied.contains(&at)
-                    && baseline.overlay(at).0 == 0xff
+                    && baseline.overlay(at).0 == NO_OVERLAY_ID
                     && baseline.check_cell(at).is_ok()
                     && scene
                         .playfield

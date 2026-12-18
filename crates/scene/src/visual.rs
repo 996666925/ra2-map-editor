@@ -1,4 +1,5 @@
 //! Immutable static scene shared by GPU preview, pixel picking and publication.
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 mod aircraft_context;
 mod object_preview;
 use crate::map::MapScene;
@@ -318,7 +319,7 @@ impl VisualScene {
                     .catalog
                     .overlays
                     .get(usize::from(id))
-                    .filter(|_| id != 255)
+                    .filter(|_| id != NO_OVERLAY_ID)
                 else {
                     continue;
                 };

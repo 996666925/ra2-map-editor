@@ -114,13 +114,13 @@ fn native_lut_basis_matches_pinned_oracle_and_uses_vxl_owner_mode() {
     {
         assert!((a - b).abs() <= 1.0e-6);
     }
-    let ra2 = ra2_map_voxel::vxl_normals::blinn_phong_pages(4, basis);
-    let ts = ra2_map_voxel::vxl_normals::blinn_phong_pages(2, basis);
+    let ra2 = ra2_map_voxel::vxl_normals::blinn_phong_pages(4, basis, Default::default());
+    let ts = ra2_map_voxel::vxl_normals::blinn_phong_pages(2, basis, Default::default());
     assert_eq!((ra2[1], ra2[4], ra2[253]), (2, 2, 16));
     assert_eq!((ts[1], ts[4], ts[253]), (0, 8, 16));
     assert_ne!(
         ra2,
-        ra2_map_voxel::vxl_normals::blinn_phong_pages(4, Mat3::IDENTITY)
+        ra2_map_voxel::vxl_normals::blinn_phong_pages(4, Mat3::IDENTITY, Default::default())
     );
 }
 

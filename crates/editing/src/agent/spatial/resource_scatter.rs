@@ -1,9 +1,10 @@
 //! Resource count and density share one deterministic, fully validated placement plan.
 use super::*;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[derive(Debug)]
 pub(super) struct Plan {
-    id: u8,
+    id: u16,
     frame: u8,
     cells: Vec<Cell>,
     result: Json,
@@ -60,7 +61,7 @@ pub(super) fn prepare(
         .catalog
         .overlays
         .get(usize::from(id))
-        .filter(|_| id < 255)
+        .filter(|_| id < NO_OVERLAY_ID)
         .context("Resource metadata unavailable")?;
     let frame = (0..=11)
         .rev()
@@ -71,7 +72,7 @@ pub(super) fn prepare(
                 .contains_key(&(name.clone(), frame))
         })
         .context("Resource image unavailable")?;
-    let resources: BTreeSet<u8> = scene
+    let resources: BTreeSet<u16> = scene
         .catalog
         .overlays
         .iter()
@@ -83,7 +84,7 @@ pub(super) fn prepare(
                 .section_or_empty(name)
                 .read_bool("Tiberium", false)
         })
-        .filter_map(|(index, _)| u8::try_from(index).ok().filter(|id| *id < 255))
+        .filter_map(|(index, _)| u16::try_from(index).ok().filter(|id| *id < NO_OVERLAY_ID))
         .collect();
     let mut occupied_cells = BTreeSet::new();
     let mut mission_cells = BTreeSet::new();
@@ -127,7 +128,7 @@ pub(super) fn prepare(
             skipped_terrain += 1;
         } else {
             let existing = doc.overlay(at).0;
-            if existing != 255
+            if existing != NO_OVERLAY_ID
                 && !(matches!(replace, ResourceReplace::ResourcesOnly)
                     && resources.contains(&existing))
             {

@@ -4,6 +4,7 @@ use crate::i18n::tr;
 use ra2_map_document::region::{self, Clipboard, RegionLayers};
 use ra2_map_scene::placement;
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 pub(crate) mod transfer;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -52,7 +53,7 @@ struct PreviewRecord {
     record: Record,
     at: Cell,
     ground: crate::document::TerrainValue,
-    overlay: u8,
+    overlay: u16,
     world_z: i32,
 }
 
@@ -652,7 +653,7 @@ impl Editor {
                     clip.cells
                         .iter()
                         .filter(|cell| cell.overlay.is_some())
-                        .map(|cell| (cell.at, 255)),
+                        .map(|cell| (cell.at, NO_OVERLAY_ID)),
                 );
             }
             overlays.extend(

@@ -1,4 +1,5 @@
 use super::*;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
 fn native_packed_reader_stops_on_short_frame_without_rejecting_prior_blocks() {
@@ -80,7 +81,7 @@ fn baseline_uses_native_packed_stops_and_preserves_short_overlay_values() {
     assert_eq!(doc.terrain([2, 2]).unwrap().tile, 17);
     assert_eq!(doc.overlay([0, 0]), (7, 4));
     assert_eq!(doc.overlay([1, 0]), (9, 0));
-    assert_eq!(doc.overlay([2, 0]), (255, 0));
+    assert_eq!(doc.overlay([2, 0]), (NO_OVERLAY_ID, 0));
 }
 
 #[test]

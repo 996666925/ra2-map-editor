@@ -15,6 +15,7 @@ use vera20k_core::{
     util::lzo,
 };
 
+pub use vera20k_core::rules::overlay_types::{NO_OVERLAY_ID, OverlayId};
 pub type Cell = [u16; 2];
 // Published VERA Pack5 IDs: three 64-tile ice families and 48 IceShore tiles.
 pub(crate) const VERA_ICE_TILES: std::ops::Range<i32> = 4096..4336;
@@ -163,7 +164,7 @@ pub enum Target {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Value {
     Terrain(TerrainValue),
-    Overlay(u8, u8),
+    Overlay(OverlayId, u8),
     Record(Record),
     Ini(Vec<u8>),
 }
@@ -177,10 +178,77 @@ pub struct Baseline {
     terrain: Vec<u8>,
     offsets: BTreeMap<Cell, usize>,
     end: usize,
-    overlay: Vec<u8>,
+    overlay: Vec<OverlayId>,
+    format: i32,
+    format_line: Option<usize>,
     frames: Vec<u8>,
 }
+// Normalize only the identity plane. In word packs 255 is a real type.
+// The independent frame plane always has exactly one byte per cell.
+pub(crate) fn overlay_ids(raw: &RawIni, cells: usize, wide: bool) -> Result<Vec<OverlayId>> {
+    let bytes = raw.packed_native(
+        "OverlayPack",
+        cells * if wide { 2 } else { 1 },
+        PackedCodec::Lcw,
+    )?;
+    if wide {
+        let (words, tail) = bytes.as_chunks::<2>();
+        ensure!(tail.is_empty(), "OverlayPack 的 16 位编号被截断");
+        Ok(words
+            .iter()
+            .copied()
+            .map(OverlayId::from_le_bytes)
+            .collect())
+    } else {
+        Ok(bytes
+            .into_iter()
+            .map(|id| {
+                if id == u8::MAX {
+                    NO_OVERLAY_ID
+                } else {
+                    id.into()
+                }
+            })
+            .collect())
+    }
+}
+
+pub(crate) fn overlay_bytes(ids: Vec<OverlayId>, wide: bool) -> Result<Vec<u8>> {
+    if wide {
+        Ok(ids.into_iter().flat_map(OverlayId::to_le_bytes).collect())
+    } else {
+        ids.into_iter()
+            .map(|id| {
+                if id == NO_OVERLAY_ID {
+                    return Ok(u8::MAX);
+                }
+                ensure!(id < 255, "Overlay {id} 需要 NewINIFormat=5");
+                Ok(id as u8)
+            })
+            .collect()
+    }
+}
+
 impl Baseline {
+    fn format_line(&self) -> Result<usize> {
+        // Earlier formats encode entity coordinates differently.
+        ensure!(
+            self.format == 4,
+            "旧版地图的坐标格式不同，不能直接写入编号 ≥255 的覆盖物"
+        );
+        self.format_line
+            .context("需要唯一、显式的 [Basic] NewINIFormat=4 才能升级覆盖物格式")
+    }
+
+    /// First reserved index. Only modern coordinate formats can use word packs.
+    pub fn overlay_type_limit(&self) -> usize {
+        if self.format >= 5 || (self.format == 4 && self.format_line.is_some()) {
+            usize::from(NO_OVERLAY_ID)
+        } else {
+            usize::from(u8::MAX)
+        }
+    }
+
     pub fn parse(bytes: Arc<[u8]>, map: &MapFile) -> Result<Arc<Self>> {
         Self::parse_with_ares(bytes, map, crate::source::game_reads_ares())
     }
@@ -252,7 +320,16 @@ impl Baseline {
             "Pack5 尾部截断"
         );
         let decode = |name| raw.packed_native(name, side * side, PackedCodec::Lcw);
-        let overlay = decode("OverlayPack").context("OverlayPack 不可编辑")?;
+        let format = map.basic.new_ini_format.unwrap_or(0);
+        let format_line = {
+            let mut indices = raw.lines.iter().enumerate().filter_map(|(i, line)| {
+                (line.section == "Basic" && line.key.as_deref() == Some("NewINIFormat"))
+                    .then_some(i)
+            });
+            indices.next().filter(|_| indices.next().is_none())
+        };
+        let overlay =
+            overlay_ids(&raw, side * side, format >= 5).context("OverlayPack 不可编辑")?;
         let frames = decode("OverlayDataPack").context("OverlayDataPack 不可编辑")?;
         let mut records = BTreeMap::new();
         let mut seen = HashSet::new();
@@ -305,6 +382,8 @@ impl Baseline {
             offsets,
             end,
             overlay,
+            format,
+            format_line,
             frames,
         }))
     }
@@ -317,7 +396,7 @@ impl Baseline {
                 let index =
                     at[1] as usize * usize::from(self.header.cell_grid().side()) + at[0] as usize;
                 Some(Value::Overlay(
-                    *self.overlay.get(index).unwrap_or(&255),
+                    *self.overlay.get(index).unwrap_or(&NO_OVERLAY_ID),
                     *self.frames.get(index).unwrap_or(&0),
                 ))
             }
@@ -448,7 +527,7 @@ impl Snapshot {
                     let data = overlay.get_or_insert_with(|| {
                         let mut v = base.overlay.clone();
                         let side = usize::from(base.header.cell_grid().side());
-                        v.resize(side * side, 255);
+                        v.resize(side * side, NO_OVERLAY_ID);
                         v
                     });
                     let values = frames.get_or_insert_with(|| {
@@ -510,6 +589,15 @@ impl Snapshot {
             );
         }
         if let Some(data) = overlay {
+            let promote =
+                base.format < 5 && data.iter().any(|&id| (255..NO_OVERLAY_ID).contains(&id));
+            if promote {
+                // Patch the structure and its pack atomically. Undoing all wide
+                // placements restores the original format and physical bytes.
+                let line = base.format_line()?;
+                records.insert(line, Some(b"5".to_vec()));
+            }
+            let data = overlay_bytes(data, promote || base.format >= 5)?;
             packs.insert(
                 "OverlayPack".into(),
                 pack_lines(&lcw_encode(&data), &base.raw.newline),
@@ -872,10 +960,10 @@ impl MapDocument {
                 VERA_ICE_TILES.contains(&v.tile) && !self.changes.contains_key(&Target::Terrain(at))
             })
     }
-    pub fn overlay(&self, at: Cell) -> (u8, u8) {
+    pub fn overlay(&self, at: Cell) -> (OverlayId, u8) {
         match self.value(&Target::Overlay(at)) {
             Some(Value::Overlay(id, frame)) => (id, frame),
-            _ => (255, 0),
+            _ => (NO_OVERLAY_ID, 0),
         }
     }
     fn assign(&mut self, target: Target, value: Option<Value>) {
@@ -937,6 +1025,12 @@ impl MapDocument {
             }
             _ => bail!("编辑值与目标不匹配"),
         }
+        if let Some(Value::Overlay(id, _)) = &value
+            && self.base.format < 5
+            && (255..NO_OVERLAY_ID).contains(id)
+        {
+            self.base.format_line()?;
+        }
         if let Target::Terrain(at) | Target::Overlay(at) = &target {
             self.check_cell(*at)?;
         }
@@ -973,8 +1067,8 @@ impl MapDocument {
             let format = self.ini_text("Basic", "NewINIFormat");
             let ini = IniFile::from_str(&format!("[Basic]\nNewINIFormat={format}\n"));
             ensure!(
-                snow && ini.section_or_empty("Basic").read_int("NewINIFormat", 0) == 4,
-                "VERA 可破裂冰面需要 SNOW 环境和 NewINIFormat=4"
+                snow && ini.section_or_empty("Basic").read_int("NewINIFormat", 0) >= 4,
+                "VERA 可破裂冰面需要 SNOW 环境和 NewINIFormat≥4"
             );
         } else if self.vera_ice_enabled() {
             ensure!(

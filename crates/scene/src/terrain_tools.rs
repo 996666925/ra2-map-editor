@@ -187,7 +187,7 @@ pub fn preview_object_world_z(
     at: Cell,
     on_bridge: bool,
     terrain_at: impl Fn(Cell) -> TerrainValue,
-    overlay_at: impl Fn(Cell) -> u8,
+    overlay_at: impl Fn(Cell) -> u16,
 ) -> i32 {
     let deck = on_bridge
         .then(|| {
@@ -204,7 +204,7 @@ pub fn preview_region_object_world_z(
     at: Cell,
     on_bridge: bool,
     terrain_at: impl Fn(Cell) -> Option<TerrainValue>,
-    overlay_at: impl Fn(Cell) -> u8,
+    overlay_at: impl Fn(Cell) -> u16,
 ) -> i32 {
     let deck = on_bridge
         .then(|| crate::bridge_tools::prospective_deck_level(scene, at, &terrain_at, overlay_at))
@@ -871,7 +871,7 @@ pub fn connect_walls(
                 .section_or_empty(id)
                 .read_bool("Wall", false)
         })
-        .filter_map(|(i, _)| u8::try_from(i).ok())
+        .filter_map(|(i, _)| u16::try_from(i).ok())
         .collect();
     let mut area = touched.clone();
     area.extend(touched.iter().copied().flat_map(neighbors));

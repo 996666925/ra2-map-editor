@@ -7,8 +7,10 @@ use vera20k_core::{
         native_processing::{RulesLayerKind, RulesLayerStack},
     },
     sim::{
-        house_state::HouseState, production::build_options_for_types,
-        scenario_session::ScenarioGameMode, world::Simulation,
+        house_state::HouseState,
+        production::{BuildTypeId, build_options_for_types},
+        scenario_session::ScenarioGameMode,
+        world::Simulation,
     },
 };
 
@@ -102,7 +104,8 @@ fn catalog_and_saved_rules_reach_engine_production_checks() {
                 "spawn {factory}"
             );
         }
-        let types = ["PLANE", "MAPPLANE", "FLIER", "SHIP", "TANK"].map(|id| sim.intern(id));
+        let types = ["PLANE", "MAPPLANE", "FLIER", "SHIP", "TANK"]
+            .map(|id| BuildTypeId::new(sim.intern(id), rules.object(id).unwrap().category));
         // Query the public sidebar owner. Baseline admission proves a missing
         // factory cannot masquerade as an effective production restriction.
         let original_rules = process(&before, ares);
@@ -117,7 +120,7 @@ fn catalog_and_saved_rules_reach_engine_production_checks() {
         {
             let option = options
                 .iter()
-                .find(|option| option.type_id == type_id)
+                .find(|option| option.build_type() == type_id)
                 .unwrap();
             assert_eq!(
                 option.enabled,

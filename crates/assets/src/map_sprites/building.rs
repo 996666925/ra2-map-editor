@@ -102,6 +102,7 @@ pub(super) fn prepare(
             .and_then(|_| art.and_then(|art| art.bib_shape.as_deref())),
         picture_cache: None,
         frames: HashMap::new(),
+        animation_images: HashMap::new(),
         shadows: HashMap::new(),
         cancelled,
     };
@@ -375,6 +376,8 @@ struct Sampler<'a> {
     // Static preparation retains only one full source decoder at a time.
     picture_cache: Option<((String, String), Option<crate::sprites::PictureDecoder>)>,
     frames: FrameCache,
+    // A slot and the body may resolve to the same SHP with different palettes.
+    animation_images: FrameCache,
     shadows: FrameCache,
     cancelled: &'a dyn Fn() -> bool,
 }
@@ -517,7 +520,27 @@ impl Sampler<'_> {
                     .into_iter()
                     .find(|name| self.install.manager.contains(name));
                     if let Some(selected) = selected {
-                        self.shp_frame(&selected, start, budget.as_deref_mut())?
+                        let key = (name.to_owned(), start);
+                        if let Some(image) = self.animation_images.get(&key) {
+                            image.clone()
+                        } else {
+                            let (palette, _) = building_anim_palette(
+                                self.install,
+                                runtime,
+                                self.catalog.phobos,
+                                self.palette,
+                            );
+                            let image = decode_if_visible(
+                                self.install,
+                                &selected,
+                                start,
+                                &palette,
+                                budget.as_deref_mut(),
+                                self.animation_frames.is_some(),
+                            )?;
+                            self.animation_images.insert(key, image.clone());
+                            image
+                        }
                     } else {
                         ensure!(
                             self.animation_frames.is_none(),
@@ -850,6 +873,7 @@ pub(crate) fn sample_activity_layers(
             .and_then(|_| art.and_then(|art| art.bib_shape.as_deref())),
         picture_cache: None,
         frames: HashMap::new(),
+        animation_images: HashMap::new(),
         shadows: HashMap::new(),
         cancelled,
     };

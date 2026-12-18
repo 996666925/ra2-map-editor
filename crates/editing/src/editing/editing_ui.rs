@@ -522,20 +522,26 @@ impl Editor {
                                                     .overlay_frames
                                                     .contains_key(&(id.clone(), 0));
                                             let response = ui
-                                                .add_enabled_ui(index < 255 && ready, |ui| {
-                                                    ui.add_sized(
-                                                        [ui.available_width(), 40.],
-                                                        theme::catalog_row(
-                                                            format!(
-                                                                "{index}: {}",
-                                                                scene.catalog.object_label(id)
+                                                .add_enabled_ui(
+                                                    ready
+                                                        && self.document().is_some_and(|doc| {
+                                                            index < doc.base.overlay_type_limit()
+                                                        }),
+                                                    |ui| {
+                                                        ui.add_sized(
+                                                            [ui.available_width(), 40.],
+                                                            theme::catalog_row(
+                                                                format!(
+                                                                    "{index}: {}",
+                                                                    scene.catalog.object_label(id)
+                                                                ),
+                                                                self.tool == Tool::Overlay
+                                                                    && usize::from(self.overlay_id)
+                                                                        == index,
                                                             ),
-                                                            self.tool == Tool::Overlay
-                                                                && usize::from(self.overlay_id)
-                                                                    == index,
-                                                        ),
-                                                    )
-                                                })
+                                                        )
+                                                    },
+                                                )
                                                 .inner
                                                 .on_hover_text(format!(
                                                     "{}\n{detail}",

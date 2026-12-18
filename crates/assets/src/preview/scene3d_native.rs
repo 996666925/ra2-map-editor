@@ -596,6 +596,7 @@ fn native_raster_params_for_page(
         } else {
             params.body_tilt = Some(match aircraft.kind {
                 scene3d::AircraftRasterKind3d::Fly => vxl_raster::BodyTilt::FlyNormal {
+                    aircraft_pitch: 0.0,
                     pitch: aircraft.pitch_radians,
                     roll: aircraft.roll_radians,
                 },

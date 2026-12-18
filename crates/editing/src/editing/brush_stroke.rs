@@ -22,7 +22,7 @@ pub(super) struct StrokeSettings {
     pub(super) height_vertices: bool,
     pub(super) height_force: bool,
     pub(super) walls: bool,
-    pub(super) overlay: u8,
+    pub(super) overlay: u16,
     pub(super) frame: u8,
     pub(super) template_level: Option<u8>,
 }

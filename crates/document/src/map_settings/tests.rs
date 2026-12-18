@@ -4,6 +4,7 @@ use crate::{
     document::{Baseline, Target, TerrainValue, Value},
     new_map::NewMapOptions,
 };
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 fn document() -> MapDocument {
     let bytes = NewMapOptions {
         width: 40,
@@ -42,6 +43,98 @@ fn map_name_edits_preserve_map_data_roundtrip_utf8_and_undo() {
 }
 
 #[test]
+fn wide_overlay_packs_survive_save_history_resize_and_copy() {
+    let mut doc = document();
+    doc.set(Target::Overlay([23, 40]), Some(Value::Overlay(254, 255)))
+        .unwrap();
+    doc.commit("byte pack");
+    let narrow = doc.snapshot().bytes().unwrap();
+    assert_eq!(
+        map_file::load_from_bytes(narrow.clone())
+            .unwrap()
+            .basic
+            .new_ini_format,
+        Some(4)
+    );
+    for (x, id, frame) in [(24, 255, 9), (25, 300, 7), (26, 65534, 11)] {
+        doc.set(Target::Overlay([x, 40]), Some(Value::Overlay(id, frame)))
+            .unwrap();
+    }
+    doc.commit("word pack");
+    let bytes = doc.snapshot().bytes().unwrap();
+    let map = map_file::load_from_bytes(bytes.clone()).unwrap();
+    assert_eq!(map.basic.new_ini_format, Some(5));
+    assert_eq!(
+        map.overlays
+            .iter()
+            .map(|v| (v.rx, v.ry, v.overlay_id, v.frame))
+            .collect::<Vec<_>>(),
+        [
+            (23, 40, 254, 255),
+            (24, 40, 255, 9),
+            (25, 40, 300, 7),
+            (26, 40, 65534, 11)
+        ]
+    );
+    doc.undo();
+    assert_eq!(doc.snapshot().bytes().unwrap(), narrow);
+    doc.redo();
+    assert_eq!(doc.snapshot().bytes().unwrap(), bytes);
+    let mut doc = MapDocument::new(Baseline::parse(bytes.into(), &map).unwrap());
+    let mut options = Options::from_document(&doc);
+    options.height = 600;
+    options.local = [2, 4, 36, 590];
+    options.offset = [0, 540];
+    plan(&doc, options, &Footprints::new())
+        .unwrap()
+        .apply(&mut doc)
+        .unwrap();
+    assert_eq!(doc.base.overlay_type_limit(), 65535);
+    assert_eq!(doc.overlay([564, 580]), (255, 9));
+    let clip = crate::region::Clipboard::capture(
+        &doc,
+        &BTreeSet::from([[565, 580]]),
+        crate::region::RegionLayers::default(),
+    )
+    .unwrap();
+    clip.plan(&doc, [565, 581])
+        .unwrap()
+        .apply(&mut doc, true)
+        .unwrap();
+    doc.set(
+        Target::Overlay([564, 580]),
+        Some(Value::Overlay(NO_OVERLAY_ID, 0)),
+    )
+    .unwrap();
+    doc.commit("erase");
+    let map = map_file::load_from_bytes(doc.snapshot().bytes().unwrap()).unwrap();
+    assert_eq!(map.basic.new_ini_format, Some(5));
+    assert_eq!(map.overlays.len(), 4);
+    assert!(
+        map.overlays
+            .iter()
+            .any(|o| (o.rx, o.ry, o.overlay_id, o.frame) == (565, 581, 300, 7))
+    );
+    assert!(!map.overlays.iter().any(|o| o.overlay_id == 255));
+}
+
+#[test]
+fn legacy_coordinate_maps_refuse_word_overlay_promotion() {
+    let bytes = String::from_utf8(document().snapshot().bytes().unwrap())
+        .unwrap()
+        .replace("NewINIFormat=4", "NewINIFormat=3")
+        .into_bytes();
+    let map = map_file::load_from_bytes(bytes.clone()).unwrap();
+    let mut doc = MapDocument::new(Baseline::parse(bytes.clone().into(), &map).unwrap());
+    assert_eq!(doc.base.overlay_type_limit(), 255);
+    assert!(
+        doc.set(Target::Overlay([24, 40]), Some(Value::Overlay(255, 0)))
+            .is_err()
+    );
+    assert_eq!(doc.snapshot().bytes().unwrap(), bytes);
+}
+
+#[test]
 fn resizing_across_grid_layouts_preserves_high_cells_edits_and_undo() {
     let mut doc = document();
     let terrain = TerrainValue {
@@ -71,7 +164,7 @@ fn resizing_across_grid_layouts_preserves_high_cells_edits_and_undo() {
     let at = [564, 580];
     assert_eq!(doc.terrain(at), Some(terrain));
     assert_eq!(doc.overlay(at), (102, 3));
-    assert_eq!(doc.overlay([52, 581]), (255, 0));
+    assert_eq!(doc.overlay([52, 581]), (NO_OVERLAY_ID, 0));
     assert!(
         doc.records()
             .values()
@@ -378,8 +471,11 @@ fn crop_cannot_erase_waypoints_bridges_or_unrepresentable_script_destinations() 
             .any(|a| a.blocking && a.source == "Overlay 24")
     );
     assert!(!p.can_apply());
-    doc.set(Target::Overlay([40, 1]), Some(Value::Overlay(255, 0)))
-        .unwrap();
+    doc.set(
+        Target::Overlay([40, 1]),
+        Some(Value::Overlay(NO_OVERLAY_ID, 0)),
+    )
+    .unwrap();
     let mut action = mission::action(40, "0");
     for (i, value) in [34, 5, 4, 20].iter().enumerate() {
         action[i + 3] = value.to_string();

@@ -8,6 +8,7 @@ use anyhow::{Context, Result, ensure};
 use ra2_map_assets::terrain_library::TerrainCategory;
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 /// Boundary detection needs tile identity, not complete or valid TMP geometry.
 pub(crate) fn is_cliff(scene: &MapScene, value: TerrainValue) -> bool {
@@ -278,7 +279,7 @@ pub fn repair(
             continue;
         }
         ensure!(
-            doc.overlay(at).0 == 255,
+            doc.overlay(at).0 == NO_OVERLAY_ID,
             "{},{} 有覆盖物占用，未修正悬崖",
             at[0],
             at[1]

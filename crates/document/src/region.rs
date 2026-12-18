@@ -3,6 +3,7 @@ use crate::document::{Cell, MapDocument, Record, Target, TerrainValue, Value};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RegionLayers {
@@ -81,7 +82,7 @@ impl RegionLayers {
 pub struct RegionCell {
     pub at: Cell,
     pub terrain: Option<TerrainValue>,
-    pub overlay: Option<(u8, u8)>,
+    pub overlay: Option<(u16, u8)>,
     #[serde(default)]
     pub cell_tag: Option<Vec<u8>>,
 }
@@ -378,7 +379,10 @@ pub fn clear(doc: &mut MapDocument, clip: &Clipboard, clear_tile: i32) -> Result
                 )?;
             }
             if cell.overlay.is_some() {
-                doc.set(Target::Overlay(cell.at), Some(Value::Overlay(255, 0)))?;
+                doc.set(
+                    Target::Overlay(cell.at),
+                    Some(Value::Overlay(NO_OVERLAY_ID, 0)),
+                )?;
             }
         }
         for (id, _) in &clip.records {

@@ -2,6 +2,7 @@ use super::*;
 use crate::{agent::Agent, editing::Editor};
 use ra2_map_mcp::Call;
 use std::{sync::Arc, time::Instant};
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 fn setup() -> (
     ra2_map_assets::test_support::Fixture,
@@ -279,7 +280,7 @@ fn typed_resource_preview_apply_undo_and_failed_batch_are_atomic() {
     assert_eq!(
         cells
             .iter()
-            .filter(|&&at| editor.document().unwrap().overlay(at).0 != 255)
+            .filter(|&&at| editor.document().unwrap().overlay(at).0 != NO_OVERLAY_ID)
             .count(),
         10
     );
@@ -292,7 +293,7 @@ fn typed_resource_preview_apply_undo_and_failed_batch_are_atomic() {
     assert_eq!(
         cells
             .iter()
-            .filter(|&&at| editor.document().unwrap().overlay(at).0 != 255)
+            .filter(|&&at| editor.document().unwrap().overlay(at).0 != NO_OVERLAY_ID)
             .count(),
         10
     );

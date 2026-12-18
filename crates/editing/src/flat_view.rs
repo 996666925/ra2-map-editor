@@ -7,6 +7,7 @@ use crate::{
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
 use ra2_map_scene::{radar, terrain_tools};
 use std::collections::HashMap;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 pub struct FlatView {
     scene_key: (usize, usize),
@@ -259,7 +260,7 @@ impl FlatView {
                         Color32::LIGHT_BLUE,
                     );
                 }
-                if doc.overlay(at).0 != 255 {
+                if doc.overlay(at).0 != NO_OVERLAY_ID {
                     painter.circle_filled(
                         bounds.center() + egui::vec2(10., 0.) * camera.zoom,
                         (2. * camera.zoom).clamp(1., 4.),

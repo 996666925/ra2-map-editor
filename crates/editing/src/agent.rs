@@ -6,6 +6,7 @@ use ra2_map_mcp::{Call, Create, Mode, Operation, Revise, Scope, failure, identit
 use ra2_map_scene::{fill_tools, map::MapScene, placement, terrain_tools};
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 const MAX_SCOPE: usize = 4096;
 const MAX_PLANS: usize = 24;
@@ -2057,7 +2058,7 @@ fn run(
                             cells.contains(p)
                                 && !used.contains(p)
                                 && !avoid.contains(p)
-                                && document.overlay(*p).0 == 255
+                                && document.overlay(*p).0 == NO_OVERLAY_ID
                                 && fill_tools::paintable(
                                     scene,
                                     terrain_tools::value(document, scene, *p),
@@ -2078,7 +2079,7 @@ fn run(
                     ensure!(
                         area.iter().all(|p| cells.contains(p)
                             && !used.contains(p)
-                            && document.overlay(*p).0 == 255
+                            && document.overlay(*p).0 == NO_OVERLAY_ID
                             && fill_tools::paintable(
                                 scene,
                                 terrain_tools::value(document, scene, *p)
@@ -2119,7 +2120,7 @@ fn run(
                         .copied()
                         .filter(|at| {
                             !taken.contains(at)
-                                && document.overlay(*at).0 == 255
+                                && document.overlay(*at).0 == NO_OVERLAY_ID
                                 && fill_tools::paintable(
                                     scene,
                                     terrain_tools::value(document, scene, *at),
@@ -2149,7 +2150,7 @@ fn run(
                     ensure!(
                         cells.contains(at)
                             && !taken.contains(at)
-                            && document.overlay(*at).0 == 255
+                            && document.overlay(*at).0 == NO_OVERLAY_ID
                             && fill_tools::paintable(
                                 scene,
                                 terrain_tools::value(document, scene, *at)
@@ -2170,13 +2171,13 @@ fn run(
                 let selected = cells
                     .iter()
                     .copied()
-                    .filter(|at| !taken.contains(at) && document.overlay(*at).0 == 255)
+                    .filter(|at| !taken.contains(at) && document.overlay(*at).0 == NO_OVERLAY_ID)
                     .collect();
                 let plan = fill_tools::plan(document, scene, brush, selected, *auto_lat)?;
                 ensure!(
                     plan.edits.keys().all(|at| cells.contains(at)
                         && !taken.contains(at)
-                        && document.overlay(*at).0 == 255),
+                        && document.overlay(*at).0 == NO_OVERLAY_ID),
                     "Automatic LAT would extend outside the frozen region or touch occupied cells; enlarge scope or use auto_lat=false"
                 );
                 plan.apply(document)?;
@@ -2201,7 +2202,7 @@ fn run(
                 ensure!(
                     footprint(scene, &moved)?.iter().all(|p| cells.contains(p)
                         && !taken.contains(p)
-                        && document.overlay(*p).0 == 255
+                        && document.overlay(*p).0 == NO_OVERLAY_ID
                         && fill_tools::paintable(scene, terrain_tools::value(document, scene, *p))),
                     "Destination footprint outside scope or occupied"
                 );

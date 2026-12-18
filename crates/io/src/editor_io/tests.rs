@@ -1340,7 +1340,7 @@ fn session_and_spawn_preserve_all_extension_overrides_for_skirmish_and_campaign(
     let config = MapResources {
         npatch: ExtensionMode::Off,
         kratos: ExtensionMode::On,
-        phobos: ExtensionMode::Auto,
+        phobos: ExtensionMode::On,
         ..Default::default()
     };
     config.write(&source).unwrap();

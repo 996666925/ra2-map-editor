@@ -1,6 +1,7 @@
 use super::*;
 use crate::document::{Target, Value};
 use crate::test_support::{editor, terrain_scene};
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::RawInput {
     egui::RawInput {
@@ -50,7 +51,7 @@ fn undo_during_a_stroke_cancels_only_that_stroke_and_keeps_previous_history() {
     e.pointer(&scene, Some([20, 20]), true, true, false, None);
     assert_eq!(
         e.session.document.as_ref().unwrap().overlay([20, 20]).0,
-        255
+        NO_OVERLAY_ID
     );
     e.history(false, &scene);
     assert_eq!(

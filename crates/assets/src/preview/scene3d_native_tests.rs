@@ -481,6 +481,7 @@ fn aircraft_body_uses_secondary_fly_and_primary_rocket_with_independent_tilt() {
             scene3d::AircraftRasterKind3d::Fly => (
                 aircraft.secondary_facing,
                 vxl_raster::BodyTilt::FlyNormal {
+                    aircraft_pitch: 0.0,
                     pitch: aircraft.pitch_radians,
                     roll: aircraft.roll_radians,
                 },
@@ -520,6 +521,7 @@ fn aircraft_body_output_matches_strict_native_prepare_and_keeps_frame() {
             }) * 8,
             body_tilt: Some(match kind {
                 scene3d::AircraftRasterKind3d::Fly => vxl_raster::BodyTilt::FlyNormal {
+                    aircraft_pitch: 0.0,
                     pitch: a.pitch_radians,
                     roll: a.roll_radians,
                 },

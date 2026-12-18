@@ -44,13 +44,16 @@ fn wasm_panel_creates_an_extension_project_without_an_open_map() {
     assert!(harness.query_by_label("Module type").is_none());
     assert!(harness.query_by_label("Rules + UI").is_none());
     harness.get_by_label("Create project").click();
-    harness.run();
+    // The worker requests repaints while it runs. Wait for completion before
+    // asking the harness to settle the newly opened project.
+    harness.step();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while state.borrow().create_worker.is_some() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(2));
-        harness.run();
+        harness.step();
     }
     assert!(state.borrow().create_worker.is_none());
+    harness.run();
     assert!(harness.query_by_label("Project name").is_none());
     assert!(!harness.get_by_label("Build").accesskit_node().is_disabled());
     assert!(

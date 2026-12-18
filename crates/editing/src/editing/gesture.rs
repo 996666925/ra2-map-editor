@@ -1,5 +1,6 @@
 //! Pointer-driven map edits, frozen gesture inputs, and canvas previews.
 use super::*;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 /// A small content identity without cloning or serializing potentially map-sized cell sets.
 pub(super) fn interaction_cells(cells: impl IntoIterator<Item = Cell>) -> String {
@@ -598,7 +599,7 @@ impl Editor {
                                             };
                                             doc.set(
                                                 Target::Overlay(cell),
-                                                Some(Value::Overlay(255, 0)),
+                                                Some(Value::Overlay(NO_OVERLAY_ID, 0)),
                                             )?;
                                             changed.push(cell);
                                             Ok(changed)
@@ -618,7 +619,11 @@ impl Editor {
                                                 Target::Overlay(cell),
                                                 Some(Value::Overlay(
                                                     id,
-                                                    if id == 255 { 0 } else { stroke.frame },
+                                                    if id == NO_OVERLAY_ID {
+                                                        0
+                                                    } else {
+                                                        stroke.frame
+                                                    },
                                                 )),
                                             )?;
                                             Ok(vec![cell])
@@ -631,7 +636,7 @@ impl Editor {
                                         for changed in cells {
                                             self.gesture.feedback.insert(changed);
                                             let v = doc.overlay(changed);
-                                            if v.0 == 255 {
+                                            if v.0 == NO_OVERLAY_ID {
                                                 self.overlays.remove(&changed);
                                             } else {
                                                 self.overlays.insert(changed, v);

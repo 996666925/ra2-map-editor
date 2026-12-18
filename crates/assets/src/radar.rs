@@ -6,7 +6,7 @@ use vera20k_core::{
     rules::{
         art_data,
         effect_asset_catalog::load_overlay_shape,
-        overlay_types::{OverlayTypeRegistry, overlay_radar_channel_order},
+        overlay_types::{NO_OVERLAY_ID, OverlayTypeRegistry, overlay_radar_channel_order},
         ruleset::RuleSet,
         terrain_object_type::TerrainObjectType,
     },
@@ -15,7 +15,7 @@ use vera20k_core::{
 pub type Pair = ([u8; 3], [u8; 3]);
 pub struct Palette {
     pub overlays: OverlayTypeRegistry,
-    pub headers: HashMap<(u8, u8), [u8; 3]>,
+    pub headers: HashMap<(u16, u8), [u8; 3]>,
     pub terrain: HashMap<String, TerrainObjectType>,
 }
 impl Default for Palette {
@@ -28,10 +28,14 @@ impl Default for Palette {
     }
 }
 impl Palette {
+    pub(crate) fn overlay_ids(overlays: &OverlayTypeRegistry) -> std::ops::Range<u16> {
+        0..u16::try_from(overlays.len()).unwrap_or(NO_OVERLAY_ID)
+    }
+
     pub fn load(rules: &RuleSet, manager: &AssetManager, theater: &str, extension: &str) -> Self {
         let overlays = rules.overlay_registry().clone();
         let mut headers = HashMap::new();
-        for id in 0..=u8::MAX {
+        for id in Self::overlay_ids(&overlays) {
             let Some(name) = overlays.name(id) else {
                 continue;
             };
@@ -69,7 +73,7 @@ impl Palette {
 
     /// GenerateTerrainPreview6413C9..6416EF: SHP-header/type colour and density,
     /// using the engine's actual packed-surface mixer rather than editor dots.
-    pub fn overlay(&self, id: u8, stage: u8, ground: Pair) -> Option<Pair> {
+    pub fn overlay(&self, id: u16, stage: u8, ground: Pair) -> Option<Pair> {
         let flags = self.overlays.flags(id)?;
         let declared = pack(flags.radar_color.unwrap_or([0; 3]));
         let header = pack(self.headers.get(&(id, stage)).copied().unwrap_or([0; 3]));

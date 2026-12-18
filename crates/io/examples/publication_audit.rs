@@ -62,7 +62,7 @@ fn main() -> Result<()> {
         .overlays
         .iter()
         .position(|n| n.eq_ignore_ascii_case("BRIDGE1"))
-        .context("no BRIDGE1")? as u8;
+        .context("no BRIDGE1")? as u16;
     for x in 37..=44 {
         doc.set(
             Target::Overlay([x, 40]),

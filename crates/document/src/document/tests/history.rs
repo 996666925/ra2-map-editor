@@ -1,4 +1,5 @@
 use super::*;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
 fn prepared_replacement_rejects_stale_results_and_preserves_atomic_history() {
@@ -145,7 +146,7 @@ fn scratch_fork_preserves_pending_state_without_copying_history() {
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
     doc.commit("original");
     doc.undo();
-    assert_eq!(doc.overlay([2, 2]), (255, 0));
+    assert_eq!(doc.overlay([2, 2]), (NO_OVERLAY_ID, 0));
 }
 
 #[test]

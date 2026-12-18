@@ -14,6 +14,7 @@ use std::{
     time::Instant,
 };
 use vera20k_core::map::bridge_facts::high_bridge_stamp_for_overlay;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 fn render(
     install: &mut Install,
     doc: &MapDocument,
@@ -128,7 +129,7 @@ fn main() -> Result<()> {
     for c in &scene.cells {
         let at = [c.rx, c.ry];
         if high_bridge_stamp_for_overlay(doc.overlay(at).0).is_some() {
-            doc.set(Target::Overlay(at), Some(Value::Overlay(255, 0)))?;
+            doc.set(Target::Overlay(at), Some(Value::Overlay(NO_OVERLAY_ID, 0)))?;
         }
     }
     doc.commit("erase bridgeheads and deck");

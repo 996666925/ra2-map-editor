@@ -1116,6 +1116,7 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
     let loaded = if voxel {
         voxel_image(
             install,
+            catalog,
             &image,
             catalog
                 .art
@@ -1137,7 +1138,8 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
                     );
                     return decode_shp(install, name, &palette);
                 }
-                let mut custom_palette = techno_palette(install, catalog, metadata_image);
+                let mut custom_palette =
+                    object_custom_palette(install, catalog, section, metadata_image);
                 if section == "Animations" && custom_palette.is_none() {
                     custom_palette = install
                         .manager
@@ -1213,6 +1215,23 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
         },
     }
 }
+pub(crate) fn object_custom_palette(
+    install: &Install,
+    catalog: &Catalog,
+    section: &str,
+    image: &str,
+) -> Option<Palette> {
+    if section == "Terrain" {
+        // Match overlay_atlas::terrain_custom_palette, including its theater suffix.
+        if !catalog.phobos {
+            return None;
+        }
+        let name = catalog.art.techno_palette(image)?;
+        return load_palette(install, &format!("{name}{}.pal", install.theater.extension));
+    }
+    techno_palette(install, catalog, image)
+}
+
 pub(crate) fn techno_palette(install: &Install, catalog: &Catalog, image: &str) -> Option<Palette> {
     let file = crate::infantry_appearance::techno_palette_filename(
         catalog,
@@ -1360,9 +1379,22 @@ pub(crate) fn decode_shp_frame(
         rgba,
     })
 }
-fn voxel_image(install: &Install, image: &str, use_buffer: bool) -> Result<DecodedImage> {
-    crate::map_sprites::voxel_frames(install, image, false, false, [0; 3], use_buffer)
-        .map(|frames| (*frames[0]).clone())
+fn voxel_image(
+    install: &Install,
+    catalog: &Catalog,
+    image: &str,
+    use_buffer: bool,
+) -> Result<DecodedImage> {
+    crate::map_sprites::voxel_frames(
+        install,
+        catalog.voxel_light,
+        image,
+        false,
+        false,
+        [0; 3],
+        use_buffer,
+    )
+    .map(|frames| (*frames[0]).clone())
 }
 
 #[cfg(test)]

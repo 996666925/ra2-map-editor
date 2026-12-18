@@ -7,7 +7,7 @@ mod model_uv_tests;
 use crate::{
     assets::{AssetInfo, DecodedImage, Install},
     catalog::Catalog,
-    sprites::{SpritePalette, building_palette, decode_shp_frame, techno_palette},
+    sprites::{SpritePalette, building_palette, decode_shp_frame},
 };
 use anyhow::{Context, Result, ensure};
 use glam::{Mat3, Mat4, Vec3, Vec4};
@@ -231,6 +231,7 @@ pub(crate) fn load(
             } else if preview.voxel {
                 match voxel_frames(
                     install,
+                    catalog.voxel_light,
                     &image_id,
                     catalog
                         .rules
@@ -590,6 +591,7 @@ pub(crate) fn load_water(
             // supplies geometry and its ordinary base gun pair (Ares73B4A0).
             let facings = voxel_frames(
                 install,
+                catalog.voxel_light,
                 &appearance.image,
                 appearance.turret,
                 true,
@@ -616,9 +618,43 @@ pub(crate) fn load_water(
     Ok(result)
 }
 
+/// A building slot can use a different drawer from its parent even for
+/// the same SHP frame. Only the parent drawer inherits the building remap.
+fn building_anim_palette(
+    install: &Install,
+    runtime: Option<&art_data::AnimTypeRuntimeConfig>,
+    phobos: bool,
+    parent: &Palette,
+) -> (Palette, bool) {
+    let tiled = runtime.is_some_and(|r| r.tiled);
+    if !tiled && ra2_map_voxel::building_anim_cell_drawer(runtime, phobos) {
+        return (parent.clone(), true);
+    }
+    let custom = runtime.and_then(|r| {
+        if tiled {
+            phobos.then(|| r.phobos_custom_palette()).flatten()
+        } else if !r.is_veins {
+            r.custom_palette()
+        } else {
+            None
+        }
+    });
+    let load = |name: &str| Palette::from_bytes(install.manager.get_ref(name)?).ok();
+    let palette = custom
+        .and_then(|name| load(&name.replacen("~~~", install.theater.extension, 1)))
+        .or_else(|| {
+            if !tiled && runtime.is_some_and(|r| r.alt_palette) {
+                Some(install.theater.unit_palette.clone())
+            } else {
+                load("anim.pal")
+            }
+        })
+        .unwrap_or_else(|| parent.clone());
+    (palette, false)
+}
+
 /// Slot 9 is read from RULES, separately from ART's idle/active animations.
-/// Use the same facing table as Simulation::aim_building_turret_anim; the
-/// healthy turret is held at that frame rather than played as an animation.
+/// Hold the first idle frame for each facing in the simulation's direction table.
 fn building_shp_turret(
     install: &Install,
     catalog: &Catalog,
@@ -649,13 +685,8 @@ fn building_shp_turret(
         .find(|name| install.manager.contains(name))?;
     let offsets = catalog.art.draw_offsets(&config.anim_type);
     let runtime = catalog.art.anim_runtime_config(&config.anim_type)?;
-    let selected_palette = if runtime.should_use_cell_drawer {
-        palette.clone()
-    } else if runtime.alt_palette {
-        install.theater.unit_palette.clone()
-    } else {
-        Palette::from_bytes(install.manager.get_ref("anim.pal")?).ok()?
-    };
+    let (selected_palette, remap) =
+        building_anim_palette(install, Some(runtime), catalog.phobos, palette);
     let (dx, dy) = vera20k_core::util::pixel_conversion::PixelConversionBounds::default()
         .offset_to_leptons(config.x, config.y);
     // Positive authored map coordinates use the native integer projection of
@@ -667,7 +698,15 @@ fn building_shp_turret(
     let facings = vera20k_core::util::direction_tables::DRAGON_FRAME_TABLE
         .iter()
         .map(|&frame| {
-            let physical = usize::try_from(frame.wrapping_add(runtime.start)).ok()?;
+            // First powered idle frame of this facing's Phobos block.
+            let frame = if catalog.phobos {
+                let mut art = vera20k_core::sim::building_art::BuildingArt::default();
+                art.draw_turret_anim(frame, false, object);
+                art.turret_anim_draw_frame()?
+            } else {
+                frame
+            };
+            let physical = usize::try_from(frame.checked_add(runtime.start)?).ok()?;
             let mut image = decode_shp_frame(install, name, &selected_palette, physical).ok()?;
             let shadow = (runtime.shadow && !runtime.flat)
                 .then(|| embedded_shadow(install, &image, &selected_palette))
@@ -689,6 +728,11 @@ fn building_shp_turret(
                     current_frame: frame,
                     end_frame: runtime.loaded_end(image.info.count as i32),
                     explicit_translucency: runtime.translucency,
+                    phobos_translucency: catalog.phobos.then(|| {
+                        i32::from(art_data::phobos_anim_translucency_level(
+                            runtime, frame, false,
+                        ))
+                    }),
                     instance_ramp: 0,
                 },
             );
@@ -707,7 +751,7 @@ fn building_shp_turret(
         z_adjust: config.z_adjust,
         y_draw_offset: offsets.1,
         flat: runtime.flat,
-        remap: runtime.should_use_cell_drawer,
+        remap,
         normal_light: runtime.use_normal_light,
         blend,
         shadows,
@@ -734,6 +778,7 @@ fn building_gun_frames(
     let params: Vec<_> = (0..32)
         .map(|step| VxlRenderParams {
             facing: step * 8,
+            light: catalog.voxel_light,
             use_buffer: catalog.art.use_buffer(image),
             ..Default::default()
         })
@@ -870,7 +915,7 @@ fn object_palette(
     section: &str,
     id: &str,
 ) -> Palette {
-    techno_palette(install, catalog, image).unwrap_or_else(|| {
+    crate::sprites::object_custom_palette(install, catalog, section, image).unwrap_or_else(|| {
         if section == "Terrain" {
             if catalog
                 .rules
@@ -1249,6 +1294,7 @@ fn combine4(a: [f32; 4], b: [f32; 4], c: [f32; 4], weights: [f32; 3]) -> [f32; 4
 
 pub(crate) fn voxel_frames(
     install: &Install,
+    light: ra2_map_voxel::vxl_normals::VxlLight,
     image: &str,
     turret: bool,
     all_facings: bool,
@@ -1291,6 +1337,7 @@ pub(crate) fn voxel_frames(
     let params: Vec<_> = (0..if all_facings { 32 } else { 1 })
         .map(|step| VxlRenderParams {
             facing: step * 8,
+            light,
             use_buffer,
             ..Default::default()
         })

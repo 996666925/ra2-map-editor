@@ -1,4 +1,5 @@
 use super::*;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
 fn erase_bridge_heads_restores_cliffs_from_saved_native_templates() {
@@ -202,7 +203,7 @@ fn erase_bridgehead_continues_adjacent_water_instead_of_dry_floor() {
                 }
             }
             for at in bridge.overlays.keys() {
-                doc.set(Target::Overlay(*at), Some(Value::Overlay(255, 0)))
+                doc.set(Target::Overlay(*at), Some(Value::Overlay(NO_OVERLAY_ID, 0)))
                     .unwrap();
             }
             let mut water_restored = false;

@@ -6,6 +6,7 @@ use ra2_map_document::{
     new_map::NewMapOptions,
     source::SourceMap,
 };
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 static COMPOSITION_WORKER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -86,7 +87,10 @@ fn setup(
         .add_record("Units", [40, 40], "Neutral", "TANK")
         .unwrap();
     original
-        .set(Target::Overlay([40, 40]), Some(Value::Overlay(255, 7)))
+        .set(
+            Target::Overlay([40, 40]),
+            Some(Value::Overlay(NO_OVERLAY_ID, 7)),
+        )
         .unwrap();
     original.commit("original");
     let mut install = fixture.install();

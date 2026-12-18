@@ -2,6 +2,53 @@ use super::*;
 use crate::test_support::Fixture;
 
 #[test]
+fn overlay_ordinals_follow_engine_allocation_across_the_byte_boundary() {
+    let fixture = Fixture::new();
+    let mut rules = String::from("[OverlayTypes]\n");
+    for i in 0..255 {
+        rules.push_str(&format!("{i}=TEST{i}\n"));
+    }
+    rules.push_str("300=TEST0\n301=TIB01\n302=GEM01\n");
+    std::fs::write(fixture.0.join("artmd.ini"), b"[TEST0]\n").unwrap();
+    std::fs::write(fixture.0.join("rulesmd.ini"), rules).unwrap();
+    let install = fixture.install();
+    let catalog = Catalog::load(&install.manager, &install.theater);
+    let map = IniFile::from_str("[Map]\nTheater=TEMPERATE\n");
+    let native = crate::mission_resources::scenario_registries_with_art(
+        &install.manager,
+        &map,
+        false,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(native.radar.overlays.name(255), Some("TIB01"));
+    assert_eq!(catalog.ore, Some(255));
+    assert_eq!(catalog.gems, Some(256));
+    assert_eq!(catalog.overlays.len(), native.radar.overlays.len());
+    assert_eq!(catalog.overlays[255], "TIB01");
+
+    let map = IniFile::from_str(
+        "[Map]\nTheater=TEMPERATE\n[OverlayTypes]\n0=EXTRA\n1=TEST0\n[EXTRA]\nName=New Overlay\n",
+    );
+    let native = crate::mission_resources::scenario_registries_with_art(
+        &install.manager,
+        &map,
+        false,
+        None,
+        None,
+    )
+    .unwrap();
+    let mut scenario = catalog.with_map_ini(&map);
+    Arc::make_mut(&mut scenario).install_radar(native.radar);
+    assert_eq!(scenario.ore, Some(255));
+    assert_eq!(scenario.gems, Some(256));
+    assert_eq!(scenario.overlays[257], "EXTRA");
+    assert_eq!(scenario.object_name("EXTRA"), "New Overlay");
+    assert_eq!(catalog.overlays.len(), 257);
+}
+
+#[test]
 fn water_vehicle_turret_uses_selected_type_offset_with_aliased_geometry() {
     let fixture = Fixture::with_water_vehicle();
     for name in ["watermodel.vxl", "watermodeltur.vxl"] {
@@ -612,7 +659,11 @@ fn voxel_turret_offsets_follow_processed_phobos_switch() {
     let rules = std::fs::read_to_string(&rules_path)
         .unwrap()
         .replace("[ROBO]", "[ROBO]\nWaterImage=WATER");
-    std::fs::write(&rules_path, format!("{rules}\n[General]\nPhobos=yes\n")).unwrap();
+    std::fs::write(
+        &rules_path,
+        format!("{rules}\n[General]\nPhobos=yes\n[AudioVisual]\nUseFixedVoxelLighting=yes\n"),
+    )
+    .unwrap();
     let art_path = fixture.0.join("artmd.ini");
     let art = std::fs::read_to_string(&art_path).unwrap();
     std::fs::write(
@@ -623,6 +674,10 @@ fn voxel_turret_offsets_follow_processed_phobos_switch() {
     let mut install = fixture.install();
     let catalog = Catalog::load(&install.manager, &install.theater);
     assert!(catalog.phobos);
+    assert_eq!(
+        catalog.voxel_light,
+        ra2_map_voxel::vxl_normals::VxlLight::from_settings(None, true)
+    );
     assert_eq!(catalog.turret_offset("WATER"), [128, 64, -32]);
     assert_eq!(catalog.turret_offset("MISSING"), [0; 3]);
     let off_map = IniFile::from_str("[General]\nPhobos=no\n");
@@ -637,6 +692,7 @@ fn voxel_turret_offsets_follow_processed_phobos_switch() {
     install.manager.set_phobos_setting(PhobosSetting::Off);
     let off = Catalog::load(&install.manager, &install.theater);
     assert!(!off.phobos, "the launch override must win over game data");
+    assert_eq!(off.voxel_light, Default::default());
     assert_eq!(off.turret_offset("WATER"), [128, 0, 0]);
     assert_eq!(off.water_images["ROBO"].turret_offset, [128, 0, 0]);
 }

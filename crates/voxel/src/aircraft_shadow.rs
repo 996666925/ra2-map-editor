@@ -157,6 +157,7 @@ mod tests {
             ground_walk_blocked: false,
             terrain_object_blocks: false,
             terrain_object_occupation: None,
+            terrain_object_minimap_color: None,
             overlay_blocks: false,
             overlay_zone_type: None,
             outside_playfield: false,

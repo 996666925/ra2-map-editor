@@ -32,6 +32,7 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 use vera20k_core::{
     assets::tmp_file::TmpFile,
     map::{
@@ -427,7 +428,7 @@ fn slope_case(
                         };
                         let n = [x, y];
                         free(n)
-                            && doc.overlay(n).0 == 0xff
+                            && doc.overlay(n).0 == NO_OVERLAY_ID
                             && doc.terrain(n).is_some_and(|v| v.level == base)
                             && terrain
                                 .cell(x, y)
@@ -862,7 +863,7 @@ fn main() -> Result<()> {
                 && !real.ground_walk_blocked
                 && usable(&scene, &doc, at)
                 && !occupied.contains(&at)
-                && doc.overlay(at).0 == 0xff
+                && doc.overlay(at).0 == NO_OVERLAY_ID
                 && doc.terrain(at).is_some_and(|v| {
                     v.tile == real.source_tile_index && v.sub == real.source_sub_tile
                 })

@@ -5,6 +5,7 @@ use crate::{
     editing::Tool,
     editor_io::{self, Expected, Job},
 };
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 mod base_nodes_smoke;
 mod map_settings_smoke;
 #[derive(Default)]
@@ -163,7 +164,7 @@ impl MapView {
                             .cells
                             .iter()
                             .all(|c| doc.terrain([c.rx, c.ry]).is_some()
-                                && doc.overlay([c.rx, c.ry]) == (255, 0)),
+                                && doc.overlay([c.rx, c.ry]) == (NO_OVERLAY_ID, 0)),
                         "空白地图地形或覆盖物缺失"
                     );
                     std::fs::write(output.join("blank.map"), scene.source.bytes())?;

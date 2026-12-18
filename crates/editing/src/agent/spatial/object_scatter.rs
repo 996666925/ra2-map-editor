@@ -1,5 +1,6 @@
 //! Seeded placement uses the same property and occupancy checks as individual objects.
 use super::*;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
@@ -77,7 +78,7 @@ pub(super) fn prepare(
                 !scope.contains(cell)
                     || used.contains(cell)
                     || avoid.contains(cell)
-                    || doc.overlay(*cell).0 != 255
+                    || doc.overlay(*cell).0 != NO_OVERLAY_ID
             }) {
                 continue;
             }

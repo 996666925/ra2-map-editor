@@ -3,6 +3,7 @@ use crate::agent::Agent;
 use ra2_map_mcp::Call;
 use ra2_map_scene::terrain_tools::TerrainMode;
 use std::time::Instant;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 fn setup() -> (
     ra2_map_assets::test_support::Fixture,
@@ -366,7 +367,7 @@ fn mirrored_roads_keep_parent_edits_outside_the_operation_and_reflect_resolved_r
         expected.snapshot().bytes().unwrap()
     );
     assert_eq!(doc.overlay([110, 90]), (1, 0));
-    assert_eq!(doc.overlay([90, 110]), (255, 0));
+    assert_eq!(doc.overlay([90, 110]), (NO_OVERLAY_ID, 0));
     drop(editor);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -513,7 +514,7 @@ fn ordinary_overlay_and_erase_apply_the_reflected_logical_selection_once() {
         .overlays
         .iter()
         .position(|id| id == &type_id)
-        .unwrap() as u8;
+        .unwrap() as u16;
     let mut doc = editor.document().unwrap().fork();
     apply_explicit(
         &mut doc,
@@ -538,8 +539,8 @@ fn ordinary_overlay_and_erase_apply_the_reflected_logical_selection_once() {
         &BTreeSet::from([source]),
     )
     .unwrap();
-    assert_eq!(doc.overlay(source), (255, 0));
-    assert_eq!(doc.overlay(reflected), (255, 0));
+    assert_eq!(doc.overlay(source), (NO_OVERLAY_ID, 0));
+    assert_eq!(doc.overlay(reflected), (NO_OVERLAY_ID, 0));
     apply_explicit(
         &mut doc,
         &scene,

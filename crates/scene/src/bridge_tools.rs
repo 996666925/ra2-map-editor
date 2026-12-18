@@ -12,6 +12,7 @@ use vera20k_core::map::{
     bridge_facts::{BridgeStampFamily, high_bridge_stamp_for_overlay},
     cell_index::MAX_CELL_SIDE,
 };
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 use vera20k_core::rules::terrain_rules::{LandType, tmp_terrain_to_land_type};
 use vera20k_core::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS;
 
@@ -22,7 +23,7 @@ pub(crate) fn deck_level(base: u8) -> i16 {
 /// Leave resolved high-bridge overlays in place during ground height edits.
 pub(crate) fn height_editable_overlay(doc: &MapDocument, scene: &MapScene, at: Cell) -> bool {
     let id = doc.overlay(at).0;
-    id == 255
+    id == NO_OVERLAY_ID
         || scene
             .authored_bridge_decks
             .get(&at)
@@ -36,7 +37,7 @@ pub(crate) fn authored_deck_level(
     scene: &MapScene,
     at: Cell,
     level_at: impl Fn(Cell) -> u8,
-    overlay_at: impl Fn(Cell) -> u8,
+    overlay_at: impl Fn(Cell) -> u16,
 ) -> Option<i16> {
     let anchor_deck = |anchor: Cell| {
         let id = overlay_at(anchor);
@@ -60,7 +61,7 @@ pub(crate) fn prospective_deck_level(
     scene: &MapScene,
     at: Cell,
     terrain_at: impl Fn(Cell) -> Option<TerrainValue>,
-    overlay_at: impl Fn(Cell) -> u8,
+    overlay_at: impl Fn(Cell) -> u16,
 ) -> Option<i16> {
     let stamp_at = |at| {
         let id = overlay_at(at);
@@ -224,7 +225,7 @@ fn cell(a: Cell, x: i32, y: i32) -> Result<Cell> {
     );
     Ok([x as u16, y as u16])
 }
-fn overlay_name(id: u8) -> String {
+fn overlay_name(id: u16) -> String {
     match id {
         24 => "BRIDGE1".into(),
         25 => "BRIDGE2".into(),
@@ -236,7 +237,7 @@ fn overlay_name(id: u8) -> String {
     }
 }
 
-pub(crate) fn standard_overlay(scene: &MapScene, id: u8) -> bool {
+pub(crate) fn standard_overlay(scene: &MapScene, id: u16) -> bool {
     let expected = overlay_name(id);
     !expected.is_empty()
         && scene
@@ -246,7 +247,7 @@ pub(crate) fn standard_overlay(scene: &MapScene, id: u8) -> bool {
             .is_some_and(|name| name.eq_ignore_ascii_case(&expected))
 }
 
-fn overlay(scene: &MapScene, id: u8, frame: u8) -> Result<()> {
+fn overlay(scene: &MapScene, id: u16, frame: u8) -> Result<()> {
     let name = scene
         .catalog
         .overlays
@@ -269,11 +270,11 @@ fn overlay(scene: &MapScene, id: u8, frame: u8) -> Result<()> {
     Ok(())
 }
 
-fn low_overlay(scene: &MapScene, id: u8) -> bool {
+fn low_overlay(scene: &MapScene, id: u16) -> bool {
     matches!(id, 74..=101 | 205..=232) && standard_overlay(scene, id)
 }
 
-fn high_overlay(scene: &MapScene, id: u8) -> bool {
+fn high_overlay(scene: &MapScene, id: u16) -> bool {
     matches!(id, 24 | 25 | 237 | 238) && standard_overlay(scene, id)
 }
 
@@ -537,8 +538,8 @@ pub fn erase_head(doc: &MapDocument, scene: &MapScene, at: Cell) -> Result<Optio
         selection.insert(p);
         let overlay = doc.overlay(p);
         if scene.high_bridge_overlay_ids.contains(&overlay.0) {
-            scratch.set(Target::Overlay(p), Some(Value::Overlay(255, 0)))?;
-            result.overlays.insert(p, (255, 0));
+            scratch.set(Target::Overlay(p), Some(Value::Overlay(NO_OVERLAY_ID, 0)))?;
+            result.overlays.insert(p, (NO_OVERLAY_ID, 0));
         }
     }
     let restored = crate::cliff_authoring::repair(&scratch, scene, &selection)?;
@@ -683,7 +684,7 @@ fn low_deck(
     b: Cell,
     kind: BridgeKind,
     along_x: bool,
-) -> Result<BTreeMap<Cell, (u8, u8)>> {
+) -> Result<BTreeMap<Cell, (u16, u8)>> {
     let axis = usize::from(!along_x);
     let first = if kind == BridgeKind::LowWood { 74 } else { 205 };
     let mut overlays = BTreeMap::new();
@@ -693,7 +694,7 @@ fn low_deck(
         } else if coordinate == b[axis] {
             if along_x { 18 } else { 24 }
         } else {
-            (if along_x { 0 } else { 9 }) + (coordinate % 4) as u8
+            (if along_x { 0 } else { 9 }) + (coordinate % 4)
         };
         for side in -1..=1 {
             let anchor = if along_x {
@@ -848,7 +849,7 @@ pub fn repair_hut_records(
                 doc.check_cell(cell).is_ok()
                     && !plan.edits.contains_key(&cell)
                     && !plan.overlays.contains_key(&cell)
-                    && doc.overlay(cell).0 == 255
+                    && doc.overlay(cell).0 == NO_OVERLAY_ID
                     && {
                         let ground = plan
                             .edits
@@ -1171,7 +1172,7 @@ fn plan_with_footprint(
         doc.check_cell(at)?;
         let id = doc.overlay(at).0;
         ensure!(
-            id == 255 || standard_overlay(scene, id),
+            id == NO_OVERLAY_ID || standard_overlay(scene, id),
             "{},{} 已有覆盖物，未放置桥梁",
             at[0],
             at[1]

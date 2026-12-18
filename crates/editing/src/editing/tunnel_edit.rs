@@ -10,6 +10,7 @@ use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, Color32, Stroke};
 use ra2_map_assets::{catalog::TerrainBrush, terrain_library::TerrainCategory};
 use std::collections::{BTreeMap, BTreeSet};
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 const MAX_PATH_STEPS: usize = 99;
 const PORTAL_BACKUP_SECTION: &str = "TunnelPortalBackup";
@@ -733,7 +734,7 @@ fn tunnel_portal_edits(
                 tr!("洞口与另一条隧道的洞口重叠")
             );
             ensure!(
-                doc.overlay(at).0 == 255 && !object_cells.contains(&at),
+                doc.overlay(at).0 == NO_OVERLAY_ID && !object_cells.contains(&at),
                 "隧道口素材覆盖到现有对象或覆盖物"
             );
             edits.insert(at, value);

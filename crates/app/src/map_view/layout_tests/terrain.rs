@@ -1,4 +1,5 @@
 use super::*;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
 fn flatten_canvas_routes_arrows_to_height_and_keeps_wheel_zoom_without_terrain_edits() {
@@ -205,7 +206,10 @@ fn overlay_canvas_drag_keeps_tracking_outside_the_map() {
     assert!(view.editor.gesture_active());
     frame(&mut view, vec![button(end_pos, false)]);
     for at in path {
-        assert_eq!(view.editor.document().unwrap().overlay(at), (255, 0));
+        assert_eq!(
+            view.editor.document().unwrap().overlay(at),
+            (NO_OVERLAY_ID, 0)
+        );
     }
     view.editor.history(false, &scene);
     for at in path {

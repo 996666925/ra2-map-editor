@@ -118,6 +118,7 @@ pub struct TerrainSubtile {
 pub struct Catalog {
     /// Effective engine switch after installation and scenario overrides.
     pub phobos: bool,
+    pub voxel_light: ra2_map_voxel::vxl_normals::VxlLight,
     pub wall_buildings: vera20k_core::rules::ruleset::GeneralBuildingTypes,
     pub radar: Arc<crate::radar::Palette>,
     /// Per-InfantryType retained banks projected by the production Rules owner.
@@ -156,13 +157,14 @@ pub struct Catalog {
     pub overlays: Vec<String>,
     pub raw_tiles: BTreeMap<u16, i32>,
     pub defaults: Vec<TileKey>,
-    pub ore: Option<u8>,
-    pub gems: Option<u8>,
+    pub ore: Option<u16>,
+    pub gems: Option<u16>,
 }
 impl Default for Catalog {
     fn default() -> Self {
         Self {
             phobos: false,
+            voxel_light: Default::default(),
             wall_buildings: Default::default(),
             radar: Default::default(),
             infantry_appearances: BTreeMap::new(),
@@ -284,6 +286,14 @@ impl Catalog {
                 .find(|name| name.eq_ignore_ascii_case(id))
                 .and_then(|name| self.rules.section(name))
         });
+        self.localized_name(id, rules)
+    }
+
+    fn localized_name<'a>(
+        &'a self,
+        id: &'a str,
+        rules: Option<&'a vera20k_core::rules::ini_parser::IniSection>,
+    ) -> &'a str {
         rules
             .and_then(|rules| rules.read_name("UIName", 32))
             .and_then(|label| self.strings.as_ref()?.get(label))
@@ -521,13 +531,13 @@ impl Catalog {
         }
         palette
     }
-    pub fn ore_family(&self, id: u8) -> bool {
+    pub fn ore_family(&self, id: u16) -> bool {
         self.family(id, "TIB", 20)
     }
-    pub fn gem_family(&self, id: u8) -> bool {
+    pub fn gem_family(&self, id: u16) -> bool {
         self.family(id, "GEM", 12)
     }
-    fn family(&self, id: u8, prefix: &str, max: u8) -> bool {
+    fn family(&self, id: u16, prefix: &str, max: u8) -> bool {
         self.overlays.get(usize::from(id)).is_some_and(|name| {
             name.get(..prefix.len())
                 .is_some_and(|part| part.eq_ignore_ascii_case(prefix))
@@ -586,6 +596,7 @@ impl Catalog {
         if let Ok(registries) = crate::mission_resources::scenario_registries_with_art(
             manager, &map, false, None, extra_art,
         ) {
+            catalog.install_radar(registries.radar);
             catalog.infantry_appearances = registries.infantry_appearances;
             catalog.aircraft_appearances = registries.aircraft_appearances;
             catalog.vehicle_appearances = registries.vehicle_appearances;
@@ -595,6 +606,7 @@ impl Catalog {
             catalog.alternate_theater_shps = registries.alternate_theater_shps;
             catalog.water_images = registries.water_images;
             catalog.phobos = registries.phobos;
+            catalog.voxel_light = registries.voxel_light;
             catalog.wall_buildings = registries.wall_buildings;
             catalog.mission_country_indices = registries.countries;
             catalog.mission_country_names = registries.country_names;
@@ -669,16 +681,29 @@ impl Catalog {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        self.ore = self
-            .overlays
-            .iter()
-            .position(|id| id.eq_ignore_ascii_case("TIB01"))
-            .and_then(|i| u8::try_from(i).ok());
-        self.gems = self
-            .overlays
-            .iter()
-            .position(|id| id.eq_ignore_ascii_case("GEM01"))
-            .and_then(|i| u8::try_from(i).ok());
+        self.refresh_overlay_indices();
+    }
+
+    /// Brushes, resource tools and radar must index the same processed slots.
+    /// Repeated names and scenario passes can differ from merged INI order.
+    pub fn install_radar(&mut self, radar: Arc<crate::radar::Palette>) {
+        self.overlays = crate::radar::Palette::overlay_ids(&radar.overlays)
+            .map(|id| radar.overlays.name(id).unwrap_or_default().to_owned())
+            .collect();
+        self.radar = radar;
+        self.refresh_overlay_indices();
+    }
+
+    fn refresh_overlay_indices(&mut self) {
+        self.overlays.truncate(usize::from(u16::MAX));
+        let find = |name: &str| {
+            self.overlays
+                .iter()
+                .position(|id| id.eq_ignore_ascii_case(name))
+                .map(|i| i as u16)
+        };
+        self.ore = find("TIB01");
+        self.gems = find("GEM01");
         self.refresh_object_names();
     }
 
@@ -691,7 +716,9 @@ impl Catalog {
             .map(|id| {
                 (
                     id.to_ascii_uppercase(),
-                    crate::chinese::simplified(self.raw_object_name(id)),
+                    // The registry already supplies the canonical ID. Avoid
+                    // scanning all 65k slots for each type without a section.
+                    crate::chinese::simplified(self.localized_name(id, self.rules.section(id))),
                 )
             })
             .collect();
@@ -764,26 +791,17 @@ impl Catalog {
         }
         let extras = std::mem::take(&mut catalog.overlays);
         catalog.overlays = self.overlays.clone();
+        let mut known: std::collections::HashSet<_> = self
+            .overlays
+            .iter()
+            .map(|id| id.to_ascii_uppercase())
+            .collect();
         for id in extras {
-            if !catalog
-                .overlays
-                .iter()
-                .any(|old| old.eq_ignore_ascii_case(&id))
-            {
+            if known.insert(id.to_ascii_uppercase()) {
                 catalog.overlays.push(id);
             }
         }
-        catalog.ore = catalog
-            .overlays
-            .iter()
-            .position(|id| id.eq_ignore_ascii_case("TIB01"))
-            .and_then(|i| u8::try_from(i).ok());
-        catalog.gems = catalog
-            .overlays
-            .iter()
-            .position(|id| id.eq_ignore_ascii_case("GEM01"))
-            .and_then(|i| u8::try_from(i).ok());
-        catalog.refresh_object_names();
+        catalog.refresh_overlay_indices();
         Arc::new(catalog)
     }
     pub fn brushes(

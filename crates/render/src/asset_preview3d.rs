@@ -1688,7 +1688,7 @@ fn native_pages(part: &GpuPart, mode: u8, rotation: Mat3) -> [u8; 256] {
     {
         return *pages;
     }
-    let pages = ra2_map_voxel::vxl_normals::blinn_phong_pages(mode, rotation);
+    let pages = ra2_map_voxel::vxl_normals::blinn_phong_pages(mode, rotation, Default::default());
     if let Ok(mut cache) = part.lighting.try_lock() {
         *cache = Some((key, pages));
     }

@@ -64,6 +64,37 @@ fn building_shp_turrets_use_rules_names_parent_palette_offsets_and_facing_frames
 }
 
 #[test]
+fn phobos_building_turret_uses_first_idle_frame_for_each_facing() {
+    let fixture = Fixture::with_shp_turret();
+    let path = fixture.0.join("rulesmd.ini");
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "TurretAnim=GUNTUR",
+        "TurretAnim=GUNTUR\nTurretAnim.IdleFrames=2",
+    );
+    std::fs::write(path, format!("{text}\n[General]\nPhobos=yes\n")).unwrap();
+    write_shp_frames(&fixture, "guntur.shp", &[([1, 2], [3, 0]); 128]);
+    let mut anim = vec![0; 768];
+    anim[9..12].copy_from_slice(&[10, 20, 30]);
+    std::fs::write(fixture.0.join("anim.pal"), anim).unwrap();
+    let install = fixture.install();
+    let catalog = crate::catalog::Catalog::load(&install.manager, &install.theater);
+    assert!(catalog.phobos);
+    let sprites = crate::sprites::SpritePalette::load(&install, &catalog);
+    let turret = sprites.objects[&("Structures".into(), "GUN".into())]
+        .shp_turret
+        .as_ref()
+        .unwrap();
+    for (step, frame) in vera20k_core::util::direction_tables::DRAGON_FRAME_TABLE
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(turret.facings[step].info.index, *frame as usize * 2);
+        assert_eq!(&turret.facings[step].rgba[..4], &[40, 80, 120, 255]);
+    }
+    assert!(!turret.remap);
+}
+
+#[test]
 fn turret_start_and_global_palette_apply_to_all_facings_and_shadow_frames() {
     let fixture = Fixture::with_shp_turret();
     let frames: Vec<_> = (0..128)
@@ -302,6 +333,36 @@ fn building_bib_and_opted_in_animation_shadows_keep_layer_offsets_without_double
             .count(),
         2
     );
+}
+
+#[test]
+fn phobos_slot_palette_does_not_reuse_the_body_frame() {
+    for (flag, expected) in [
+        ("", [252, 0, 252, 255]),
+        ("TheaterPalette=no", [252, 0, 252, 255]),
+        ("TheaterPalette=yes", [60, 80, 100, 255]),
+    ] {
+        let fixture = Fixture::new();
+        std::fs::write(
+            fixture.0.join("rulesmd.ini"),
+            b"[General]\nPhobos=yes\n[BuildingTypes]\n0=GI\n[Animations]\n0=GLOW\n",
+        )
+        .unwrap();
+        std::fs::write(
+            fixture.0.join("artmd.ini"),
+            format!("[GI]\nActiveAnim=GLOW\n[GLOW]\nImage=GI\nLoopEnd=1\n{flag}\n"),
+        )
+        .unwrap();
+        let mut anim = vec![0; 768];
+        anim[3..6].copy_from_slice(&[63, 0, 63]);
+        std::fs::write(fixture.0.join("anim.pal"), anim).unwrap();
+        let install = fixture.install();
+        let catalog = crate::catalog::Catalog::load(&install.manager, &install.theater);
+        assert!(catalog.phobos);
+        let sprites = crate::sprites::SpritePalette::load(&install, &catalog);
+        let building = &sprites.objects[&("Structures".into(), "GI".into())];
+        assert_eq!(&building.image(0).rgba[..4], &expected, "{flag}");
+    }
 }
 
 #[test]

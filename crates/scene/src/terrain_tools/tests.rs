@@ -2,6 +2,7 @@ use super::*;
 use ra2_map_assets::{catalog::TerrainSubtile, test_support::Fixture};
 use ra2_map_document::{new_map::NewMapOptions, source::SourceMap};
 use std::{sync::Arc, time::Instant};
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 use vera20k_core::{map::theater::TileKey, rules::ini_parser::IniFile};
 
 fn setup() -> (MapDocument, MapScene) {
@@ -607,8 +608,11 @@ fn walls_connect_same_types_preserve_damage_and_repair_after_delete_in_one_undo(
     assert_eq!(doc.overlay([19, 20]), (1, 0));
     doc.commit("walls");
     let before = doc.snapshot().bytes().unwrap();
-    doc.set(Target::Overlay([20, 20]), Some(Value::Overlay(255, 0)))
-        .unwrap();
+    doc.set(
+        Target::Overlay([20, 20]),
+        Some(Value::Overlay(NO_OVERLAY_ID, 0)),
+    )
+    .unwrap();
     connect_walls(&mut doc, &scene, &BTreeSet::from([[20, 20]])).unwrap();
     assert_eq!(doc.overlay([20, 19]), (0, 0x20));
     assert_eq!(doc.overlay([21, 20]), (0, 0x20));

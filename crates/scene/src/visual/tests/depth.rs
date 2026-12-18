@@ -1,4 +1,5 @@
 use super::*;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
 fn bridge_pixels_and_ghost_use_span_height_only_for_bridge_objects() {
@@ -125,7 +126,7 @@ fn bridge_pixels_and_ghost_use_span_height_only_for_bridge_objects() {
                 at,
                 true,
                 |c| terrain_tools::value(&doc, &scene, c),
-                |_| 255,
+                |_| NO_OVERLAY_ID,
             ),
             BRIDGE_DECK_HEIGHT_LEPTONS
         );

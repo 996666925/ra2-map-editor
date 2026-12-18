@@ -8,6 +8,7 @@ use ra2_map_document::document::{Cell, MapDocument, Target, TerrainValue, Value,
 use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 use vera20k_core::map::theater::TileKey;
+use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 /// Native terrain projection and world heights interpret the level byte as i8.
 pub const MAX_CLIFF_LEVEL: u8 = i8::MAX as u8;
@@ -38,7 +39,7 @@ impl CliffStamp {
 
 pub struct PlateauPlan {
     pub edits: BTreeMap<Cell, TerrainValue>,
-    pub overlays: BTreeMap<Cell, (u8, u8)>,
+    pub overlays: BTreeMap<Cell, (u16, u8)>,
     pub cliffs: Vec<CliffStamp>,
     pub interior: BTreeSet<Cell>,
     pub base: u8,
@@ -944,7 +945,7 @@ fn validate_impl(
             at[1]
         );
         ensure!(
-            doc.overlay(at).0 == 255,
+            doc.overlay(at).0 == NO_OVERLAY_ID,
             "{},{} 有覆盖物占用，未修改高台",
             at[0],
             at[1]
