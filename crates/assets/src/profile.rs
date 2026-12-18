@@ -1,11 +1,12 @@
 //! Explicit resource/schema identity. All file IO belongs on resource/IO workers.
 use anyhow::{Context, Result, ensure};
+use lru::LruCache;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
     io::Read,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{LazyLock, Mutex, MutexGuard},
 };
 
 /// Files whose size and filesystem change stamp are unchanged keep their content
@@ -72,38 +73,75 @@ struct CachedHash {
     hash: u64,
 }
 
-static FILE_HASHES: OnceLock<Mutex<HashMap<PathBuf, CachedHash>>> = OnceLock::new();
 const MAX_CACHED_FILES: usize = 100_000;
 
-fn file_hash_cache() -> &'static Mutex<HashMap<PathBuf, CachedHash>> {
-    FILE_HASHES.get_or_init(|| Mutex::new(HashMap::new()))
+struct FileHashCache {
+    entries: LruCache<PathBuf, CachedHash>,
+}
+
+impl FileHashCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: LruCache::sparse(NonZeroUsize::new(capacity).unwrap()),
+        }
+    }
+
+    fn lookup(&mut self, path: &Path, stamp: FileStamp) -> Option<u64> {
+        let entry = self.entries.get(path)?;
+        if entry.stamp != stamp {
+            self.entries.pop(path);
+            return None;
+        }
+        Some(entry.hash)
+    }
+
+    fn remember(&mut self, path: &Path, entry: CachedHash) {
+        // Quick same-size INI edits can share a timestamp. Always reread these files.
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ini"))
+        {
+            return;
+        }
+        self.entries.put(path.to_owned(), entry);
+    }
+
+    fn remember_link(&mut self, source: &Path, target: &Path) {
+        if let Some(entry) = self.entries.get(source).copied() {
+            self.remember(target, entry);
+        }
+    }
+
+    fn relocate(&mut self, from: &Path, to: &Path) {
+        let mut moved = Vec::new();
+        self.entries.retain(|path, entry| {
+            let Ok(relative) = path.strip_prefix(from) else {
+                return true;
+            };
+            moved.push((to.join(relative), *entry));
+            false
+        });
+        // retain visits the most recent entry first. Publish it last to keep it hot.
+        for (path, entry) in moved.into_iter().rev() {
+            self.entries.put(path, entry);
+        }
+    }
+}
+
+fn file_hash_cache() -> MutexGuard<'static, FileHashCache> {
+    static FILE_HASHES: LazyLock<Mutex<FileHashCache>> =
+        LazyLock::new(|| Mutex::new(FileHashCache::new(MAX_CACHED_FILES)));
+    FILE_HASHES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
 }
 
 pub(super) fn cached_file_hash(path: &Path, stamp: FileStamp) -> Option<u64> {
-    // Quick same-size edits to loose INIs can share a filesystem timestamp.
-    // Read these inputs again so an explicit refresh sees the edited rules.
-    if path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("ini"))
-    {
-        return None;
-    }
-    file_hash_cache()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .get(path)
-        .filter(|entry| entry.stamp == stamp)
-        .map(|entry| entry.hash)
+    file_hash_cache().lookup(path, stamp)
 }
 
 fn remember_file_hash(path: &Path, stamp: FileStamp, hash: u64) {
-    let mut cache = file_hash_cache()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    if cache.len() >= MAX_CACHED_FILES && !cache.contains_key(path) {
-        cache.clear();
-    }
-    cache.insert(path.to_owned(), CachedHash { stamp, hash });
+    file_hash_cache().remember(path, CachedHash { stamp, hash });
 }
 
 pub(super) fn remember_staged_file(source: &Path, target: &Path) -> Result<()> {
@@ -113,31 +151,11 @@ pub(super) fn remember_staged_file(source: &Path, target: &Path) -> Result<()> {
 }
 
 pub(super) fn remember_linked_staged_file(source: &Path, target: &Path) {
-    let mut cache = file_hash_cache()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    if let Some(entry) = cache.get(source).copied() {
-        cache.insert(target.to_owned(), entry);
-    }
+    file_hash_cache().remember_link(source, target);
 }
 
 pub(super) fn relocate_staged_hashes(from: &Path, to: &Path) {
-    let mut cache = file_hash_cache()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let moved = cache
-        .keys()
-        .filter_map(|path| {
-            path.strip_prefix(from)
-                .ok()
-                .map(|relative| (path.clone(), to.join(relative)))
-        })
-        .collect::<Vec<_>>();
-    for (old, new) in moved {
-        if let Some(entry) = cache.remove(&old) {
-            cache.insert(new, entry);
-        }
-    }
+    file_hash_cache().relocate(from, to);
 }
 
 pub const SCHEMA: &str = "vera20k-pinned-yr-v1";
@@ -454,6 +472,92 @@ mod tests {
             ..revision
         };
         assert!(different_resources.check(Some(&restored.id())).is_err());
+    }
+
+    const STAMP: FileStamp = FileStamp {
+        size: 10,
+        modified: 1,
+        changed: 2,
+        identity: 3,
+    };
+
+    fn digest(hash: u64) -> CachedHash {
+        CachedHash { stamp: STAMP, hash }
+    }
+
+    #[test]
+    fn file_hash_cache_evicts_only_the_least_recently_used_path() {
+        let mut cache = FileHashCache::new(2);
+        let hot = Path::new("hot.mix");
+        let cold = Path::new("cold.mix");
+        let new = Path::new("new.mix");
+        cache.remember(hot, digest(1));
+        cache.remember(cold, digest(2));
+        cache.remember(cold, digest(3));
+        assert_eq!(cache.lookup(cold, STAMP), Some(3));
+        assert_eq!(cache.lookup(hot, STAMP), Some(1));
+        cache.remember(new, digest(4));
+        assert_eq!(cache.lookup(cold, STAMP), None);
+        assert_eq!(cache.lookup(hot, STAMP), Some(1));
+        assert_eq!(cache.lookup(new, STAMP), Some(4));
+    }
+
+    #[test]
+    fn linked_hashes_share_capacity_and_keep_the_source_hot() {
+        let mut cache = FileHashCache::new(2);
+        let source = Path::new("source.mix");
+        let cold = Path::new("cold.mix");
+        let link = Path::new("stage/source.mix");
+        cache.remember(source, digest(1));
+        cache.remember(cold, digest(2));
+        cache.remember_link(Path::new("missing.mix"), link);
+        assert_eq!(cache.lookup(link, STAMP), None);
+        cache.remember_link(source, link);
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.lookup(cold, STAMP), None);
+        assert_eq!(cache.lookup(link, STAMP), Some(1));
+        assert_eq!(cache.lookup(source, STAMP), Some(1));
+        cache.remember(cold, digest(2));
+        assert_eq!(cache.lookup(link, STAMP), None);
+        assert_eq!(cache.lookup(source, STAMP), Some(1));
+    }
+
+    #[test]
+    fn publishing_staged_hashes_replaces_old_targets_and_preserves_relative_recency() {
+        let mut cache = FileHashCache::new(4);
+        let cold = Path::new("ready/cold.mix");
+        let hot = Path::new("ready/sub/hot.mix");
+        let other = Path::new("stage2/other.mix");
+        cache.remember(hot, digest(0));
+        cache.remember(other, digest(1));
+        cache.remember(Path::new("stage/cold.mix"), digest(2));
+        cache.remember(Path::new("stage/sub/hot.mix"), digest(3));
+        cache.relocate(Path::new("stage"), Path::new("ready"));
+        assert_eq!(cache.entries.len(), 3);
+        assert_eq!(cache.lookup(Path::new("stage/cold.mix"), STAMP), None);
+        assert_eq!(cache.lookup(Path::new("stage/sub/hot.mix"), STAMP), None);
+        assert_eq!(cache.lookup(other, STAMP), Some(1));
+        cache.remember(Path::new("a.mix"), digest(4));
+        cache.remember(Path::new("b.mix"), digest(5));
+        assert_eq!(cache.lookup(cold, STAMP), None);
+        assert_eq!(cache.lookup(hot, STAMP), Some(3));
+    }
+
+    #[test]
+    fn ini_files_do_not_displace_archives_and_changed_stamps_miss() {
+        let mut cache = FileHashCache::new(1);
+        let archive = Path::new("large.mix");
+        let ini = Path::new("rulesmd.InI");
+        cache.remember(archive, digest(1));
+        cache.remember(ini, digest(2));
+        assert_eq!(cache.lookup(ini, STAMP), None);
+        assert_eq!(cache.lookup(archive, STAMP), Some(1));
+        let changed = FileStamp {
+            modified: 2,
+            ..STAMP
+        };
+        assert_eq!(cache.lookup(archive, changed), None);
+        assert!(cache.entries.is_empty());
     }
 
     #[test]
