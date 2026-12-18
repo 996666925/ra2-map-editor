@@ -24,25 +24,60 @@ const RESOURCE_VIEW_VERSION: u32 = 14;
 
 // Cargo generates this format. Ignore unrelated packages and keep the resolved
 // engine commit so an engine upgrade cannot reuse old generated INI/TMP output.
-fn parse_engine_source(lockfile: &str) -> Option<&str> {
-    lockfile.split("[[package]]").find_map(|package| {
-        if !package
-            .lines()
-            .any(|line| line.trim() == "name = \"vera20k-core\"")
-        {
-            return None;
-        }
-        package.lines().find_map(|line| {
-            line.trim()
-                .strip_prefix("source = \"")?
-                .strip_suffix('"')
-                .filter(|source| source.starts_with("git+"))
-        })
-    })
+fn parse_engine_source(lockfile: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Lockfile {
+        package: Vec<Package>,
+    }
+    #[derive(Deserialize)]
+    struct Package {
+        name: String,
+        #[serde(default)]
+        version: String,
+        source: Option<String>,
+        #[serde(default)]
+        dependencies: Vec<String>,
+    }
+
+    let lock: Lockfile = toml::from_str(lockfile).ok()?;
+    const CORE: &str = "vera20k-core";
+    // Cargo qualifies dependency names with a version and, when needed,
+    // a source URL without the resolved commit.
+    let dependency = lock
+        .package
+        .iter()
+        .find(|pkg| pkg.name == env!("CARGO_PKG_NAME") && pkg.source.is_none())
+        .and_then(|assets| {
+            assets
+                .dependencies
+                .iter()
+                .find(|dep| dep.split_whitespace().next() == Some(CORE))
+        });
+    let mut sources = lock
+        .package
+        .iter()
+        .filter(|pkg| pkg.name == CORE)
+        .filter_map(|pkg| {
+            let source = pkg.source.as_deref()?;
+            let (url, rev) = source.rsplit_once('#')?;
+            if !url.starts_with("git+") || rev.is_empty() {
+                return None;
+            }
+            if let Some(dep) = dependency
+                && dep != CORE
+                && dep != &format!("{CORE} {}", pkg.version)
+                && dep != &format!("{CORE} {} ({url})", pkg.version)
+            {
+                return None;
+            }
+            Some(source)
+        });
+    let source = sources.next()?;
+    sources.next().is_none().then(|| source.to_owned())
 }
 
 fn engine_source() -> &'static str {
-    static SOURCE: OnceLock<&'static str> = OnceLock::new();
+    static SOURCE: OnceLock<String> = OnceLock::new();
     SOURCE.get_or_init(|| {
         parse_engine_source(include_str!("../../../Cargo.lock"))
             .expect("Cargo.lock must pin vera20k-core to a Git source")
@@ -333,7 +368,10 @@ mod tests {
     #[test]
     fn engine_source_ignores_unrelated_packages_and_accepts_crlf() {
         let lock = "[[package]]\nname = \"other\"\nsource = \"registry+example\"\n\n[[package]]\nname = \"vera20k-core\"\nsource = \"git+engine?rev=abc#abc\"\n";
-        assert_eq!(parse_engine_source(lock), Some("git+engine?rev=abc#abc"));
+        assert_eq!(
+            parse_engine_source(lock).as_deref(),
+            Some("git+engine?rev=abc#abc")
+        );
         assert_eq!(
             parse_engine_source(&lock.replace('\n', "\r\n")),
             parse_engine_source(lock)
@@ -349,8 +387,61 @@ mod tests {
         );
         assert_eq!(
             Some(engine_source()),
-            parse_engine_source(include_str!("../../../Cargo.lock"))
+            parse_engine_source(include_str!("../../../Cargo.lock")).as_deref()
         );
+    }
+
+    #[test]
+    fn engine_source_uses_the_resolved_git_package_not_comments_or_other_tables() {
+        let lock = r#"
+            # [[package]]
+            # name = "vera20k-core"
+            [[package]]
+            name = "other"
+            [package.metadata]
+            name = "vera20k-core"
+            source = "git+unrelated#bad"
+            [[package]]
+            name = "vera20k-core"
+            source = "registry+example"
+            [[package]] # actual engine
+            source='git+engine?branch=main#def' # resolved revision
+            name = 'vera20k-core'
+        "#;
+        assert_eq!(
+            parse_engine_source(lock).as_deref(),
+            Some("git+engine?branch=main#def")
+        );
+        assert!(parse_engine_source(&lock.replace("#def", "")).is_none());
+        assert!(parse_engine_source("[[package]").is_none());
+    }
+
+    #[test]
+    fn engine_source_follows_the_assets_dependency_with_multiple_git_sources() {
+        let lock = r#"
+            [[package]]
+            name = "vera20k-core"
+            version = "0.5.0"
+            source = "git+https://example.org/other#abc"
+            [[package]]
+            name = "vera20k-core"
+            version = "0.5.0"
+            source = "git+https://example.org/engine?branch=main#def"
+            [[package]]
+            name = "ra2-map-assets"
+            dependencies = ["vera20k-core 0.5.0 (git+https://example.org/engine?branch=main)"]
+        "#;
+        assert_eq!(
+            parse_engine_source(lock).as_deref(),
+            Some("git+https://example.org/engine?branch=main#def")
+        );
+        let unqualified = lock.replace(" 0.5.0 (git+https://example.org/engine?branch=main)", "");
+        assert!(parse_engine_source(&unqualified).is_none());
+        let versioned = unqualified.replacen("0.5.0", "0.4.0", 1).replace(
+            "dependencies = [\"vera20k-core\"]",
+            "dependencies = [\"vera20k-core 0.5.0\"]",
+        );
+        assert_eq!(parse_engine_source(&versioned), parse_engine_source(lock));
     }
 
     #[test]

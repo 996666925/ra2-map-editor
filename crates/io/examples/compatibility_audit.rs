@@ -162,7 +162,7 @@ fn main() -> Result<()> {
     );
     cases.push(serde_json::json!({"case":"legacy_encoding_duplicates_extensions","passed":true,"edit_parse_undo":true}));
     let production_passed = cases.iter().take(6).all(|c| c["passed"] == true);
-    let report = serde_json::json!({"schema_version":1,"production_six_theaters_passed":production_passed,"complete_matrix_passed":false,"profile":install.revision,"cases":cases,
+    let report = serde_json::json!({"schema_version":1,"production_six_theaters_passed":production_passed,"complete_matrix_passed":false,"profile":install.revision.as_ref(),"cases":cases,
         "external_checks":[{"reader":"FA2 GUI","status":"requires_external_run","scope":"open edited maps"},{"reader":"FA2 bundled XCC/lzo","status":"separate_probe","scope":"packed codecs only"},{"reader":"WAE GUI","status":"not_available_in_workspace"},{"reader":"original gamemd.exe","status":"not_verified","scope":"retail-size and stock-field maps only; VERA extensions excluded"}]});
     std::fs::write(
         output.join("report.json"),

@@ -729,8 +729,8 @@ impl SessionResources {
         if let Some(bot) = &bot {
             crate::playtest::PlayOptions::stage_bot(bot, folder)?;
         }
-        if separate_art || mod_root.is_some() {
-            let mod_name = "MapResources";
+        let selected_mod = (separate_art || mod_root.is_some()).then_some("MapResources");
+        if let Some(mod_name) = selected_mod {
             let target = folder.join("settings/Mods").join(mod_name);
             if let Some(mod_root) = &mod_root {
                 stage_playtest_mod(mod_root, &target)?;
@@ -749,10 +749,6 @@ impl SessionResources {
                 }
                 pin_playtest_mod_loading(&target)?;
             }
-            let config = folder.join("config.toml");
-            let text = fs::read_to_string(&config)?;
-            let text = set_paths_key(&text, "mod", mod_name);
-            fs::write(config, text)?;
         }
         let settings = folder.join("settings/VERA.INI");
         let mut text = fs::read_to_string(&settings)?;
@@ -764,33 +760,29 @@ impl SessionResources {
         fs::write(settings, text)?;
         let ini = view.ini_config();
         let config = folder.join("config.toml");
-        let mut text = fs::read_to_string(&config)?;
+        let text = fs::read_to_string(&config)?;
         use vera20k_core::util::ini_roots::IniProfile;
-        writeln!(text, "[ini]")?;
-        writeln!(
-            text,
-            "profile = {}",
-            serde_json::to_string(if ini.profile == IniProfile::Custom {
-                "custom"
-            } else {
-                "yr"
-            })?
+        let profile = if ini.profile == IniProfile::Custom {
+            "custom"
+        } else {
+            "yr"
+        };
+        let updated = edit_playtest_config(
+            &text,
+            &[
+                ("paths", "mod", selected_mod),
+                ("ini", "profile", Some(profile)),
+                ("ini", "rules", ini.rules.as_deref()),
+                ("ini", "art", ini.art.as_deref()),
+                ("ini", "ai", ini.ai.as_deref()),
+                ("ini", "sound", ini.sound.as_deref()),
+                ("ini", "eva", ini.eva.as_deref()),
+                ("ini", "theme", ini.theme.as_deref()),
+                ("ini", "modes", ini.modes.as_deref()),
+                ("ini", "theater_suffix", ini.theater_suffix.as_deref()),
+            ],
         )?;
-        for (key, value) in [
-            ("rules", ini.rules),
-            ("art", ini.art),
-            ("ai", ini.ai),
-            ("sound", ini.sound),
-            ("eva", ini.eva),
-            ("theme", ini.theme),
-            ("modes", ini.modes),
-            ("theater_suffix", ini.theater_suffix),
-        ] {
-            if let Some(value) = value {
-                writeln!(text, "{key} = {}", serde_json::to_string(&value)?)?;
-            }
-        }
-        fs::write(config, text)?;
+        fs::write(config, updated)?;
         Ok(PreparedSession {
             bot,
             directory,
@@ -921,85 +913,72 @@ pub(crate) fn prepare_playtest_files(
         stage_session_assets(&assets, &roots, resources)?;
         assets
     };
-    let config = set_paths_key("", "ra2_dir", &game_dir.to_string_lossy());
-    let config = set_paths_key(
-        &config,
-        "settings_dir",
-        &folder.join("settings").to_string_lossy(),
-    );
+    let config = edit_playtest_config(
+        "",
+        &[
+            ("paths", "ra2_dir", Some(&game_dir.to_string_lossy())),
+            (
+                "paths",
+                "settings_dir",
+                Some(&folder.join("settings").to_string_lossy()),
+            ),
+        ],
+    )?;
     fs::write(folder.join("config.toml"), config)?;
     options.write_settings(&folder.join("settings"))?;
     Ok(game_dir)
 }
 
-/// Set one `[paths]` value while retaining the rest of the generated config.
-/// The engine no longer exports this config-writing helper, so keep the small
-/// editor-side operation here rather than depending on an engine-internal API.
-fn set_paths_key(contents: &str, key: &str, value: &str) -> String {
-    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
-    let newline = if contents.contains("\r\n") {
-        "\r\n"
+/// VERA's legacy reader accepts single-line strings only. Force basic strings
+/// even when TOML's default formatter would choose a multiline literal.
+fn edit_playtest_config(contents: &str, updates: &[(&str, &str, Option<&str>)]) -> Result<String> {
+    use toml_edit::{DocumentMut, Item, Table, Value};
+    use toml_writer::{ToTomlValue as _, TomlStringBuilder};
+
+    // The engine matches raw names, so even valid TOML like 'ra2_dir' is
+    // ignored. Keep the comments and whitespace that KeyMut::fmt clears.
+    fn bare_key(table: &mut Table, name: &str) {
+        if let Some(mut key) = table.key_mut(name) {
+            let decor = key.leaf_decor().clone();
+            key.fmt();
+            *key.leaf_decor_mut() = decor;
+        }
+    }
+
+    let mut doc = contents
+        .parse::<DocumentMut>()
+        .context("解析试玩 config.toml")?;
+    for &(section, key, value) in updates {
+        let Some(value) = value else { continue };
+        bare_key(doc.as_table_mut(), section);
+        let table = doc
+            .entry(section)
+            .or_insert(Item::Table(Table::new()))
+            .as_table_mut()
+            .with_context(|| format!("config.toml 中的 [{section}] 必须是表"))?;
+        table.set_dotted(false);
+        bare_key(table, key);
+        let mut string = TomlStringBuilder::new(value)
+            .as_basic()
+            .to_toml_value()
+            .parse::<Value>()?;
+        if let Some(existing) = table.get_mut(key) {
+            let old = existing
+                .as_value_mut()
+                .filter(|v| v.is_str())
+                .with_context(|| format!("config.toml 中的 {section}.{key} 必须是字符串"))?;
+            *string.decor_mut() = old.decor().clone();
+            *old = string;
+        } else {
+            table.insert(key, Item::Value(string));
+        }
+    }
+    let text = doc.to_string();
+    Ok(if contents.contains("\r\n") {
+        text.replace('\n', "\r\n")
     } else {
-        "\n"
-    };
-    let assigns = |line: &str| {
-        line.split_once('=')
-            .is_some_and(|(name, _)| name.trim() == key)
-    };
-    let mut lines: Vec<String> = contents.lines().map(str::to_owned).collect();
-    let (mut header, mut assigned, mut example) = (None, None, None);
-    let mut section = "";
-    for (index, line) in lines.iter().enumerate() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            let header_text = line.split('#').next().unwrap_or_default().trim_end();
-            section = header_text
-                .strip_prefix('[')
-                .and_then(|header| header.strip_suffix(']'))
-                .unwrap_or_default()
-                .trim();
-            if section == "paths" && header.is_none() {
-                header = Some(index);
-            }
-            continue;
-        }
-        if section != "paths" {
-            continue;
-        }
-        match line.strip_prefix('#') {
-            Some(comment) if example.is_none() && assigns(comment) => example = Some(index),
-            Some(_) => {}
-            None if assigns(line) => assigned = Some(index),
-            None => {}
-        }
-    }
-    let mut quoted = String::from("\"");
-    for character in value.chars() {
-        match character {
-            '"' => quoted.push_str("\\\""),
-            '\\' => quoted.push_str("\\\\"),
-            character if character.is_control() => {
-                quoted.push_str(&format!("\\u{:04X}", u32::from(character)))
-            }
-            character => quoted.push(character),
-        }
-    }
-    quoted.push('"');
-    let assignment = format!("{key} = {quoted}");
-    match (assigned.or(example), header) {
-        (Some(index), _) => lines[index] = assignment,
-        (None, Some(index)) => lines.insert(index + 1, assignment),
-        (None, None) => {
-            if lines.last().is_some_and(|line| !line.trim().is_empty()) {
-                lines.push(String::new());
-            }
-            lines.push("[paths]".to_owned());
-            lines.push(assignment);
-        }
-    }
-    let mut text = lines.join(newline);
-    text.push_str(newline);
-    text
+        text
+    })
 }
 
 /// Copy mutable loose files and share immutable archives in a session root.

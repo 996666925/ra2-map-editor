@@ -21,6 +21,7 @@ lru = { version = "0.19.2", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 self_cell = "=1.3.0"
+toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde"] }
 vera20k-core.workspace = true
 ra2-map-voxel.workspace = true
 

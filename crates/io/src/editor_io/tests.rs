@@ -176,12 +176,78 @@ fn playtest_without_mission_resources_keeps_the_original_asset_directory() {
 #[test]
 fn playtest_config_path_updates_preserve_other_sections_and_escape_values() {
     let original = "# comment\r\n[paths]\r\nra2_dir = 'old' # prior\r\n# mod = \"\"\r\n[profile]\r\nname = \"Commander\"\r\n";
-    let edited = set_paths_key(original, "ra2_dir", "C:\\Games\\RA2 \"YR\"");
-    let edited = set_paths_key(&edited, "mod", "Winter War");
+    let updates = [
+        ("paths", "ra2_dir", Some("C:\\Games\\RA2 \"YR\"")),
+        ("paths", "mod", Some("Winter War")),
+    ];
+    let edited = edit_playtest_config(original, &updates).unwrap();
     assert_eq!(
         edited,
-        "# comment\r\n[paths]\r\nra2_dir = \"C:\\\\Games\\\\RA2 \\\"YR\\\"\"\r\nmod = \"Winter War\"\r\n[profile]\r\nname = \"Commander\"\r\n"
+        "# comment\r\n[paths]\r\nra2_dir = \"C:\\\\Games\\\\RA2 \\\"YR\\\"\" # prior\r\nmod = \"Winter War\"\r\n# mod = \"\"\r\n[profile]\r\nname = \"Commander\"\r\n"
     );
+    assert_eq!(edit_playtest_config(&edited, &updates).unwrap(), edited);
+}
+
+#[test]
+fn playtest_config_uses_single_line_strings_and_bare_keys() {
+    let original = "\u{feff}[paths] # settings\n'ra2_dir'='old'\n[ini]\nprofile = 'yr'\n";
+    let value = "C:\\玩家\\O'Brien #1\\\"YR\"\t\n\r\u{7f}";
+    let updates = [
+        ("paths", "ra2_dir", Some(value)),
+        ("ini", "profile", Some("custom")),
+        ("ini", "sound", None),
+    ];
+    let edited = edit_playtest_config(original, &updates).unwrap();
+    assert!(edited.starts_with("[paths] # settings\nra2_dir=\""));
+    assert_eq!(edited.lines().count(), 4);
+    let doc = edited.parse::<toml_edit::DocumentMut>().unwrap();
+    assert_eq!(doc["paths"]["ra2_dir"].as_str(), Some(value));
+    assert_eq!(doc["ini"]["profile"].as_str(), Some("custom"));
+    assert!(doc["ini"].get("sound").is_none());
+}
+
+#[test]
+fn playtest_config_quoted_table_and_keys_load_in_the_engine() {
+    let fixture = ra2_map_assets::test_support::Fixture::new();
+    let session = tempfile::tempdir().unwrap();
+    let text = edit_playtest_config(
+        "# header\r\n['paths'] # paths\r\n# game\r\n'ra2_dir' = 'old' # keep\r\n",
+        &[
+            ("paths", "ra2_dir", Some(&fixture.0.to_string_lossy())),
+            (
+                "paths",
+                "settings_dir",
+                Some(&session.path().join("settings").to_string_lossy()),
+            ),
+        ],
+    )
+    .unwrap();
+    crate::playtest::PlayOptions::default()
+        .write_settings(&session.path().join("settings"))
+        .unwrap();
+    fs::write(session.path().join("config.toml"), &text).unwrap();
+    let config = vera20k_core::util::config::GameConfig::load_from(
+        session.path(),
+        &session.path().join("vera20k.exe"),
+    )
+    .unwrap();
+    assert_eq!(config.paths.ra2_dir, fixture.0);
+    assert!(text.starts_with("# header\r\n[paths] # paths\r\n# game\r\nra2_dir = "));
+    assert!(text.contains(" # keep\r\n"));
+}
+
+#[test]
+fn playtest_config_rejects_malformed_or_conflicting_tables() {
+    for text in [
+        "[paths",
+        "paths = 1",
+        "[paths]\nra2_dir = 42",
+        "[paths]\nra2_dir = { nested = 'value' }",
+        "[paths]\n[paths]",
+        "[paths.ra2_dir]\n",
+    ] {
+        assert!(edit_playtest_config(text, &[("paths", "ra2_dir", Some("game"))]).is_err());
+    }
 }
 
 #[test]

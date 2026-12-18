@@ -17,6 +17,8 @@ log.workspace = true
 egui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml_edit = "0.25.22"
+toml_writer = "1.2"
 vera20k-core.workspace = true
 
 tempfile = "3"

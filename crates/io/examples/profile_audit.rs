@@ -188,7 +188,7 @@ fn main() -> Result<()> {
         Revision::scan(&game)? == original,
         "original installation was modified"
     );
-    let report = serde_json::json!({"passed":true,"stale_resources_rejected":true,"publisher_cache_invalidated":true,"cross_mod_clipboard_rejected":true,"save_sidecar_verified":true,"original_install_unchanged":true,"before":scene.revision,"after":revision,"playtest":process_check});
+    let report = serde_json::json!({"passed":true,"stale_resources_rejected":true,"publisher_cache_invalidated":true,"cross_mod_clipboard_rejected":true,"save_sidecar_verified":true,"original_install_unchanged":true,"before":scene.revision.as_ref(),"after":revision,"playtest":process_check});
     std::fs::write(
         output.join("report.json"),
         serde_json::to_vec_pretty(&report)?,
