@@ -677,16 +677,15 @@ impl Presentation {
             self.mode == MapViewMode::Framework,
         );
         view.editor.layers.copy_from_slice(&self.flags[..3]);
-        if let Some(configuration) = self.symmetry {
-            if configuration
+        if let Some(configuration) = self.symmetry
+            && configuration
                 != view
                     .editor
                     .symmetry_configuration(view.scene.as_ref().unwrap())
-            {
-                view.editor
-                    .set_symmetry_configuration(view.scene.as_ref().unwrap(), configuration)
-                    .expect("validated symmetry");
-            }
+        {
+            view.editor
+                .set_symmetry_configuration(view.scene.as_ref().unwrap(), configuration)
+                .expect("validated symmetry");
         }
         view.editor.task_labels = self.flags[3];
         view.editor.base_nodes_visible = self.flags[4];
@@ -916,6 +915,66 @@ impl MapView {
         }
         prepared.publish(self);
         Ok(())
+    }
+}
+
+impl MapView {
+    pub(crate) fn agent_graph_state(&mut self) -> Result<Value> {
+        ensure!(
+            !self.loading
+                && !self.sprite_library_pending
+                && !self.editor.refresh
+                && !self.editor.structural_refresh_pending(),
+            "Wait for map/resource loading before graph navigation"
+        );
+        let doc = self
+            .editor
+            .document()
+            .context("Open an editable map first")?;
+        Ok(self.workbench.mission.agent_graph_state(doc))
+    }
+    pub(crate) fn agent_graph_pages(
+        &mut self,
+        request: &ra2_map_mcp::contracts::MissionGraphState,
+    ) -> Result<Value> {
+        let doc = self
+            .editor
+            .document()
+            .context("Open an editable map first")?;
+        self.workbench.mission.agent_graph_pages(doc, request)
+    }
+    pub(crate) fn agent_graph_edit(
+        &mut self,
+        operation: &ra2_map_mcp::contracts::GraphOperation,
+    ) -> Result<()> {
+        use ra2_map_mcp::contracts::GraphOperation;
+        if matches!(
+            operation,
+            GraphOperation::Show
+                | GraphOperation::Hide
+                | GraphOperation::OpenDefinition { .. }
+                | GraphOperation::LocateSource { .. }
+                | GraphOperation::Back
+        ) {
+            ensure!(
+                !self.editor.gesture_active() && !self.editing_blocked_except_mission(),
+                "Finish active map interaction or dialog before mission navigation"
+            );
+            let scene = self
+                .scene
+                .as_ref()
+                .context("Wait for the current map scene")?;
+            return self.workbench.mission.agent_graph_navigation(
+                &mut self.editor,
+                scene,
+                operation,
+            );
+        }
+        let doc = self
+            .editor
+            .document()
+            .context("Open an editable map first")?;
+        self.workbench.mission.agent_graph_edit(doc, operation)
     }
 }
 
@@ -2311,65 +2370,5 @@ mod tests {
         assert_eq!(view.editor.dirty(), dirty);
         drop(view);
         std::fs::remove_dir_all(root).unwrap();
-    }
-}
-
-impl MapView {
-    pub(crate) fn agent_graph_state(&mut self) -> Result<Value> {
-        ensure!(
-            !self.loading
-                && !self.sprite_library_pending
-                && !self.editor.refresh
-                && !self.editor.structural_refresh_pending(),
-            "Wait for map/resource loading before graph navigation"
-        );
-        let doc = self
-            .editor
-            .document()
-            .context("Open an editable map first")?;
-        Ok(self.workbench.mission.agent_graph_state(doc))
-    }
-    pub(crate) fn agent_graph_pages(
-        &mut self,
-        request: &ra2_map_mcp::contracts::MissionGraphState,
-    ) -> Result<Value> {
-        let doc = self
-            .editor
-            .document()
-            .context("Open an editable map first")?;
-        self.workbench.mission.agent_graph_pages(doc, request)
-    }
-    pub(crate) fn agent_graph_edit(
-        &mut self,
-        operation: &ra2_map_mcp::contracts::GraphOperation,
-    ) -> Result<()> {
-        use ra2_map_mcp::contracts::GraphOperation;
-        if matches!(
-            operation,
-            GraphOperation::Show
-                | GraphOperation::Hide
-                | GraphOperation::OpenDefinition { .. }
-                | GraphOperation::LocateSource { .. }
-                | GraphOperation::Back
-        ) {
-            ensure!(
-                !self.editor.gesture_active() && !self.editing_blocked_except_mission(),
-                "Finish active map interaction or dialog before mission navigation"
-            );
-            let scene = self
-                .scene
-                .as_ref()
-                .context("Wait for the current map scene")?;
-            return self.workbench.mission.agent_graph_navigation(
-                &mut self.editor,
-                scene,
-                operation,
-            );
-        }
-        let doc = self
-            .editor
-            .document()
-            .context("Open an editable map first")?;
-        self.workbench.mission.agent_graph_edit(doc, operation)
     }
 }

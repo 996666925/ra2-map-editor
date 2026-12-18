@@ -412,7 +412,8 @@ mod tests {
                 .unwrap()
                 .contains(&root.path().display().to_string().replace('\\', "\\\\"))
         );
-        let prepared = PreparedImageImport::prepare(&source, &map, &[name.clone()]).unwrap();
+        let prepared =
+            PreparedImageImport::prepare(&source, &map, std::slice::from_ref(&name)).unwrap();
         assert_eq!(prepared.name, name);
         assert!(prepared.target_digest.is_some());
         prepared.apply().unwrap();

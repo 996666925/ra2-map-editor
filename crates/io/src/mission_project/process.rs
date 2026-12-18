@@ -369,10 +369,10 @@ mod tests {
         let monitor = thread::spawn(move || {
             let started = Instant::now();
             let pid = loop {
-                if let Ok(text) = std::fs::read_to_string(&watch) {
-                    if let Ok(pid) = text.parse::<u32>() {
-                        break pid;
-                    }
+                if let Ok(text) = std::fs::read_to_string(&watch)
+                    && let Ok(pid) = text.parse::<u32>()
+                {
+                    break pid;
                 }
                 assert!(
                     started.elapsed() < Duration::from_secs(8),

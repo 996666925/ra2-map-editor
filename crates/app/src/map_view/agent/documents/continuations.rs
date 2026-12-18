@@ -9,6 +9,734 @@ pub(super) struct Shadow {
     bindings: VecDeque<(String, Option<String>)>,
 }
 
+pub(super) struct Promotion {
+    pub(super) root: String,
+    pub(super) source: Option<(MapInput, ra2_map_io::editor_io::Stamp, String)>,
+    pub(super) loaded_source: (String, Arc<[u8]>),
+    pub(super) created: bool,
+    pub(super) structural: bool,
+    pub(super) resource_revision: String,
+    pub(super) export: CandidateExport,
+    pub(super) results: Vec<Value>,
+    pub(super) transaction: Option<String>,
+    pub(super) finalized: bool,
+}
+impl Shadow {
+    pub(super) fn basis(&self, context: &str) -> Option<String> {
+        self.bindings
+            .iter()
+            .find(|(id, _)| id == context)
+            .and_then(|(_, basis)| basis.clone())
+    }
+    fn bind(&mut self, context: &mut Value, root: &str, basis: Option<String>) {
+        let Some(id) = context["context_ref"].as_str().map(str::to_owned) else {
+            return;
+        };
+        if self.bindings.len() >= 48 {
+            self.bindings.pop_front();
+        }
+        self.bindings.push_back((id, basis.clone()));
+        context["planning_document_id"] = context["document_id"].clone();
+        context["document_id"] = Value::Null;
+        context["kind"] = json!("candidate");
+        context["root_plan_id"] = json!(root);
+        context["candidate"] = json!({"plan_id":basis.as_deref().unwrap_or(root),"generation":1});
+        context["undo_token"] = Value::Null;
+        context["redo_token"] = Value::Null;
+    }
+}
+impl Documents {
+    pub(super) fn invalidate_roots(&mut self, view: &MapView) {
+        let baseline = Baseline::current(view);
+        for plan in &mut self.plans {
+            if plan.promotion.is_some()
+                || !matches!(plan.status, "preparing" | "ready" | "validating")
+                || plan.baseline == baseline
+            {
+                continue;
+            }
+            plan.status = "stale";
+            plan.stage = "Source document changed; prepare a new candidate";
+            plan.loader = None;
+            plan.prepared = None;
+            plan.validation = None;
+            plan.recovery_read = None;
+            plan.structure_read = None;
+            if let Some(structure) = &mut plan.structure {
+                structure.release();
+            }
+            let result = Self::describe(plan, view);
+            self.completed.push((plan.request.clone(), result.clone()));
+            if let Some(call) = plan.application.take() {
+                self.completed.push((call, result));
+            }
+        }
+    }
+    pub(super) fn release_terminal_shadows(&mut self, view: &MapView) {
+        let baseline = Baseline::current(view);
+        for plan in &mut self.plans {
+            if (!matches!(plan.status, "ready" | "preparing" | "validating")
+                || plan.baseline != baseline)
+                && let Some(shadow) = plan.shadow.as_mut()
+            {
+                shadow.editor.release_candidate_resources();
+            }
+        }
+    }
+    pub(super) fn query_nested(&mut self, call: &Call, view: &MapView) -> Result<Value> {
+        let id = call.arguments["candidate"]["plan_id"]
+            .as_str()
+            .context("Missing candidate")?;
+        ensure!(
+            call.arguments["candidate"]["generation"] == 1,
+            "Candidate generation mismatch"
+        );
+        let index = self
+            .shadow_root(&call.client, id)
+            .context("Unknown candidate")?;
+        let root = &mut self.plans[index];
+        Self::root_ready(root, view)?;
+        let context = call.arguments["context_id"]
+            .as_str()
+            .context("Missing context")?;
+        let shadow = root.shadow.as_mut().unwrap();
+        let scene = root.prepared.as_ref().unwrap().result.as_ref().unwrap();
+        let mut inner = call.clone();
+        if !shadow.state.owns_context(&call.client, context) {
+            ensure!(
+                root.request.arguments["context_id"] == context,
+                "Use the root's original application context or its own candidate context"
+            );
+            let captured = shadow.state.handle(
+                &Call {
+                    client: call.client.clone(),
+                    tool: "editor_get_context".into(),
+                    arguments: json!({"scope":{"kind":"document"}}),
+                },
+                &mut shadow.editor,
+                scene,
+            );
+            ensure!(
+                captured.get("error").is_none(),
+                "Could not capture candidate query context"
+            );
+            inner.arguments["context_id"] = captured["context_ref"].clone();
+        }
+        let mut result = shadow.state.handle(&inner, &mut shadow.editor, scene);
+        if result.get("error").is_none() {
+            result["document_id"] = Value::Null;
+            result["source"] = json!("exact_candidate");
+            result["root_plan_id"] = json!(root.id);
+        }
+        Ok(result)
+    }
+    pub(super) fn shadow_root(&self, client: &str, id: &str) -> Option<usize> {
+        self.plans.iter().position(|p| {
+            p.request.client == client
+                && (p.id == id
+                    || p.shadow
+                        .as_ref()
+                        .is_some_and(|s| s.state.owns_plan(client, id)))
+        })
+    }
+    pub(super) fn context_root(&self, client: &str, id: &str) -> Option<usize> {
+        self.plans.iter().position(|p| {
+            p.request.client == client
+                && p.shadow
+                    .as_ref()
+                    .is_some_and(|s| s.state.owns_context(client, id))
+        })
+    }
+    pub(super) fn root_ready(plan: &Candidate, view: &MapView) -> Result<()> {
+        ensure!(
+            plan.status == "ready" && plan.baseline == Baseline::current(view),
+            "Root candidate is preparing, stale, committed or discarded; read edit_status"
+        );
+        Ok(())
+    }
+    pub(super) fn owns_nested(&self, client: &str, id: &str) -> bool {
+        self.plans.iter().any(|p| {
+            p.request.client == client
+                && p.shadow
+                    .as_ref()
+                    .is_some_and(|s| s.state.owns_plan(client, id))
+        })
+    }
+    pub(super) fn nested_job(&self, client: &str, reference: &str) -> Option<String> {
+        self.plans
+            .iter()
+            .filter(|p| p.request.client == client)
+            .find_map(|p| p.shadow.as_ref()?.state.plan_reference(client, reference))
+    }
+    pub(super) fn nested_status(&self, client: &str, id: &str, view: &MapView) -> Option<Value> {
+        let root = &self.plans[self.shadow_root(client, id)?];
+        let shadow = root.shadow.as_ref()?;
+        if !shadow.state.owns_plan(client, id) {
+            return None;
+        }
+        let scene = root.prepared.as_ref().and_then(|p| p.result.as_ref().ok());
+        let mut result = shadow
+            .state
+            .plan_status(client, id, shadow.editor.document(), scene);
+        if (root.status != "ready" || root.baseline != Baseline::current(view))
+            && !matches!(
+                result["status"].as_str(),
+                Some("applied" | "included_in_commit" | "discarded" | "superseded")
+            )
+        {
+            result["status"] = json!("stale");
+        }
+        result["planning_document_id"] = result["document_id"].clone();
+        result["document_id"] = root
+            .applied_document
+            .as_ref()
+            .map_or(Value::Null, |id| json!(id));
+        result["kind"] = json!("candidate_edit");
+        result["root_plan_id"] = json!(root.id);
+        Some(result)
+    }
+    pub(super) fn discard_nested(&mut self, call: &Call, view: &MapView) -> Result<Value> {
+        let request: EditDiscard = serde_json::from_value(call.arguments.clone())?;
+        ensure!(request.generation == 1, "Candidate generation mismatch");
+        let index = self
+            .shadow_root(&call.client, &request.plan_id)
+            .context("Unknown candidate")?;
+        let root = &mut self.plans[index];
+        let shadow = root.shadow.as_mut().context("Unknown nested candidate")?;
+        let scene = root.prepared.as_ref().and_then(|p| p.result.as_ref().ok());
+        shadow
+            .state
+            .release_job(
+                &call.client,
+                &request.plan_id,
+                shadow.editor.document(),
+                scene,
+            )
+            .context("Unknown nested candidate")?;
+        let receipts = shadow
+            .state
+            .completed_receipts(&call.client, &request.plan_id);
+        self.completed.extend(receipts);
+        Ok(self
+            .nested_status(&call.client, &request.plan_id, view)
+            .unwrap())
+    }
+    pub(in crate::map_view::agent) fn handles_shadow(&self, call: &Call) -> bool {
+        if call.tool == "editor_image" {
+            return false;
+        }
+        if call.tool == "editor_get_context"
+            && call
+                .arguments
+                .get("candidate")
+                .is_some_and(|v| !v.is_null())
+        {
+            return true;
+        }
+        let id = call.arguments["context_id"]
+            .as_str()
+            .or_else(|| call.arguments["context_ref"].as_str())
+            .unwrap_or("");
+        self.context_root(&call.client, id).is_some()
+    }
+    pub(in crate::map_view::agent) fn handle_shadow(
+        &mut self,
+        call: &Call,
+        view: &mut MapView,
+        ctx: &egui::Context,
+    ) -> Result<Value> {
+        self.handle_shadow_resolved(call, call, view, ctx)
+    }
+    pub(in crate::map_view::agent) fn handle_shadow_resolved(
+        &mut self,
+        call: &Call,
+        resolved: &Call,
+        view: &mut MapView,
+        ctx: &egui::Context,
+    ) -> Result<Value> {
+        if call.tool == "editor_get_context" {
+            return self.capture_shadow(call, view, ctx);
+        }
+        let context = call.arguments["context_id"]
+            .as_str()
+            .or_else(|| call.arguments["context_ref"].as_str())
+            .context("Missing candidate context")?;
+        let index = self
+            .context_root(&call.client, context)
+            .context("Candidate context expired or belongs to another client")?;
+        Self::root_ready(&self.plans[index], view)?;
+        if call.tool == "plan_apply" {
+            let id = call.arguments["candidate_ref"]
+                .as_str()
+                .context("Missing candidate")?
+                .to_owned();
+            ensure!(
+                self.shadow_root(&call.client, &id) == Some(index),
+                "Candidate belongs to another root context"
+            );
+            return self.promote(call, &id, view, ctx);
+        }
+        let writes = matches!(
+            call.tool.as_str(),
+            "map_settings_edit"
+                | "mission_edit"
+                | "objects_edit"
+                | "terrain_edit"
+                | "region_edit"
+                | "map_ui_edit"
+        );
+        ensure!(
+            writes || matches!(call.tool.as_str(), "editor_query" | "map_inspect"),
+            "This command needs a published document; apply the exact candidate first"
+        );
+        let root = &mut self.plans[index];
+        let root_id = root.id.clone();
+        let scene = root
+            .prepared
+            .as_ref()
+            .context("Prepared root scene unavailable")?
+            .result
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("{e:#}"))?;
+        let shadow = root.shadow.as_mut().unwrap();
+        let basis = shadow.basis(context);
+        shadow
+            .state
+            .check_context(&call.client, context, &shadow.editor, scene)?;
+        if let Some(id) = basis.as_deref() {
+            ensure!(
+                shadow.state.candidate_current(
+                    &call.client,
+                    id,
+                    shadow.editor.document(),
+                    Some(scene)
+                ),
+                "Bound candidate is stale, committed or discarded"
+            );
+        }
+        let mut inner = resolved.clone();
+        let apply = writes && inner.arguments["mode"] == "apply";
+        if writes {
+            inner.arguments["mode"] = json!("preview");
+            if call.tool != "plan_create"
+                && call.tool != "plan_revise"
+                && let Some(basis) = basis.as_deref()
+            {
+                if let Some(parent) = inner.arguments.get("parent").filter(|p| !p.is_null()) {
+                    ensure!(
+                        parent["plan_id"] == basis && parent["generation"] == 1,
+                        "Candidate context binds another parent; capture the intended candidate context"
+                    );
+                } else {
+                    inner.arguments["parent"] = json!({"plan_id":basis,"generation":1});
+                }
+            }
+        } else if call.tool == "editor_query" {
+            if let Some(identity) = inner.arguments.get("candidate").filter(|v| !v.is_null()) {
+                ensure!(identity["generation"] == 1, "Candidate generation mismatch");
+                ensure!(
+                    identity["plan_id"] == root_id
+                        || identity["plan_id"]
+                            .as_str()
+                            .is_some_and(|id| shadow.state.owns_plan(&call.client, id)),
+                    "Candidate belongs to another root context"
+                );
+            }
+            if inner.arguments["candidate"]["plan_id"] == root_id {
+                inner.arguments.as_object_mut().unwrap().remove("candidate");
+            } else if inner.arguments.get("candidate").is_none_or(Value::is_null)
+                && let Some(basis) = basis.as_deref()
+            {
+                inner.arguments["candidate"] = json!({"plan_id":basis,"generation":1});
+            }
+        }
+        let mut result = if call.tool == "map_inspect" && basis.is_some() {
+            let mut request: ra2_map_mcp::domains::MapInspect =
+                serde_json::from_value(call.arguments.clone())?;
+            if let Some(candidate) = request.candidate.as_ref() {
+                ensure!(
+                    candidate.generation == 1
+                        && Some(candidate.plan_id.as_str()) == basis.as_deref(),
+                    "map_inspect candidate must match the candidate bound to this context"
+                );
+            } else {
+                request.candidate = Some(ra2_map_mcp::domains::PlanIdentity {
+                    plan_id: basis.as_deref().unwrap().to_owned(),
+                    generation: 1,
+                });
+            }
+            request.context_ref = context.to_owned();
+            shadow
+                .state
+                .inspect_candidate(&call.client, &request, &shadow.editor, scene)?
+        } else {
+            let mut original = call.clone();
+            // Parent and preview coercion belong to candidate routing, not template resolution.
+            for key in ["mode", "parent", "candidate"] {
+                if let Some(value) = inner.arguments.get(key) {
+                    original.arguments[key] = value.clone();
+                } else {
+                    original.arguments.as_object_mut().unwrap().remove(key);
+                }
+            }
+            shadow
+                .state
+                .handle_resolved(&original, &inner, &mut shadow.editor, scene)
+        };
+        if result.get("error").is_some() {
+            return Ok(result);
+        }
+        let id = result["plan_id"].as_str().map(str::to_owned);
+        if let Some(context) = result.get_mut("context") {
+            shadow.bind(context, &root_id, id.clone().or(basis));
+        }
+        if result.get("image_query").is_some() {
+            result["image_query"]["arguments"]["context_id"] =
+                result["context"]["context_ref"].clone();
+        }
+        result["root_plan_id"] = json!(root_id);
+        result["kind"] = json!("candidate_edit");
+        if call.tool == "editor_query" {
+            result["document_id"] = Value::Null;
+            result["source"] = json!("exact_candidate");
+        }
+        if result["preview_status"] == "pending" {
+            result["review_kind"] = json!("document");
+        }
+        if apply {
+            return self.promote(
+                call,
+                id.as_deref().context("Missing prepared descendant")?,
+                view,
+                ctx,
+            );
+        }
+        Ok(result)
+    }
+    fn capture_shadow(
+        &mut self,
+        call: &Call,
+        view: &MapView,
+        ctx: &egui::Context,
+    ) -> Result<Value> {
+        let identity: PlanIdentity = serde_json::from_value(call.arguments["candidate"].clone())?;
+        ensure!(identity.generation == 1, "Candidate generation mismatch");
+        let index = self
+            .shadow_root(&call.client, &identity.plan_id)
+            .context("Unknown candidate or another client")?;
+        let root = &mut self.plans[index];
+        Self::root_ready(root, view)?;
+        let message = root
+            .prepared
+            .as_ref()
+            .context("Close candidates have no editable map")?;
+        let scene = message
+            .result
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("{e:#}"))?;
+        if root.shadow.is_none() {
+            root.shadow = Some(Shadow {
+                editor: view.editor.candidate_editor(
+                    ctx.clone(),
+                    message.directory.clone(),
+                    scene,
+                )?,
+                state: Agent::default(),
+                bindings: VecDeque::new(),
+            });
+        }
+        let root_id = root.id.clone();
+        let basis = (identity.plan_id != root_id).then_some(identity.plan_id);
+        let shadow = root.shadow.as_mut().unwrap();
+        let mut result = if let Some(id) = basis
+            .as_deref()
+            .filter(|_| call.arguments.get("scope").is_none())
+        {
+            shadow
+                .state
+                .capture_candidate_context(&call.client, id, &shadow.editor, scene)?
+        } else {
+            if let Some(id) = basis.as_deref() {
+                ensure!(
+                    shadow.state.candidate_current(
+                        &call.client,
+                        id,
+                        shadow.editor.document(),
+                        Some(scene)
+                    ),
+                    "Candidate is stale, committed or discarded"
+                );
+            }
+            let arguments = json!({"scope":call.arguments.get("scope").cloned().unwrap_or(json!({"kind":"document"}))});
+            shadow.state.handle(
+                &Call {
+                    client: call.client.clone(),
+                    tool: "editor_get_context".into(),
+                    arguments,
+                },
+                &mut shadow.editor,
+                scene,
+            )
+        };
+        if result.get("error").is_none() {
+            shadow.bind(&mut result, &root_id, basis);
+        }
+        Ok(result)
+    }
+    pub(in crate::map_view::agent) fn shadow_picture(
+        &self,
+        call: &Call,
+        view: &MapView,
+    ) -> Option<Result<(Picture, ra2_map_assets::preview::PreviewSource, Value)>> {
+        let context = call.arguments["context_id"].as_str().unwrap_or("");
+        let identity = call.arguments["candidate"]["plan_id"].as_str();
+        let index = identity
+            .and_then(|id| self.shadow_root(&call.client, id))
+            .or_else(|| self.context_root(&call.client, context))?;
+        let root = &self.plans[index];
+        let shadow = root.shadow.as_ref()?;
+        let selected = if let Some(id) = identity {
+            (id != root.id).then(|| id.to_owned())
+        } else {
+            shadow.basis(context)
+        };
+        Some((|| {
+            Self::root_ready(root, view)?;
+            ensure!(
+                call.arguments["candidate"].is_null()
+                    || call.arguments["candidate"]["generation"] == 1,
+                "Candidate generation mismatch"
+            );
+            ensure!(
+                identity.is_none_or(|id| id == root.id || shadow.state.owns_plan(&call.client, id)),
+                "Candidate belongs to another root context"
+            );
+            let mut base = call.clone();
+            base.arguments["candidate"] = json!({"plan_id":root.id,"generation":1});
+            let (mut picture, source, mut result) = self.picture(&base, view)?;
+            if let Some(id) = selected.as_deref() {
+                picture.bytes = shadow
+                    .state
+                    .export_candidate(
+                        &call.client,
+                        id,
+                        &shadow.editor,
+                        root.prepared.as_ref().unwrap().result.as_ref().unwrap(),
+                    )?
+                    .bytes;
+            }
+            result["candidate_ref"] = json!(selected.as_deref().unwrap_or(&root.id));
+            result["root_plan_id"] = json!(root.id);
+            Ok((picture, source, result))
+        })())
+    }
+    pub(super) fn promote(
+        &mut self,
+        call: &Call,
+        id: &str,
+        view: &mut MapView,
+        ctx: &egui::Context,
+    ) -> Result<Value> {
+        ensure!(
+            !self.plans.iter().any(|p| p.id == id),
+            "This candidate already has a publication attempt; query its original request or discard and create a new descendant"
+        );
+        let index = self
+            .shadow_root(&call.client, id)
+            .context("Unknown descendant candidate")?;
+        let root = &self.plans[index];
+        Self::root_ready(root, view)?;
+        ensure!(root.id != id, "Apply the root candidate using edit_apply");
+        Self::check_application(root, view)?;
+        ensure!(
+            !self
+                .plans
+                .iter()
+                .any(|p| p.promotion.as_ref().is_some_and(|c| c.root == root.id)
+                    && matches!(p.status, "preparing" | "ready" | "validating")),
+            "This root already has an application in progress; query its original request"
+        );
+        let shadow = root.shadow.as_ref().unwrap();
+        let message = root.prepared.as_ref().unwrap();
+        let scene = message.result.as_ref().unwrap();
+        let mut export = shadow
+            .state
+            .export_candidate(&call.client, id, &shadow.editor, scene)?;
+        let bytes: Arc<[u8]> = std::mem::take(&mut export.bytes).into();
+        let source = (!message.created && root.recovery.is_none() && root.structure.is_none())
+            .then(|| scene.source.input.clone())
+            .flatten()
+            .map(|input| {
+                (
+                    input,
+                    ra2_map_io::editor_io::Stamp::bytes(scene.source.bytes()),
+                    scene.source.origin.clone(),
+                )
+            });
+        let promotion = Promotion {
+            root: root.id.clone(),
+            source,
+            loaded_source: (scene.source.name.clone(), scene.source.shared_bytes()),
+            created: message.created,
+            structural: root.structure.is_some(),
+            resource_revision: scene.revision.id(),
+            results: export.results.clone(),
+            export,
+            transaction: None,
+            finalized: false,
+        };
+        let mut candidate = Candidate {
+            id: id.into(),
+            request: call.clone(),
+            baseline: root.baseline.clone(),
+            discard_dirty: root.discard_dirty,
+            auto_apply: true,
+            status: "preparing",
+            error: None,
+            stage: "Preparing exact candidate publication",
+            loader: None,
+            prepared: None,
+            validation: None,
+            application: None,
+            applied_document: None,
+            recovery_read: None,
+            recovery: root.recovery.clone(),
+            structure_read: None,
+            structure: None,
+            shadow: None,
+            promotion: Some(promotion),
+        };
+        if let Some(structure) = root.structure.as_ref() {
+            candidate.structure_read =
+                Some(structure.continued(view.editor.document().unwrap(), bytes, ctx)?);
+        } else {
+            let loader = MapLoader::prepare(ctx.clone(), self.gpu.clone())?;
+            loader.create(
+                1,
+                message.directory.clone(),
+                scene.source.name.clone(),
+                MapCreation::PreparedSnapshot {
+                    bytes,
+                    resources: message.resources.clone(),
+                    reads_ares: Some(scene.source.reads_ares),
+                },
+            )?;
+            candidate.loader = Some(loader);
+        }
+        let result = Self::describe(&candidate, view);
+        self.retain(candidate);
+        Ok(result)
+    }
+    pub(super) fn invalidate_promotions(&mut self, view: &MapView) {
+        let stale = self
+            .plans
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                let promotion = p.promotion.as_ref()?;
+                if !matches!(p.status, "preparing" | "ready" | "validating") {
+                    return None;
+                }
+                let valid = self
+                    .plans
+                    .iter()
+                    .find(|root| root.id == promotion.root)
+                    .is_some_and(|root| {
+                        root.status == "ready"
+                            && root.baseline == Baseline::current(view)
+                            && root.shadow.as_ref().is_some_and(|s| {
+                                root.prepared
+                                    .as_ref()
+                                    .and_then(|m| m.result.as_ref().ok())
+                                    .is_some_and(|scene| {
+                                        s.state.candidate_current(
+                                            &p.request.client,
+                                            &p.id,
+                                            s.editor.document(),
+                                            Some(scene),
+                                        )
+                                    })
+                            })
+                    });
+                (!valid).then_some(i)
+            })
+            .collect::<Vec<_>>();
+        for i in stale {
+            let p = &mut self.plans[i];
+            p.status = "stale";
+            p.stage = "Ancestor candidate is no longer available";
+            p.loader = None;
+            p.prepared = None;
+            p.validation = None;
+            p.structure_read = None;
+            if let Some(s) = &mut p.structure {
+                s.release();
+            }
+            let result = Self::describe(p, view);
+            self.completed.push((p.request.clone(), result.clone()));
+            if let Some(call) = p.application.take() {
+                self.completed.push((call, result));
+            }
+        }
+    }
+    pub(super) fn finalize_promotions(&mut self, view: &MapView, completed: &mut [(Call, Value)]) {
+        let applied = self
+            .plans
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                (p.status == "applied" && p.promotion.as_ref().is_some_and(|c| !c.finalized))
+                    .then_some(i)
+            })
+            .collect::<Vec<_>>();
+        for i in applied {
+            let document = view.editor.document().unwrap();
+            let transaction = self.plans[i]
+                .structure
+                .as_ref()
+                .and_then(|_| document.history_token(false));
+            let root_id = self.plans[i].promotion.as_ref().unwrap().root.clone();
+            let root_index = self.plans.iter().position(|p| p.id == root_id).unwrap();
+            let (root, published) = (root_index, i);
+            let plans = self.plans.make_contiguous();
+            let (root, published) = if root < published {
+                let (a, b) = plans.split_at_mut(published);
+                (&mut a[root], &mut b[0])
+            } else {
+                let (a, b) = plans.split_at_mut(root);
+                (&mut b[0], &mut a[published])
+            };
+            let promotion = published.promotion.as_mut().unwrap();
+            promotion.results = promotion.export.resolved_results(document);
+            promotion.transaction = transaction.clone();
+            promotion.finalized = true;
+            if let Some(shadow) = root.shadow.as_mut() {
+                shadow.state.mark_external_applied(
+                    &published.request.client,
+                    &published.id,
+                    &promotion.export,
+                    document,
+                    transaction,
+                );
+            }
+            root.status = "included_in_commit";
+            root.stage = "Included in descendant publication";
+            root.applied_document = Some(document.id.to_string());
+            root.prepared = None;
+            root.loader = None;
+        }
+        for (_, result) in completed.iter_mut() {
+            if let Some(p) = self
+                .plans
+                .iter()
+                .find(|p| p.promotion.is_some() && result["plan_id"] == p.id)
+            {
+                *result = Self::describe(p, view);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{apply, blank, request, wait};
@@ -662,732 +1390,5 @@ mod tests {
             view.editor.document().unwrap().snapshot().bytes().unwrap(),
             after
         );
-    }
-}
-pub(super) struct Promotion {
-    pub(super) root: String,
-    pub(super) source: Option<(MapInput, ra2_map_io::editor_io::Stamp, String)>,
-    pub(super) loaded_source: (String, Arc<[u8]>),
-    pub(super) created: bool,
-    pub(super) structural: bool,
-    pub(super) resource_revision: String,
-    pub(super) export: CandidateExport,
-    pub(super) results: Vec<Value>,
-    pub(super) transaction: Option<String>,
-    pub(super) finalized: bool,
-}
-impl Shadow {
-    pub(super) fn basis(&self, context: &str) -> Option<String> {
-        self.bindings
-            .iter()
-            .find(|(id, _)| id == context)
-            .and_then(|(_, basis)| basis.clone())
-    }
-    fn bind(&mut self, context: &mut Value, root: &str, basis: Option<String>) {
-        let Some(id) = context["context_ref"].as_str().map(str::to_owned) else {
-            return;
-        };
-        if self.bindings.len() >= 48 {
-            self.bindings.pop_front();
-        }
-        self.bindings.push_back((id, basis.clone()));
-        context["planning_document_id"] = context["document_id"].clone();
-        context["document_id"] = Value::Null;
-        context["kind"] = json!("candidate");
-        context["root_plan_id"] = json!(root);
-        context["candidate"] = json!({"plan_id":basis.as_deref().unwrap_or(root),"generation":1});
-        context["undo_token"] = Value::Null;
-        context["redo_token"] = Value::Null;
-    }
-}
-impl Documents {
-    pub(super) fn invalidate_roots(&mut self, view: &MapView) {
-        let baseline = Baseline::current(view);
-        for plan in &mut self.plans {
-            if plan.promotion.is_some()
-                || !matches!(plan.status, "preparing" | "ready" | "validating")
-                || plan.baseline == baseline
-            {
-                continue;
-            }
-            plan.status = "stale";
-            plan.stage = "Source document changed; prepare a new candidate";
-            plan.loader = None;
-            plan.prepared = None;
-            plan.validation = None;
-            plan.recovery_read = None;
-            plan.structure_read = None;
-            if let Some(structure) = &mut plan.structure {
-                structure.release();
-            }
-            let result = Self::describe(plan, view);
-            self.completed.push((plan.request.clone(), result.clone()));
-            if let Some(call) = plan.application.take() {
-                self.completed.push((call, result));
-            }
-        }
-    }
-    pub(super) fn release_terminal_shadows(&mut self, view: &MapView) {
-        let baseline = Baseline::current(view);
-        for plan in &mut self.plans {
-            if !matches!(plan.status, "ready" | "preparing" | "validating")
-                || plan.baseline != baseline
-            {
-                if let Some(shadow) = plan.shadow.as_mut() {
-                    shadow.editor.release_candidate_resources();
-                }
-            }
-        }
-    }
-    pub(super) fn query_nested(&mut self, call: &Call, view: &MapView) -> Result<Value> {
-        let id = call.arguments["candidate"]["plan_id"]
-            .as_str()
-            .context("Missing candidate")?;
-        ensure!(
-            call.arguments["candidate"]["generation"] == 1,
-            "Candidate generation mismatch"
-        );
-        let index = self
-            .shadow_root(&call.client, id)
-            .context("Unknown candidate")?;
-        let root = &mut self.plans[index];
-        Self::root_ready(root, view)?;
-        let context = call.arguments["context_id"]
-            .as_str()
-            .context("Missing context")?;
-        let shadow = root.shadow.as_mut().unwrap();
-        let scene = root.prepared.as_ref().unwrap().result.as_ref().unwrap();
-        let mut inner = call.clone();
-        if !shadow.state.owns_context(&call.client, context) {
-            ensure!(
-                root.request.arguments["context_id"] == context,
-                "Use the root's original application context or its own candidate context"
-            );
-            let captured = shadow.state.handle(
-                &Call {
-                    client: call.client.clone(),
-                    tool: "editor_get_context".into(),
-                    arguments: json!({"scope":{"kind":"document"}}),
-                },
-                &mut shadow.editor,
-                scene,
-            );
-            ensure!(
-                captured.get("error").is_none(),
-                "Could not capture candidate query context"
-            );
-            inner.arguments["context_id"] = captured["context_ref"].clone();
-        }
-        let mut result = shadow.state.handle(&inner, &mut shadow.editor, scene);
-        if result.get("error").is_none() {
-            result["document_id"] = Value::Null;
-            result["source"] = json!("exact_candidate");
-            result["root_plan_id"] = json!(root.id);
-        }
-        Ok(result)
-    }
-    pub(super) fn shadow_root(&self, client: &str, id: &str) -> Option<usize> {
-        self.plans.iter().position(|p| {
-            p.request.client == client
-                && (p.id == id
-                    || p.shadow
-                        .as_ref()
-                        .is_some_and(|s| s.state.owns_plan(client, id)))
-        })
-    }
-    pub(super) fn context_root(&self, client: &str, id: &str) -> Option<usize> {
-        self.plans.iter().position(|p| {
-            p.request.client == client
-                && p.shadow
-                    .as_ref()
-                    .is_some_and(|s| s.state.owns_context(client, id))
-        })
-    }
-    pub(super) fn root_ready(plan: &Candidate, view: &MapView) -> Result<()> {
-        ensure!(
-            plan.status == "ready" && plan.baseline == Baseline::current(view),
-            "Root candidate is preparing, stale, committed or discarded; read edit_status"
-        );
-        Ok(())
-    }
-    pub(super) fn owns_nested(&self, client: &str, id: &str) -> bool {
-        self.plans.iter().any(|p| {
-            p.request.client == client
-                && p.shadow
-                    .as_ref()
-                    .is_some_and(|s| s.state.owns_plan(client, id))
-        })
-    }
-    pub(super) fn nested_job(&self, client: &str, reference: &str) -> Option<String> {
-        self.plans
-            .iter()
-            .filter(|p| p.request.client == client)
-            .find_map(|p| p.shadow.as_ref()?.state.plan_reference(client, reference))
-    }
-    pub(super) fn nested_status(&self, client: &str, id: &str, view: &MapView) -> Option<Value> {
-        let root = &self.plans[self.shadow_root(client, id)?];
-        let shadow = root.shadow.as_ref()?;
-        if !shadow.state.owns_plan(client, id) {
-            return None;
-        }
-        let scene = root.prepared.as_ref().and_then(|p| p.result.as_ref().ok());
-        let mut result = shadow
-            .state
-            .plan_status(client, id, shadow.editor.document(), scene);
-        if (root.status != "ready" || root.baseline != Baseline::current(view))
-            && !matches!(
-                result["status"].as_str(),
-                Some("applied" | "included_in_commit" | "discarded" | "superseded")
-            )
-        {
-            result["status"] = json!("stale");
-        }
-        result["planning_document_id"] = result["document_id"].clone();
-        result["document_id"] = root
-            .applied_document
-            .as_ref()
-            .map_or(Value::Null, |id| json!(id));
-        result["kind"] = json!("candidate_edit");
-        result["root_plan_id"] = json!(root.id);
-        Some(result)
-    }
-    pub(super) fn discard_nested(&mut self, call: &Call, view: &MapView) -> Result<Value> {
-        let request: EditDiscard = serde_json::from_value(call.arguments.clone())?;
-        ensure!(request.generation == 1, "Candidate generation mismatch");
-        let index = self
-            .shadow_root(&call.client, &request.plan_id)
-            .context("Unknown candidate")?;
-        let root = &mut self.plans[index];
-        let shadow = root.shadow.as_mut().context("Unknown nested candidate")?;
-        let scene = root.prepared.as_ref().and_then(|p| p.result.as_ref().ok());
-        shadow
-            .state
-            .release_job(
-                &call.client,
-                &request.plan_id,
-                shadow.editor.document(),
-                scene,
-            )
-            .context("Unknown nested candidate")?;
-        let receipts = shadow
-            .state
-            .completed_receipts(&call.client, &request.plan_id);
-        self.completed.extend(receipts);
-        Ok(self
-            .nested_status(&call.client, &request.plan_id, view)
-            .unwrap())
-    }
-    pub(in crate::map_view::agent) fn handles_shadow(&self, call: &Call) -> bool {
-        if call.tool == "editor_image" {
-            return false;
-        }
-        if call.tool == "editor_get_context"
-            && call
-                .arguments
-                .get("candidate")
-                .is_some_and(|v| !v.is_null())
-        {
-            return true;
-        }
-        let id = call.arguments["context_id"]
-            .as_str()
-            .or_else(|| call.arguments["context_ref"].as_str())
-            .unwrap_or("");
-        self.context_root(&call.client, id).is_some()
-    }
-    pub(in crate::map_view::agent) fn handle_shadow(
-        &mut self,
-        call: &Call,
-        view: &mut MapView,
-        ctx: &egui::Context,
-    ) -> Result<Value> {
-        self.handle_shadow_resolved(call, call, view, ctx)
-    }
-    pub(in crate::map_view::agent) fn handle_shadow_resolved(
-        &mut self,
-        call: &Call,
-        resolved: &Call,
-        view: &mut MapView,
-        ctx: &egui::Context,
-    ) -> Result<Value> {
-        if call.tool == "editor_get_context" {
-            return self.capture_shadow(call, view, ctx);
-        }
-        let context = call.arguments["context_id"]
-            .as_str()
-            .or_else(|| call.arguments["context_ref"].as_str())
-            .context("Missing candidate context")?;
-        let index = self
-            .context_root(&call.client, context)
-            .context("Candidate context expired or belongs to another client")?;
-        Self::root_ready(&self.plans[index], view)?;
-        if call.tool == "plan_apply" {
-            let id = call.arguments["candidate_ref"]
-                .as_str()
-                .context("Missing candidate")?
-                .to_owned();
-            ensure!(
-                self.shadow_root(&call.client, &id) == Some(index),
-                "Candidate belongs to another root context"
-            );
-            return self.promote(call, &id, view, ctx);
-        }
-        let writes = matches!(
-            call.tool.as_str(),
-            "map_settings_edit"
-                | "mission_edit"
-                | "objects_edit"
-                | "terrain_edit"
-                | "region_edit"
-                | "map_ui_edit"
-        );
-        ensure!(
-            writes || matches!(call.tool.as_str(), "editor_query" | "map_inspect"),
-            "This command needs a published document; apply the exact candidate first"
-        );
-        let root = &mut self.plans[index];
-        let root_id = root.id.clone();
-        let scene = root
-            .prepared
-            .as_ref()
-            .context("Prepared root scene unavailable")?
-            .result
-            .as_ref()
-            .map_err(|e| anyhow::anyhow!("{e:#}"))?;
-        let shadow = root.shadow.as_mut().unwrap();
-        let basis = shadow.basis(context);
-        shadow
-            .state
-            .check_context(&call.client, context, &shadow.editor, scene)?;
-        if let Some(id) = basis.as_deref() {
-            ensure!(
-                shadow.state.candidate_current(
-                    &call.client,
-                    id,
-                    shadow.editor.document(),
-                    Some(scene)
-                ),
-                "Bound candidate is stale, committed or discarded"
-            );
-        }
-        let mut inner = resolved.clone();
-        let apply = writes && inner.arguments["mode"] == "apply";
-        if writes {
-            inner.arguments["mode"] = json!("preview");
-            if call.tool != "plan_create" && call.tool != "plan_revise" {
-                if let Some(basis) = basis.as_deref() {
-                    if let Some(parent) = inner.arguments.get("parent").filter(|p| !p.is_null()) {
-                        ensure!(
-                            parent["plan_id"] == basis && parent["generation"] == 1,
-                            "Candidate context binds another parent; capture the intended candidate context"
-                        );
-                    } else {
-                        inner.arguments["parent"] = json!({"plan_id":basis,"generation":1});
-                    }
-                }
-            }
-        } else if call.tool == "editor_query" {
-            if let Some(identity) = inner.arguments.get("candidate").filter(|v| !v.is_null()) {
-                ensure!(identity["generation"] == 1, "Candidate generation mismatch");
-                ensure!(
-                    identity["plan_id"] == root_id
-                        || identity["plan_id"]
-                            .as_str()
-                            .is_some_and(|id| shadow.state.owns_plan(&call.client, id)),
-                    "Candidate belongs to another root context"
-                );
-            }
-            if inner.arguments["candidate"]["plan_id"] == root_id {
-                inner.arguments.as_object_mut().unwrap().remove("candidate");
-            } else if inner.arguments.get("candidate").is_none_or(Value::is_null) {
-                if let Some(basis) = basis.as_deref() {
-                    inner.arguments["candidate"] = json!({"plan_id":basis,"generation":1});
-                }
-            }
-        }
-        let mut result = if call.tool == "map_inspect" && basis.is_some() {
-            let request: ra2_map_mcp::domains::MapInspect =
-                serde_json::from_value(call.arguments.clone())?;
-            if let Some(candidate) = request.candidate.as_ref() {
-                ensure!(
-                    candidate.generation == 1
-                        && Some(candidate.plan_id.as_str()) == basis.as_deref(),
-                    "map_inspect candidate must match the candidate bound to this context"
-                );
-            }
-            shadow.state.inspect_candidate(
-                &call.client,
-                context,
-                basis.as_deref().unwrap(),
-                1,
-                request.offset as usize,
-                &shadow.editor,
-                scene,
-            )?
-        } else {
-            let mut original = call.clone();
-            // Parent and preview coercion belong to candidate routing, not template resolution.
-            for key in ["mode", "parent", "candidate"] {
-                if let Some(value) = inner.arguments.get(key) {
-                    original.arguments[key] = value.clone();
-                } else {
-                    original.arguments.as_object_mut().unwrap().remove(key);
-                }
-            }
-            shadow
-                .state
-                .handle_resolved(&original, &inner, &mut shadow.editor, scene)
-        };
-        if result.get("error").is_some() {
-            return Ok(result);
-        }
-        let id = result["plan_id"].as_str().map(str::to_owned);
-        if let Some(context) = result.get_mut("context") {
-            shadow.bind(context, &root_id, id.clone().or(basis));
-        }
-        if result.get("image_query").is_some() {
-            result["image_query"]["arguments"]["context_id"] =
-                result["context"]["context_ref"].clone();
-        }
-        result["root_plan_id"] = json!(root_id);
-        result["kind"] = json!("candidate_edit");
-        if call.tool == "editor_query" {
-            result["document_id"] = Value::Null;
-            result["source"] = json!("exact_candidate");
-        }
-        if result["preview_status"] == "pending" {
-            result["review_kind"] = json!("document");
-        }
-        if apply {
-            return self.promote(
-                call,
-                id.as_deref().context("Missing prepared descendant")?,
-                view,
-                ctx,
-            );
-        }
-        Ok(result)
-    }
-    fn capture_shadow(
-        &mut self,
-        call: &Call,
-        view: &MapView,
-        ctx: &egui::Context,
-    ) -> Result<Value> {
-        let identity: PlanIdentity = serde_json::from_value(call.arguments["candidate"].clone())?;
-        ensure!(identity.generation == 1, "Candidate generation mismatch");
-        let index = self
-            .shadow_root(&call.client, &identity.plan_id)
-            .context("Unknown candidate or another client")?;
-        let root = &mut self.plans[index];
-        Self::root_ready(root, view)?;
-        let message = root
-            .prepared
-            .as_ref()
-            .context("Close candidates have no editable map")?;
-        let scene = message
-            .result
-            .as_ref()
-            .map_err(|e| anyhow::anyhow!("{e:#}"))?;
-        if root.shadow.is_none() {
-            root.shadow = Some(Shadow {
-                editor: view.editor.candidate_editor(
-                    ctx.clone(),
-                    message.directory.clone(),
-                    scene,
-                )?,
-                state: Agent::default(),
-                bindings: VecDeque::new(),
-            });
-        }
-        let root_id = root.id.clone();
-        let basis = (identity.plan_id != root_id).then_some(identity.plan_id);
-        let shadow = root.shadow.as_mut().unwrap();
-        let mut result = if let Some(id) = basis
-            .as_deref()
-            .filter(|_| call.arguments.get("scope").is_none())
-        {
-            shadow
-                .state
-                .capture_candidate_context(&call.client, id, &shadow.editor, scene)?
-        } else {
-            if let Some(id) = basis.as_deref() {
-                ensure!(
-                    shadow.state.candidate_current(
-                        &call.client,
-                        id,
-                        shadow.editor.document(),
-                        Some(scene)
-                    ),
-                    "Candidate is stale, committed or discarded"
-                );
-            }
-            let arguments = json!({"scope":call.arguments.get("scope").cloned().unwrap_or(json!({"kind":"document"}))});
-            shadow.state.handle(
-                &Call {
-                    client: call.client.clone(),
-                    tool: "editor_get_context".into(),
-                    arguments,
-                },
-                &mut shadow.editor,
-                scene,
-            )
-        };
-        if result.get("error").is_none() {
-            shadow.bind(&mut result, &root_id, basis);
-        }
-        Ok(result)
-    }
-    pub(in crate::map_view::agent) fn shadow_picture(
-        &self,
-        call: &Call,
-        view: &MapView,
-    ) -> Option<Result<(Picture, ra2_map_assets::preview::PreviewSource, Value)>> {
-        let context = call.arguments["context_id"].as_str().unwrap_or("");
-        let identity = call.arguments["candidate"]["plan_id"].as_str();
-        let index = identity
-            .and_then(|id| self.shadow_root(&call.client, id))
-            .or_else(|| self.context_root(&call.client, context))?;
-        let root = &self.plans[index];
-        let shadow = root.shadow.as_ref()?;
-        let selected = if let Some(id) = identity {
-            (id != root.id).then(|| id.to_owned())
-        } else {
-            shadow.basis(context)
-        };
-        Some((|| {
-            Self::root_ready(root, view)?;
-            ensure!(
-                call.arguments["candidate"].is_null()
-                    || call.arguments["candidate"]["generation"] == 1,
-                "Candidate generation mismatch"
-            );
-            ensure!(
-                identity.is_none_or(|id| id == root.id || shadow.state.owns_plan(&call.client, id)),
-                "Candidate belongs to another root context"
-            );
-            let mut base = call.clone();
-            base.arguments["candidate"] = json!({"plan_id":root.id,"generation":1});
-            let (mut picture, source, mut result) = self.picture(&base, view)?;
-            if let Some(id) = selected.as_deref() {
-                picture.bytes = shadow
-                    .state
-                    .export_candidate(
-                        &call.client,
-                        id,
-                        &shadow.editor,
-                        root.prepared.as_ref().unwrap().result.as_ref().unwrap(),
-                    )?
-                    .bytes;
-            }
-            result["candidate_ref"] = json!(selected.as_deref().unwrap_or(&root.id));
-            result["root_plan_id"] = json!(root.id);
-            Ok((picture, source, result))
-        })())
-    }
-    pub(super) fn promote(
-        &mut self,
-        call: &Call,
-        id: &str,
-        view: &mut MapView,
-        ctx: &egui::Context,
-    ) -> Result<Value> {
-        ensure!(
-            !self.plans.iter().any(|p| p.id == id),
-            "This candidate already has a publication attempt; query its original request or discard and create a new descendant"
-        );
-        let index = self
-            .shadow_root(&call.client, id)
-            .context("Unknown descendant candidate")?;
-        let root = &self.plans[index];
-        Self::root_ready(root, view)?;
-        ensure!(root.id != id, "Apply the root candidate using edit_apply");
-        Self::check_application(root, view)?;
-        ensure!(
-            !self
-                .plans
-                .iter()
-                .any(|p| p.promotion.as_ref().is_some_and(|c| c.root == root.id)
-                    && matches!(p.status, "preparing" | "ready" | "validating")),
-            "This root already has an application in progress; query its original request"
-        );
-        let shadow = root.shadow.as_ref().unwrap();
-        let message = root.prepared.as_ref().unwrap();
-        let scene = message.result.as_ref().unwrap();
-        let mut export = shadow
-            .state
-            .export_candidate(&call.client, id, &shadow.editor, scene)?;
-        let bytes: Arc<[u8]> = std::mem::take(&mut export.bytes).into();
-        let source = (!message.created && root.recovery.is_none() && root.structure.is_none())
-            .then(|| scene.source.input.clone())
-            .flatten()
-            .map(|input| {
-                (
-                    input,
-                    ra2_map_io::editor_io::Stamp::bytes(scene.source.bytes()),
-                    scene.source.origin.clone(),
-                )
-            });
-        let promotion = Promotion {
-            root: root.id.clone(),
-            source,
-            loaded_source: (scene.source.name.clone(), scene.source.shared_bytes()),
-            created: message.created,
-            structural: root.structure.is_some(),
-            resource_revision: scene.revision.id(),
-            results: export.results.clone(),
-            export,
-            transaction: None,
-            finalized: false,
-        };
-        let mut candidate = Candidate {
-            id: id.into(),
-            request: call.clone(),
-            baseline: root.baseline.clone(),
-            discard_dirty: root.discard_dirty,
-            auto_apply: true,
-            status: "preparing",
-            error: None,
-            stage: "Preparing exact candidate publication",
-            loader: None,
-            prepared: None,
-            validation: None,
-            application: None,
-            applied_document: None,
-            recovery_read: None,
-            recovery: root.recovery.clone(),
-            structure_read: None,
-            structure: None,
-            shadow: None,
-            promotion: Some(promotion),
-        };
-        if let Some(structure) = root.structure.as_ref() {
-            candidate.structure_read =
-                Some(structure.continued(view.editor.document().unwrap(), bytes, ctx)?);
-        } else {
-            let loader = MapLoader::prepare(ctx.clone(), self.gpu.clone())?;
-            loader.create(
-                1,
-                message.directory.clone(),
-                scene.source.name.clone(),
-                MapCreation::PreparedSnapshot {
-                    bytes,
-                    resources: message.resources.clone(),
-                    reads_ares: Some(scene.source.reads_ares),
-                },
-            )?;
-            candidate.loader = Some(loader);
-        }
-        let result = Self::describe(&candidate, view);
-        self.retain(candidate);
-        Ok(result)
-    }
-    pub(super) fn invalidate_promotions(&mut self, view: &MapView) {
-        let stale = self
-            .plans
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| {
-                let promotion = p.promotion.as_ref()?;
-                if !matches!(p.status, "preparing" | "ready" | "validating") {
-                    return None;
-                }
-                let valid = self
-                    .plans
-                    .iter()
-                    .find(|root| root.id == promotion.root)
-                    .is_some_and(|root| {
-                        root.status == "ready"
-                            && root.baseline == Baseline::current(view)
-                            && root.shadow.as_ref().is_some_and(|s| {
-                                root.prepared
-                                    .as_ref()
-                                    .and_then(|m| m.result.as_ref().ok())
-                                    .is_some_and(|scene| {
-                                        s.state.candidate_current(
-                                            &p.request.client,
-                                            &p.id,
-                                            s.editor.document(),
-                                            Some(scene),
-                                        )
-                                    })
-                            })
-                    });
-                (!valid).then_some(i)
-            })
-            .collect::<Vec<_>>();
-        for i in stale {
-            let p = &mut self.plans[i];
-            p.status = "stale";
-            p.stage = "Ancestor candidate is no longer available";
-            p.loader = None;
-            p.prepared = None;
-            p.validation = None;
-            p.structure_read = None;
-            if let Some(s) = &mut p.structure {
-                s.release();
-            }
-            let result = Self::describe(p, view);
-            self.completed.push((p.request.clone(), result.clone()));
-            if let Some(call) = p.application.take() {
-                self.completed.push((call, result));
-            }
-        }
-    }
-    pub(super) fn finalize_promotions(&mut self, view: &MapView, completed: &mut [(Call, Value)]) {
-        let applied = self
-            .plans
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| {
-                (p.status == "applied" && p.promotion.as_ref().is_some_and(|c| !c.finalized))
-                    .then_some(i)
-            })
-            .collect::<Vec<_>>();
-        for i in applied {
-            let document = view.editor.document().unwrap();
-            let transaction = self.plans[i]
-                .structure
-                .as_ref()
-                .and_then(|_| document.history_token(false));
-            let root_id = self.plans[i].promotion.as_ref().unwrap().root.clone();
-            let root_index = self.plans.iter().position(|p| p.id == root_id).unwrap();
-            let (root, published) = (root_index, i);
-            let plans = self.plans.make_contiguous();
-            let (root, published) = if root < published {
-                let (a, b) = plans.split_at_mut(published);
-                (&mut a[root], &mut b[0])
-            } else {
-                let (a, b) = plans.split_at_mut(root);
-                (&mut b[0], &mut a[published])
-            };
-            let promotion = published.promotion.as_mut().unwrap();
-            promotion.results = promotion.export.resolved_results(document);
-            promotion.transaction = transaction.clone();
-            promotion.finalized = true;
-            if let Some(shadow) = root.shadow.as_mut() {
-                shadow.state.mark_external_applied(
-                    &published.request.client,
-                    &published.id,
-                    &promotion.export,
-                    document,
-                    transaction,
-                );
-            }
-            root.status = "included_in_commit";
-            root.stage = "Included in descendant publication";
-            root.applied_document = Some(document.id.to_string());
-            root.prepared = None;
-            root.loader = None;
-        }
-        for (_, result) in completed.iter_mut() {
-            if let Some(p) = self
-                .plans
-                .iter()
-                .find(|p| p.promotion.is_some() && result["plan_id"] == p.id)
-            {
-                *result = Self::describe(p, view);
-            }
-        }
     }
 }

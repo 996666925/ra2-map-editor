@@ -813,7 +813,7 @@ impl Editor {
                     }
                 }
                 Done::Play(result) => {
-                    self.accept_playtest_result(result);
+                    self.accept_playtest_result(result.map(|process| *process));
                 }
                 Done::PlaytestCheckpoint {
                     launch_id,
@@ -1315,13 +1315,12 @@ impl Editor {
                     .insert(row.saved.launch_id.clone(), tracking);
             }
             #[cfg(windows)]
-            if let Some(process) = row.process.take() {
-                if let Some(runtime) = row.saved.runtime.clone()
-                    && let Err(error) = self.adopt_playtest(runtime, process)
-                {
-                    row.status = "unavailable".into();
-                    row.error = Some(format!("{error:#}"));
-                }
+            if let Some(process) = row.process.take()
+                && let Some(runtime) = row.saved.runtime.clone()
+                && let Err(error) = self.adopt_playtest(runtime, process)
+            {
+                row.status = "unavailable".into();
+                row.error = Some(format!("{error:#}"));
             }
             if matches!(row.status.as_str(), "exited" | "failed")
                 && let Some(runtime) = row.saved.runtime.clone()
@@ -1601,9 +1600,8 @@ impl Editor {
             if self.records.get(&id).and_then(Record::cell).is_some() {
                 self.gesture.pending_symmetry = Some((self.symmetry, offset, Tool::Erase));
             }
-            let result = (|| -> Result<()> {
-                object_commands::delete_records(doc, scene, &BTreeSet::from([id]), self.auto_walls)
-            })();
+            let result =
+                object_commands::delete_records(doc, scene, &BTreeSet::from([id]), self.auto_walls);
             match result {
                 Ok(()) => {
                     self.selected = None;

@@ -198,12 +198,11 @@ fn selected_ramp_toe_is_protected_and_ordinary_slopes_remain_editable() {
         .edits
         .keys()
         .copied()
-        .filter(|&at| {
+        .find(|&at| {
             let terrain = value(&doc, &scene, at);
             let id = scene.palette.raw_ids[&terrain.tile];
             (ids.ramp_base..ids.ramp_base + 8).contains(&i32::from(id)) && terrain.level == 4
         })
-        .next()
         .expect("the entrance has a low ramp cell");
     let before = doc.snapshot().bytes().unwrap();
     let error = reshape(&doc, &scene, BTreeSet::from([toe]), 4, false)

@@ -425,7 +425,7 @@ pub(super) fn objects(
                                 object_symmetry::reflected_cell(scene, at, *configuration)?;
                             let moved_pair = object_symmetry::reflected_facing(
                                 &current_pair.moved(pair_at)?,
-                                &moved,
+                                moved,
                                 *configuration,
                             )?;
                             if let Some(prior) = proposed.get(&pair_id) {
@@ -1245,10 +1245,10 @@ pub(super) fn guard(
                                 touched.extend(crate::editing::tunnel_edit::value_cells(bytes));
                             }
                         }
-                    } else if section == "TunnelPortalFacing" {
-                        if let Some(bytes) = doc.ini_value("Tubes", key) {
-                            touched.extend(crate::editing::tunnel_edit::value_cells(&bytes));
-                        }
+                    } else if section == "TunnelPortalFacing"
+                        && let Some(bytes) = doc.ini_value("Tubes", key)
+                    {
+                        touched.extend(crate::editing::tunnel_edit::value_cells(&bytes));
                     }
                 }
             }

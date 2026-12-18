@@ -1156,15 +1156,14 @@ fn build_segment(
                     for (dx, dy, bit) in DIRS {
                         if other_mask & bit != 0
                             && !offset(p, dx, dy).is_some_and(|n| cells.contains_key(&n))
+                            && mask & bit == 0
                         {
-                            if mask & bit == 0 {
-                                return Err(RoadConflict {
-                                    cell: p,
-                                    origin,
-                                    message: "道路转角内出现额外分支，请加大路口间距",
-                                }
-                                .into());
+                            return Err(RoadConflict {
+                                cell: p,
+                                origin,
+                                message: "道路转角内出现额外分支，请加大路口间距",
                             }
+                            .into());
                         }
                     }
                 }

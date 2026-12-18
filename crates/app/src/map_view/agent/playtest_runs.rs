@@ -883,16 +883,15 @@ impl Runs {
         let Some(worker) = &self.worker else {
             return;
         };
-        if worker.started.elapsed() > Duration::from_secs(120) {
-            if let Some(job) = self
+        if worker.started.elapsed() > Duration::from_secs(120)
+            && let Some(job) = self
                 .jobs
                 .iter_mut()
                 .find(|job| job.id == worker.id && job.status == "preparing")
-            {
-                job.status = "failed";
-                job.last_error =
-                    Some("Preparation exceeded 120 seconds; late result will be discarded".into());
-            }
+        {
+            job.status = "failed";
+            job.last_error =
+                Some("Preparation exceeded 120 seconds; late result will be discarded".into());
         }
         let result = match worker.receiver.try_recv() {
             Ok(value) => value,

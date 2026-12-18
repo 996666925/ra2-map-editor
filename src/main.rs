@@ -75,7 +75,7 @@ fn main() -> Result<()> {
     restart_lock
         .lock()
         .context("Could not acquire editor lifecycle lock")?;
-    if let Some(code) = ra2_map_io::cli::run(args.clone().into_iter())? {
+    if let Some(code) = ra2_map_io::cli::run(args.clone())? {
         std::process::exit(code);
     }
     let Some(options) = arguments(args)? else {

@@ -276,7 +276,7 @@ pub(super) fn map_ui(
     let layout_fields = |layout: &MapUiLayout| {
         let mut fields = Vec::new();
         if let Some(hold) = layout.hold {
-            fields.push(("Hold".to_string(), Some(enum_name(&hold))));
+            fields.push(("Hold".to_string(), Some(enum_name(hold))));
         }
         for (key, value) in [
             ("X", layout.x.map(|v| v.to_string())),

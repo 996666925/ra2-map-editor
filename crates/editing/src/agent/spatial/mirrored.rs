@@ -398,15 +398,16 @@ fn apply_reflected_delta(
             }
             _ => bail!("Ordinary terrain symmetry produced an unsupported side effect"),
         };
-        if reflected_target != *target && !authored.contains(&reflected_target) {
-            if let Some(previous) = writes.insert(reflected_target, reflected_value.clone()) {
-                ensure!(
-                    previous == reflected_value,
-                    "Reflected terrain results conflict at {},{}",
-                    at[0],
-                    at[1]
-                );
-            }
+        if reflected_target != *target
+            && !authored.contains(&reflected_target)
+            && let Some(previous) = writes.insert(reflected_target, reflected_value.clone())
+        {
+            ensure!(
+                previous == reflected_value,
+                "Reflected terrain results conflict at {},{}",
+                at[0],
+                at[1]
+            );
         }
     }
     let mut candidate = doc.fork();
@@ -483,7 +484,7 @@ pub(super) fn apply_explicit(
             ..
         } => {
             let kind = bridge_kind(*kind);
-            let plan = bridge_tools::plan_mirrored(doc, scene, *start, *end, kind, &mirror)?.plan;
+            let plan = bridge_tools::plan_mirrored(doc, scene, *start, *end, kind, mirror)?.plan;
             if *repair_huts {
                 huts = bridge_tools::repair_hut_records(doc, scene, *start, *end, kind)?;
                 huts.extend(bridge_tools::repair_hut_records(

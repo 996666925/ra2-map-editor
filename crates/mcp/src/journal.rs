@@ -219,9 +219,8 @@ impl Journal {
         if previous.is_none() {
             // Hard-link publication reserves this identity atomically across editors.
             // A competing editor cannot replace a reservation made after our read.
-            let result = fs::hard_link(temp.path(), &path)
-                .context("Could not reserve durable operation identity");
-            result
+            fs::hard_link(temp.path(), &path)
+                .context("Could not reserve durable operation identity")
         } else {
             replace(temp.path(), &path).context("Could not persist operation receipt")
         }

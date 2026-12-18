@@ -1,4 +1,30 @@
 use super::*;
+
+#[test]
+fn checked_project_save_refuses_changed_or_newly_created_target_without_residue() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("campaign.json");
+    let project = Project {
+        version: 1,
+        id: "TEST".into(),
+        entry: "A.MAP".into(),
+        missions: vec![ra2_map_document::campaign::Mission {
+            file: "A.MAP".into(),
+            source: "A.map".into(),
+            side: "GDI".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    save_project_checked(&path, &project, None).unwrap();
+    let stamp = crate::editor_io::Stamp::file(&path).unwrap();
+    std::fs::write(&path, b"changed externally").unwrap();
+    assert!(save_project_checked(&path, &project, stamp).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"changed externally");
+    assert!(save_project_checked(&path, &project, None).is_err());
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
 #[test]
 fn csf_overrides_preserve_base_records_and_unicode_and_reject_truncation() {
     let mut base = Vec::new();

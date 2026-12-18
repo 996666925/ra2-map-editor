@@ -46,9 +46,11 @@ fn publishing_an_older_candidate_refreshes_without_cancelling_a_newer_terrain_pa
     view.scene = Some(scene);
     let ctx = egui::Context::default();
     let discovery = tempfile::tempdir().unwrap();
-    let mut agent = AgentUi::default();
-    agent.enabled = true;
-    agent.server = Some(Server::start(discovery.path(), || {}).unwrap());
+    let mut agent = AgentUi {
+        enabled: true,
+        server: Some(Server::start(discovery.path(), || {}).unwrap()),
+        ..Default::default()
+    };
     // A stalled renderer must not delay candidate creation or publication.
     let (render, render_requests) = mpsc::sync_channel(2);
     let (_done, rendered) = mpsc::channel();
@@ -261,9 +263,11 @@ fn app_history_validates_then_cancels_only_deferred_paths_and_restores_the_map()
     view.scene = Some(scene);
     let ctx = egui::Context::default();
     let discovery = tempfile::tempdir().unwrap();
-    let mut agent = AgentUi::default();
-    agent.enabled = true;
-    agent.server = Some(Server::start(discovery.path(), || {}).unwrap());
+    let mut agent = AgentUi {
+        enabled: true,
+        server: Some(Server::start(discovery.path(), || {}).unwrap()),
+        ..Default::default()
+    };
     let mut stale = request(
         &mut agent,
         &mut view,
@@ -453,9 +457,11 @@ fn app_routes_bound_cross_domain_path_descendants_and_rejects_unbound_parents_or
     view.preview_directory = fixture.0.clone();
     let ctx = egui::Context::default();
     let discovery = tempfile::tempdir().unwrap();
-    let mut agent = AgentUi::default();
-    agent.enabled = true;
-    agent.server = Some(Server::start(discovery.path(), || {}).unwrap());
+    let mut agent = AgentUi {
+        enabled: true,
+        server: Some(Server::start(discovery.path(), || {}).unwrap()),
+        ..Default::default()
+    };
     let context = request(
         &mut agent,
         &mut view,

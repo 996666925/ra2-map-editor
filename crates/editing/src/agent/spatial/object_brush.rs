@@ -4,6 +4,7 @@ use crate::editing::{BrushVisit, brush_segment, brush_visit};
 
 const MAX_PATH_SAMPLES: usize = 4096;
 const MAX_SKIP_SAMPLES: usize = 32;
+type MirrorRecord<'a> = dyn Fn(&Record) -> Result<Record> + 'a;
 
 #[derive(Default)]
 struct Skips {
@@ -37,7 +38,7 @@ pub(super) fn prepare_mirrored(
     allow_overlap: bool,
     auto_walls: bool,
     mirror: Option<&dyn Fn(Cell) -> Result<Cell>>,
-    mirror_record: Option<&dyn Fn(&Record) -> Result<Record>>,
+    mirror_record: Option<&MirrorRecord<'_>>,
 ) -> Result<Json> {
     ensure!((1..=256).contains(&path.len()), "Use 1..256 brush vertices");
     // Count before allocating a line: a single u16 segment can exceed the budget.
@@ -130,13 +131,10 @@ pub(super) fn prepare_mirrored(
                 let result = doc.atomic(|doc| {
                     let id = doc.add_record(section, cell, owner, type_id)?;
                     patch(doc, scene, id, properties, true, false)?;
-                    if mirrored {
-                        if let Some(reflect) = mirror_record {
-                            let record = reflect(
-                                doc.record(id).context("Placed mirror record disappeared")?,
-                            )?;
-                            doc.set(Target::Record(id), Some(Value::Record(record)))?;
-                        }
+                    if mirrored && let Some(reflect) = mirror_record {
+                        let record =
+                            reflect(doc.record(id).context("Placed mirror record disappeared")?)?;
+                        doc.set(Target::Record(id), Some(Value::Record(record)))?;
                     }
                     occupancy.validate(
                         doc,

@@ -4,10 +4,8 @@ use ra2_map_document::document::Baseline;
 fn waypoint_positions(document: &MapDocument) -> BTreeMap<u32, Cell> {
     document
         .record_iter()
-        .filter_map(|(_, record)| {
-            (record.section == "Waypoints")
-                .then(|| (record.key.parse().unwrap(), record.cell().unwrap()))
-        })
+        .filter(|(_, record)| record.section == "Waypoints")
+        .map(|(_, record)| (record.key.parse().unwrap(), record.cell().unwrap()))
         .collect()
 }
 

@@ -365,10 +365,10 @@ impl Store {
                 .load(&saved.client, &saved.launch_id)?
                 .context("Saved launch disappeared while leased")?;
             let mut tracking = Tracking::from_saved(self.clone(), lease, original);
-            if let Some(runtime) = &saved.runtime {
-                if status != "unavailable" {
-                    tracking.observe(runtime);
-                }
+            if let Some(runtime) = &saved.runtime
+                && status != "unavailable"
+            {
+                tracking.observe(runtime);
             }
             result.push(RecoveredLaunch {
                 saved,

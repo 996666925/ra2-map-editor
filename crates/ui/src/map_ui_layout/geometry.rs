@@ -10,146 +10,6 @@ fn screen_size(screen: [u32; 2]) -> Result<egui::Vec2> {
     Ok(egui::vec2(screen[0] as f32, screen[1] as f32))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn root(draft: &mut Draft, name: &str, x: i32, width: i32, anchor: &str) {
-        draft.create_component(name, "Bar", None).unwrap();
-        draft
-            .patch_component(
-                name,
-                &[
-                    ("X".into(), Some(x.to_string())),
-                    ("Y".into(), Some("0005".into())),
-                    ("Width".into(), Some(width.to_string())),
-                    ("Height".into(), Some("51".into())),
-                    ("Hold".into(), Some(anchor.into())),
-                ],
-            )
-            .unwrap();
-    }
-    #[test]
-    fn drag_resize_reanchor_share_gui_rounding_and_preserve_unmoved_fields() {
-        let mut draft = Draft::default();
-        root(&mut draft, "A", 25, 101, "BottomRight");
-        draft.drag_component("A", [10, 0], Some(8)).unwrap();
-        let p = &draft.parts[draft.component_index("A").unwrap()];
-        assert_eq!(field(p, "X"), Some("16"));
-        assert_eq!(field(p, "Y"), Some("0005"));
-        let before = draft.geometry_rect("A", [801, 601]).unwrap();
-        for anchor in [
-            "TopLeft",
-            "Top",
-            "TopRight",
-            "Left",
-            "Middle",
-            "Right",
-            "BottomLeft",
-            "Bottom",
-            "BottomRight",
-        ] {
-            draft.reanchor_component("A", [801, 601], anchor).unwrap();
-            assert_eq!(
-                draft.geometry_rect("A", [801, 601]).unwrap(),
-                before,
-                "{anchor}"
-            );
-        }
-        draft
-            .resize_component("A", [801, 601], [1, 0], [13, 0], Some(8))
-            .unwrap();
-        let after = draft.geometry_rect("A", [801, 601]).unwrap();
-        assert_eq!(after[0], before[0]);
-        assert_eq!(after[1], before[1]);
-        assert_eq!(after[3], before[3]);
-        assert_eq!((after[0] + after[2]) % 8, 0);
-        draft.validate().unwrap();
-    }
-    #[test]
-    fn arrangement_resolves_anchors_and_variable_sizes_and_rejects_atomically() {
-        let mut draft = Draft::default();
-        root(&mut draft, "A", 10, 20, "TopLeft");
-        root(&mut draft, "B", 730, 30, "TopRight");
-        root(&mut draft, "C", 170, 40, "TopLeft");
-        let names = vec!["C".into(), "B".into(), "A".into()];
-        draft
-            .arrange_components(&names, [800, 600], 0, None)
-            .unwrap();
-        assert_eq!(draft.geometry_rect("B", [800, 600]).unwrap()[0], 85);
-        draft
-            .arrange_components(&names, [800, 600], 1, Some(1))
-            .unwrap();
-        assert!(
-            names
-                .iter()
-                .all(|n| draft.geometry_rect(n, [800, 600]).unwrap()[1] == 5)
-        );
-        let before = draft.clone();
-        assert!(
-            draft
-                .arrange_components(&["A".into(), "a".into()], [800, 600], 0, Some(-1))
-                .is_err()
-        );
-        assert_eq!(draft, before);
-        assert!(draft.drag_component("A", [8192, 0], None).is_err());
-        assert_eq!(draft, before);
-        draft.create_component("Natural", "Text", None).unwrap();
-        assert!(draft.geometry_rect("Natural", [800, 600]).is_err());
-        let before = draft.clone();
-        assert!(
-            draft
-                .arrange_components(&["A".into(), "Natural".into()], [800, 600], 0, Some(-1))
-                .is_err()
-        );
-        assert_eq!(draft, before);
-    }
-    #[test]
-    fn flow_child_resizes_without_position_or_anchor_changes() {
-        let mut draft = Draft::default();
-        root(&mut draft, "Panel", 10, 200, "TopLeft");
-        draft
-            .patch_component("Panel", &[("Type".into(), Some("Row".into()))])
-            .unwrap();
-        draft
-            .create_component("Child", "Bar", Some("Panel"))
-            .unwrap();
-        draft
-            .patch_component(
-                "Child",
-                &[
-                    ("Width".into(), Some("20".into())),
-                    ("Height".into(), Some("12".into())),
-                    ("X".into(), Some("+0007".into())),
-                    ("Hold".into(), Some("BottomRight".into())),
-                ],
-            )
-            .unwrap();
-        let before = draft.clone();
-        assert!(
-            draft
-                .resize_component("Child", [800, 600], [-1, 0], [10, 0], None)
-                .is_err()
-        );
-        assert!(draft.drag_component("Child", [1, 0], None).is_err());
-        assert!(
-            draft
-                .reanchor_component("Child", [800, 600], "Middle")
-                .is_err()
-        );
-        assert_eq!(draft, before);
-        draft
-            .resize_component("Child", [800, 600], [1, 1], [13, 4], Some(8))
-            .unwrap();
-        assert_eq!(draft.geometry_size("Child").unwrap(), [30, 19]);
-        assert_eq!(
-            draft.geometry_rect("Child", [800, 600]).unwrap(),
-            [10, 5, 30, 19]
-        );
-        let p = &draft.parts[draft.component_index("Child").unwrap()];
-        assert_eq!(field(p, "X"), Some("+0007"));
-        assert_eq!(field(p, "Hold"), Some("BottomRight"));
-    }
-}
 fn snap_step(grid: Option<u8>) -> Result<Option<f32>> {
     ensure!(
         grid.is_none_or(|step| matches!(step, 4 | 8 | 16)),
@@ -315,5 +175,146 @@ impl Draft {
         }
         *self = next;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn root(draft: &mut Draft, name: &str, x: i32, width: i32, anchor: &str) {
+        draft.create_component(name, "Bar", None).unwrap();
+        draft
+            .patch_component(
+                name,
+                &[
+                    ("X".into(), Some(x.to_string())),
+                    ("Y".into(), Some("0005".into())),
+                    ("Width".into(), Some(width.to_string())),
+                    ("Height".into(), Some("51".into())),
+                    ("Hold".into(), Some(anchor.into())),
+                ],
+            )
+            .unwrap();
+    }
+    #[test]
+    fn drag_resize_reanchor_share_gui_rounding_and_preserve_unmoved_fields() {
+        let mut draft = Draft::default();
+        root(&mut draft, "A", 25, 101, "BottomRight");
+        draft.drag_component("A", [10, 0], Some(8)).unwrap();
+        let p = &draft.parts[draft.component_index("A").unwrap()];
+        assert_eq!(field(p, "X"), Some("16"));
+        assert_eq!(field(p, "Y"), Some("0005"));
+        let before = draft.geometry_rect("A", [801, 601]).unwrap();
+        for anchor in [
+            "TopLeft",
+            "Top",
+            "TopRight",
+            "Left",
+            "Middle",
+            "Right",
+            "BottomLeft",
+            "Bottom",
+            "BottomRight",
+        ] {
+            draft.reanchor_component("A", [801, 601], anchor).unwrap();
+            assert_eq!(
+                draft.geometry_rect("A", [801, 601]).unwrap(),
+                before,
+                "{anchor}"
+            );
+        }
+        draft
+            .resize_component("A", [801, 601], [1, 0], [13, 0], Some(8))
+            .unwrap();
+        let after = draft.geometry_rect("A", [801, 601]).unwrap();
+        assert_eq!(after[0], before[0]);
+        assert_eq!(after[1], before[1]);
+        assert_eq!(after[3], before[3]);
+        assert_eq!((after[0] + after[2]) % 8, 0);
+        draft.validate().unwrap();
+    }
+    #[test]
+    fn arrangement_resolves_anchors_and_variable_sizes_and_rejects_atomically() {
+        let mut draft = Draft::default();
+        root(&mut draft, "A", 10, 20, "TopLeft");
+        root(&mut draft, "B", 730, 30, "TopRight");
+        root(&mut draft, "C", 170, 40, "TopLeft");
+        let names = vec!["C".into(), "B".into(), "A".into()];
+        draft
+            .arrange_components(&names, [800, 600], 0, None)
+            .unwrap();
+        assert_eq!(draft.geometry_rect("B", [800, 600]).unwrap()[0], 85);
+        draft
+            .arrange_components(&names, [800, 600], 1, Some(1))
+            .unwrap();
+        assert!(
+            names
+                .iter()
+                .all(|n| draft.geometry_rect(n, [800, 600]).unwrap()[1] == 5)
+        );
+        let before = draft.clone();
+        assert!(
+            draft
+                .arrange_components(&["A".into(), "a".into()], [800, 600], 0, Some(-1))
+                .is_err()
+        );
+        assert_eq!(draft, before);
+        assert!(draft.drag_component("A", [8192, 0], None).is_err());
+        assert_eq!(draft, before);
+        draft.create_component("Natural", "Text", None).unwrap();
+        assert!(draft.geometry_rect("Natural", [800, 600]).is_err());
+        let before = draft.clone();
+        assert!(
+            draft
+                .arrange_components(&["A".into(), "Natural".into()], [800, 600], 0, Some(-1))
+                .is_err()
+        );
+        assert_eq!(draft, before);
+    }
+    #[test]
+    fn flow_child_resizes_without_position_or_anchor_changes() {
+        let mut draft = Draft::default();
+        root(&mut draft, "Panel", 10, 200, "TopLeft");
+        draft
+            .patch_component("Panel", &[("Type".into(), Some("Row".into()))])
+            .unwrap();
+        draft
+            .create_component("Child", "Bar", Some("Panel"))
+            .unwrap();
+        draft
+            .patch_component(
+                "Child",
+                &[
+                    ("Width".into(), Some("20".into())),
+                    ("Height".into(), Some("12".into())),
+                    ("X".into(), Some("+0007".into())),
+                    ("Hold".into(), Some("BottomRight".into())),
+                ],
+            )
+            .unwrap();
+        let before = draft.clone();
+        assert!(
+            draft
+                .resize_component("Child", [800, 600], [-1, 0], [10, 0], None)
+                .is_err()
+        );
+        assert!(draft.drag_component("Child", [1, 0], None).is_err());
+        assert!(
+            draft
+                .reanchor_component("Child", [800, 600], "Middle")
+                .is_err()
+        );
+        assert_eq!(draft, before);
+        draft
+            .resize_component("Child", [800, 600], [1, 1], [13, 4], Some(8))
+            .unwrap();
+        assert_eq!(draft.geometry_size("Child").unwrap(), [30, 19]);
+        assert_eq!(
+            draft.geometry_rect("Child", [800, 600]).unwrap(),
+            [10, 5, 30, 19]
+        );
+        let p = &draft.parts[draft.component_index("Child").unwrap()];
+        assert_eq!(field(p, "X"), Some("+0007"));
+        assert_eq!(field(p, "Hold"), Some("BottomRight"));
     }
 }

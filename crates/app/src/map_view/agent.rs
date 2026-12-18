@@ -131,10 +131,10 @@ impl AgentUi {
                 arguments: json!({"ref":reference}),
             };
             let result = self.state.retained(&query).unwrap();
-            if result["error"]["code"] == "unknown_request" {
-                if let Some(saved) = self.files.receipt(&call.client, reference, None) {
-                    return Ok(saved);
-                }
+            if result["error"]["code"] == "unknown_request"
+                && let Some(saved) = self.files.receipt(&call.client, reference, None)
+            {
+                return Ok(saved);
             }
             Ok(result)
         })();

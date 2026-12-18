@@ -284,10 +284,11 @@ impl Browser {
             } else {
                 tr!("音频尚未加载。")
             });
-            if !pending && ui.button(tr!("重试")).clicked() {
-                if let Err(error) = self.audio_command(&AudioOp::Retry, ui.ctx()) {
-                    self.error = Some(format!("{error:#}"));
-                }
+            if !pending
+                && ui.button(tr!("重试")).clicked()
+                && let Err(error) = self.audio_command(&AudioOp::Retry, ui.ctx())
+            {
+                self.error = Some(format!("{error:#}"));
             }
             return;
         };
@@ -476,15 +477,13 @@ impl Browser {
                     self.error = Some(format!("{error:#}"));
                 }
             }
-            if stop {
-                if let Err(error) = self.audio_command(&AudioOp::Stop, ui.ctx()) {
-                    self.error = Some(format!("{error:#}"));
-                }
+            if stop && let Err(error) = self.audio_command(&AudioOp::Stop, ui.ctx()) {
+                self.error = Some(format!("{error:#}"));
             }
-            if let Some(seconds) = seek {
-                if let Err(error) = self.audio_command(&AudioOp::Seek { seconds }, ui.ctx()) {
-                    self.error = Some(format!("{error:#}"));
-                }
+            if let Some(seconds) = seek
+                && let Err(error) = self.audio_command(&AudioOp::Seek { seconds }, ui.ctx())
+            {
+                self.error = Some(format!("{error:#}"));
             }
         }
     }

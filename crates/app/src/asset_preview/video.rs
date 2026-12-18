@@ -845,10 +845,9 @@ impl Browser {
                             if columns[1]
                                 .add_sized(size, egui::Button::new(tr!("停止")).wrap())
                                 .clicked()
+                                && let Err(error) = view.command(&VideoOp::Stop, true)
                             {
-                                if let Err(error) = view.command(&VideoOp::Stop, true) {
-                                    self.error = Some(format!("{error:#}"));
-                                }
+                                self.error = Some(format!("{error:#}"));
                             }
                             for (column, label, direction) in
                                 [(0, tr!("上一帧"), -1isize), (1, tr!("下一帧"), 1)]
@@ -860,17 +859,16 @@ impl Browser {
                                         egui::Button::new(label).wrap(),
                                     )
                                     .clicked()
-                                {
-                                    if let Err(error) = view.command(
+                                    && let Err(error) = view.command(
                                         &if direction < 0 {
                                             VideoOp::Previous
                                         } else {
                                             VideoOp::Next
                                         },
                                         true,
-                                    ) {
-                                        self.error = Some(format!("{error:#}"));
-                                    }
+                                    )
+                                {
+                                    self.error = Some(format!("{error:#}"));
                                 }
                             }
                         });

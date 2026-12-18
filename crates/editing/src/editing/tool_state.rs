@@ -524,22 +524,20 @@ impl Editor {
             mode != TerrainMode::IceFill || scene.palette.bundled_ice_sets.is_some(),
             "Ice fill requires the actual bundled ice resources"
         );
-        if tool == Tool::Terrain {
-            if p.smooth_heights == Some(true) {
-                if matches!(mode, TerrainMode::Raise | TerrainMode::Lower)
-                    && p.height_absolute == Some(true)
-                {
-                    ensure!(
-                        p.height_target.unwrap() <= 12,
-                        "Smooth terrain height target must be 0..12"
-                    );
-                }
-                if mode == TerrainMode::Flatten && p.flatten_fixed == Some(true) {
-                    ensure!(
-                        p.flatten_level.unwrap() <= 12,
-                        "Smooth fixed flatten height must be 0..12"
-                    );
-                }
+        if tool == Tool::Terrain && p.smooth_heights == Some(true) {
+            if matches!(mode, TerrainMode::Raise | TerrainMode::Lower)
+                && p.height_absolute == Some(true)
+            {
+                ensure!(
+                    p.height_target.unwrap() <= 12,
+                    "Smooth terrain height target must be 0..12"
+                );
+            }
+            if mode == TerrainMode::Flatten && p.flatten_fixed == Some(true) {
+                ensure!(
+                    p.flatten_level.unwrap() <= 12,
+                    "Smooth fixed flatten height must be 0..12"
+                );
             }
         }
         Ok(())

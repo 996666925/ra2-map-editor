@@ -52,7 +52,7 @@ enum Work {
     },
     Apply {
         id: String,
-        prepared: PreparedFile,
+        prepared: Box<PreparedFile>,
         call: Call,
         journal: ra2_map_mcp::journal::Journal,
     },
@@ -706,7 +706,7 @@ mod tests {
 enum Done {
     Prepared {
         id: String,
-        result: Result<PreparedFile>,
+        result: Result<Box<PreparedFile>>,
     },
     Applied {
         id: String,
@@ -818,13 +818,13 @@ impl Files {
                 while let Ok(work) = receive.recv() {
                     let result = match work {
                         Work::HdPreview {id,snapshot,directory,source,engine,root,path,overwrite} => Done::Prepared {
-                            id, result:ra2_map_io::prepared_hd_preview::prepare(snapshot,directory,source,engine,root,path,overwrite).map(|(file,details)|PreparedFile::HdPreview(file,details)),
+                            id, result:ra2_map_io::prepared_hd_preview::prepare(snapshot,directory,source,engine,root,path,overwrite).map(|(file,details)|PreparedFile::HdPreview(file,details)).map(Box::new),
                         },
                         Work::ImportImage { id, source, map, reserved } => Done::Prepared {
-                            id, result: PreparedImageImport::prepare(&source,&map,&reserved).map(PreparedFile::Image),
+                            id, result: PreparedImageImport::prepare(&source,&map,&reserved).map(PreparedFile::Image).map(Box::new),
                         },
                         Work::Export {id, bytes, kind, path, overwrite} => Done::Prepared {
-                            id, result: PreparedExport::prepare(&bytes, kind, path, overwrite).map(PreparedFile::Export),
+                            id, result: PreparedExport::prepare(&bytes, kind, path, overwrite).map(PreparedFile::Export).map(Box::new),
                         },
                         Work::Prepare {
                             id,
@@ -844,10 +844,10 @@ impl Files {
                                 path,
                                 expected,
                                 overwrite,
-                            ).map(PreparedFile::Save),
+                            ).map(PreparedFile::Save).map(Box::new),
                         },
                         Work::Apply { id, prepared, call, journal } => {
-                            let (document,state,path,save) = match &prepared {
+                            let (document,state,path,save) = match prepared.as_ref() {
                                 PreparedFile::Save(p) => (p.document,p.state,p.path.clone(),true),
                                 PreparedFile::Export(p) => (0,0,p.path.clone(),false),
                                 PreparedFile::Image(p) => (0,0,p.path.clone(),false),
@@ -855,7 +855,7 @@ impl Files {
                             };
                             let details=prepared.details();
                             let mut result=journal.record(&call,json!({"status":"committing","file_plan_id":id,"path":path,"output_stamp":ra2_map_io::editor_io::Stamp::bytes(prepared.bytes()),"output":details}))
-                                .and_then(|_|match prepared {
+                                .and_then(|_|match *prepared {
                                         PreparedFile::Save(p)=>p.apply(&mut publisher),
                                     PreparedFile::Export(p)=>p.apply(),
                                     PreparedFile::HdPreview(p,_)=>p.apply(),
@@ -1174,7 +1174,7 @@ impl Files {
             .context("Prepared file is unavailable")?;
         if let Err(error) = self.worker.as_ref().unwrap().0.try_send(Work::Apply {
             id: plan.id.clone(),
-            prepared,
+            prepared: Box::new(prepared),
             call: call.clone(),
             journal,
         }) {
@@ -1183,7 +1183,7 @@ impl Files {
             else {
                 unreachable!()
             };
-            plan.prepared = Some(prepared);
+            plan.prepared = Some(*prepared);
             anyhow::bail!("File worker busy; retry shortly");
         }
         plan.application = Some(call.clone());
@@ -1210,16 +1210,14 @@ impl Files {
                         }
                         match result {
                             Ok(prepared) => {
-                                if let PreparedFile::Image(image) = &prepared {
+                                if let PreparedFile::Image(image) = prepared.as_ref() {
                                     plan.path = image.path.clone();
                                 }
                                 plan.status = "ready";
-                                plan.output_bytes = Some(match &prepared {
-                                    _ => prepared.bytes().len(),
-                                });
+                                plan.output_bytes = Some(prepared.bytes().len());
                                 plan.details = prepared.details();
                                 if plan.status == "ready" {
-                                    plan.prepared = Some(prepared);
+                                    plan.prepared = Some(*prepared);
                                 }
                             }
                             Err(error) => {

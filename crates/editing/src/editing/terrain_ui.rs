@@ -725,12 +725,11 @@ impl Editor {
                                     tr!("点击放置完整地形；左侧可调整同组模板、锚点与基准高度")
                                 }
                             );
-                            if response.on_hover_text(hint).clicked() {
-                                if let Err(error) =
+                            if response.on_hover_text(hint).clicked()
+                                && let Err(error) =
                                     self.select_prepared_terrain_material(scene, index, subtiles)
-                                {
-                                    self.status = error.to_string();
-                                }
+                            {
+                                self.status = error.to_string();
                             }
                         }
                     });

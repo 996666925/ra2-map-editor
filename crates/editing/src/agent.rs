@@ -533,18 +533,22 @@ impl Agent {
     pub fn inspect_candidate(
         &self,
         client: &str,
-        context: &str,
-        candidate: &str,
-        generation: u32,
-        offset: usize,
+        request: &ra2_map_mcp::domains::MapInspect,
         editor: &Editor,
         scene: &MapScene,
     ) -> Result<Json> {
+        let identity = request
+            .candidate
+            .as_ref()
+            .context("Candidate identity required")?;
+        let context = &request.context_ref;
+        let candidate = &identity.plan_id;
         let document = doc(editor)?;
         let scope = self.context(client, context, document, scene)?;
         let plan = self.plan(client, candidate)?;
-        ensure!(generation == 1, "Candidate generation mismatch");
-        let same_source_context = plan.context_id == context && plan.cells.is_subset(&scope.cells);
+        ensure!(identity.generation == 1, "Candidate generation mismatch");
+        let same_source_context =
+            plan.context_id.as_str() == context && plan.cells.is_subset(&scope.cells);
         let candidate_bound_context =
             scope.candidate.as_deref() == Some(candidate) && scope.cells.is_subset(&plan.cells);
         ensure!(
@@ -569,7 +573,12 @@ impl Agent {
         );
         let mut scratch = document.fork();
         set_changes(&mut scratch, &plan.changes)?;
-        Ok(inspect(&scratch, scene, &scope.cells, offset))
+        Ok(inspect(
+            &scratch,
+            scene,
+            &scope.cells,
+            request.offset as usize,
+        ))
     }
     /// The app publishes a prepared scene, so this virtual editor has no history to commit.
     pub fn mark_external_applied(
@@ -1095,20 +1104,11 @@ impl Agent {
             "map_inspect" => {
                 let document = doc(editor)?;
                 let c = self.context(client, arg(a, "context_ref")?, document, scene)?;
-                let offset = a["offset"].as_u64().unwrap_or(0) as usize;
                 let request: ra2_map_mcp::domains::MapInspect = serde_json::from_value(a.clone())?;
-                if let Some(candidate) = request.candidate {
-                    self.inspect_candidate(
-                        client,
-                        &request.context_ref,
-                        &candidate.plan_id,
-                        candidate.generation,
-                        offset,
-                        editor,
-                        scene,
-                    )
+                if request.candidate.is_some() {
+                    self.inspect_candidate(client, &request, editor, scene)
                 } else {
-                    Ok(inspect(document, scene, &c.cells, offset))
+                    Ok(inspect(document, scene, &c.cells, request.offset as usize))
                 }
             }
             "plan_create" => {

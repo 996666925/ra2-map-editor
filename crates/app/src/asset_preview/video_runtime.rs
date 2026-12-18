@@ -152,6 +152,7 @@ impl VideoView {
         Ok(Self { shared })
     }
 
+    #[cfg(test)]
     pub(in super::super) fn state(&self) -> MutexGuard<'_, VideoState> {
         self.shared.state()
     }

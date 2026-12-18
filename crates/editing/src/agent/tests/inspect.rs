@@ -412,7 +412,12 @@ fn inspect_explains_unsaved_cell_tags_waypoints_and_tagged_foundations() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["object_id"] == building_id.to_string())
+        .find(|item| {
+            item["object_id"]
+                .as_str()
+                .and_then(|id| id.parse::<u64>().ok())
+                == Some(building_id)
+        })
         .unwrap();
     assert_eq!(
         building["writable"], true,

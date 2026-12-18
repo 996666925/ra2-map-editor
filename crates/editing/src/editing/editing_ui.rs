@@ -556,12 +556,11 @@ impl Editor {
                                                     "{}\n{detail}",
                                                     scene.catalog.object_label(id)
                                                 ));
-                                            if response.clicked() {
-                                                if let Err(error) =
+                                            if response.clicked()
+                                                && let Err(error) =
                                                     self.select_overlay_material(scene, id)
-                                                {
-                                                    self.status = error.to_string();
-                                                }
+                                            {
+                                                self.status = error.to_string();
                                             }
                                         },
                                     );

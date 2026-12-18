@@ -661,7 +661,7 @@ fn package_roundtrip_requires_explicit_external_mapping_and_commits_exact_candid
             doc.set_ini(
                 "Triggers",
                 &trigger,
-                Some(format!("Neutral,<none>,Portable,0,1,1,1,0").into_bytes()),
+                Some("Neutral,<none>,Portable,0,1,1,1,0".to_string().into_bytes()),
             )?;
             doc.set_ini("EditorTriggerInfo", &trigger, Some(vec![0xfe, 0x81]))
         })

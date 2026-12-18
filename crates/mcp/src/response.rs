@@ -119,10 +119,10 @@ impl Options {
         if let Some(results) = value.get_mut("results").and_then(Value::as_array_mut) {
             for (index, result) in results.iter_mut().enumerate() {
                 let path = format!("/results/{index}");
-                if let Some(fields) = result.as_object_mut() {
-                    if let Some(operation) = fields.remove("operation") {
-                        fields.insert("op".into(), operation["op"].clone());
-                    }
+                if let Some(fields) = result.as_object_mut()
+                    && let Some(operation) = fields.remove("operation")
+                {
+                    fields.insert("op".into(), operation["op"].clone());
                 }
                 shorten(result, &path, &mut omitted);
             }
@@ -171,16 +171,16 @@ fn compact_context(context: &mut Value) {
     }
 }
 fn compact_scope(scope: &mut Value) {
-    if let Some(fields) = scope.as_object_mut() {
-        if fields.remove("cells").is_some() {
-            fields.insert("preview_count".into(), json!(0));
-            let nonempty = fields
-                .get("count")
-                .and_then(Value::as_u64)
-                .is_some_and(|n| n > 0);
-            fields.insert("truncated".into(), json!(nonempty));
-            fields.insert("complete".into(), json!(!nonempty));
-        }
+    if let Some(fields) = scope.as_object_mut()
+        && fields.remove("cells").is_some()
+    {
+        fields.insert("preview_count".into(), json!(0));
+        let nonempty = fields
+            .get("count")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n > 0);
+        fields.insert("truncated".into(), json!(nonempty));
+        fields.insert("complete".into(), json!(!nonempty));
     }
 }
 fn shorten(value: &mut Value, path: &str, omitted: &mut Vec<Value>) {
@@ -191,11 +191,11 @@ fn shorten(value: &mut Value, path: &str, omitted: &mut Vec<Value>) {
                 key.as_str(),
                 "cells" | "placements" | "object_ids" | "skipped_items" | "skips" | "changed_cells"
             ) {
-                if let Some(items) = child.as_array_mut() {
-                    if items.len() > SUMMARY_ITEMS {
-                        omitted.push(json!({"path":child_path,"total":items.len(),"returned":SUMMARY_ITEMS,"truncated":true}));
-                        items.truncate(SUMMARY_ITEMS);
-                    }
+                if let Some(items) = child.as_array_mut()
+                    && items.len() > SUMMARY_ITEMS
+                {
+                    omitted.push(json!({"path":child_path,"total":items.len(),"returned":SUMMARY_ITEMS,"truncated":true}));
+                    items.truncate(SUMMARY_ITEMS);
                 }
             } else {
                 shorten(child, &child_path, omitted);

@@ -771,12 +771,11 @@ impl Browser {
             )
         });
         let ui = &mut panes.canvas;
-        if let (Some(view), Some(settings)) = (&mut self.view3d, inspection.as_ref()) {
-            if Some(settings) != original_inspection.as_ref() {
-                if let Err(error) = view.publish_inspection_settings(settings) {
-                    self.error = Some(format!("{error:#}"));
-                }
-            }
+        if let (Some(view), Some(settings)) = (&mut self.view3d, inspection.as_ref())
+            && Some(settings) != original_inspection.as_ref()
+            && let Err(error) = view.publish_inspection_settings(settings)
+        {
+            self.error = Some(format!("{error:#}"));
         }
         if let Some(active) = model_mode {
             self.set_game_model_mode(active);
@@ -790,10 +789,10 @@ impl Browser {
                 self.error = Some(format!("{error:#}"));
             }
         }
-        if let Some(operation) = voxel_operation {
-            if let Err(error) = self.publish_voxel_playback(&operation) {
-                self.error = Some(format!("{error:#}"));
-            }
+        if let Some(operation) = voxel_operation
+            && let Err(error) = self.publish_voxel_playback(&operation)
+        {
+            self.error = Some(format!("{error:#}"));
         }
         let placement_error = self.active_aircraft_placement_error();
         let (aircraft_pose, model_shadows) = self.aircraft_frame_state();

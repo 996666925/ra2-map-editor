@@ -444,11 +444,10 @@ impl MapManagement {
                 .ready
                 .as_ref()
                 .is_some_and(|p| p.revision == self.revision)
+            && let Err(error) = self.apply_ready(editor)
         {
-            if let Err(error) = self.apply_ready(editor) {
-                self.apply_requested = false;
-                self.message = format!("{error:#}");
-            }
+            self.apply_requested = false;
+            self.message = format!("{error:#}");
         }
         if self.open
             && self.apply_requested
@@ -867,13 +866,13 @@ impl MapManagement {
                 (offset[0] + (d.x / 60. + d.y / 30.).round() as i32).clamp(-1024, 1024),
                 (offset[1] + (d.y / 30. - d.x / 60.).round() as i32).clamp(-1024, 1024),
             ];
-            if next != self.workspace.as_ref().unwrap().pieces[self.selected].offset {
-                if let Err(error) = self.layer_commands(&[LayerCommand::Offset {
+            if next != self.workspace.as_ref().unwrap().pieces[self.selected].offset
+                && let Err(error) = self.layer_commands(&[LayerCommand::Offset {
                     index: self.selected,
                     value: next,
-                }]) {
-                    self.message = format!("{error:#}");
-                }
+                }])
+            {
+                self.message = format!("{error:#}");
             }
         }
         if release || !down {

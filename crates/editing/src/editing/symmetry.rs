@@ -229,51 +229,48 @@ pub(crate) fn mirror_region(
             !sources.contains_key(&at),
             "Mirror source contains both sides of the axis; select one side to preserve the source"
         );
-        if let Some(value) = cell.terrain {
-            if let Some(&tile) = scene.palette.raw_ids.get(&value.tile) {
-                if directional_terrain(scene, tile) {
-                    let template = scene
-                        .palette
-                        .templates
-                        .get(&(tile, 0))
-                        .context("Missing directional terrain template")?;
-                    let width = usize::from(template.width);
-                    anyhow::ensure!(width > 0, "Directional template has no width");
-                    let source_part = template
-                        .cells
-                        .get(usize::from(value.sub))
-                        .and_then(|part| *part)
-                        .context("Invalid directional terrain subtile")?;
-                    let source_level = value
-                        .level
-                        .checked_sub(source_part.height)
-                        .context("Invalid directional terrain height")?;
-                    let ox = i32::from(cell.at[0]) - (usize::from(value.sub) % width) as i32;
-                    let oy = i32::from(cell.at[1]) - (usize::from(value.sub) / width) as i32;
-                    for (sub, part) in template
-                        .cells
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, part)| part.is_some())
-                    {
-                        let x = ox + (sub % width) as i32;
-                        let y = oy + (sub / width) as i32;
-                        let source = u16::try_from(x)
-                            .ok()
-                            .zip(u16::try_from(y).ok())
-                            .and_then(|(x, y)| sources.get(&[x, y]));
-                        anyhow::ensure!(
-                            source.is_some_and(|source| source.terrain.is_some_and(|other| other
-                                .tile
-                                == value.tile
-                                && usize::from(other.sub) == sub
-                                && other.level.checked_sub(part.unwrap().height)
-                                    == Some(source_level))),
-                            "Select the complete directional terrain template at {:?}",
-                            cell.at
-                        );
-                    }
-                }
+        if let Some(value) = cell.terrain
+            && let Some(&tile) = scene.palette.raw_ids.get(&value.tile)
+            && directional_terrain(scene, tile)
+        {
+            let template = scene
+                .palette
+                .templates
+                .get(&(tile, 0))
+                .context("Missing directional terrain template")?;
+            let width = usize::from(template.width);
+            anyhow::ensure!(width > 0, "Directional template has no width");
+            let source_part = template
+                .cells
+                .get(usize::from(value.sub))
+                .and_then(|part| *part)
+                .context("Invalid directional terrain subtile")?;
+            let source_level = value
+                .level
+                .checked_sub(source_part.height)
+                .context("Invalid directional terrain height")?;
+            let ox = i32::from(cell.at[0]) - (usize::from(value.sub) % width) as i32;
+            let oy = i32::from(cell.at[1]) - (usize::from(value.sub) / width) as i32;
+            for (sub, part) in template
+                .cells
+                .iter()
+                .enumerate()
+                .filter(|(_, part)| part.is_some())
+            {
+                let x = ox + (sub % width) as i32;
+                let y = oy + (sub / width) as i32;
+                let source = u16::try_from(x)
+                    .ok()
+                    .zip(u16::try_from(y).ok())
+                    .and_then(|(x, y)| sources.get(&[x, y]));
+                anyhow::ensure!(
+                    source.is_some_and(|source| source.terrain.is_some_and(|other| other.tile
+                        == value.tile
+                        && usize::from(other.sub) == sub
+                        && other.level.checked_sub(part.unwrap().height) == Some(source_level))),
+                    "Select the complete directional terrain template at {:?}",
+                    cell.at
+                );
             }
         }
         let terrain = cell

@@ -226,6 +226,7 @@ impl Timeline {
         self.due = None;
     }
 
+    #[cfg(test)]
     pub(super) fn set_enabled(&mut self, enabled: bool) -> bool {
         if self.enabled == enabled {
             return false;
@@ -235,10 +236,12 @@ impl Timeline {
         true
     }
 
+    #[cfg(test)]
     pub(super) fn seek_to(&mut self, tick: u32) -> bool {
         self.seek(tick)
     }
 
+    #[cfg(test)]
     pub(super) fn set_playing(&mut self, playing: bool, now: f64) {
         if playing {
             self.toggle_playback(now);

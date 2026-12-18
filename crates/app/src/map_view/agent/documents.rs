@@ -827,19 +827,19 @@ impl Documents {
                 view.editor
                     .restore_prepared(scene, meta, recovery.path.clone())?;
                 view.name = recovery.meta.name.clone();
-            } else if let Some(promotion) = plan.promotion.as_ref() {
-                if let Some((input, stamp, _)) = promotion.source.as_ref() {
-                    view.editor.retain_loaded_source(
-                        promotion.loaded_source.0.clone(),
-                        promotion.loaded_source.1.clone(),
-                        Some(input.clone()),
-                    );
-                    view.editor.adopt_prepared_origin(
-                        input.disk_path().map(Path::to_path_buf),
-                        input.disk_path().map(|_| *stamp),
-                        promotion.export.changed_targets > 0,
-                    );
-                }
+            } else if let Some(promotion) = plan.promotion.as_ref()
+                && let Some((input, stamp, _)) = promotion.source.as_ref()
+            {
+                view.editor.retain_loaded_source(
+                    promotion.loaded_source.0.clone(),
+                    promotion.loaded_source.1.clone(),
+                    Some(input.clone()),
+                );
+                view.editor.adopt_prepared_origin(
+                    input.disk_path().map(Path::to_path_buf),
+                    input.disk_path().map(|_| *stamp),
+                    promotion.export.changed_targets > 0,
+                );
             }
         } else {
             view.editor.prepare_document_load(view.directory.clone());
@@ -1046,12 +1046,14 @@ pub(super) fn random_options(
     input: RandomMap,
 ) -> Result<ra2_map_document::random_map::RandomMapOptions> {
     use vera20k_core::map::rmg::extras::Extra;
-    let mut options = ra2_map_document::random_map::RandomMapOptions::default();
-    options.title = input.title;
-    options.ore = input.ore;
-    options.gems = input.gems;
-    options.tech_buildings = input.tech_buildings;
-    options.use_default_lighting = input.default_lighting;
+    let mut options = ra2_map_document::random_map::RandomMapOptions {
+        title: input.title,
+        ore: input.ore,
+        gems: input.gems,
+        tech_buildings: input.tech_buildings,
+        use_default_lighting: input.default_lighting,
+        ..Default::default()
+    };
     let terrain = &mut options.terrain;
     terrain.theater = match input.environment {
         RandomEnvironment::Temperate => 0,

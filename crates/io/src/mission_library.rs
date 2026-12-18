@@ -80,7 +80,7 @@ impl Store {
     }
     fn decode(&self, id: &str, bytes: &[u8]) -> Result<(Saved, Entry)> {
         self.path(id)?;
-        let saved: Saved = serde_json::from_slice(&bytes)?;
+        let saved: Saved = serde_json::from_slice(bytes)?;
         ensure!(saved.version == 1, "Unsupported template version");
         ensure!(
             !saved.name.trim().is_empty()
@@ -92,7 +92,7 @@ impl Store {
             !saved.package.is_empty() && saved.package.len() <= 4 * 1024 * 1024,
             "Invalid template package"
         );
-        let metadata = entry(id.into(), saved.name.clone(), &bytes, &saved.package);
+        let metadata = entry(id.into(), saved.name.clone(), bytes, &saved.package);
         Ok((saved, metadata))
     }
     /// A file hash covers the stored name, format and package, not just its display label.

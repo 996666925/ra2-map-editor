@@ -147,7 +147,7 @@ pub enum Done {
         path: PathBuf,
         result: Result<(Arc<Baseline>, RecoveryMeta)>,
     },
-    Play(Result<PlayProcess>),
+    Play(Result<Box<PlayProcess>>),
     PlaytestCheckpoint {
         launch_id: String,
         revision: u64,
@@ -327,6 +327,7 @@ impl EditorIo {
                             )?;
                             let bytes = snapshot.bytes()?;
                             launch_with_resources(&bytes, &exe, &resources, &root, &options)
+                                .map(Box::new)
                         })()),
                     };
                     if tx.send(done).is_err() {
