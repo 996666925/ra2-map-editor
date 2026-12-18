@@ -626,29 +626,38 @@ impl Updater {
             return None;
         }
         ui.add_space(10.);
-        theme::right_to_left(ui, |ui| {
-            let action = match &self.status {
-                Status::Available(release)
-                    if ui.add(theme::primary(tr!("下载并安装"))).clicked() =>
-                {
-                    Some(DialogAction::Install(release.clone()))
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+            egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+            |ui| {
+                let action = match &self.status {
+                    Status::Available(release)
+                        if ui.add(theme::primary(tr!("下载并安装"))).clicked() =>
+                    {
+                        Some(DialogAction::Install(release.clone()))
+                    }
+                    Status::Failed(_) if ui.add(theme::primary(tr!("重试"))).clicked() => {
+                        Some(DialogAction::Retry)
+                    }
+                    _ => None,
+                };
+                let secondary = if matches!(self.status, Status::Available(_)) {
+                    tr!("稍后")
+                } else {
+                    tr!("关闭")
+                };
+                let close = ui.button(secondary).clicked();
+                if ui.button(tr!("手动下载")).clicked() {
+                    ui.ctx()
+                        .open_url(egui::OpenUrl::new_tab("https://ra2.lanzout.com/b06hceih"));
                 }
-                Status::Failed(_) if ui.add(theme::primary(tr!("重试"))).clicked() => {
-                    Some(DialogAction::Retry)
+                if close {
+                    Some(DialogAction::Close)
+                } else {
+                    action
                 }
-                _ => None,
-            };
-            let secondary = if matches!(self.status, Status::Available(_)) {
-                tr!("稍后")
-            } else {
-                tr!("关闭")
-            };
-            if ui.button(secondary).clicked() {
-                Some(DialogAction::Close)
-            } else {
-                action
-            }
-        })
+            },
+        )
         .inner
     }
 

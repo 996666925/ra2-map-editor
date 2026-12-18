@@ -56,8 +56,9 @@ fn update_dialog_keeps_version_comparison_and_actions_visible_after_resize() {
             let next = harness.get_by_label(tr!("新版本")).rect();
             let later = harness.get_by_label(tr!("稍后")).rect();
             let install = harness.get_by_label(tr!("下载并安装")).rect();
+            let manual = harness.get_by_label(tr!("手动下载")).rect();
             assert!(
-                [current, next, later, install]
+                [current, next, later, install, manual]
                     .into_iter()
                     .all(|rect| bounds.contains_rect(rect))
             );
