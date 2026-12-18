@@ -1,4 +1,6 @@
 use super::*;
+use ra2_map_io::wasm_mission;
+use std::{path::Path, sync::mpsc};
 
 fn module(version: u8) -> Vec<u8> {
     let mut bytes = b"\0asm\x01\0\0\0".to_vec();
@@ -23,39 +25,48 @@ fn bind(watch: &mut SourceWatch, doc: &mut MapDocument, dir: &Path, kind: Module
     path
 }
 
-use std::path::Path;
+fn wait_until(watch: &mut SourceWatch, ready: impl Fn(&SourceWatch) -> bool) {
+    let ctx = egui::Context::default();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        watch.poll(&ctx);
+        if ready(watch) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Timed out: {}",
+            watch.agent_state()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 
-fn scan(watch: &mut SourceWatch) {
-    let readings = read_sources(watch.probes());
-    watch.observe(readings);
+fn wait_pending(watch: &mut SourceWatch, kind: ModuleKind, version: u8) {
+    wait_until(watch, |watch| {
+        watch
+            .pending_kind(kind)
+            .is_some_and(|source| source.bytes.as_ref() == module(version))
+    });
 }
 
 #[test]
-fn only_stable_content_changes_prompt_and_dismissal_is_per_version() {
+fn continuous_writes_prompt_for_the_final_version_and_dismissal_is_per_version() {
     for kind in [ModuleKind::Rules, ModuleKind::Ui] {
         let dir = tempfile::tempdir().unwrap();
         let mut doc = ra2_map_document::test_support::document();
         let mut watch = SourceWatch::default();
         let path = bind(&mut watch, &mut doc, dir.path(), kind);
-        // A rewrite of identical bytes must not prompt, regardless of its mtime.
-        std::fs::write(&path, module(b'a')).unwrap();
-        scan(&mut watch);
-        scan(&mut watch);
-        assert!(watch.pending().is_none());
         std::fs::write(&path, module(b'b')).unwrap();
-        scan(&mut watch);
-        assert!(watch.pending().is_none());
-        scan(&mut watch);
-        assert_eq!(watch.pending().unwrap().bytes.as_ref(), module(b'b'));
+        wait_pending(&mut watch, kind, b'b');
         watch.dismiss(kind);
-        scan(&mut watch);
-        scan(&mut watch);
-        assert!(watch.pending().is_none());
-        std::fs::write(&path, module(b'c')).unwrap();
-        scan(&mut watch);
-        scan(&mut watch);
-        assert_eq!(watch.pending().unwrap().bytes.as_ref(), module(b'c'));
-        // Declining never changes the embedded module.
+        for version in b'b'..=b'h' {
+            std::fs::write(&path, module(version)).unwrap();
+            std::thread::sleep(Duration::from_millis(15));
+            watch.poll(&egui::Context::default());
+            assert!(watch.pending().is_none());
+        }
+        wait_pending(&mut watch, kind, b'h');
         assert_eq!(
             wasm_mission::extract_kind(kind, &doc.snapshot().bytes().unwrap())
                 .unwrap()
@@ -71,25 +82,78 @@ fn incomplete_invalid_and_temporarily_missing_outputs_wait_for_a_valid_replaceme
     let mut doc = ra2_map_document::test_support::document();
     let mut watch = SourceWatch::default();
     let path = bind(&mut watch, &mut doc, dir.path(), ModuleKind::Ui);
-    std::fs::remove_file(&path).unwrap();
-    scan(&mut watch);
     for bytes in [b"\0as".as_slice(), b"not wasm"] {
         std::fs::write(&path, bytes).unwrap();
-        scan(&mut watch);
-        scan(&mut watch);
+        wait_until(&mut watch, |w| {
+            w.sources[0].invalid.as_deref() == Some(bytes)
+        });
         assert!(watch.pending().is_none());
     }
-    std::fs::remove_file(&path).unwrap();
     let temp = dir.path().join("ui.wasm.tmp");
-    std::fs::write(&temp, module(b'b')).unwrap();
-    std::fs::rename(&temp, &path).unwrap();
-    scan(&mut watch);
-    scan(&mut watch);
-    assert_eq!(watch.pending().unwrap().bytes.as_ref(), module(b'b'));
+    for version in b'b'..=b'c' {
+        std::fs::write(&temp, module(version)).unwrap();
+        std::fs::rename(&temp, &path).unwrap();
+        wait_pending(&mut watch, ModuleKind::Ui, version);
+        assert!(watch.sources[0].invalid.is_none());
+    }
     std::fs::remove_file(&path).unwrap();
-    scan(&mut watch);
-    assert!(watch.pending().is_none());
-    assert_eq!(watch.sources.len(), 1);
+    wait_until(&mut watch, |w| w.pending().is_none());
+    std::fs::write(path, module(b'd')).unwrap();
+    wait_pending(&mut watch, ModuleKind::Ui, b'd');
+}
+
+#[test]
+fn replacing_the_build_directory_does_not_leave_a_stale_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().join("build");
+    std::fs::create_dir(&parent).unwrap();
+    let mut doc = ra2_map_document::test_support::document();
+    let mut watch = SourceWatch::default();
+    let path = bind(&mut watch, &mut doc, &parent, ModuleKind::Rules);
+    std::fs::write(&path, module(b'b')).unwrap();
+    wait_pending(&mut watch, ModuleKind::Rules, b'b');
+    std::fs::remove_file(&path).unwrap();
+    wait_until(&mut watch, |w| w.pending().is_none());
+    std::fs::rename(&parent, dir.path().join("old")).unwrap();
+    std::fs::create_dir(&parent).unwrap();
+    std::fs::write(&path, module(b'c')).unwrap();
+    wait_pending(&mut watch, ModuleKind::Rules, b'c');
+    // The first read after recovery can come from polling. The next write must
+    // still be detected before the five-second safety scan.
+    std::fs::write(&path, module(b'd')).unwrap();
+    wait_pending(&mut watch, ModuleKind::Rules, b'd');
+}
+
+#[test]
+fn missing_parent_at_registration_falls_back_to_polling() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut doc = ra2_map_document::test_support::document();
+    let mut watch = SourceWatch::default();
+    let parent = dir.path().join("build");
+    std::fs::create_dir(&parent).unwrap();
+    let path = bind(&mut watch, &mut doc, &parent, ModuleKind::Rules);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(&parent).unwrap();
+    let ctx = egui::Context::default();
+    watch.poll(&ctx);
+    let monitor = watch.sources[0].monitor.as_ref().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while !matches!(monitor.take(), Some(Reading::Unavailable)) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::fs::create_dir(&parent).unwrap();
+    // A build can emit several valid intermediate modules across a poll.
+    for version in b'd'..=b'z' {
+        std::fs::write(&path, module(version)).unwrap();
+        std::thread::sleep(Duration::from_millis(35));
+        watch.poll(&ctx);
+        assert!(watch.pending().is_none(), "published a transient module");
+    }
+    std::fs::write(&path, module(b'b')).unwrap();
+    wait_pending(&mut watch, ModuleKind::Rules, b'b');
+    std::fs::write(path, module(b'c')).unwrap();
+    wait_pending(&mut watch, ModuleKind::Rules, b'c');
 }
 
 #[test]
@@ -101,8 +165,8 @@ fn simultaneous_changes_and_removal_are_independent() {
     let ui = bind(&mut watch, &mut doc, dir.path(), ModuleKind::Ui);
     std::fs::write(rules, module(b'b')).unwrap();
     std::fs::write(ui, module(b'c')).unwrap();
-    scan(&mut watch);
-    scan(&mut watch);
+    wait_pending(&mut watch, ModuleKind::Rules, b'b');
+    wait_pending(&mut watch, ModuleKind::Ui, b'c');
     assert_eq!(watch.pending().unwrap().kind, ModuleKind::Rules);
     watch.dismiss(ModuleKind::Rules);
     assert_eq!(watch.pending().unwrap().kind, ModuleKind::Ui);
@@ -119,14 +183,11 @@ fn undo_import_or_switching_or_closing_maps_discards_watches_and_late_readings()
     let mut doc = ra2_map_document::test_support::document();
     let mut watch = SourceWatch::default();
     bind(&mut watch, &mut doc, dir.path(), ModuleKind::Rules);
-    let (send, receive) = mpsc::channel();
-    watch.worker = Some(receive);
+    watch.poll(&egui::Context::default());
+    assert!(watch.sources[0].monitor.is_some());
     assert!(doc.undo());
     watch.sync_document(Some(&doc));
     assert!(watch.sources.is_empty());
-    assert!(watch.worker.is_some());
-    send.send(vec![Reading::Available(module(b'b').into())])
-        .unwrap();
     watch.poll(&egui::Context::default());
     assert!(watch.pending().is_none());
     assert!(doc.redo());
@@ -148,8 +209,8 @@ fn rebinding_identical_bytes_discards_old_paths_and_inflight_scans() {
     let mut doc = ra2_map_document::test_support::document();
     let mut watch = SourceWatch::default();
     let old = bind(&mut watch, &mut doc, dir.path(), ModuleKind::Rules);
-    let (send, receive) = mpsc::channel();
-    watch.worker = Some(receive);
+    watch.poll(&egui::Context::default());
+    assert!(watch.sources[0].monitor.is_some());
     let path = dir.path().join("other.wasm");
     std::fs::write(&path, module(b'a')).unwrap();
     watch.imported(
@@ -161,18 +222,11 @@ fn rebinding_identical_bytes_discards_old_paths_and_inflight_scans() {
             bytes: module(b'a').into(),
         }),
     );
-    assert!(watch.worker.is_some());
-    send.send(vec![Reading::Available(module(b'b').into())])
-        .unwrap();
     watch.poll(&egui::Context::default());
     assert!(watch.pending().is_none());
     std::fs::write(old, module(b'b')).unwrap();
-    scan(&mut watch);
-    scan(&mut watch);
-    assert!(watch.pending().is_none());
     std::fs::write(&path, module(b'c')).unwrap();
-    scan(&mut watch);
-    scan(&mut watch);
+    wait_pending(&mut watch, ModuleKind::Rules, b'c');
     assert_eq!(watch.pending().unwrap().path, path);
 }
 
@@ -200,8 +254,7 @@ fn undo_overwriting_an_existing_module_drops_the_new_files_binding() {
     watch.sync_document(Some(&doc));
     assert!(watch.sources.is_empty());
     std::fs::write(path, module(b'c')).unwrap();
-    scan(&mut watch);
-    scan(&mut watch);
+    watch.poll(&egui::Context::default());
     assert!(watch.pending().is_none());
     assert_eq!(
         wasm_mission::extract(&doc.snapshot().bytes().unwrap())
@@ -212,30 +265,20 @@ fn undo_overwriting_an_existing_module_drops_the_new_files_binding() {
 }
 
 #[test]
-fn unchanged_invalid_bytes_keep_their_failed_validation_cache() {
+fn stopping_one_module_keeps_the_other_listener_active() {
     let dir = tempfile::tempdir().unwrap();
     let mut doc = ra2_map_document::test_support::document();
     let mut watch = SourceWatch::default();
-    let path = bind(&mut watch, &mut doc, dir.path(), ModuleKind::Rules);
-    std::fs::write(&path, b"invalid").unwrap();
-    scan(&mut watch);
-    scan(&mut watch);
-    let invalid = watch.sources[0].invalid.clone().unwrap();
-    assert!(watch.sources[0].candidate.is_none());
-    for _ in 0..3 {
-        // Even a candidate that would otherwise trigger validation is bypassed.
-        let mut probes = watch.probes();
-        probes[0].candidate = Some(invalid.clone());
-        assert!(matches!(&read_sources(probes)[0], Reading::Invalid(bytes) if *bytes == invalid));
-        scan(&mut watch);
-        assert_eq!(watch.sources[0].invalid.as_ref(), Some(&invalid));
-        assert!(watch.sources[0].candidate.is_none());
-    }
-    std::fs::write(path, module(b'b')).unwrap();
-    scan(&mut watch);
-    scan(&mut watch);
-    assert!(watch.sources[0].invalid.is_none());
-    assert_eq!(watch.pending().unwrap().bytes.as_ref(), module(b'b'));
+    let rules = bind(&mut watch, &mut doc, dir.path(), ModuleKind::Rules);
+    let ui = bind(&mut watch, &mut doc, dir.path(), ModuleKind::Ui);
+    watch.poll(&egui::Context::default());
+    watch.stop(Some(ModuleKind::Rules));
+    std::fs::write(rules, module(b'b')).unwrap();
+    std::fs::write(ui, module(b'c')).unwrap();
+    wait_pending(&mut watch, ModuleKind::Ui, b'c');
+    assert!(watch.source_path(ModuleKind::Rules).is_none());
+    watch.stop(None);
+    assert!(watch.sources.is_empty());
 }
 
 fn finish_import(
@@ -337,8 +380,7 @@ fn confirmed_bytes_are_used_even_if_the_file_changes_again_and_imports_are_seria
         ModuleKind::Rules,
     );
     std::fs::write(&path, module(b'b')).unwrap();
-    scan(&mut state.sources);
-    scan(&mut state.sources);
+    wait_pending(&mut state.sources, ModuleKind::Rules, b'b');
     let confirmed = state.sources.pending().unwrap();
     std::fs::write(&path, module(b'c')).unwrap();
     state.begin_update(
@@ -356,8 +398,7 @@ fn confirmed_bytes_are_used_even_if_the_file_changes_again_and_imports_are_seria
             .unwrap(),
         module(b'b')
     );
-    scan(&mut state.sources);
-    scan(&mut state.sources);
+    wait_pending(&mut state.sources, ModuleKind::Rules, b'c');
     assert_eq!(
         state.sources.pending().unwrap().bytes.as_ref(),
         module(b'c')
@@ -380,8 +421,7 @@ fn failed_reimport_remains_pending_and_switching_maps_cannot_apply_it() {
         ModuleKind::Rules,
     );
     std::fs::write(&path, module(b'b')).unwrap();
-    scan(&mut state.sources);
-    scan(&mut state.sources);
+    wait_pending(&mut state.sources, ModuleKind::Rules, b'b');
     let confirmed = state.sources.pending().unwrap();
     state.begin_update(
         &ctx,
@@ -586,8 +626,8 @@ fn combined_build_binds_both_outputs_and_one_undo_stops_both_watches() {
     for kind in [ModuleKind::Rules, ModuleKind::Ui] {
         std::fs::write(root.join(kind.file_name()), module(b'b')).unwrap();
     }
-    scan(&mut state.sources);
-    scan(&mut state.sources);
+    wait_pending(&mut state.sources, ModuleKind::Rules, b'b');
+    wait_pending(&mut state.sources, ModuleKind::Ui, b'b');
     assert_eq!(state.sources.pending().unwrap().kind, ModuleKind::Rules);
     state.sources.dismiss(ModuleKind::Rules);
     assert_eq!(state.sources.pending().unwrap().kind, ModuleKind::Ui);
