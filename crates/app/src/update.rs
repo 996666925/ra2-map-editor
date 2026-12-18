@@ -331,6 +331,17 @@ pub(crate) struct Updater {
 }
 
 impl Updater {
+    #[cfg(test)]
+    pub(crate) fn offline() -> Self {
+        Self {
+            status: Status::Idle,
+            show_dialog: false,
+            show_check_result: true,
+            #[cfg(windows)]
+            line: Default::default(),
+        }
+    }
+
     pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut updater = Self {
             status: Status::Idle,
@@ -436,10 +447,7 @@ impl Updater {
     }
 
     pub(crate) fn button(&mut self, ui: &mut egui::Ui) {
-        if ui
-            .add_sized([82., 28.], egui::Button::new(tr!("检查更新…")))
-            .clicked()
-        {
+        if ui.button(tr!("检查更新…")).clicked() {
             self.show_dialog = true;
             if matches!(
                 self.status,

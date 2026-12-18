@@ -156,6 +156,7 @@ pub struct Editor {
     pub executable: String,
     pub process: Option<PlayProcess>,
     pub launching: bool,
+    playtest_status: String,
     last_playtest: Option<ra2_map_io::playtest_runtime::Runtime>,
     playtest_history: VecDeque<ra2_map_io::playtest_runtime::Runtime>,
     playtest_tracking: BTreeMap<String, ra2_map_io::playtest_recovery::Tracking>,
@@ -331,6 +332,7 @@ impl Editor {
             executable: String::new(),
             process: None,
             launching: false,
+            playtest_status: String::new(),
             last_playtest: None,
             playtest_history: Default::default(),
             playtest_tracking: Default::default(),
@@ -731,6 +733,12 @@ impl Editor {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn recovery_is_current_for_test(&self) -> bool {
+        self.document()
+            .is_some_and(|doc| self.session.lifecycle.recovered_current(doc))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_target_for_test(&mut self, path: Option<PathBuf>) {
         self.session.target = path;
     }
@@ -881,16 +889,17 @@ impl Editor {
                     process.runtime.last_error = None;
                     self.last_playtest = Some(process.runtime.clone());
                     completed_playtest = Some(process.runtime.clone());
-                    self.status = tr!(
+                    let message = tr!(
                         "试玩退出 {code}；日志：{arg0}",
                         code = code,
                         arg0 = process.folder.display()
                     );
                     self.process = None;
+                    self.set_playtest_status(message);
                 }
                 Err(e) => {
                     process.runtime.last_error = Some(e.to_string());
-                    self.status = tr!("读取试玩进程状态失败：{e}", e = e);
+                    self.set_playtest_status(tr!("读取试玩进程状态失败：{e}", e = e));
                 }
                 Ok(None) => {}
             }
@@ -1067,8 +1076,13 @@ impl Editor {
             Expected::Capture
         }
     }
+    fn set_playtest_status(&mut self, message: String) {
+        self.playtest_status.clone_from(&message);
+        self.status = message;
+    }
     pub fn play(&mut self) {
         if !self.check_property_draft() {
+            self.playtest_status.clone_from(&self.status);
             return;
         }
         if !self.can_start_playtest() || self.gesture_active() {
@@ -1084,7 +1098,7 @@ impl Editor {
                 root: self.io.root.clone(),
             };
             if let Err(error) = self.reserve_playtest() {
-                self.status = error.to_string();
+                self.set_playtest_status(error.to_string());
                 return;
             }
             if let Err(error) = self.io.send(job) {
@@ -1109,6 +1123,7 @@ impl Editor {
             "A playtest is already preparing or running"
         );
         self.launching = true;
+        self.playtest_status.clear();
         Ok(())
     }
     pub fn accept_playtest_result(&mut self, result: Result<PlayProcess>) {
@@ -1119,12 +1134,15 @@ impl Editor {
                     self.playtest_tracking
                         .insert(process.runtime.launch_id.clone(), tracking);
                 }
-                self.status = tr!("试玩已启动；日志：{arg0}", arg0 = process.folder.display());
+                self.set_playtest_status(tr!(
+                    "试玩已启动；日志：{arg0}",
+                    arg0 = process.folder.display()
+                ));
                 self.last_playtest = Some(process.runtime.clone());
                 self.process = Some(process);
             }
             Err(error) => {
-                self.status = tr!("试玩失败：{e}", e = format!("{error:#}"));
+                self.set_playtest_status(tr!("试玩失败：{e}", e = format!("{error:#}")));
                 // A spawn failure can still leave a durable terminal record.
                 // Bring it back into the same GUI and MCP cleanup list.
                 if !self.playtest_recovery_pending

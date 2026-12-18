@@ -303,7 +303,7 @@ impl MapView {
         self.create_save_path = save_path;
         self.load_now(directory, name, Some(options), None);
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "smoke-test"))]
     fn open_now(&mut self, directory: PathBuf, name: String) {
         self.open_input_now(directory, MapLoader::input_for_name(name));
     }
@@ -701,73 +701,69 @@ impl MapView {
         self.canvas_inner(ui, state);
     }
 
+    pub(crate) fn start_screen(&mut self, ui: &mut egui::Ui, directory: &str) {
+        use crate::ui_theme as theme;
+        if self.loading {
+            self.loading_ui_frames += 1;
+        }
+        let rect = ui.available_rect_before_wrap();
+        let width = rect.width().min(300.);
+        let height = if self.loading { 76. } else { 184. };
+        egui::ScrollArea::vertical()
+            .id_salt("empty-map")
+            .show(ui, |ui| {
+                ui.add_space(((rect.height() - height) * 0.5).max(0.));
+                ui.vertical_centered(|ui| {
+                    if self.loading {
+                        ui.spinner();
+                        ui.strong(tr!("正在准备地图"));
+                        ui.label(
+                            egui::RichText::new(crate::i18n::text(self.stage)).color(theme::MUTED),
+                        );
+                        return;
+                    }
+                    if let Some(error) = &self.error {
+                        ui.colored_label(ui.visuals().error_fg_color, tr!("加载失败"))
+                            .on_hover_text(error);
+                    }
+                    let mut action = |title: &str, shortcut: &str| {
+                        ui.add_sized(
+                            [width, 32.],
+                            egui::Button::new(title).shortcut_text(shortcut),
+                        )
+                        .accessible_name(title)
+                        .clicked()
+                    };
+                    if action(tr!("新建地图…"), "Ctrl+N") {
+                        self.show_new_map();
+                    }
+                    if action(tr!("打开地图…"), "Ctrl+O") {
+                        self.pick_map(directory);
+                    }
+                    if action(tr!("新建随机地图…"), "") {
+                        self.show_random_map();
+                    }
+                    if action(tr!("选择资源与地图…"), "") {
+                        self.show_project_settings();
+                    }
+                    ui.add_space(4.);
+                    ui.label(
+                        egui::RichText::new(tr!("也可以将 .map / .yrm 文件拖到窗口中"))
+                            .size(12.)
+                            .color(theme::MUTED),
+                    );
+                });
+            });
+    }
+
     fn canvas_inner(&mut self, ui: &mut egui::Ui, state: Option<&egui_wgpu::RenderState>) {
         use crate::ui_theme as theme;
+        let Some(scene) = &self.scene else {
+            return;
+        };
         if self.scene_preparing() {
             self.loading_ui_frames += 1;
         }
-        let Some(scene) = &self.scene else {
-            let rect = ui.available_rect_before_wrap();
-            let p = ui.painter();
-            for x in (0..rect.width() as usize).step_by(28) {
-                for y in (0..rect.height() as usize).step_by(28) {
-                    p.circle_filled(
-                        rect.min + egui::vec2(x as f32, y as f32),
-                        0.65,
-                        theme::BORDER.gamma_multiply(0.6),
-                    );
-                }
-            }
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(egui::Rect::from_center_size(
-                        rect.center(),
-                        egui::vec2(320., 250.),
-                    ))
-                    .layout(egui::Layout::top_down(egui::Align::Center)),
-                |ui| {
-                    ui.add_space(20.);
-                    let (icon, _) =
-                        ui.allocate_exact_size(egui::vec2(52., 52.), egui::Sense::hover());
-                    ui.painter().rect_filled(icon, 12, theme::SURFACE);
-                    theme::icon(ui.painter(), icon, theme::Icon::Terrain, theme::ACCENT);
-                    ui.add_space(14.);
-                    ui.label(
-                        egui::RichText::new(if self.loading {
-                            tr!("正在准备地图")
-                        } else {
-                            tr!("开始编辑你的战场")
-                        })
-                        .size(21.)
-                        .strong(),
-                    );
-                    ui.label(
-                        egui::RichText::new(if self.loading {
-                            self.stage
-                        } else {
-                            tr!("新建空白地图，或打开现有地图继续编辑。")
-                        })
-                        .color(theme::MUTED),
-                    );
-                    ui.add_space(12.);
-                    if self.loading {
-                        ui.spinner();
-                    } else {
-                        if ui.button(tr!("新建地图…")).clicked() {
-                            self.show_new_map();
-                        }
-                        if ui.button(tr!("新建随机地图…")).clicked() {
-                            self.show_random_map();
-                        }
-                        if ui.button(tr!("选择资源与地图…")).clicked() {
-                            self.show_project_settings();
-                        }
-                    }
-                    ui.small(tr!("也可以将 .map / .yrm 文件拖到窗口中"));
-                },
-            );
-            return;
-        };
         let editing = ui.is_enabled() && !self.editing_blocked();
         if editing {
             self.editor.shortcuts(ui.ctx(), scene);
@@ -789,9 +785,10 @@ impl MapView {
         let mut start_management = false;
         let mut start_layout_editor = false;
         egui::Frame::new()
-            .fill(theme::BACKGROUND)
-            .inner_margin(egui::Margin::symmetric(12, 7))
+            .fill(theme::PANEL)
+            .inner_margin(egui::Margin::symmetric(6, 2))
             .show(ui, |ui| {
+                theme::toolbar_style(ui);
                 let toolbar_width = ui.available_width();
                 egui::ScrollArea::horizontal()
                     .id_salt("map-canvas-header-scroll")
@@ -808,9 +805,7 @@ impl MapView {
                                         egui::Button::new(tr!("多地图模式")),
                                     )
                                     .clicked();
-                                if ui.available_width() > 600. {
-                                    theme::badge(ui, &scene.source.header.theater, theme::BLUE);
-                                }
+                                ui.separator();
                                 ui.add_enabled_ui(editing && !self.editor.gesture_active(), |ui| {
                                     if ui
                                         .toggle_value(&mut framework, tr!("框架"))
@@ -847,7 +842,7 @@ impl MapView {
                                             &scene.source.title
                                         })
                                         .size(12.)
-                                        .strong(),
+                                        .color(theme::MUTED),
                                     )
                                     .truncate(),
                                 );
@@ -1559,13 +1554,13 @@ impl MapView {
                         ui.allocate_exact_size(egui::vec2(36., 36.), egui::Sense::hover());
                     let center = icon.center();
                     ui.painter()
-                        .circle_filled(center, 18., theme::ACCENT.gamma_multiply(0.16));
+                        .circle_filled(center, 18., theme::WARNING.gamma_multiply(0.16));
                     ui.painter().line_segment(
                         [center + egui::vec2(0., -7.), center + egui::vec2(0., 2.)],
-                        egui::Stroke::new(2.5, theme::ACCENT),
+                        egui::Stroke::new(2.5, theme::WARNING),
                     );
                     ui.painter()
-                        .circle_filled(center + egui::vec2(0., 7.), 1.5, theme::ACCENT);
+                        .circle_filled(center + egui::vec2(0., 7.), 1.5, theme::WARNING);
                     ui.add_space(4.);
                     ui.vertical(|ui| {
                         ui.add(

@@ -16,7 +16,7 @@ pub(super) fn tab_ui(
         f32::INFINITY,
         egui::FontId::proportional(12.),
     );
-    let margin = 12.;
+    let margin = 10.;
     let close_size = 20.; // Keep a generous hit area around the smaller glyph.
     let close_space = if state.closable { close_size + 4. } else { 0. };
     let width = galley.size().x + 2. * margin + close_space;
@@ -51,16 +51,18 @@ pub(super) fn tab_ui(
     let hovered = response.hovered() || response.contains_pointer();
     if state.active || hovered {
         ui.painter().rect_filled(
-            rect.shrink2(egui::vec2(3., 2.)),
-            4.,
+            rect,
+            0.,
             if state.active {
-                theme::SURFACE
+                theme::PANEL
             } else {
-                theme::SURFACE.gamma_multiply(0.6)
+                theme::SURFACE
             },
         );
     }
-    let text_color = if state.active || hovered {
+    let text_color = if state.active {
+        egui::Color32::WHITE
+    } else if hovered {
         theme::TEXT
     } else {
         theme::MUTED
@@ -70,15 +72,6 @@ pub(super) fn tab_ui(
         galley,
         text_color,
     );
-    if state.active {
-        ui.painter().line_segment(
-            [
-                egui::pos2(rect.left(), rect.bottom() - 0.75),
-                egui::pos2(rect.right(), rect.bottom() - 0.75),
-            ],
-            egui::Stroke::new(1.5, theme::ACCENT),
-        );
-    }
     if state.closable {
         let close_rect = egui::Rect::from_center_size(
             egui::pos2(rect.right() - margin - close_size / 2., rect.center().y),
@@ -92,7 +85,7 @@ pub(super) fn tab_ui(
         });
         if close.hovered() {
             ui.painter()
-                .rect_filled(close_rect.shrink(1.), 4., theme::BORDER);
+                .rect_filled(close_rect.shrink(1.), 2., theme::BORDER);
         }
         let color = if close.hovered() {
             theme::TEXT

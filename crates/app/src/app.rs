@@ -39,6 +39,57 @@ pub struct LaunchOptions {
     pub smoke_output: Option<PathBuf>,
 }
 
+fn show_workbench_menu(
+    ui: &mut egui::Ui,
+    show_map: &mut bool,
+    view: &mut crate::map_view::MapView,
+    directory: &str,
+    workspace: &mut crate::workspace::Workspace,
+    updater: Option<&mut crate::update::Updater>,
+    agent_open: &mut bool,
+) {
+    use crate::ui_theme as theme;
+    egui::Panel::top("workbench-menu")
+        .frame(
+            egui::Frame::new()
+                .fill(theme::TAB_BAR)
+                .inner_margin(egui::Margin::symmetric(8, 3)),
+        )
+        .show(ui, |ui| {
+            theme::toolbar_style(ui);
+            // Leave room for both recovery and update actions in the compact layout.
+            if ui.available_width() < 960. {
+                ui.spacing_mut().button_padding.x = 4.;
+            }
+            ui.horizontal(|ui| {
+                for (map, title) in [(true, tr!("地图编辑")), (false, tr!("资源预览"))] {
+                    if theme::navigation_tab(ui, title, *show_map == map, true).clicked() {
+                        agent::set_page(show_map, map);
+                    }
+                }
+                if *show_map && !view.layout_workspace_active() {
+                    ui.separator();
+                    view.toolbar(ui, directory);
+                }
+                theme::right_to_left(ui, |ui| {
+                    if ui.button("Agent").clicked() {
+                        *agent_open = true;
+                    }
+                    if *show_map {
+                        workspace.menu(ui, view);
+                    }
+                    if let Some(updater) = updater {
+                        updater.button(ui);
+                    }
+                    if *show_map && ui.available_width() > 50. {
+                        ui.separator();
+                        view.document_name(ui);
+                    }
+                });
+            });
+        });
+}
+
 /// Both normal use and smoke tests render the same resource workbench.
 /// Do not add smoke-only page chrome: GPU readbacks are an offscreen check.
 fn show_main_panel(ui: &mut egui::Ui, show_map: bool, content: impl FnOnce(&mut egui::Ui)) {
@@ -541,102 +592,48 @@ impl eframe::App for EditorApp {
         self.map
             .settings_windows(ui.ctx(), &mut self.directory_text, frame);
         self.map.dialogs(ui.ctx());
-        egui::Panel::top("workbench-brand")
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::BACKGROUND)
-                    .inner_margin(egui::Margin::symmetric(16, 10)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (logo, _) =
-                        ui.allocate_exact_size(egui::vec2(26., 26.), egui::Sense::hover());
-                    ui.painter().rect_filled(logo, 6, theme::ACCENT);
-                    theme::icon(ui.painter(), logo, theme::Icon::Terrain, theme::BACKGROUND);
-                    ui.add_space(2.);
-                    ui.label(
-                        egui::RichText::new(tr!("尤里的复仇地图编辑器"))
-                            .size(16.)
-                            .strong(),
-                    );
-                    ui.add_space(10.);
-                    if ui
-                        .add(
-                            egui::Button::new(tr!("地图编辑"))
-                                .selected(self.show_map)
-                                .min_size(egui::vec2(82., 28.)),
-                        )
-                        .clicked()
-                    {
-                        agent::set_page(&mut self.show_map, true);
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(tr!("资源预览"))
-                                .selected(!self.show_map)
-                                .min_size(egui::vec2(82., 28.)),
-                        )
-                        .clicked()
-                    {
-                        agent::set_page(&mut self.show_map, false);
-                    }
-                    theme::right_to_left(ui, |ui| {
-                        if ui.button("Agent").clicked() {
-                            self.agent.open = true;
-                        }
-                        if self.show_map {
-                            self.workspace.menu(ui, &self.map);
-                        }
-                        if let Some(updater) = &mut self.updater {
-                            updater.button(ui);
-                        }
-                        ui.label(
-                            egui::RichText::new(tr!("尤里的复仇  /  VERA20k"))
-                                .size(11.)
-                                .color(theme::MUTED),
-                        );
-                    });
-                });
-            });
-        let layout_workspace = self.show_map && self.map.layout_workspace_active();
+        show_workbench_menu(
+            ui,
+            &mut self.show_map,
+            &mut self.map,
+            &self.directory_text,
+            &mut self.workspace,
+            self.updater.as_mut(),
+            &mut self.agent.open,
+        );
         if self.show_map {
-            let mut toolbar_button_height = ui.spacing().interact_size.y;
-            egui::Panel::top("document-actions")
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::PANEL)
-                        .inner_margin(egui::Margin::symmetric(12, 6)),
-                )
-                .show(ui, |ui| {
-                    if layout_workspace {
-                        self.map.layout_toolbar(ui);
-                    } else {
-                        ui.horizontal(|ui| {
-                            toolbar_button_height = self.map.toolbar(ui, &self.directory_text);
-                        });
-                    }
-                });
-            if !layout_workspace {
-                egui::Panel::top("quick-tools")
+            if self.map.scene.is_some() {
+                egui::Panel::top("document-actions")
                     .frame(
                         egui::Frame::new()
                             .fill(theme::PANEL)
-                            .inner_margin(egui::Margin::symmetric(12, 5)),
+                            .inner_margin(egui::Margin::symmetric(8, 4)),
                     )
-                    .show(ui, |ui| self.map.quick_tools(ui, toolbar_button_height));
+                    .show(ui, |ui| {
+                        if self.map.layout_workspace_active() {
+                            self.map.layout_toolbar(ui);
+                        } else {
+                            self.map.action_bar(ui, &self.directory_text);
+                        }
+                    });
             }
             egui::Panel::bottom("workbench-status")
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::BACKGROUND)
-                        .inner_margin(egui::Margin::symmetric(12, 5)),
+                        .fill(theme::TAB_BAR)
+                        .inner_margin(egui::Margin::symmetric(10, 2)),
                 )
                 .show(ui, |ui| self.map.status_bar(ui));
         }
         show_main_panel(ui, self.show_map, |ui| {
             if self.show_map {
                 self.browser.hide();
-                self.workspace.show(ui, &mut self.map, Some(&self.gpu));
+                if self.map.scene.is_some() {
+                    self.workspace.show(ui, &mut self.map, Some(&self.gpu));
+                } else {
+                    self.map.clear_workspace_rects();
+                    self.map.start_screen(ui, &self.directory_text);
+                }
                 return;
             }
             self.map.clear_workspace_rects();

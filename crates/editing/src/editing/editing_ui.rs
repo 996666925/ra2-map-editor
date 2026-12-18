@@ -101,16 +101,9 @@ impl Editor {
         ui.add_enabled_ui(
             self.session.document.is_some() && !self.saving && !self.gesture_active(),
             |ui| {
-                if theme::button_with_height(
-                    ui,
-                    Icon::Save,
-                    tr!("保存"),
-                    73.,
-                    toolbar_button_height,
-                    false,
-                )
-                .on_hover_text(tr!("保存当前地图  Ctrl+S"))
-                .clicked()
+                if theme::button_with_height(ui, Icon::Save, "", 28., toolbar_button_height, false)
+                    .on_hover_text(tr!("保存当前地图  Ctrl+S"))
+                    .clicked()
                 {
                     self.save_requested = Some(false);
                 }
@@ -130,7 +123,7 @@ impl Editor {
         ui.add_enabled_ui(
             undo.is_some() || self.gesture_active() || self.object_properties_dirty(),
             |ui| {
-                if theme::button_with_height(ui, Icon::Undo, "", 34., toolbar_button_height, false)
+                if theme::button_with_height(ui, Icon::Undo, "", 28., toolbar_button_height, false)
                     .on_hover_text(if self.gesture_active() {
                         tr!("取消当前一笔  Ctrl+Z / Esc").into()
                     } else if self.object_properties_dirty() {
@@ -148,7 +141,7 @@ impl Editor {
             },
         );
         ui.add_enabled_ui(redo.is_some(), |ui| {
-            if theme::button_with_height(ui, Icon::Redo, "", 34., toolbar_button_height, false)
+            if theme::button_with_height(ui, Icon::Redo, "", 28., toolbar_button_height, false)
                 .on_hover_text(tr!(
                     "重做  Ctrl+Y\n{arg0}",
                     arg0 = crate::i18n::text(&redo.unwrap_or_default())
@@ -173,13 +166,7 @@ impl Editor {
             (3, tr!("覆盖物")),
             (4, tr!("动画")),
         ] {
-            if ui
-                .add_enabled(
-                    enabled,
-                    egui::Button::selectable(self.ui_state.tab == index, name),
-                )
-                .clicked()
-            {
+            if theme::navigation_tab(ui, name, self.ui_state.tab == index, enabled).clicked() {
                 self.ui_state.tab = index;
                 ui.ctx().request_repaint();
             }
@@ -195,7 +182,7 @@ impl Editor {
     }
 
     pub fn toolbox(&mut self, ui: &mut egui::Ui, scene: Option<&MapScene>) {
-        theme::section(ui, tr!("创作面板"), "");
+        let sidebar_width = ui.available_width();
         ui.horizontal_wrapped(|ui| self.library_tabs(ui, !self.gesture_active()));
         if self.ui_state.tab == 0 {
             self.terrain_tools(
@@ -298,6 +285,8 @@ impl Editor {
         if !self.terrain_library_active() {
             theme::section(ui, tr!("素材库"), "");
             ui.add_enabled_ui(!self.gesture_active(), |ui| {
+                // Long option rows above must not widen the catalog past its dock.
+                ui.set_max_width(sidebar_width);
                 self.asset_library(ui, Some(scene))
             });
         }
@@ -433,11 +422,8 @@ impl Editor {
                                                 .add_enabled_ui(ready, |ui| {
                                                     ui.add_sized(
                                                         [ui.available_width(), 40.],
-                                                        egui::Button::new(
+                                                        theme::catalog_row(
                                                             scene.catalog.object_label(id),
-                                                        )
-                                                        .truncate()
-                                                        .selected(
                                                             self.type_id == *id
                                                                 && (animations
                                                                     || self.section == section),
@@ -539,12 +525,11 @@ impl Editor {
                                                 .add_enabled_ui(index < 255 && ready, |ui| {
                                                     ui.add_sized(
                                                         [ui.available_width(), 40.],
-                                                        egui::Button::new(format!(
-                                                            "{index}: {}",
-                                                            scene.catalog.object_label(id)
-                                                        ))
-                                                        .truncate()
-                                                        .selected(
+                                                        theme::catalog_row(
+                                                            format!(
+                                                                "{index}: {}",
+                                                                scene.catalog.object_label(id)
+                                                            ),
                                                             self.tool == Tool::Overlay
                                                                 && usize::from(self.overlay_id)
                                                                     == index,
@@ -614,13 +599,15 @@ impl Editor {
                             if ui
                                 .add_sized(
                                     [ui.available_width(), 28.],
-                                    egui::Button::new(tr!(
-                                        "航点 {key}     {arg0}, {arg1}",
-                                        key = key,
-                                        arg0 = cell[0],
-                                        arg1 = cell[1]
-                                    ))
-                                    .selected(self.selected == Some(*id)),
+                                    theme::catalog_row(
+                                        tr!(
+                                            "航点 {key}     {arg0}, {arg1}",
+                                            key = key,
+                                            arg0 = cell[0],
+                                            arg1 = cell[1]
+                                        ),
+                                        self.selected == Some(*id),
+                                    ),
                                 )
                                 .clicked()
                             {

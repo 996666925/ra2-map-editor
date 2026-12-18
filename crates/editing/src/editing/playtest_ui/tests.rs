@@ -253,6 +253,59 @@ fn monitor(index: usize, size: [u32; 2]) -> PlayDisplay {
 }
 
 #[test]
+fn compact_playtest_keeps_the_last_recovery_action_reachable() {
+    use crate::i18n::{self, Language};
+    use egui_kittest::kittest::Queryable as _;
+    for language in [Language::Chinese, Language::English] {
+        let _language = i18n::enter(language);
+        let (mut editor, _ctx, _root) = crate::test_support::editor();
+        editor.playtest_recovery_pending = false;
+        editor.playtest_recovery_notices = (0..12)
+            .map(|i| {
+                let saved = ra2_map_io::playtest_recovery::SavedLaunch {
+                    version: 1,
+                    client: "editor-gui".into(),
+                    launch_id: format!("pending-{i}"),
+                    job_id: "gui-job".into(),
+                    report_sha256: "a".repeat(64),
+                    request: serde_json::json!({}),
+                    inputs: serde_json::json!({}),
+                    phase: "starting".into(),
+                    runtime: None,
+                    last_error: None,
+                };
+                (saved, "uncertain".into(), None)
+            })
+            .collect();
+        let mut harness = crate::test_support::harness()
+            .with_context_setup(setup)
+            .with_accessibility_check(false)
+            .with_size([360., 400.])
+            .build_ui(|ui| editor.playtest_controls(ui));
+        harness.run();
+        let resolve = tr!("标记为已处理");
+        assert_eq!(harness.get_all_by_label(resolve).count(), 12);
+        harness
+            .get_all_by_label(resolve)
+            .last()
+            .unwrap()
+            .scroll_to_me();
+        harness.run();
+        let rect = harness.get_all_by_label(resolve).last().unwrap().rect();
+        let start = harness.get_by_label(tr!("启动试玩")).rect();
+        assert!(
+            rect.left() >= 0.
+                && rect.top() >= 0.
+                && rect.right() <= 360.
+                && rect.bottom() <= 400.
+                && start.bottom() <= 400.
+                && !rect.intersects(start),
+            "{language:?} {rect:?} {start:?}"
+        );
+    }
+}
+
+#[test]
 fn display_selector_is_hidden_without_multiple_monitors() {
     use egui_kittest::kittest::Queryable as _;
     let (mut editor, _ctx, _root) = crate::test_support::editor();
@@ -451,6 +504,24 @@ fn playtest_harness(players: u8, options: PlayOptions) -> egui_kittest::Harness<
         .with_accessibility_check(false)
         .with_size([720., 1300.])
         .build_ui_state(|ui, editor| editor.playtest_controls(ui), editor)
+}
+
+#[test]
+fn playtest_footer_only_displays_current_playtest_feedback() {
+    use egui_kittest::kittest::Queryable as _;
+    let mut harness = playtest_harness(2, PlayOptions::default());
+    let editor = harness.state_mut();
+    editor.playtest_recovery_pending = true;
+    editor.accept_playtest_result(Err(anyhow::anyhow!("launch error")));
+    let message = editor.status.clone();
+    harness.run();
+    harness.get_by_label(&message);
+
+    harness.state_mut().status = "Terrain brush active".into();
+    harness.run();
+    assert!(harness.query_by_label("Terrain brush active").is_none());
+    assert!(harness.query_by_label(&message).is_none());
+    assert_eq!(harness.state().status, "Terrain brush active");
 }
 
 #[test]

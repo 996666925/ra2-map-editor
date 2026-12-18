@@ -893,7 +893,11 @@ impl Browser {
             self.submit(request.action, request.refresh, true);
         }
         egui::Panel::top("asset-browser-toolbar")
-            .frame(theme::panel_frame())
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::PANEL)
+                    .inner_margin(egui::Margin::symmetric(8, 4)),
+            )
             .show(ui, |ui| {
                 self.toolbar(ui, directory, map_source.as_ref());
             });

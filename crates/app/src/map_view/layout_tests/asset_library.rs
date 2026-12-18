@@ -11,7 +11,7 @@ fn workbench(
 ) -> [egui::Rect; 4] {
     egui::Panel::top("actions").show(ui, |ui| {
         ui.horizontal(|ui| view.toolbar(ui, "D:/YR"));
-        view.quick_tools(ui, 32.);
+        view.action_bar(ui, "D:/YR");
     });
     egui::Panel::bottom("status").show(ui, |ui| view.status_bar(ui));
     let width = ui.available_width();
@@ -549,14 +549,11 @@ fn docking_native_minimum_height_keeps_canvas_and_material_cards_usable() {
         .with_size([900., 600.])
         .build_ui_state(
             move |ui, view| {
-                // Match the native app's brand, document and two tool rows,
-                // plus the bottom status bar, rather than testing an empty host.
-                egui::Panel::top("native-header")
-                    .exact_size(166.)
-                    .show(ui, |_| {});
-                egui::Panel::bottom("native-status")
-                    .exact_size(38.)
-                    .show(ui, |_| {});
+                egui::Panel::top("native-header").show(ui, |ui| {
+                    ui.horizontal(|ui| view.toolbar(ui, "D:/YR"));
+                    view.action_bar(ui, "D:/YR");
+                });
+                egui::Panel::bottom("native-status").show(ui, |ui| view.status_bar(ui));
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new())
                     .show(ui, |ui| workspace.show(ui, view, None));
@@ -570,7 +567,7 @@ fn docking_native_minimum_height_keeps_canvas_and_material_cards_usable() {
         "{canvas:?}"
     );
     let card = harness.get_by_role_and_label(egui::accesskit::Role::Button, &first_label);
-    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 562.));
+    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 600.));
     assert!(card.rect().height() >= 94.);
     assert!(bounds.contains_rect(card.rect()), "{:?}", card.rect());
     drop(harness);

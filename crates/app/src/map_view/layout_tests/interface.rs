@@ -16,7 +16,7 @@ fn map_interface_entry_sits_right_of_flat_mode_and_opens_the_main_workspace() {
         .build_ui(|ui| {
             if !view.layout_workspace_active() {
                 egui::Panel::top("map-interface-entry-tools")
-                    .show(ui, |ui| view.quick_tools(ui, 32.));
+                    .show(ui, |ui| view.action_bar(ui, "D:/YR"));
             }
             if view.layout_workspace_active() {
                 egui::Panel::top("map-interface-actions")

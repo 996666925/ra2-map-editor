@@ -382,7 +382,9 @@ impl MapView {
                     .recovery_path_for_test()
                     .context("没有自动恢复路径")?
                     .clone();
-                if !path.is_file() {
+                // The pointer checks may already have written an earlier revision
+                // to this same path. Wait for the receipt for the edits above.
+                if !self.editor.recovery_is_current_for_test() {
                     return Ok(false);
                 }
                 let (meta, bytes) = editor_io::read_recovery(&path)?;

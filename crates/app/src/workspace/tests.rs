@@ -527,29 +527,28 @@ fn docking_map_and_interface_layouts_are_independent_without_document_edits() {
 }
 
 #[test]
-fn docking_active_tab_accent_spans_the_full_tab_width() {
+fn docking_active_tab_uses_the_panel_fill_across_its_full_width() {
     let (mut harness, root) = harness();
     harness.run();
     let rect = harness
         .get_by_role_and_label(egui::accesskit::Role::Button, tr!("地图画布"))
         .rect();
-    let underline = harness
-        .output()
-        .shapes
-        .iter()
-        .find_map(|shape| {
-            if let egui::Shape::LineSegment { points, stroke } = &shape.shape
-                && stroke.color == theme::ACCENT
-                && (points[0].y - (rect.bottom() - 0.75)).abs() < 0.1
-                && (points[0].x - rect.left()).abs() < 0.1
-            {
-                Some(points)
-            } else {
-                None
-            }
-        })
-        .expect("active tab has a full-width bottom accent");
-    assert!((underline[1].x - rect.right()).abs() < 0.1);
+    let shapes = &harness.output().shapes;
+    assert_ne!(theme::PANEL, theme::TAB_BAR);
+    assert!(
+        shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(fill)
+            if fill.fill == theme::PANEL && fill.rect == rect)
+        }),
+        "active tab must connect to the panel across its entire hit area"
+    );
+    assert!(
+        !shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::LineSegment { points, stroke }
+            if stroke.color == theme::ACCENT && points.iter().all(|p| rect.contains(*p)))
+        }),
+        "reserve accent underlines for page navigation"
+    );
     drop(harness);
     std::fs::remove_dir_all(root).unwrap();
 }

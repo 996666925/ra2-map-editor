@@ -9,7 +9,7 @@ impl Browser {
         map: Option<&PreviewSource>,
     ) {
         ui.horizontal_wrapped(|ui| {
-            ui.strong(tr!("资源浏览器"));
+            theme::toolbar_style(ui);
             let files = self.object_view.is_none()
                 && self.aircraft_view.is_none()
                 && self.vehicle_view.is_none()
@@ -25,8 +25,7 @@ impl Browser {
             self.aircraft_mode_button(ui);
             self.vehicle_mode_button(ui);
             self.placed_mode_button(ui);
-        });
-        ui.horizontal_wrapped(|ui| {
+            ui.separator();
             ui.menu_button(tr!("资源来源"), |ui| {
                 ui.set_max_width(520.);
                 ui.label(tr!("资源来源"));
@@ -366,8 +365,9 @@ impl Browser {
                     if ui
                         .add_sized(
                             [ui.available_width(), ROW_HEIGHT],
-                            egui::Button::new(label).selected(selected),
+                            theme::catalog_row(label, selected),
                         )
+                        .on_hover_text(&entry.name)
                         .clicked()
                     {
                         clicked = Some((entry.name.clone(), entry.kind));

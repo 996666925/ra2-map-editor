@@ -289,16 +289,6 @@ impl Editor {
     pub fn playtest_controls(&mut self, ui: &mut egui::Ui) {
         let previous_executable = self.executable.clone();
         let previous_options = self.play_options.clone();
-        ui.label(tr!("配置本次试玩，使用当前地图（包含未保存的修改）。"));
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
-                &mut self.play_options.mission,
-                false,
-                tr!("遭遇战 · 配置电脑"),
-            );
-            ui.selectable_value(&mut self.play_options.mission, true, tr!("单人任务"));
-        });
-        ui.separator();
         let starts = self
             .session
             .document
@@ -309,8 +299,22 @@ impl Editor {
         egui::ScrollArea::vertical()
             .id_salt("playtest-options")
             .auto_shrink([false, false])
-            .max_height((ui.available_height() - 128.).max(140.))
+            // Reserve the footer for validation, launch and status even when
+            // several previous launches need attention.
+            .min_scrolled_height(48.)
+            .max_height((ui.available_height() - 104.).max(48.))
             .show(ui, |ui| {
+                self.playtest_records_ui(ui);
+                ui.label(tr!("配置本次试玩，使用当前地图（包含未保存的修改）。"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(
+                        &mut self.play_options.mission,
+                        false,
+                        tr!("遭遇战 · 配置电脑"),
+                    );
+                    ui.selectable_value(&mut self.play_options.mission, true, tr!("单人任务"));
+                });
+                ui.separator();
                 let o = &mut self.play_options;
                 if o.mission {
                     ui.strong(tr!("任务难度"));
@@ -485,7 +489,7 @@ impl Editor {
             invalid = Some(tr!("请先打开或新建可编辑地图。").into());
         }
         if let Some(message) = &invalid {
-            ui.colored_label(Color32::YELLOW, message);
+            ui.colored_label(theme::WARNING, message);
         }
         ui.separator();
         if ui
@@ -501,11 +505,19 @@ impl Editor {
         {
             self.play();
         }
+        // The workbench also reports unrelated map edits and tool hints.
+        if !self.playtest_status.is_empty() && self.status == self.playtest_status {
+            ui.add(egui::Label::new(&self.status).truncate())
+                .on_hover_text(&self.status);
+        }
+    }
+
+    fn playtest_records_ui(&mut self, ui: &mut egui::Ui) {
         if self.playtest_recovery_pending {
             ui.label(tr!("正在检查上次试玩…"));
         }
         if let Some(error) = &self.playtest_recovery_error {
-            ui.colored_label(Color32::YELLOW, error);
+            ui.colored_label(theme::WARNING, error);
             if ui.button(tr!("重新检查试玩")).clicked() {
                 self.playtest_recovery_retry = true;
             }
@@ -517,8 +529,9 @@ impl Editor {
             .map(|(saved, _, _)| (saved.client.clone(), saved.launch_id.clone()))
             .collect();
         for (client, launch_id) in unresolved {
-            ui.horizontal(|ui| {
-                ui.label(tr!("上次试玩未保存进程信息"));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr!("上次试玩未保存进程信息"))
+                    .on_hover_text(&launch_id);
                 if ui
                     .push_id(&launch_id, |ui| ui.button(tr!("标记为已处理")))
                     .inner
@@ -528,7 +541,7 @@ impl Editor {
                     .clicked()
                     && let Err(error) = self.dismiss_uncertain_playtest(&client, &launch_id)
                 {
-                    self.status = error.to_string();
+                    self.set_playtest_status(error.to_string());
                 }
             });
         }
@@ -538,7 +551,7 @@ impl Editor {
             .filter_map(|(id, tracking)| tracking.error().map(|error| format!("{id}：{error}")))
             .collect();
         if !record_errors.is_empty() {
-            ui.colored_label(Color32::YELLOW, tr!("试玩记录未保存"))
+            ui.colored_label(theme::WARNING, tr!("试玩记录未保存"))
                 .on_hover_text(record_errors.join("\n"));
             if ui.button(tr!("重试保存试玩记录")).clicked() {
                 self.retry_playtest_records();
@@ -569,7 +582,7 @@ impl Editor {
         {
             for (client, launch_id) in finished {
                 if let Err(error) = self.forget_playtest(&client, &launch_id) {
-                    self.status = error.to_string();
+                    self.set_playtest_status(error.to_string());
                 }
             }
         }
@@ -579,11 +592,11 @@ impl Editor {
                 .request_repaint_after(std::time::Duration::from_millis(25));
         }
         for error in self.playtest_forgetting.values().flatten() {
-            ui.colored_label(Color32::YELLOW, tr!("清理试玩记录失败"))
+            ui.colored_label(theme::WARNING, tr!("清理试玩记录失败"))
                 .on_hover_text(error);
         }
         if self.playtest_tracking.len() >= 200 {
-            ui.colored_label(Color32::YELLOW, tr!("试玩记录已满，请先清除已结束记录。"));
+            ui.colored_label(theme::WARNING, tr!("试玩记录已满，请先清除已结束记录。"));
         }
         for runtime in self
             .playtest_observations()
@@ -600,12 +613,8 @@ impl Editor {
                 .clicked()
                 && let Err(e) = self.stop_playtest(&launch_id)
             {
-                self.status = e.to_string();
+                self.set_playtest_status(e.to_string());
             }
-        }
-        if !self.status.is_empty() {
-            ui.add(egui::Label::new(&self.status).truncate())
-                .on_hover_text(&self.status);
         }
     }
 }

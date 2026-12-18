@@ -3,6 +3,8 @@ use super::*;
 use crate::i18n::tr;
 use crate::ui_theme::{self as theme, Icon};
 
+mod terrain_icons;
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum TerrainPage {
     #[default]
@@ -133,43 +135,69 @@ impl Editor {
         ui.add_enabled_ui(
             self.session.document.is_some() && !self.gesture_active(),
             |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(tr!("工具")).color(theme::MUTED));
-                    for (tool, icon, label) in [
-                        (Tool::Select, Icon::Select, tr!("选择")),
-                        (Tool::Region, Icon::Select, tr!("框选")),
-                        (Tool::Move, Icon::Move, tr!("移动")),
-                        (Tool::Terrain, Icon::Terrain, tr!("地形")),
-                        (Tool::Pick, Icon::Pick, tr!("吸管")),
-                        (Tool::Place, Icon::Building, tr!("对象")),
-                        (Tool::Ore, Icon::Ore, tr!("矿石")),
-                        (Tool::Gems, Icon::Gem, tr!("宝石")),
-                        (Tool::Waypoint, Icon::Flag, tr!("航点")),
-                        (Tool::Tunnel, Icon::Move, tr!("隧道")),
-                        (Tool::Erase, Icon::Erase, tr!("擦除")),
-                    ] {
-                        if theme::button_with_height(
-                            ui,
-                            icon,
-                            label,
-                            72.,
-                            button_height,
-                            self.tool == tool,
-                        )
-                        .on_hover_text(format!(
-                            "{}  {}\n{}",
-                            tool.name(),
-                            tool.shortcut(),
-                            tool.hint()
-                        ))
-                        .clicked()
-                        {
-                            self.activate_tool(tool);
-                        }
+                let tools = [
+                    (Tool::Select, Icon::Select, tr!("选择")),
+                    (Tool::Region, Icon::Region, tr!("框选")),
+                    (Tool::Move, Icon::Move, tr!("移动")),
+                    (Tool::Terrain, Icon::Terrain, tr!("地形")),
+                    (Tool::Pick, Icon::Pick, tr!("吸管")),
+                    (Tool::Place, Icon::Building, tr!("对象")),
+                    (Tool::Ore, Icon::Ore, tr!("矿石")),
+                    (Tool::Gems, Icon::Gem, tr!("宝石")),
+                    (Tool::Waypoint, Icon::Flag, tr!("航点")),
+                    (Tool::Tunnel, Icon::Tunnel, tr!("隧道")),
+                    (Tool::Erase, Icon::Erase, tr!("擦除")),
+                ];
+                // Measure the actual translations, including the trailing menu and play button.
+                let menu = tr!("地形工具 ▾");
+                let spacing = ui.spacing().item_spacing.x;
+                let labels: f32 = tools
+                    .iter()
+                    .map(|(_, _, label)| theme::icon_button_width(ui, label, 61.) + spacing)
+                    .sum();
+                let menu_width = ui
+                    .painter()
+                    .layout_no_wrap(
+                        menu.into(),
+                        egui::TextStyle::Button.resolve(ui.style()),
+                        theme::TEXT,
+                    )
+                    .size()
+                    .x
+                    + 2. * ui.spacing().button_padding.x;
+                let play_width = theme::icon_button_width(ui, tr!("试玩"), 62.);
+                let separators = 5. * (ui.spacing().interact_size.x + spacing);
+                let compact = ui.available_width()
+                    < labels + menu_width + play_width + separators + 2. * spacing;
+                for (tool, icon, label) in tools {
+                    if matches!(
+                        tool,
+                        Tool::Terrain | Tool::Place | Tool::Waypoint | Tool::Erase
+                    ) {
+                        ui.separator();
                     }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(tr!("地形")).color(theme::MUTED));
+                    if theme::button_with_height(
+                        ui,
+                        icon,
+                        if compact { "" } else { label },
+                        if compact { 32. } else { 61. },
+                        button_height,
+                        self.tool == tool,
+                    )
+                    .accessible_name(label)
+                    .on_hover_text(format!(
+                        "{}  {}\n{}",
+                        tool.name(),
+                        tool.shortcut(),
+                        tool.hint()
+                    ))
+                    .clicked()
+                    {
+                        self.activate_tool(tool);
+                    }
+                }
+                ui.separator();
+                ui.menu_button(menu, |ui| {
                     for (mode, label) in [
                         (TerrainMode::Subtile, tr!("画笔")),
                         (TerrainMode::Fill, tr!("铺地 G")),
@@ -193,6 +221,7 @@ impl Editor {
                             .clicked()
                         {
                             self.activate_terrain_mode(mode);
+                            ui.close();
                         }
                     }
                 });
@@ -211,18 +240,7 @@ impl Editor {
                 ui.selectable_value(&mut self.ui_state.terrain_page, page, label);
             }
         });
-        if self.ui_state.terrain_page == TerrainPage::Ground
-            && self.tool == Tool::Terrain
-            && matches!(
-                self.terrain_mode,
-                TerrainMode::Subtile | TerrainMode::Template | TerrainMode::Fill
-            )
-        {
-            egui::CollapsingHeader::new(tr!("画笔、填充与高度工具"))
-                .show(ui, |ui| self.terrain_mode_buttons(ui, ice_available));
-        } else {
-            self.terrain_mode_buttons(ui, ice_available);
-        }
+        self.terrain_mode_buttons(ui, ice_available);
     }
 
     fn terrain_mode_buttons(&mut self, ui: &mut egui::Ui, ice_available: bool) {
@@ -230,8 +248,33 @@ impl Editor {
         ui.add_enabled_ui(
             self.session.document.is_some() && !self.gesture_active(),
             |ui| {
-                for pair in self.ui_state.terrain_page.modes().chunks(2) {
-                    let visible = |mode| mode != TerrainMode::IceFill || ice_available;
+                let modes = self.ui_state.terrain_page.modes();
+                let visible = |mode| mode != TerrainMode::IceFill || ice_available;
+                ui.spacing_mut().button_padding.x = 5.;
+                let font = egui::FontId::proportional(12.);
+                // Keep both columns aligned. Drop the icons as a group before
+                // wrapping a translated label in a narrow dock.
+                let widest = modes
+                    .iter()
+                    .filter(|&&(mode, _)| visible(mode))
+                    .map(|&(_, key)| {
+                        ui.painter()
+                            .layout_no_wrap(
+                                crate::i18n::text(key).into(),
+                                font.clone(),
+                                theme::TEXT,
+                            )
+                            .size()
+                            .x
+                    })
+                    .fold(0., f32::max);
+                let show_icons = width
+                    >= widest
+                        + 2. * ui.spacing().button_padding.x
+                        + 16.
+                        + ui.spacing().item_spacing.x
+                        + 2.;
+                for pair in modes.chunks(2) {
                     if !pair.iter().any(|&(mode, _)| visible(mode)) {
                         continue;
                     }
@@ -240,13 +283,20 @@ impl Editor {
                             if !visible(mode) {
                                 continue;
                             }
+                            let selected = self.tool == Tool::Terrain && self.terrain_mode == mode;
+                            let label =
+                                egui::RichText::new(crate::i18n::text(label)).font(font.clone());
+                            let button = if show_icons {
+                                egui::Button::new((
+                                    terrain_icons::symbol(mode, selected),
+                                    label,
+                                    egui::Atom::grow(),
+                                ))
+                            } else {
+                                egui::Button::new(label)
+                            };
                             if ui
-                                .add_sized(
-                                    [width, 28.],
-                                    egui::Button::new(crate::i18n::text(label)).wrap().selected(
-                                        self.tool == Tool::Terrain && self.terrain_mode == mode,
-                                    ),
-                                )
+                                .add_sized([width, 26.], button.wrap().selected(selected))
                                 .on_hover_text(if mode == TerrainMode::IceFill {
                                     tr!("框选或涂抹冻结平坦水面，自动拼接冰缘。橙色格会保留。")
                                 } else {

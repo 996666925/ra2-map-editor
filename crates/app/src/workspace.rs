@@ -13,7 +13,7 @@ const STORAGE_KEY: &str = "editor-workspaces";
 const VERSION: u32 = 1;
 const COMPACT_WIDTH: f32 = 1050.;
 const GAP: f32 = 4.;
-const TAB_HEIGHT: f32 = 28.;
+const TAB_HEIGHT: f32 = 26.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 enum Pane {
@@ -649,10 +649,10 @@ impl Behavior<Pane> for WorkspaceBehavior<'_> {
         tabs::tab_ui(self, tiles, ui, id, tile_id, state)
     }
     fn tab_bar_color(&self, _visuals: &egui::Visuals) -> egui::Color32 {
-        theme::PANEL
+        theme::TAB_BAR
     }
     fn tab_bar_hline_stroke(&self, _visuals: &egui::Visuals) -> egui::Stroke {
-        egui::Stroke::new(1., theme::BORDER)
+        egui::Stroke::NONE
     }
 
     fn tab_title_for_pane(&mut self, pane: &Pane) -> egui::WidgetText {

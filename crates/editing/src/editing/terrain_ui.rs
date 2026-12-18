@@ -640,8 +640,8 @@ impl Editor {
                             } else {
                                 template_texture(&mut self.ui_state, ui.ctx(), scene, key)
                             };
-                            let response = ui
-                                .add_sized([width, 94.], egui::Button::new("").selected(selected));
+                            let response =
+                                ui.add_sized([width, 94.], egui::Button::selectable(selected, ""));
                             let response = response.accessible_name(tr!(
                                 "地形素材 {id}：{name}",
                                 id = format!("{}:{}:v{}", key.tile_id, key.sub_tile, key.variant),
@@ -652,7 +652,7 @@ impl Editor {
                                 response.rect.min + egui::vec2(4., 4.),
                                 response.rect.max - egui::vec2(4., 22.),
                             );
-                            p.rect_filled(image_rect, 3, theme::BACKGROUND);
+                            p.rect_filled(image_rect, 0, theme::BACKGROUND);
                             if let Some(texture) = texture {
                                 let size = texture.resolution_vec2();
                                 let factor = (image_rect.width() / size.x)
@@ -672,7 +672,7 @@ impl Editor {
                             if selected {
                                 p.rect_stroke(
                                     image_rect,
-                                    3,
+                                    0,
                                     egui::Stroke::new(1., theme::ACCENT),
                                     egui::StrokeKind::Inside,
                                 );
@@ -696,7 +696,7 @@ impl Editor {
                             };
                             let mut caption = egui::text::LayoutJob::simple(
                                 label,
-                                egui::FontId::proportional(10.),
+                                egui::FontId::proportional(11.),
                                 caption_color,
                                 (response.rect.width() - 8.).max(0.),
                             );

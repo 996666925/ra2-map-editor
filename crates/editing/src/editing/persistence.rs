@@ -118,6 +118,11 @@ impl Lifecycle {
         self.recovering
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn recovered_current(&self, document: &MapDocument) -> bool {
+        self.last_recovery == Some((document.id, document.state_id))
+    }
+
     #[cfg(test)]
     pub(super) fn has_recovery(&self) -> bool {
         self.last_recovery.is_some()

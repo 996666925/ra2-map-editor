@@ -1,6 +1,78 @@
 use super::*;
 
 #[test]
+fn layer_visibility_rows_toggle_the_view_without_editing_the_map() {
+    use crate::i18n::{self, Language, tr};
+    for language in [Language::Chinese, Language::English] {
+        let _language = i18n::enter(language);
+        let (mut view, root) = view();
+        let scene = terrain_scene();
+        view.editor.attach(&scene);
+        view.scene = Some(scene);
+        let mut harness = egui_kittest::Harness::<MapView>::builder()
+            .with_context_setup(setup)
+            .with_accessibility_check(false)
+            .with_size([248., 920.])
+            .build_ui_state(|ui, view| view.inspector(ui), view);
+        harness.run();
+        let role = egui::accesskit::Role::CheckBox;
+        let label = tr!("地图边界线");
+        let initial = harness.state().editor.map_boundaries;
+        let row = harness.get_by_role_and_label(role, label);
+        assert!(
+            row.rect().width() > 200. && row.rect().right() <= 248.,
+            "{language:?} {:?}",
+            row.rect()
+        );
+        row.click();
+        harness.run();
+        assert_ne!(harness.state().editor.map_boundaries, initial);
+        harness.get_by_role_and_label(role, label).click_accesskit();
+        harness.run();
+        assert_eq!(harness.state().editor.map_boundaries, initial);
+        assert!(!harness.state().editor.dirty());
+        drop(harness);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn cliff_palette_keeps_long_labels_aligned_in_a_compact_dock() {
+    use crate::i18n::{self, Language, tr};
+    use ra2_map_scene::terrain_tools::TerrainMode;
+    for language in [Language::Chinese, Language::English] {
+        let _language = i18n::enter(language);
+        let (mut view, root) = view();
+        let scene = terrain_scene();
+        view.editor.attach(&scene);
+        view.scene = Some(scene);
+        view.editor.activate_terrain_mode(TerrainMode::Plateau);
+        let mut harness = egui_kittest::Harness::<MapView>::builder()
+            .with_context_setup(setup)
+            .with_accessibility_check(false)
+            .with_size([248., 600.])
+            .with_pixels_per_point(1.75)
+            .build_ui_state(|ui, view| view.toolbox(ui), view);
+        harness.run();
+        let left = harness.get_by_label(tr!("填高地")).rect();
+        let right = harness.get_by_label(tr!("修正悬崖高度"));
+        let rect = right.rect();
+        assert!(
+            left.right() <= rect.left() && rect.right() <= 248. && rect.height() <= 27.,
+            "{language:?} {left:?} {rect:?}"
+        );
+        right.click();
+        harness.run();
+        assert_eq!(
+            harness.state().editor.terrain_mode,
+            TerrainMode::CliffHeightRepair
+        );
+        drop(harness);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
 fn waypoint_canvas_click_move_cancel_history_and_reopen_preserve_identity() {
     use crate::editing::Tool;
 
@@ -389,6 +461,109 @@ fn information_rows_do_not_consume_the_panel_height() {
 }
 
 #[test]
+fn start_screen_keeps_map_actions_centered_and_opens_creation_forms() {
+    use crate::i18n::{self, Language, tr};
+    for language in [Language::Chinese, Language::English] {
+        let _language = i18n::enter(language);
+        let (view, root) = view();
+        let mut harness = egui_kittest::Harness::<MapView>::builder()
+            .with_context_setup(setup)
+            .with_accessibility_check(false)
+            .with_size([900., 600.])
+            .build_ui_state(
+                |ui, view| {
+                    egui::Panel::bottom("status").show(ui, |ui| view.status_bar(ui));
+                    view.start_screen(ui, "D:/YR");
+                },
+                view,
+            );
+        harness.run();
+        harness.get_by_label("F1");
+        assert!(
+            harness
+                .query_by_label(harness.state().editor.tool.hint())
+                .is_none()
+        );
+        for label in [
+            tr!("新建地图…"),
+            tr!("打开地图…"),
+            tr!("新建随机地图…"),
+            tr!("选择资源与地图…"),
+        ] {
+            let rect = harness.get_by_label(label).rect();
+            assert!((rect.center().x - 450.).abs() < 1., "{label} {rect:?}");
+        }
+        harness.get_by_label(tr!("新建随机地图…")).click();
+        harness.run();
+        assert!(harness.state().workbench.random_map);
+        harness.state_mut().workbench.random_map = false;
+        harness.get_by_label(tr!("新建地图…")).click();
+        harness.run();
+        assert!(harness.state().workbench.new_map);
+        drop(harness);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn action_bar_keeps_tools_on_one_row_and_terrain_menu_activates_brush() {
+    use crate::i18n::{self, Language, tr};
+    for language in [Language::Chinese, Language::English] {
+        let _language = i18n::enter(language);
+        let (mut view, root) = view();
+        let scene = terrain_scene();
+        view.editor.attach(&scene);
+        view.scene = Some(scene);
+        let mut harness = egui_kittest::Harness::<MapView>::builder()
+            .with_context_setup(setup)
+            .with_accessibility_check(false)
+            .with_size([1280., 600.])
+            .build_ui_state(|ui, view| view.action_bar(ui, "D:/YR"), view);
+        for width in [1280., 1230., 980., 900., 800.] {
+            harness.set_size(egui::vec2(width, 600.));
+            harness.run();
+            let play = harness.get_by_label(tr!("试玩")).rect();
+            assert!(play.right() <= width, "{language:?} {width} {play:?}");
+            let mut previous = harness.get_by_label(tr!("重做")).rect();
+            for label in [
+                tr!("选择"),
+                tr!("框选"),
+                tr!("移动"),
+                tr!("地形"),
+                tr!("吸管"),
+                tr!("对象"),
+                tr!("矿石"),
+                tr!("宝石"),
+                tr!("航点"),
+                tr!("隧道"),
+                tr!("擦除"),
+                tr!("地形工具 ▾"),
+            ] {
+                let rect = harness.get_by_label(label).rect();
+                assert!(
+                    rect.left() >= previous.right()
+                        && rect.right() <= play.left()
+                        && (rect.center().y - play.center().y).abs() < 1.,
+                    "{language:?} {width} {label} {rect:?} {play:?}"
+                );
+                previous = rect;
+            }
+        }
+        harness.get_by_label(tr!("地形工具 ▾")).click();
+        harness.run();
+        harness.get_by_label(tr!("围合悬崖 C")).click();
+        harness.run();
+        assert_eq!(harness.state().editor.tool, crate::editing::Tool::Terrain);
+        assert_eq!(
+            harness.state().editor.terrain_mode,
+            ra2_map_scene::terrain_tools::TerrainMode::CliffOutline
+        );
+        drop(harness);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
 fn document_history_icons_match_toolbar_buttons_in_each_history_state() {
     use crate::i18n::{self, Language, tr};
     use egui_kittest::kittest::NodeT as _;
@@ -406,18 +581,23 @@ fn document_history_icons_match_toolbar_buttons_in_each_history_state() {
             .build_ui_state(
                 |ui, view| {
                     ui.horizontal(|ui| view.toolbar(ui, "D:/YR"));
+                    view.action_bar(ui, "D:/YR");
                 },
                 view,
             );
         harness.run();
         for history_state in 0..3 {
-            let reference = harness.get_by_label(tr!("文件")).rect();
+            let menu = harness.get_by_label(tr!("文件")).rect();
+            let help = harness.get_by_label(tr!("帮助")).rect();
+            assert!((menu.center().y - help.center().y).abs() < 1.);
+            let reference = harness.get_by_label(tr!("打开")).rect();
+            assert!(reference.top() >= menu.bottom());
             for label in [
                 tr!("打开"),
                 tr!("保存"),
                 tr!("撤销"),
                 tr!("重做"),
-                tr!("帮助"),
+                tr!("试玩"),
             ] {
                 let rect = harness.get_by_label(label).rect();
                 assert!(
@@ -794,7 +974,7 @@ fn all_workbench_panel_layouts_fit_desktop_and_compact_viewports() {
             .build_ui(|ui| {
                 egui::Panel::top("actions").show(ui, |ui| {
                     ui.horizontal(|ui| view.toolbar(ui, &directory));
-                    view.quick_tools(ui, 32.);
+                    view.action_bar(ui, &directory);
                 });
                 egui::Panel::bottom("status").show(ui, |ui| view.status_bar(ui));
                 egui::CentralPanel::default()
