@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const PROFILE: &str = "dist";
 
 fn output(command: &mut Command) -> Result<Output> {
     let result = command.output()?;
@@ -72,7 +73,8 @@ fn main() -> Result<()> {
     command.args([
         "build",
         "--locked",
-        "--release",
+        "--profile",
+        PROFILE,
         "-p",
         "ra2-map-editor",
         "-p",
@@ -102,7 +104,7 @@ fn main() -> Result<()> {
         directory.push(target);
     }
     let binary = directory
-        .join("release")
+        .join(PROFILE)
         .join(format!("ra2-map-editor{suffix}"));
     package(&binary, Path::new("dist"), &platform, suffix, !development)?;
     Ok(())
