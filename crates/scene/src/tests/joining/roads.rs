@@ -43,6 +43,43 @@ fn roads_use_inward_facing_caps_for_both_axes_after_drawing_extending_and_cuttin
 }
 
 #[test]
+fn continuing_a_road_keeps_the_open_end_left_by_the_terrain_eraser() {
+    let (mut doc, scene) = setup();
+    let style = road_tools::RoadStyle::Paved;
+    let road = road_tools::plan_polyline(&doc, &scene, &[[78, 68], [78, 127]], style).unwrap();
+    road.apply(&mut doc).unwrap();
+    doc.commit("road");
+
+    // Erasing whole rows of terrain leaves the last straight uncapped.
+    for &at in road.edits.keys().filter(|at| at[1] > 97) {
+        let clear = cliff_authoring::clear(&scene, value(&doc, &scene, at), 4).unwrap();
+        doc.set(Target::Terrain(at), Some(Value::Terrain(clear)))
+            .unwrap();
+    }
+    doc.commit("erase half");
+    let ids = scene.palette.tile_ids.unwrap();
+    let tile = |doc: &MapDocument, at| scene.palette.raw_ids[&value(doc, &scene, at).tile];
+    for route in [&[[78, 68], [78, 58], [90, 58]][..], &[[78, 82], [92, 82]]] {
+        let plan = road_tools::plan_polyline(&doc, &scene, route, style).unwrap();
+        assert!(plan.edits.keys().all(|at| at[1] < 97));
+        undoable(&mut doc, &plan);
+        complete(&doc, &scene, &plan);
+        assert_eq!(tile(&doc, [78, 97]), ids.paved_roads as u16 + 1);
+        assert_eq!(
+            tile(&doc, *route.last().unwrap()),
+            ids.paved_road_ends as u16
+        );
+        doc.undo();
+    }
+
+    // Drawing from the open end must still fit the new corner.
+    let turn = road_tools::plan_polyline(&doc, &scene, &[[78, 97], [96, 97]], style).unwrap();
+    undoable(&mut doc, &turn);
+    complete(&doc, &scene, &turn);
+    assert_eq!(tile(&doc, [78, 97]), ids.paved_roads as u16 + 9);
+}
+
+#[test]
 fn roads_recover_all_curves_and_t_junctions_and_repair_crossing_cuts() {
     for (a, b, c, corner) in [
         ([60, 60], [80, 60], [80, 80], 10),

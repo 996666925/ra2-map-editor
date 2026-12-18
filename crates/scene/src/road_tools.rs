@@ -1118,6 +1118,16 @@ fn build_segment(
                     .filter(|tile| kit.slopes.get(tile) == Some(&g.slope))
                     .or(kit.slope_choices[usize::from(g.slope - 1)])
                     .context("当前道路类型缺少匹配方向的坡道素材")?;
+            } else if !cut && mask.is_power_of_two() && old.contains(&at) {
+                // The terrain eraser can leave a straight open at one end.
+                // Refitting the network while drawing must not cap that end.
+                let v = value(doc, scene, at);
+                if let Some(straight) = kit.template_at(scene, v)
+                    && straight.ports == (mask | opposite(mask))
+                    && usize::from(v.sub) == anchor_index(straight.anchor, straight.size)
+                {
+                    piece = straight;
+                }
             }
             let origin = offset(at, -piece.anchor[0], -piece.anchor[1]).context("道路模板越界")?;
             let cells = cliff_authoring::stamp_clipped(doc, scene, piece.tile, origin, g.level)?;
