@@ -34,9 +34,7 @@ fn observe(shape: &egui::epaint::Shape, clip: egui::Rect, targets: &mut Targets)
     }
 }
 fn rgba_hash(bytes: &[u8]) -> String {
-    let hash = bytes.iter().fold(0xcbf29ce484222325u64, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
-    });
+    let hash = ra2_map_assets::profile::hash(bytes);
     format!("{hash:016x}")
 }
 
@@ -359,6 +357,7 @@ mod tests {
     fn snapshot_hash_observes_alpha_and_channel_changes() {
         assert_ne!(rgba_hash(&[1, 2, 3, 255]), rgba_hash(&[1, 2, 3, 0]));
         assert_ne!(rgba_hash(&[1, 2, 3, 255]), rgba_hash(&[3, 2, 1, 255]));
+        assert_eq!(rgba_hash(&[1, 2, 3, 255]), "be7a03775164ddbc");
         assert_eq!(rgba_hash(&[]), "cbf29ce484222325");
     }
 }

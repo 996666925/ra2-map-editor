@@ -4549,6 +4549,7 @@ dependencies = [
  "crc",
  "crc32fast",
  "egui",
+ "fnv",
  "glam",
  "log",
  "lru",
@@ -4566,6 +4567,7 @@ version = "0.4.8"
 dependencies = [
  "anyhow",
  "flate2",
+ "fnv",
  "serde",
  "serde_json",
  "sha1",

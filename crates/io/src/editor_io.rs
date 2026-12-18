@@ -20,12 +20,9 @@ pub struct Stamp {
 }
 impl Stamp {
     pub fn bytes(bytes: &[u8]) -> Self {
-        let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, b| {
-            (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-        });
         Self {
             len: bytes.len() as u64,
-            hash,
+            hash: ra2_map_assets::profile::hash(bytes),
         }
     }
     pub fn file(path: &Path) -> Result<Option<Self>> {

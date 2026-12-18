@@ -138,9 +138,7 @@ impl Browser {
             rect.size(),
             egui::vec2(pixels.info.width as f32, pixels.info.height as f32),
         );
-        let hash = pixels.rgba.iter().fold(0xcbf29ce484222325u64, |h, b| {
-            (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-        });
+        let hash = ra2_map_assets::profile::hash(&pixels.rgba);
         let context = self.native_context.image.as_ref().unwrap();
         let sample = self
             .aircraft_placement_sample()

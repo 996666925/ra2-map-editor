@@ -7,6 +7,10 @@ mod game_model;
 #[path = "smoke_objects.rs"]
 mod objects;
 
+fn smoke_rgb_hash(rgba: &[u8]) -> u64 {
+    ra2_map_assets::profile::hash_parts(rgba.as_chunks::<4>().0.iter().map(|pixel| &pixel[..3]))
+}
+
 impl Browser {
     /// Weak handles observe CPU object releases without retaining their contents.
     /// Renderer caches/readbacks and egui named textures are sampled separately;
@@ -1551,14 +1555,7 @@ impl Browser {
             nonbackground >= 128 && colorful >= 32,
             "三维 GPU 空帧/非彩色几何: foreground={nonbackground}, colorful={colorful}"
         );
-        let hash = pixels
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| p[..3].iter())
-            .fold(0xcbf29ce484222325u64, |hash, byte| {
-                (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
-            });
+        let hash = smoke_rgb_hash(&pixels);
         let name = Self::smoke_stage_name(stage);
         let crop = image::RgbaImage::from_raw((right - left) as u32, (bottom - top) as u32, pixels)
             .context("三维截图裁剪尺寸错误")?;
@@ -1838,6 +1835,16 @@ mod nearest_window_tests {
     }
 
     #[test]
+    fn rgb_baseline_skips_alpha_and_preserves_channel_order() {
+        for alpha in [0, 255] {
+            assert_eq!(
+                smoke_rgb_hash(&[1, 2, 3, alpha, 4, 5, 6, alpha]),
+                0x9746_a713_f3a6_584a
+            );
+        }
+    }
+
+    #[test]
     fn nearest_texel_center_respects_fractional_zoom_and_dpi() {
         let bounds = rect([10.25, 20.5], [16.25, 26.5]);
         assert_eq!(
@@ -2027,9 +2034,7 @@ impl Browser {
                 bytes.starts_with(b"glTF"),
                 "Real sample is not GLB: {original}"
             );
-            let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, b| {
-                (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-            });
+            let hash = ra2_map_assets::profile::hash(&bytes);
             let mut destinations = vec![roots[0].join(name)];
             if name == "cube.glb" {
                 destinations.extend([roots[1].join(name), roots[2].join(name)]);
@@ -2727,9 +2732,7 @@ impl Browser {
         let name = Self::smoke_stage_name(stage);
         crop.save(output.join(format!("{name}-canvas.png")))?;
         let (background, foreground, tones) = smoke_glb_foreground(&crop)?;
-        let hash = crop.as_raw().iter().fold(0xcbf29ce484222325u64, |h, b| {
-            (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-        });
+        let hash = ra2_map_assets::profile::hash(crop.as_raw());
         let mut evidence = serde_json::json!({"observed_nonempty_gpu_screenshots":1,"crop_physical":[left,top,right,bottom],
             "viewport_physical":viewport,
             "pixels":crop.width() as u64*crop.height() as u64,"nonbackground_pixels":foreground,

@@ -3,8 +3,12 @@ use super::*;
 use crate::raw_ini::{RawIni, base64, pack_lines};
 use anyhow::Context;
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+use fnv::FnvHasher;
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
+use std::{
+    hash::Hasher,
+    io::{Read, Write},
+};
 
 pub(super) const SECTION: &str = "YRMapEditorLayersPack";
 const MAX_LAYOUT_BYTES: usize = 128 * 1024 * 1024;
@@ -41,7 +45,7 @@ pub(super) fn without_layout(raw: &RawIni) -> Vec<u8> {
 // Publication regenerates previews and may add empty lines. Everything authored
 // in the actual composite remains part of this consistency check.
 fn checksum(raw: &RawIni) -> u64 {
-    let mut hash = 0xcbf29ce484222325u64;
+    let mut hash = FnvHasher::default();
     for line in &raw.lines {
         if matches!(
             line.section.as_str(),
@@ -53,11 +57,18 @@ fn checksum(raw: &RawIni) -> u64 {
         if bytes.is_empty() {
             continue;
         }
-        for byte in bytes.iter().chain(std::iter::once(&b'\n')) {
-            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
-        }
+        hash.write(bytes);
+        hash.write(b"\n");
     }
-    hash
+    hash.finish()
+}
+
+#[test]
+fn layout_checksum_preserves_saved_line_normalization() {
+    let bytes = b"[Map]\r\nName=Test \t\r\n\r\n[Preview]\nSize=1\n[PreviewPack]\n1=data\n[Digest]\n1=old\n[YRMapEditorLayersPack]\n1=layout";
+    let raw = RawIni::parse(bytes.as_slice().into()).unwrap();
+    // FNV-1a of "[Map]\nName=Test\n".
+    assert_eq!(checksum(&raw), 0xc168_fe0a_2518_de43);
 }
 
 impl Workspace {

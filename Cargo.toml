@@ -24,6 +24,7 @@ ra2-map-mcp = { path = "crates/mcp" }
 anyhow = "1"
 base64 = "0.23.1"
 clap = { version = "4.6", default-features = false, features = ["std", "derive", "string", "help", "usage", "error-context"] }
+fnv = "1.0.7"
 glam = "=0.29.3"
 bytemuck = { version = "1", features = ["derive"] }
 eframe = { version = "=0.38.0", default-features = false, features = ["default_fonts", "system_fonts", "accesskit", "wgpu", "persistence", "clipboard", "links", "x11", "wayland"] }

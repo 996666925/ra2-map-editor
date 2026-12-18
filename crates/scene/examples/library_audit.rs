@@ -49,9 +49,7 @@ fn main() -> Result<()> {
                 image.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0),
                 "empty facing"
             );
-            hashes.insert(image.rgba.iter().fold(0xcbf29ce484222325u64, |h, b| {
-                (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-            }));
+            hashes.insert(ra2_map_assets::profile::hash(&image.rgba));
         }
         ensure!(
             hashes.len() == 4,

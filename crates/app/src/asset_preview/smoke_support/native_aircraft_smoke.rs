@@ -404,13 +404,7 @@ impl Browser {
         let rect = self.canvas_rect.context("Native Aircraft has no canvas")?;
         let extent = egui::vec2(displayed.canvas[0] as f32, displayed.canvas[1] as f32);
         let (zoom, pan) = self.camera.view(rect.size(), extent);
-        let hash = displayed
-            .image
-            .rgba
-            .iter()
-            .fold(0xcbf29ce484222325u64, |h, b| {
-                (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-            });
+        let hash = ra2_map_assets::profile::hash(&displayed.image.rgba);
         probe["stage"] = stage.into();
         probe["capture_state"] = json!({
             "key":format!("{key:?}"),"request":format!("{request:?}"),

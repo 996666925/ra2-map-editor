@@ -1,8 +1,10 @@
 //! Explicit resource/schema identity. All file IO belongs on resource/IO workers.
 use anyhow::{Context, Result, ensure};
+use fnv::FnvHasher;
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
 use std::{
+    hash::Hasher,
     io::Read,
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -161,10 +163,18 @@ pub(super) fn relocate_staged_hashes(from: &Path, to: &Path) {
 pub const SCHEMA: &str = "vera20k-pinned-yr-v1";
 
 pub fn hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf29ce484222325, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-    })
+    hash_parts([bytes])
 }
+
+/// Hash the concatenated bytes without adding lengths or separators.
+pub fn hash_parts<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> u64 {
+    let mut hash = FnvHasher::default();
+    for part in parts {
+        hash.write(part);
+    }
+    hash.finish()
+}
+
 pub fn file_hash(path: &Path) -> Result<u64> {
     file_hash_controlled(path, &|| false)
 }
@@ -187,19 +197,18 @@ pub(super) fn file_hash_with_stamp_controlled(
         path.display()
     );
     let mut buffer = [0; 65536];
-    let mut h = 0xcbf29ce484222325u64;
+    let mut hasher = FnvHasher::default();
     loop {
         ensure!(!cancelled(), "resource scan cancelled");
         let n = file.read(&mut buffer)?;
         if n == 0 {
+            let hash = hasher.finish();
             if FileStamp::read(path)? == stamp {
-                remember_file_hash(path, stamp, h);
+                remember_file_hash(path, stamp, hash);
             }
-            return Ok((stamp, h));
+            return Ok((stamp, hash));
         }
-        for b in &buffer[..n] {
-            h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
-        }
+        hasher.write(&buffer[..n]);
     }
 }
 
@@ -472,6 +481,35 @@ mod tests {
             ..revision
         };
         assert!(different_resources.check(Some(&restored.id())).is_err());
+    }
+
+    #[test]
+    fn fnv1a_hashes_match_saved_values_across_read_boundaries() {
+        assert_eq!(hash(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(hash(b"foobar"), 0x8594_4171_f739_67e8);
+        let bytes = vec![0x37; 131_073];
+        let expected = 0xc31f_871c_a94f_9796;
+        assert_eq!(hash(&bytes), expected);
+        assert_eq!(hash_parts(bytes.chunks(8191)), expected);
+        let fixture = crate::test_support::Fixture::new();
+        let path = fixture.0.join("hash-boundary.mix");
+        std::fs::write(&path, bytes).unwrap();
+        let calls = std::cell::Cell::new(0);
+        assert!(
+            file_hash_controlled(&path, &|| {
+                calls.set(calls.get() + 1);
+                calls.get() == 2
+            })
+            .is_err()
+        );
+        assert_eq!(
+            file_hash_with_cache_status(&path).unwrap(),
+            (expected, false)
+        );
+        assert_eq!(
+            file_hash_with_cache_status(&path).unwrap(),
+            (expected, true)
+        );
     }
 
     const STAMP: FileStamp = FileStamp {
