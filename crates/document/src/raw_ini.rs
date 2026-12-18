@@ -1,6 +1,7 @@
 //! Byte-oriented physical INI editing. Unchanged lines are copied verbatim.
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
+pub use vera20k_core::util::base64::base64_encode as base64;
 
 #[derive(Clone, Debug)]
 pub struct Line {
@@ -311,28 +312,7 @@ fn ensure_newline(out: &mut Vec<u8>, newline: &[u8]) {
         out.extend_from_slice(newline);
     }
 }
-pub fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for block in bytes.chunks(3) {
-        let n = (u32::from(block[0]) << 16)
-            | (u32::from(*block.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*block.get(2).unwrap_or(&0));
-        out.push(ALPHABET[((n >> 18) & 63) as usize] as char);
-        out.push(ALPHABET[((n >> 12) & 63) as usize] as char);
-        out.push(if block.len() > 1 {
-            ALPHABET[((n >> 6) & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if block.len() > 2 {
-            ALPHABET[(n & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
+
 pub fn pack_lines(bytes: &[u8], newline: &[u8]) -> Vec<u8> {
     let text = base64(bytes);
     let mut out = Vec::new();

@@ -144,6 +144,19 @@ fn terrain_records_and_sentinel_crossing_packed_frames_survive_edits_and_resize(
 }
 
 #[test]
+fn packed_lines_use_standard_base64_and_wrap_at_70_characters() {
+    assert!(pack_lines(b"", b"\n").is_empty());
+    assert_eq!(pack_lines(&[0xfb, 0xff], b"\n"), b"1=+/8=\n");
+
+    // The first line ends inside a quartet, leaving only padding on the next line.
+    let bytes: Vec<u8> = (0..52).collect();
+    assert_eq!(
+        pack_lines(&bytes, b"\r\n"),
+        b"1=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMw\r\n2===\r\n"
+    );
+}
+
+#[test]
 fn formats_roundtrip_chunk_edges_literals_and_full_overlay_grid() {
     for len in [0, 1, 2, 3, 4, 62, 63, 64, 8191, 8192, 8193, 512 * 512] {
         for data in [

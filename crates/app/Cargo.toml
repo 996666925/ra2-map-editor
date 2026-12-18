@@ -11,7 +11,7 @@ smoke-test = ["ra2-map-editing/test-support"]
 
 [dependencies]
 ra2-map-mcp.workspace = true
-base64 = "0.22"
+base64.workspace = true
 rodio = { version = "=0.22.2", default-features = false, features = ["playback"] }
 ra2-map-document.workspace = true
 ra2-map-assets.workspace = true
