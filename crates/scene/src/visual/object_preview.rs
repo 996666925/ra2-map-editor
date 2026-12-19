@@ -39,6 +39,7 @@ pub(super) struct BuildingActivityDraws {
     pub(super) point: [f32; 2],
     pub(super) at: [u16; 2],
     pub(super) level: i16,
+    pub(super) lamp_mode: Option<super::LampMode>,
     pub(super) tint: [f32; 3],
     pub(super) ramp: Option<[Color; 16]>,
     pub(super) shape: Option<Arc<ShpFile>>,
@@ -71,6 +72,7 @@ impl BuildingActivityDraws {
                 self.point,
                 self.at,
                 self.level,
+                None,
                 2,
                 None,
                 [1.; 3],
@@ -84,6 +86,7 @@ impl BuildingActivityDraws {
             self.point,
             self.at,
             self.level,
+            self.lamp_mode,
             2,
             Some(owner),
             self.tint,
@@ -181,7 +184,10 @@ impl VisualScene {
                 .all(|range| range.start <= range.end && range.end <= self.draws.len()),
             tr!(placement.invalid_object_draw_range)
         );
-        let mut visual = VisualScene::default();
+        let mut visual = VisualScene {
+            lamps: self.lamps.clone(),
+            ..VisualScene::default()
+        };
         let alternate = if let Some(pose) = replacement {
             let record = self
                 .records

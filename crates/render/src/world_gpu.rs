@@ -112,7 +112,8 @@ struct Instance {
     atlas: [u32; 2],
     base: i32,
     layer: u32,
-    /// RGB lighting tint; W marks surfaces with a framework material to filter.
+    /// RGB tint, or [lift, base intensity, mode] when layer bit 31 requests lamp sampling.
+    /// W marks surfaces with a framework material to filter.
     tint: [f32; 4],
 }
 #[repr(C)]
@@ -130,7 +131,110 @@ struct Page {
     unlit: wgpu::Texture,
     depth: wgpu::Texture,
 }
+impl Instance {
+    fn new(scene: &VisualScene, draw: &ra2_map_scene::visual::Draw, atlas: [u32; 2]) -> Self {
+        let s = &scene.surfaces[draw.surface];
+        use ra2_map_scene::visual::LampMode;
+        let (projected, [r, g, b]) = match (&scene.lamps, draw.light_level) {
+            (Some(lamps), Some((level, mode))) => {
+                let projection = match mode {
+                    LampMode::Cell => 0.,
+                    LampMode::TerrainDepth => 1.,
+                    LampMode::Scheme => 2.,
+                };
+                (
+                    1 << 31,
+                    [f32::from(level) * 15., lamps.intensity(level), projection],
+                )
+            }
+            _ => (0, draw.tint),
+        };
+        Self {
+            position: draw.position,
+            size: s.size.map(|n| n as f32),
+            atlas,
+            base: draw.base,
+            layer: projected | draw.layer | (u32::from(s.blend) << 8),
+            tint: [r, g, b, if s.framework.is_empty() { 0. } else { 1. }],
+        }
+    }
+}
+
+#[derive(Clone)]
+struct LampTexture {
+    source: Option<std::sync::Arc<ra2_map_scene::visual::Lamps>>,
+    view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    params: wgpu::Buffer,
+}
+
+impl LampTexture {
+    fn upload(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &VisualScene,
+        old: Option<&Self>,
+    ) -> Self {
+        if let Some(old) = old
+            && match (&old.source, &scene.lamps) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+        {
+            return old.clone();
+        }
+        let mut pixels = Vec::new();
+        let mut params = [0f32; 4];
+        let [width, height] = if let Some(lamps) = &scene.lamps {
+            let [w, h] = lamps.grid.tex_size();
+            lamps.grid.pack_rect_f16([0, 0, w - 1, h - 1], &mut pixels);
+            params[..3].copy_from_slice(&lamps.rgb);
+            params[3] = lamps.grid.texels_per_lepton();
+            [w, h]
+        } else {
+            pixels.resize(4, 0);
+            [1, 1]
+        };
+        let texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Building lights"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytemuck::cast_slice(&pixels),
+        );
+        Self {
+            source: scene.lamps.clone(),
+            view: texture.create_view(&Default::default()),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            params: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Scenario light"),
+                contents: bytemuck::bytes_of(&params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            }),
+        }
+    }
+}
+
 pub(crate) struct WorldGpu {
+    lamps: LampTexture,
     placements: Vec<(usize, [u32; 2])>,
     surfaces: Vec<std::sync::Arc<ra2_map_scene::visual::Surface>>,
     cpu_instances: Vec<Instance>,
@@ -164,9 +268,17 @@ impl TerrainPreviewGpu {
         pipelines: std::sync::Arc<[wgpu::RenderPipeline; 3]>,
         target: &super::terrain_gpu::Target,
         preview: TerrainPreview,
+        base: &WorldGpu,
     ) -> Result<Self> {
         static ID: AtomicU64 = AtomicU64::new(1);
-        let world = WorldGpu::new_with_width(device, queue, &preview.visual, pipelines, 512)?;
+        let world = WorldGpu::new_with_width(
+            device,
+            queue,
+            &preview.visual,
+            pipelines,
+            512,
+            Some(&base.lamps),
+        )?;
         let visible = world.visible_buffer(device);
         let bindings = world.bindings(device, &target.uniform, &visible, &target.destination);
         Ok(Self {
@@ -187,7 +299,7 @@ impl WorldGpu {
         scene: &VisualScene,
         pipelines: std::sync::Arc<[wgpu::RenderPipeline; 3]>,
     ) -> Result<Self> {
-        Self::new_with_width(device, queue, scene, pipelines, 2048)
+        Self::new_with_width(device, queue, scene, pipelines, 2048, None)
     }
 
     fn new_with_width(
@@ -196,6 +308,7 @@ impl WorldGpu {
         scene: &VisualScene,
         pipelines: std::sync::Arc<[wgpu::RenderPipeline; 3]>,
         minimum_width: u32,
+        lamps: Option<&LampTexture>,
     ) -> Result<Self> {
         let limit = device.limits().max_texture_dimension_2d.min(8192);
         let widest = scene
@@ -204,7 +317,8 @@ impl WorldGpu {
             .map(|surface| surface.size[0])
             .max()
             .unwrap_or(1);
-        let width = widest.max(minimum_width).min(limit);
+        // Align image origins so level 1 never shares a texel with a neighbor.
+        let width = widest.max(minimum_width).next_multiple_of(2).min(limit);
         let mut placements = Vec::new();
         let (mut x, mut y, mut row, mut page) = (0, 0, 0, 0usize);
         let mut heights = Vec::new();
@@ -220,7 +334,7 @@ impl WorldGpu {
                 row = 0;
             }
             if y + h > limit {
-                heights.push((y + row).max(1));
+                heights.push((y + row).max(2));
                 page += 1;
                 x = 0;
                 y = 0;
@@ -228,13 +342,15 @@ impl WorldGpu {
             }
             ensure!(page < 32, tr!(render.static_scene_exceeds_32_page_atlas));
             placements.push((page, [x, y]));
-            x += w;
-            row = row.max(h);
+            x += w.next_multiple_of(2);
+            row = row.max(h.next_multiple_of(2));
         }
-        heights.push((y + row).max(1));
+        heights.push((y + row).max(2));
         let mut pages = Vec::new();
         for (p, &height) in heights.iter().enumerate() {
             let mut rgba = vec![0; (width * height * 4) as usize];
+            let mut color_mip = vec![0; (width * height) as usize];
+            let mut original_mip = color_mip.clone();
             let mut original = rgba.clone();
             let mut framework = rgba.clone();
             let mut unlit = vec![0; (width * height) as usize];
@@ -244,6 +360,19 @@ impl WorldGpu {
                     continue;
                 }
                 let w = s.size[0] as usize;
+                let mip = s.color_mip(&s.rgba);
+                let raw_mip = (!s.original.is_empty() && s.original != s.rgba)
+                    .then(|| s.color_mip(&s.original));
+                let raw = raw_mip.as_ref().unwrap_or(&mip);
+                let stride = w.div_ceil(2) * 4;
+                for y in 0..s.size[1].div_ceil(2) as usize {
+                    let dst = ((pos[1] as usize / 2 + y) * (width as usize / 2)
+                        + pos[0] as usize / 2)
+                        * 4;
+                    let src = y * stride;
+                    color_mip[dst..dst + stride].copy_from_slice(&mip[src..src + stride]);
+                    original_mip[dst..dst + stride].copy_from_slice(&raw[src..src + stride]);
+                }
                 for y in 0..s.size[1] as usize {
                     let dst = (pos[1] as usize + y) * width as usize + pos[0] as usize;
                     let src = y * w;
@@ -261,19 +390,30 @@ impl WorldGpu {
                     };
                     framework[dst * 4..(dst + w) * 4]
                         .copy_from_slice(&schematic[src * 4..(src + w) * 4]);
+                    // R8Unorm encodes ramp filler as 1/4 and unlit pixels as 1.
+                    if !s.mip_mask.is_empty() {
+                        for (out, &index) in unlit[dst..dst + w]
+                            .iter_mut()
+                            .zip(&s.mip_mask[src..src + w])
+                        {
+                            if index == 0 {
+                                *out = 64;
+                            }
+                        }
+                    }
                     if !s.unlit.is_empty() {
-                        // Surface masks are boolean bytes; R8Unorm samples
-                        // 1 as 1/255, not 1.0. Normalize nonzero flags here.
                         for (out, &flag) in
                             unlit[dst..dst + w].iter_mut().zip(&s.unlit[src..src + w])
                         {
-                            *out = if flag == 0 { 0 } else { 255 };
+                            if flag != 0 {
+                                *out = 255;
+                            }
                         }
                     }
                     depth[dst..dst + w].copy_from_slice(&s.depth[src..src + w]);
                 }
             }
-            let texture = |format, bytes: &[u8], bpp| {
+            let texture = |format, bytes: &[u8], bpp, mip: Option<&[u8]>| {
                 let tex = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("Static scene atlas"),
                     size: wgpu::Extent3d {
@@ -281,7 +421,7 @@ impl WorldGpu {
                         height,
                         depth_or_array_layers: 1,
                     },
-                    mip_level_count: 1,
+                    mip_level_count: if mip.is_some() { 2 } else { 1 },
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format,
@@ -299,17 +439,41 @@ impl WorldGpu {
                     },
                     tex.size(),
                 );
+                if let Some(mip) = mip {
+                    let mut dst = tex.as_image_copy();
+                    dst.mip_level = 1;
+                    queue.write_texture(
+                        dst,
+                        mip,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(width / 2 * bpp),
+                            rows_per_image: Some(height / 2),
+                        },
+                        wgpu::Extent3d {
+                            width: width / 2,
+                            height: height / 2,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
                 tex
             };
             pages.push(Page {
-                color: texture(wgpu::TextureFormat::Rgba8Unorm, &rgba, 4),
-                original: texture(wgpu::TextureFormat::Rgba8Unorm, &original, 4),
-                framework: texture(wgpu::TextureFormat::Rgba8Unorm, &framework, 4),
-                unlit: texture(wgpu::TextureFormat::R8Unorm, &unlit, 1),
+                color: texture(wgpu::TextureFormat::Rgba8Unorm, &rgba, 4, Some(&color_mip)),
+                original: texture(
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    &original,
+                    4,
+                    Some(&original_mip),
+                ),
+                framework: texture(wgpu::TextureFormat::Rgba8Unorm, &framework, 4, None),
+                unlit: texture(wgpu::TextureFormat::R8Unorm, &unlit, 1, None),
                 depth: texture(
                     wgpu::TextureFormat::R16Uint,
                     bytemuck::cast_slice(&depth),
                     2,
+                    None,
                 ),
             });
         }
@@ -318,19 +482,7 @@ impl WorldGpu {
         for d in &scene.draws {
             let (page, atlas) = placements[d.surface];
             let s = &scene.surfaces[d.surface];
-            instances.push(Instance {
-                position: d.position,
-                size: s.size.map(|n| n as f32),
-                atlas,
-                base: d.base,
-                layer: d.layer | (u32::from(s.blend) << 8),
-                tint: [
-                    d.tint[0],
-                    d.tint[1],
-                    d.tint[2],
-                    if s.framework.is_empty() { 0. } else { 1. },
-                ],
-            });
+            instances.push(Instance::new(scene, d, atlas));
             let pipe = if d.layer == 0 {
                 0
             } else if d.writes {
@@ -349,7 +501,7 @@ impl WorldGpu {
                 .iter()
                 .map(|i| egui::Rect::from_min_size(i.position.into(), i.size.into())),
         );
-        let instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let gpu_instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Static scene instances"),
             contents: if instances.is_empty() {
                 &[0; 48]
@@ -363,35 +515,13 @@ impl WorldGpu {
         Ok(Self {
             uploaded_bytes: scene.draws.len() * 48,
             incremental: false,
-            cpu_instances: scene
-                .draws
-                .iter()
-                .map(|d| {
-                    let (_, atlas) = placements[d.surface];
-                    Instance {
-                        position: d.position,
-                        size: scene.surfaces[d.surface].size.map(|v| v as f32),
-                        atlas,
-                        base: d.base,
-                        layer: d.layer | (u32::from(scene.surfaces[d.surface].blend) << 8),
-                        tint: [
-                            d.tint[0],
-                            d.tint[1],
-                            d.tint[2],
-                            if scene.surfaces[d.surface].framework.is_empty() {
-                                0.
-                            } else {
-                                1.
-                            },
-                        ],
-                    }
-                })
-                .collect(),
+            lamps: LampTexture::upload(device, queue, scene, lamps),
+            cpu_instances: instances,
             placements,
             surfaces: scene.surfaces.clone(),
             pipelines,
             pages,
-            instances,
+            instances: gpu_instances,
             batches,
             visibility,
         })
@@ -439,23 +569,7 @@ impl WorldGpu {
         let mut batches = Vec::with_capacity(scene.draws.len());
         for d in &scene.draws {
             let (page, atlas) = placements[d.surface];
-            next.push(Instance {
-                position: d.position,
-                size: scene.surfaces[d.surface].size.map(|v| v as f32),
-                atlas,
-                base: d.base,
-                layer: d.layer | (u32::from(scene.surfaces[d.surface].blend) << 8),
-                tint: [
-                    d.tint[0],
-                    d.tint[1],
-                    d.tint[2],
-                    if scene.surfaces[d.surface].framework.is_empty() {
-                        0.
-                    } else {
-                        1.
-                    },
-                ],
-            });
+            next.push(Instance::new(scene, d, atlas));
             batches.push(Batch {
                 page,
                 pipeline: if d.layer == 0 {
@@ -509,6 +623,7 @@ impl WorldGpu {
                     .map(|i| egui::Rect::from_min_size(i.position.into(), i.size.into())),
             ),
             cpu_instances: next,
+            lamps: LampTexture::upload(device, queue, scene, Some(&self.lamps)),
             uploaded_bytes,
             incremental: true,
             pipelines: self.pipelines.clone(),
@@ -582,6 +697,18 @@ impl WorldGpu {
                             resource: wgpu::BindingResource::TextureView(
                                 &destination.create_view(&Default::default()),
                             ),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 9,
+                            resource: wgpu::BindingResource::TextureView(&self.lamps.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 10,
+                            resource: wgpu::BindingResource::Sampler(&self.lamps.sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 11,
+                            resource: self.lamps.params.as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
                             binding: 8,
@@ -870,6 +997,18 @@ pub(crate) fn pipelines(device: &wgpu::Device) -> std::sync::Arc<[wgpu::RenderPi
             tex(6, wgpu::TextureSampleType::Float { filterable: false }),
             tex(7, wgpu::TextureSampleType::Float { filterable: false }),
             tex(8, wgpu::TextureSampleType::Float { filterable: false }),
+            tex(9, wgpu::TextureSampleType::Float { filterable: true }),
+            wgpu::BindGroupLayoutEntry {
+                binding: 10,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            buffer(
+                11,
+                wgpu::BufferBindingType::Uniform,
+                wgpu::ShaderStages::FRAGMENT,
+            ),
             buffer(
                 4,
                 wgpu::BufferBindingType::Storage { read_only: true },

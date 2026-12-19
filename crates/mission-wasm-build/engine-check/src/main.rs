@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::process::ExitCode;
 
 use vera20k_wasm_ext::{
@@ -17,7 +18,9 @@ use vera20k_wasm_ext::{
 
 const ONCE_BUDGET: u64 = 5_000_000;
 const FRAME_BUDGET: u64 = 100_000;
-const MAP_MEMORY_BYTES: usize = 16 << 20;
+const MAP_MEMORY_BYTES: usize = Limits::MAP.memory_bytes;
+// Keep the read bounded before SimModule applies the engine's file limit.
+const MAX_MODULE_BYTES: u64 = 8 << 20;
 const FRAME_COUNT: i32 = 600;
 const TIMER_EVENT: i32 = 1023;
 
@@ -312,7 +315,15 @@ fn call_once(
 }
 
 fn run(path: &str, full: bool) -> Result<(), String> {
-    let bytes = fs::read(path).map_err(|error| format!("cannot read {path}: {error}"))?;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(MAX_MODULE_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|error| format!("cannot read {path}: {error}"))?;
+    if bytes.len() as u64 > MAX_MODULE_BYTES {
+        return Err(format!(
+            "module exceeds the {MAX_MODULE_BYTES} byte input limit"
+        ));
+    }
     let mut module = vera20k_wasm_ext::SimModule::load(&bytes, Limits::MAP)
         .map_err(|error| format!("load failed: {error}"))?;
     let mut host = FixtureHost::default();

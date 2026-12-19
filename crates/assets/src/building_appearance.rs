@@ -1,6 +1,7 @@
 //! Static appearance selection for a completed, closed and unoccupied map building.
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{cmp::Ordering, collections::BTreeMap, sync::Arc};
 use vera20k_core::{
+    assets::{asset_manager::AssetManager, pal_file::Palette},
     rules::{object_type::ObjectCategory, ruleset::RuleSet},
     sim::{
         building_art::{BodyFrameInput, body_frame, requested_damage_state},
@@ -10,8 +11,11 @@ use vera20k_core::{
 };
 
 /// Effective rule and ART inputs from the production scenario Rules owner.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct BuildingAppearance {
+    pub(crate) custom_palette: Option<Arc<Palette>>,
+    light: vera20k_core::rules::building_light::BuildingLightRules,
+    foundation: (u16, u16),
     strength: i32,
     yellow: f64,
     red: f64,
@@ -29,6 +33,20 @@ pub struct BuildingAppearanceSelection {
 }
 
 impl BuildingAppearance {
+    /// Building GetCoords is the centre of its foundation, including even widths.
+    pub fn point_light(&self, at: [u16; 2]) -> Option<vera20k_core::map::lighting::PointLight> {
+        let center = [
+            i32::from(at[0]) * 256 + i32::from(self.foundation.0) * 128,
+            i32::from(at[1]) * 256 + i32::from(self.foundation.1) * 128,
+        ];
+        vera20k_core::map::lighting::point_light_from_object(
+            center,
+            self.light.visibility_leptons(),
+            self.light.intensity_units(),
+            self.light.tint_units(),
+        )
+    }
+
     pub fn strength(&self) -> i32 {
         self.strength
     }
@@ -88,11 +106,28 @@ fn authored_building_hp(authored: i32, strength: i32) -> i32 {
     }
 }
 
-pub(crate) fn project(rules: &RuleSet) -> BTreeMap<String, BuildingAppearance> {
+pub(crate) fn project(
+    rules: &RuleSet,
+    manager: &AssetManager,
+    extension: &str,
+) -> BTreeMap<String, BuildingAppearance> {
+    // Only the Rules owner knows the retained Palette across Image changes
+    // and which custom group was admitted in a game without Ares.
+    let mut palettes = BTreeMap::new();
     rules
         .all_objects()
         .filter(|object| object.category == ObjectCategory::Building)
         .map(|object| {
+            let custom_palette = object.custom_palette_name().and_then(|name| {
+                palettes
+                    .entry(name.to_ascii_uppercase())
+                    .or_insert_with(|| {
+                        rules
+                            .load_extra_building_palette(manager, extension, Some(name))
+                            .map(|(_, palette)| Arc::new(palette))
+                    })
+                    .clone()
+            });
             let art = rules
                 .art()
                 .resolve_metadata_entry(&object.id, &object.image);
@@ -120,6 +155,9 @@ pub(crate) fn project(rules: &RuleSet) -> BTreeMap<String, BuildingAppearance> {
             (
                 object.id.to_ascii_uppercase(),
                 BuildingAppearance {
+                    custom_palette,
+                    light: object.building_light(),
+                    foundation: object.foundation.dimensions(),
                     strength: object.strength,
                     yellow: rules.general.condition_yellow,
                     red: rules.general.condition_red,

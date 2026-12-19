@@ -1218,7 +1218,7 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
                     let palette = building_palette(
                         install,
                         catalog,
-                        metadata_image,
+                        id,
                         source.map(|source| (name.as_str(), source.source_archive)),
                     );
                     return decode_shp(install, name, &palette);
@@ -1344,11 +1344,30 @@ fn load_palette(install: &Install, name: &str) -> Option<Palette> {
 pub(crate) fn building_palette(
     install: &Install,
     catalog: &Catalog,
-    image: &str,
+    id: &str,
     body: Option<(&str, &str)>,
 ) -> Palette {
-    if let Some(palette) = techno_palette(install, catalog, image) {
-        return palette;
+    // TerrainPalette wins over Palette for the body and all shared SHP parts.
+    // Preserve the legacy CITY exceptions below when no Palette is requested.
+    let image = catalog.building_art_image(id);
+    let terrain = catalog
+        .art
+        .resolve_metadata_entry(id, image)
+        .is_some_and(|art| art.terrain_palette);
+    if !terrain {
+        let appearance = catalog.building_appearance(id);
+        if let Some(palette) = appearance.and_then(|a| a.custom_palette.as_deref()) {
+            return palette.clone();
+        }
+        // Preserve standalone previews and explicit overrides of the legacy
+        // CITY art below, even when the mod supplies no matching Rules section.
+        if (appearance.is_none()
+            || (body.is_some_and(|(name, _)| name.starts_with("CITY"))
+                && catalog.rules.section(id).is_none()))
+            && let Some(palette) = techno_palette(install, catalog, image)
+        {
+            return palette;
+        }
     }
     if let Some((name, source)) = body
         && catalog.art.techno_palette(image).is_none()
@@ -1376,11 +1395,7 @@ pub(crate) fn building_palette(
             _ => {}
         }
     }
-    if catalog
-        .art
-        .get(image)
-        .is_some_and(|art| art.terrain_palette)
-    {
+    if terrain {
         install.theater.iso_palette.clone()
     } else {
         install.theater.unit_palette.clone()

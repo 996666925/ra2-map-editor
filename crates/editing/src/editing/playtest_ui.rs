@@ -432,8 +432,20 @@ impl Editor {
                     } else {
                         ui.small(tr!(playtest.ai_control_wasm_module_extension_system));
                         ui.small(tr!(playtest.select_validate_remove_module_ai_extension));
-                        if o.ai > 0 && !Path::new(&o.ai_bot).is_file() {
-                            invalid = Some(tr!(playtest.ai_wasm_module_file_does_not).into());
+                        if o.ai > 0 {
+                            match std::fs::symlink_metadata(&o.ai_bot) {
+                                Ok(meta) if vera20k_core::util::file_system::is_link(&meta) => {
+                                    invalid = Some(tr!(
+                                        playtest.failed_read_playtest_ai_module_path,
+                                        path = o.ai_bot
+                                    ));
+                                }
+                                Ok(meta) if meta.is_file() => {}
+                                _ => {
+                                    invalid =
+                                        Some(tr!(playtest.ai_wasm_module_file_does_not).into())
+                                }
+                            }
                         }
                     }
                     ui.small(tr!(
@@ -491,7 +503,25 @@ impl Editor {
                             ui.horizontal_wrapped(|ui| {
                                 ui.checkbox(&mut o.superweapons, tr!(playtest.superweapons));
                                 ui.checkbox(&mut o.crates, tr!(common.random_crates));
-                                ui.checkbox(&mut o.short_game, tr!(playtest.short_game));
+                                // A no-bases map temporarily overrides the saved preference.
+                                let bases = self
+                                    .session
+                                    .document
+                                    .as_ref()
+                                    .is_none_or(ra2_map_document::map_settings::starting_bases);
+                                let mut short_game = bases && o.short_game;
+                                if ui
+                                    .add_enabled(
+                                        bases,
+                                        egui::Checkbox::new(
+                                            &mut short_game,
+                                            tr!(playtest.short_game),
+                                        ),
+                                    )
+                                    .changed()
+                                {
+                                    o.short_game = short_game;
+                                }
                             });
                         });
                 }

@@ -134,16 +134,16 @@ fn gpu_model_shared_cache_readback_source_switch_and_release() {
         drop(prepared);
         drop(frame);
         drop(source);
-        renderer.clear();
+        // Force the worker to consume the wake before the next prepare.
         let cache = renderer.cache.lock().unwrap();
+        renderer.clear();
         assert!(
             renderer.resource_stats().is_none(),
             "busy cache must not report empty"
         );
-        assert!(cache.scenes.is_empty() && cache.targets.is_empty());
         drop(cache);
         assert_eq!(renderer.readbacks.load(Ordering::Acquire), 0);
-        assert_eq!(renderer.resource_stats(), Some(ResourceStats3d::default()));
+        assert_eq!(await_cache_clear(&renderer), ResourceStats3d::default());
         assert!(weak_payloads.iter().all(|weak| weak.upgrade().is_none()));
     }
     assert!(gpu_wait(validation.pop()).is_none());

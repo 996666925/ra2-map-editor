@@ -60,11 +60,13 @@ fn compose(sprite: ContextSprite, blocker_z: u16) -> Vec<u8> {
         rgba: [240, 200, 160, 255].repeat(6),
         original: Vec::new(),
         framework: Vec::new(),
+        mip_mask: Vec::new(),
         unlit: Vec::new(),
         depth: vec![blocker_z; 6],
         blend: 0,
     }));
     visual.draws.push(Draw {
+        light_level: None,
         surface: 0,
         position: [0., 600.],
         base: 0,
@@ -75,6 +77,7 @@ fn compose(sprite: ContextSprite, blocker_z: u16) -> Vec<u8> {
     });
     visual.surfaces.push(sprite.surface);
     visual.draws.push(Draw {
+        light_level: None,
         surface: 1,
         ..sprite.draw
     });

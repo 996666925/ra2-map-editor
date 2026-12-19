@@ -76,9 +76,12 @@ impl ModuleKind {
 }
 
 pub fn read_module(path: &Path) -> Result<Vec<u8>> {
+    read_module_file(fs::File::open(path)?)
+}
+
+pub(crate) fn read_module_file(file: fs::File) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take((pack::MAX_MODULE_BYTES + 1) as u64)
+    file.take((pack::MAX_MODULE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() <= pack::MAX_MODULE_BYTES,

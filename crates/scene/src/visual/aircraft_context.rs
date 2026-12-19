@@ -41,6 +41,7 @@ pub struct ContextSprite {
 /// Optional CPU composition is available through `raster_controlled`.
 #[derive(Clone)]
 pub struct AircraftContextSnapshot {
+    lamps: Option<Arc<super::Lamps>>,
     owner: u64,
     bounds: egui::Rect,
     size: [u32; 2],
@@ -85,7 +86,10 @@ impl AircraftContextSnapshot {
         if let Some(shadow) = &shadow {
             validate_replacement(shadow, self.owner, true)?;
         }
-        let mut visual = VisualScene::default();
+        let mut visual = VisualScene {
+            lamps: self.lamps.clone(),
+            ..VisualScene::default()
+        };
         let mut surfaces = HashMap::new();
         for (index, command) in self.commands.iter().enumerate() {
             if index % 128 == 0 {
@@ -248,6 +252,7 @@ impl VisualScene {
         }
         crate::work::checkpoint(cancelled)?;
         Ok(AircraftContextSnapshot {
+            lamps: self.lamps.clone(),
             owner,
             bounds,
             size,

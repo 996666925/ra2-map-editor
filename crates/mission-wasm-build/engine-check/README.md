@@ -40,7 +40,8 @@ collection, and timer triggers solely to exercise the SDK paths.
   the pinned engine's `src/sim/ext_modules.rs::ONCE_BUDGET`.
 - Frames and event batches: 100,000 operations per call, matching
   `MAP_FRAME_BUDGET`.
-- Wasm input file: 8 MiB, enforced by the real engine loader.
+- The runner bounds file reads to the engine's 8 MiB module limit plus one byte to detect oversize inputs.
+- The engine permits up to 65,536 initial table elements across tables and checks declared maximums.
 - Individual function body: 1 MiB; at most 20,000 defined functions, enforced
   by the real engine loader.
 - The engine meter charges one operation per original Wasm instruction in a

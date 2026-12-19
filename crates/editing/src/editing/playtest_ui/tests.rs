@@ -525,6 +525,36 @@ fn playtest_footer_only_displays_current_playtest_feedback() {
 }
 
 #[test]
+fn short_game_follows_pending_bases_edits_and_recovers_the_saved_choice() {
+    use egui::accesskit::Toggled;
+    use egui_kittest::kittest::Queryable as _;
+    let mut harness = playtest_harness(
+        2,
+        PlayOptions {
+            short_game: true,
+            ..Default::default()
+        },
+    );
+    harness.get_by_label("资金、单位与对局规则").click();
+    harness.run();
+    for bases in [false, true] {
+        let doc = harness.state_mut().session.document.as_mut().unwrap();
+        ra2_map_document::map_settings::set_starting_bases(doc, bases).unwrap();
+        harness.run();
+        let checkbox = harness.get_by_label("快速游戏");
+        assert_eq!(checkbox.accesskit_node().is_disabled(), !bases);
+        assert_eq!(
+            checkbox.accesskit_node().toggled(),
+            Some(if bases { Toggled::True } else { Toggled::False })
+        );
+        assert!(harness.state().play_options.short_game);
+    }
+    harness.get_by_label("快速游戏").click();
+    harness.run();
+    assert!(!harness.state().play_options.short_game);
+}
+
+#[test]
 fn observer_ui_uses_two_starts_and_retains_player_choices() {
     use egui_kittest::kittest::Queryable as _;
     let mut harness = playtest_harness(

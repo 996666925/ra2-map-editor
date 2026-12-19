@@ -52,7 +52,6 @@ pub(super) fn prepare(
     catalog: &Catalog,
     id: &str,
     image_id: &str,
-    metadata_image: &str,
     art: Option<&ArtEntry>,
     preview: &SpritePreview,
     facings: Vec<Arc<DecodedImage>>,
@@ -65,7 +64,7 @@ pub(super) fn prepare(
     let palette = building_palette(
         install,
         catalog,
-        metadata_image,
+        id,
         preview
             .image
             .as_ref()
@@ -819,16 +818,9 @@ pub(crate) fn sample_activity_layers(
     pictures: &crate::building_activity::ActivityPictures,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<crate::map_sprites::HouseBlackoutSprite> {
-    let rules_image = catalog
-        .rules
-        .section_or_empty(id)
-        .read_name("Image", 256)
-        .unwrap_or(id);
-    let metadata_image = catalog
-        .alternate_theater_shp("Structures", id)
-        .map_or(rules_image, |appearance| appearance.image.as_str());
-    let image = catalog.art.resolve_effective_image_id(id, metadata_image);
-    let art = catalog.art.get(&image);
+    let art = catalog
+        .art
+        .resolve_metadata_entry(id, catalog.building_art_image(id));
     let body_source = body_name
         .map(|name| install.manager.resolve_ref_bounded(name, 8 << 20))
         .transpose()?
@@ -836,7 +828,7 @@ pub(crate) fn sample_activity_layers(
     let palette = building_palette(
         install,
         catalog,
-        &image,
+        id,
         body_name
             .zip(body_source.as_ref())
             .map(|(name, source)| (name, source.source_archive)),

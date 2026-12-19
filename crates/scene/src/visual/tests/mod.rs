@@ -72,6 +72,7 @@ fn fixture() -> VisualScene {
         rgba: vec![50, 100, 150, 255, 60, 120, 180, 255],
         original: Vec::new(),
         framework: vec![220, 180, 200, 255, 200, 160, 180, 255],
+        mip_mask: Vec::new(),
         unlit: Vec::new(),
         depth: vec![200, 200],
         blend: 0,
@@ -81,11 +82,13 @@ fn fixture() -> VisualScene {
         rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
         original: vec![0, 0, 255, 255, 0, 0, 255, 255],
         framework: Vec::new(),
+        mip_mask: Vec::new(),
         unlit: Vec::new(),
         depth: vec![201, 199],
         blend: 0,
     }));
     s.draws.push(Draw {
+        light_level: None,
         surface: 0,
         position: [0., 0.],
         base: 0,
@@ -95,6 +98,7 @@ fn fixture() -> VisualScene {
         owner: None,
     });
     s.draws.push(Draw {
+        light_level: None,
         surface: 1,
         position: [0., 0.],
         base: 0,

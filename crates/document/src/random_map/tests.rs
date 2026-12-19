@@ -23,6 +23,16 @@ fn random_map_lighting_defaults_to_blank_and_roundtrips_selected_time() {
             .use_default_lighting
     );
 
+    use vera20k_core::map::rmg::extras::Extra;
+    options.terrain.extras.set(Extra::Mood, 2);
+    let mood = IniFile::from_bytes(&options.map_bytes(&map, false, Ok).unwrap()).unwrap();
+    assert_eq!(
+        mood.section("Lighting").unwrap().read_string("Red", "", 32),
+        "0.600000"
+    );
+    let restored = RandomMapOptions::from_ini(&mood, "test", false).unwrap();
+    assert!(restored.has_mood() && restored.use_default_lighting);
+    options.terrain.extras.set(Extra::Mood, 0);
     options.use_default_lighting = false;
     options.terrain.time = 3;
     let bytes = options.map_bytes(&map, false, Ok).unwrap();

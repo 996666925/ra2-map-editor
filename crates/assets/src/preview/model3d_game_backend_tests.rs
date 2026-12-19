@@ -6,6 +6,7 @@ use crate::{
 use serde_json::json;
 use std::{cell::Cell, fs};
 use vera20k_core::assets::model_file::test_glb::{GlbBuilder, box_model};
+use vera20k_core::rules::ini_parser::directives::{DiagnosticKind, ExpandedIni};
 
 fn test_budget() -> Budget {
     Budget {
@@ -476,10 +477,7 @@ fn game_ares_header_chain_crosses_includes_and_can_extend_the_include_list() {
     }
 }
 
-fn ares_core_expanded(
-    root: &[u8],
-    load: impl FnMut(&str) -> Option<Vec<u8>>,
-) -> vera20k_core::rules::ini_parser::directives::ExpandedIni {
+fn ares_core_expanded(root: &[u8], load: impl FnMut(&str) -> Option<Vec<u8>>) -> ExpandedIni {
     let _ares = vera20k_core::rules::ares_switch::read_ares_way(true);
     let mut load = load;
     process_directives(
@@ -489,6 +487,22 @@ fn ares_core_expanded(
         DirectiveOptions::production(),
     )
     .unwrap()
+}
+
+fn expected_art_warnings(expanded: &ExpandedIni, required: &[DiagnosticKind]) -> Vec<String> {
+    // Display intentionally omits the internal variant. Check its identity
+    // independently of the complete user-facing text and diagnostic ordering.
+    for kind in required {
+        assert!(
+            expanded.diagnostics.iter().any(|d| d.kind == *kind),
+            "missing {kind:?} diagnostic"
+        );
+    }
+    expanded
+        .diagnostics
+        .iter()
+        .map(|d| format!("GameModel ART {d}"))
+        .collect()
 }
 
 #[test]
@@ -599,16 +613,12 @@ fn game_dollar_crc_colliding_exact_spellings_can_coexist_after_core_set() {
 fn game_dollar_missing_parent_cycle_and_duplicate_header_diagnostics_match_core() {
     let root = b"[Tank]\nModel=unit.glb\nModelSize=256\n$Inherits=Missing,A\n[A]\n$Inherits=B\n[B]\n$Inherits=A\n[A]\n$Inherits=B\n";
     let expected = ares_core_expanded(root, |_| None);
-    let diagnostics: Vec<_> = expected
-        .diagnostics
-        .iter()
-        .map(|d| format!("GameModel ART {d}"))
-        .collect();
-    assert!(diagnostics.iter().any(|d| d.contains("InheritanceCycle")));
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.contains("InheritanceParentMissing"))
+    let diagnostics = expected_art_warnings(
+        &expected,
+        &[
+            DiagnosticKind::InheritanceCycle,
+            DiagnosticKind::InheritanceParentMissing,
+        ],
     );
     let fixture = fixture(root);
     let actual = backend(&fixture, AresMode::On, PreviewLimits::default())
@@ -627,16 +637,7 @@ fn game_dollar_depth_diagnostics_match_core_without_partial_parent_copy() {
     }
     root.push_str("[N65]\nModelSize=1\n");
     let expected = ares_core_expanded(root.as_bytes(), |_| None);
-    let diagnostics: Vec<_> = expected
-        .diagnostics
-        .iter()
-        .map(|d| format!("GameModel ART {d}"))
-        .collect();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.contains("InheritanceDepthLimit"))
-    );
+    let diagnostics = expected_art_warnings(&expected, &[DiagnosticKind::InheritanceDepthLimit]);
     let fixture = fixture(root.as_bytes());
     let actual = backend(&fixture, AresMode::On, PreviewLimits::default())
         .read_game_model_declaration("Tank", &mut test_budget(), &mut Vec::new(), &|| false)
@@ -776,12 +777,7 @@ fn game_dollar_parser_and_graph_peak_are_released_after_declaration() {
 fn game_dollar_small_repeated_parent_cycle_keeps_core_diagnostics() {
     let root = b"[Tank]\nModel=unit.glb\nModelSize=256\n$Inherits=A,B\n[A]\n$Inherits=B,B\n[B]\n$Inherits=A,A\n";
     let expected = ares_core_expanded(root, |_| None);
-    let diagnostics: Vec<_> = expected
-        .diagnostics
-        .iter()
-        .map(|d| format!("GameModel ART {d}"))
-        .collect();
-    assert!(diagnostics.iter().any(|d| d.contains("InheritanceCycle")));
+    let diagnostics = expected_art_warnings(&expected, &[DiagnosticKind::InheritanceCycle]);
     let fixture = fixture(root);
     let actual = backend(&fixture, AresMode::On, PreviewLimits::default())
         .read_game_model_declaration("Tank", &mut test_budget(), &mut Vec::new(), &|| false)
@@ -1528,12 +1524,15 @@ fn game_mid_art_cancel_and_cumulative_budget_refusal_allow_clean_retry() {
 #[test]
 fn game_ares_missing_include_warns_and_later_include_still_applies() {
     let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
-    let fixture = fixture(b"[#include]\n0=missing.ini\n1=present.ini\n");
-    write(
-        &fixture,
-        "present.ini",
-        b"[Tank]\nModel=unit.glb\nModelSize=339\n",
-    );
+    let root = b"[#include]\n0=missing.ini\n1=present.ini\n";
+    let present = b"[Tank]\nModel=unit.glb\nModelSize=339\n";
+    let expected = ares_core_expanded(root, |name| {
+        (name == "present.ini").then(|| present.to_vec())
+    });
+    let diagnostics = expected_art_warnings(&expected, &[DiagnosticKind::IncludeMissing]);
+    assert_eq!(diagnostics.len(), 1);
+    let fixture = fixture(root);
+    write(&fixture, "present.ini", present);
     let scene = backend(&fixture, AresMode::On, PreviewLimits::default())
         .decode_game_model_scene3d(&selection(None), &|| false)
         .unwrap();
@@ -1552,7 +1551,7 @@ fn game_ares_missing_include_warns_and_later_include_still_applies() {
     let diagnostic = scene
         .warnings
         .iter()
-        .find(|warning| warning.to_string().contains("IncludeMissing"))
+        .find(|warning| warning.to_string() == diagnostics[0])
         .unwrap();
     let original = diagnostic.to_string();
     assert!(original.contains("missing.ini"));

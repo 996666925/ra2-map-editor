@@ -696,3 +696,26 @@ fn voxel_turret_offsets_follow_processed_phobos_switch() {
     assert_eq!(off.turret_offset("WATER"), [128, 0, 0]);
     assert_eq!(off.water_images["ROBO"].turret_offset, [128, 0, 0]);
 }
+
+#[test]
+fn phobos_auto_ignores_disabled_queue_rules_but_honors_map_opt_in() {
+    use vera20k_core::rules::ini_parser::IniFile;
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.0.join("rulesmd.ini"),
+        b"[GlobalControls]\nForbidParallelAIQueues.Infantry=no\n[InfantryTypes]\n0=GI\n[GI]\nStrength=100\nForbidParallelAIQueues=no\n",
+    )
+    .unwrap();
+    std::fs::write(fixture.0.join("artmd.ini"), b"[GI]\nCameo=GIICON\n").unwrap();
+    let install = fixture.install();
+    assert!(!Catalog::load(&install.manager, &install.theater).phobos);
+    for (value, expected) in [("yes", true), ("no", false)] {
+        let map = IniFile::from_str(&format!(
+            "[GlobalControls]\nForbidParallelAIQueues.Infantry={value}\n"
+        ));
+        let projected =
+            crate::mission_resources::scenario_registries(&install.manager, &map, false, None)
+                .unwrap();
+        assert_eq!(projected.phobos, expected);
+    }
+}

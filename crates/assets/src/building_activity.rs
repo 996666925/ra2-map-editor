@@ -51,7 +51,6 @@ pub struct BuildingActivitySession {
     rules: RuleSet,
     catalog: Catalog,
     id: String,
-    image: String,
     body_name: Option<String>,
     pictures: ActivityPictures,
 }
@@ -119,7 +118,11 @@ impl BuildingActivitySession {
         let mut catalog = (*install.catalog).clone();
         catalog.rules = processed_ini;
         catalog.art = Arc::new(rules.art().clone());
-        catalog.building_appearances = crate::building_appearance::project(&rules);
+        catalog.building_appearances = crate::building_appearance::project(
+            &rules,
+            &install.manager,
+            install.theater.extension,
+        );
         let types = catalog.object_types.entry("Structures".into()).or_default();
         if !types.iter().any(|name| name.eq_ignore_ascii_case(&id)) {
             types.push(id.clone());
@@ -143,18 +146,11 @@ impl BuildingActivitySession {
                 },
             );
         }
-        let rules_image = catalog
-            .rules
-            .section_or_empty(&id)
-            .read_name("Image", 256)
-            .unwrap_or(&id);
-        let metadata_image = catalog
-            .alternate_theater_shp("Structures", &id)
-            .map_or(rules_image, |appearance| appearance.image.as_str());
+        let metadata_image = catalog.building_art_image(&id);
         let image = catalog.art.resolve_effective_image_id(&id, metadata_image);
         let art = catalog
             .art
-            .get(&image)
+            .resolve_metadata_entry(&id, metadata_image)
             .context("Building has no ART declaration")?;
         ensure!(
             !art.voxel && catalog.art.resolve_declared_model(&id, &image).is_none(),
@@ -300,7 +296,6 @@ impl BuildingActivitySession {
             rules,
             catalog,
             id,
-            image,
             body_name,
             pictures,
         })
@@ -334,7 +329,7 @@ impl BuildingActivitySession {
         let art = self
             .catalog
             .art
-            .get(&self.image)
+            .resolve_metadata_entry(&self.id, self.catalog.building_art_image(&self.id))
             .context("Missing building ART")?;
         let mut selected_slots = Vec::new();
         for anim in &art.building_anims {

@@ -181,6 +181,7 @@ fn terrain_refresh_reuses_atlas_and_only_uploads_changed_instance_chunks() {
     let key = *alternate_scene.images.keys().next().unwrap();
     let image = &alternate_scene.images[&key];
     let duplicate = Arc::new(TileImage {
+        mip_mask: image.mip_mask.clone(),
         rgba: image.rgba.clone(),
         depth: image.depth.clone(),
         width: image.width,
@@ -268,7 +269,7 @@ fn framework_digit_magnification_matches_cpu_coverage() {
     let output =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/framework-digits");
     std::fs::create_dir_all(&output).unwrap();
-    // The ordinary view remains nearest sampled; framework also retains native/reduced sampling.
+    // Compare ordinary filtering and framework strokes at reduced, native and enlarged scales.
     for framework in [false, true] {
         for zoom in [0.75, 1., 1.25, 2.45, 3.1, 5.] {
             for phase in [0.137, 0.371] {
@@ -700,5 +701,105 @@ fn nested_rectangle_cut_preview_matches_rebuilt_terrain() {
             "nested cut preview differs from committed terrain (framework={framework})"
         );
         assert_eq!(render(&gpu, &target, options, None), old);
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; uses synthetic assets only"]
+fn lamp_and_mip_sampling_matches_cpu_across_zoom_levels() {
+    use ra2_map_document::{document::MapDocument, new_map::NewMapOptions, source::SourceMap};
+    let (device, queue) = gpu_device();
+    let fixture = ra2_map_assets::test_support::Fixture::with_shp_turret();
+    let path = fixture.0.join("rulesmd.ini");
+    let rules = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("[GUN]", "[GUN]\nLightIntensity=-0.5\nLightVisibility=1024");
+    std::fs::write(path, rules).unwrap();
+    let mut install = fixture.install();
+    install.catalog = ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
+    let bytes = NewMapOptions {
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let (source, _) = SourceMap::parse("lamp.map".into(), "test".into(), bytes).unwrap();
+    let mut doc = MapDocument::new(source.edit_base.unwrap());
+    doc.add_record("Structures", [20, 20], "Neutral", "GUN")
+        .unwrap();
+    doc.commit("place light");
+    let mut scene = ra2_map_scene::map::load_scene_bytes(
+        &mut install,
+        "lamp.map",
+        "test".into(),
+        doc.snapshot().bytes().unwrap(),
+        std::time::Instant::now(),
+    )
+    .unwrap();
+    let [sx, sy] = scene
+        .cells
+        .iter()
+        .find(|c| c.rx == 20 && c.ry == 20)
+        .map(|c| [c.screen_x, c.screen_y])
+        .unwrap();
+    let visual = Arc::make_mut(&mut scene.visual);
+    assert!(visual.lamps.is_some());
+    // The fixture's normal 4x2 clear tile leaves most of the viewport empty.
+    // Use a 60x30 tile with a raised patch to exercise per-pixel ground projection.
+    let draw = visual
+        .draws
+        .iter_mut()
+        .find(|draw| draw.layer == 0 && draw.position == [sx, sy])
+        .unwrap();
+    draw.light_level = Some((0, ra2_map_scene::visual::LampMode::TerrainDepth));
+    let mut tile = (*visual.surfaces[draw.surface]).clone();
+    tile.size = [60, 30];
+    tile.rgba = vec![255; 60 * 30 * 4];
+    tile.framework.clear();
+    tile.mip_mask = vec![1; 60 * 30];
+    tile.mip_mask[60 * 15 + 31] = 0;
+    tile.depth = (0..1800u16)
+        .map(|i| 32768 + 29 - i / 60 + if i % 60 < 30 { 12 } else { 0 })
+        .collect();
+    draw.surface = visual.surfaces.len();
+    visual.surfaces.push(Arc::new(tile));
+    for s in &mut visual.surfaces {
+        let s = Arc::make_mut(s);
+        for (i, px) in s.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if px[3] != 0 {
+                px[..3].fill(if i % 2 == 0 { 180 } else { 60 });
+            }
+        }
+    }
+    let gpu = TerrainGpu::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &scene,
+        &mut None,
+    )
+    .unwrap();
+    let size = [120, 80];
+    let target = gpu.target(&device, size);
+    for zoom in [0.5, 0.75, 1., 1.25, 2.] {
+        let rect = egui::Rect::from_center_size(
+            egui::pos2(sx + 30.137, sy + 15.137),
+            egui::vec2(120., 80.) / zoom,
+        );
+        let options = ViewOptions::default();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        gpu.world
+            .render(&mut encoder, &queue, &target, rect, options);
+        queue.submit([encoder.finish()]);
+        let actual = target.read_region(&device, &queue, [0, 0], size).unwrap();
+        let expected = scene.visual.raster(rect, size, options).unwrap();
+        let error = actual
+            .iter()
+            .zip(expected)
+            .map(|(a, b)| a.abs_diff(b))
+            .max()
+            .unwrap();
+        assert!(error <= 2, "zoom {zoom}, max error {error}");
     }
 }

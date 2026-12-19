@@ -140,7 +140,7 @@ impl BotCheck {
             let mut digest = None;
             let mut size = None;
             let result = (|| {
-                let bytes = wasm_mission::read_module(Path::new(&path))?;
+                let bytes = ra2_map_io::playtest::read_bot(Path::new(&path))?;
                 digest = Some(vera20k_core::util::sha256::sha256_hex(&bytes));
                 size = Some(bytes.len());
                 ra2_map_io::playtest::verify_bot(&bytes)

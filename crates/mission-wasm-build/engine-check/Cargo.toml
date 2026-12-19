@@ -9,4 +9,4 @@ edition = "2024"
 publish = false
 
 [dependencies]
-vera20k-wasm-ext = { git = "https://github.com/YuriPlanet/vera20k", rev = "1e8139d3c58bd43dedc072427c89d86930ff559c" }
+vera20k-wasm-ext = { git = "https://github.com/YuriPlanet/vera20k", rev = "c7ffe88853875b178ea5a10ffc243bc6b3ea55b6" }

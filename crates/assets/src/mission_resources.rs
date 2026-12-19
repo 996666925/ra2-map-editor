@@ -379,7 +379,7 @@ pub fn scenario_registries_with_art(
     }
     Ok(NativeRegistries {
         vehicle_appearances: crate::vehicle_appearance::project(&rules),
-        building_appearances: crate::building_appearance::project(&rules),
+        building_appearances: crate::building_appearance::project(&rules, manager, extension),
         phobos: rules.phobos(),
         voxel_light: ra2_map_voxel::vxl_normals::VxlLight::from_settings(
             rules.phobos_visuals.voxel_light_source,

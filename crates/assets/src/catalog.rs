@@ -241,6 +241,15 @@ impl Catalog {
         self.building_appearances.get(&id.to_ascii_uppercase())
     }
 
+    /// An ART Image redirect changes the SHP name only. The owning building
+    /// keeps its Rules image section for BibShape, palette and attachments.
+    pub(crate) fn building_art_image<'a>(&'a self, id: &'a str) -> &'a str {
+        self.alternate_theater_shp("Structures", id)
+            .map(|appearance| appearance.image.as_str())
+            .or_else(|| self.rules.section(id)?.read_name("Image", 256))
+            .unwrap_or(id)
+    }
+
     pub(crate) fn infantry_appearance(
         &self,
         id: &str,
@@ -464,6 +473,7 @@ impl Catalog {
                         let tile = tmp.tiles.get(index)?.as_ref()?;
                         tile_picture_pixels(picture, index, [tile.pixel_width, tile.pixel_height])
                     });
+                    let used_picture = picture_pixels.is_some();
                     let Ok(rgba) = picture_pixels
                         .map(Ok)
                         .unwrap_or_else(|| tmp.tile_to_rgba(index, &theater.iso_palette))
@@ -488,7 +498,11 @@ impl Catalog {
                         key,
                         crate::assets::DecodedImage {
                             model_remap_gain: None,
-                            indices: Vec::new(),
+                            indices: if used_picture {
+                                Vec::new()
+                            } else {
+                                tile.pixels.clone()
+                            },
                             info: crate::assets::AssetInfo {
                                 name: name.into(),
                                 source: String::new(),

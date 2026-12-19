@@ -79,6 +79,14 @@ impl Default for RandomMapOptions {
 }
 
 impl RandomMapOptions {
+    /// A mood replaces both time-of-day and the editor's flat lighting.
+    pub fn has_mood(&self) -> bool {
+        self.terrain
+            .extras
+            .get(vera20k_core::map::rmg::extras::Extra::Mood)
+            != 0
+    }
+
     /// Apply the GUI landscape recommendation without resetting unrelated manual values.
     pub fn recommend_landscape(&mut self) {
         (self.terrain.water_amount, self.terrain.ruggedness) = match self.terrain.map_type {
@@ -255,7 +263,7 @@ impl RandomMapOptions {
             out.extend_from_slice(b"EditorDefaultLighting=true\r\n");
         }
         out.extend_from_slice(b"[Lighting]\r\n");
-        if !self.use_default_lighting
+        if (!self.use_default_lighting || self.has_mood())
             && let Some(lighting) = map.ini.section("Lighting")
         {
             for (key, value) in lighting.raw_entries() {

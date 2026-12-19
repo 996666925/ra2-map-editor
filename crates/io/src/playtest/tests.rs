@@ -1,6 +1,10 @@
 use super::*;
 #[test]
 fn map_starting_bases_are_forwarded_to_spawn() {
+    let options = PlayOptions {
+        short_game: true,
+        ..Default::default()
+    };
     for setting in [
         "",
         "[MultiplayerDialogSettings]\nBases=no\n",
@@ -11,16 +15,19 @@ fn map_starting_bases_are_forwarded_to_spawn() {
             .unwrap();
         bytes.extend_from_slice(setting.as_bytes());
         let map = vera20k_core::map::map_file::load_from_bytes(bytes).unwrap();
-        let text = PlayOptions::default().spawn_ini(&map).unwrap();
+        let text = options.spawn_ini(&map).unwrap();
         let ini = vera20k_core::rules::ini_parser::IniFile::from_str(&text);
         assert_eq!(
             ini.section_or_empty("Settings").read_string("Ares", "", 16),
             "Auto",
         );
-        assert_eq!(
-            ini.section_or_empty("Settings").read_bool("Bases", true),
-            !setting.contains("Bases=no")
-        );
+        let bases = !setting.contains("Bases=no");
+        let settings = ini.section_or_empty("Settings");
+        assert_eq!(settings.read_bool("Bases", !bases), bases);
+        assert_eq!(settings.read_bool("ShortGame", !bases), bases);
+        assert!(options.short_game);
+        let defaults = PlayOptions::default().spawn_ini(&map).unwrap();
+        assert!(defaults.lines().any(|line| line == "ShortGame=No"));
     }
 }
 
@@ -470,6 +477,38 @@ fn bots_validate_stage_and_use_the_same_snapshot_for_every_ai() {
         );
     }
     assert!(!ini.section_or_empty("HouseBots").is_present("Multi1"));
+    assert!(options.load_bot().is_err());
+}
+
+#[test]
+fn bot_reads_reject_non_regular_files() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(read_bot(root.path()).is_err());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn bot_reads_reject_links_without_changing_map_module_imports() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("real.wasm");
+    let linked = root.path().join("link.wasm");
+    let bytes = b"\0asm\x01\0\0\0";
+    std::fs::write(&source, bytes).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&source, &linked).unwrap();
+    #[cfg(windows)]
+    if let Err(error) = std::os::windows::fs::symlink_file(&source, &linked) {
+        // Creating links may require Developer Mode or elevation on Windows.
+        assert_eq!(error.raw_os_error(), Some(1314));
+        return;
+    }
+    assert_eq!(crate::wasm_mission::read_module(&linked).unwrap(), bytes);
+    assert!(read_bot(&linked).is_err());
+    let options = PlayOptions {
+        ai: 1,
+        ai_bot: linked.display().to_string(),
+        ..Default::default()
+    };
     assert!(options.load_bot().is_err());
 }
 

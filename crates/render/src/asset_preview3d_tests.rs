@@ -1046,6 +1046,24 @@ mod lifecycle_stress;
 #[path = "asset_preview3d_tests/model_integration.rs"]
 mod model_integration;
 
+// Even a synchronous clear wakes the cleanup worker. Its brief lock makes
+// resource_stats unavailable, so check the first completed sample.
+fn await_cache_clear(renderer: &Renderer3d) -> ResourceStats3d {
+    let deadline = std::time::Instant::now() + CLEANUP_TEST_TIMEOUT;
+    loop {
+        if let Some(stats) = renderer.resource_stats()
+            && !stats.clear_pending
+        {
+            return stats;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "cache clear timed out"
+        );
+        std::thread::yield_now();
+    }
+}
+
 #[test]
 #[ignore = "requires a GPU adapter; independent worker capture submission and readback leases"]
 fn gpu_offscreen_submission_has_bounded_leases_and_recovers_after_error() {
@@ -1078,6 +1096,5 @@ fn gpu_offscreen_submission_has_bounded_leases_and_recovers_after_error() {
     assert_eq!(await_capture(&recovered, &device).rgba, a.rgba);
     drop(recovered);
     renderer.clear();
-    let stats = renderer.resource_stats().unwrap();
-    assert_eq!((stats.scenes, stats.targets, stats.readbacks), (0, 0, 0));
+    assert_eq!(await_cache_clear(&renderer), ResourceStats3d::default());
 }

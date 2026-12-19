@@ -271,6 +271,93 @@ fn malformed_current_frame_fails_instead_of_publishing_partial_composite() {
 }
 
 #[test]
+fn shared_shp_and_bib_use_each_buildings_retained_palette_in_map_and_activity() {
+    use crate::map_resources::{AresMode, MapResources};
+
+    let (fixture, _) = fixture(false);
+    std::fs::write(
+        fixture.0.join("rulesmd.ini"),
+        "[BuildingTypes]\n0=MISSING\n1=FIRST\n2=SECOND\n3=GROUND\n4=EMPTY\n\
+         [MISSING]\nStrength=256\n[FIRST]\nStrength=256\nImage=ORIGINAL\n\
+         [SECOND]\nStrength=256\n[GROUND]\nStrength=256\n[EMPTY]\nStrength=256\n\
+         [Animations]\n0=IDLE\n",
+    )
+    .unwrap();
+    let mut art = String::from("[ORIGINAL]\nPalette=first\n[IDLE]\nLoopEnd=3\n");
+    for (id, image, flags) in [
+        ("MISSING", "GI", "Palette=missing"),
+        ("CHANGED", "GI", ""),
+        ("SECOND", "GI", "Palette=second"),
+        ("GROUND", "GI", "Palette=first\nTerrainPalette=yes"),
+        ("EMPTY", "BLANK", "Palette=first"),
+    ] {
+        art.push_str(&format!(
+            "[{id}]\nImage={image}\n{flags}\nBibShape=BIB\nIdleAnim=IDLE\nIdleAnimX=4\n"
+        ));
+    }
+    std::fs::write(fixture.0.join("artmd.ini"), art).unwrap();
+    shp(&fixture, "blank.shp", &[(0, 0, [0, 0]); 4]);
+    for (name, value) in [("first", 10u8), ("second", 20), ("iso", 30)] {
+        std::fs::write(fixture.0.join(format!("{name}tem.pal")), [value; 768]).unwrap();
+    }
+    for (ares, second) in [
+        (AresMode::Off, [12, 0, 0, 255]),
+        (AresMode::On, [80, 80, 80, 255]),
+    ] {
+        let resources = MapResources {
+            ares,
+            ..Default::default()
+        };
+        let install =
+            Arc::new(Install::open_with_resources(&fixture.0, Some(resources), &|| false).unwrap());
+        let map = IniFile::from_str("[Map]\nTheater=TEMPERATE\n[FIRST]\nImage=CHANGED\n");
+        let session = BuildingActivitySession::open(
+            install.clone(),
+            &map,
+            false,
+            None,
+            None,
+            "FIRST",
+            &|| false,
+        )
+        .unwrap();
+        let sprites = crate::sprites::SpritePalette::load(&install, &session.catalog);
+        for (id, expected) in [
+            ("MISSING", [12, 0, 0, 255]),
+            ("FIRST", [40, 40, 40, 255]),
+            ("SECOND", second),
+            ("GROUND", [120, 120, 120, 255]),
+            ("EMPTY", [40, 40, 40, 255]),
+        ] {
+            let object = &sprites.objects[&("Structures".to_owned(), id.to_owned())];
+            let pixels = visible_pixels(object.image(0));
+            if id == "EMPTY" {
+                assert!(!pixels.contains_key(&(0, 0)));
+            } else {
+                assert_eq!(pixels[&(0, 0)], expected, "{ares:?} {id} body");
+            }
+            let mut bib = expected;
+            if expected == [12, 0, 0, 255] {
+                bib[0] = 36; // The ordinary unit palette uses a gradient.
+            }
+            assert_eq!(pixels[&(0, 1)], bib, "{ares:?} {id} bib");
+            let live = BuildingActivitySession::open(
+                install.clone(),
+                &map,
+                false,
+                None,
+                None,
+                id,
+                &|| false,
+            )
+            .unwrap();
+            let sample = live.sample(256, false, 0, &|| false).unwrap();
+            assert_eq!(pixels, visible_pixels(&sample.pose.body), "{ares:?} {id}");
+        }
+    }
+}
+
+#[test]
 fn native_zero_frame_matches_published_static_composition_and_retains_no_history() {
     let (_fixture, install) = fixture(false);
     let session = session(install.clone());

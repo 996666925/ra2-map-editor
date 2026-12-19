@@ -4912,6 +4912,7 @@ dependencies = [
  "serde",
  "serde_json",
  "vera20k-core",
+ "vera20k-render",
 ]
 
 [[package]]
@@ -6732,7 +6733,7 @@ dependencies = [
 [[package]]
 name = "vera20k-assets"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "image-webp",
  "libc",
@@ -6752,8 +6753,8 @@ dependencies = [
 
 [[package]]
 name = "vera20k-core"
-version = "0.5.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+version = "0.5.1"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "anyhow",
  "libc",
@@ -6780,7 +6781,7 @@ dependencies = [
 [[package]]
 name = "vera20k-gui"
 version = "0.3.8"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "web-time",
 ]
@@ -6788,7 +6789,7 @@ dependencies = [
 [[package]]
 name = "vera20k-headless"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "anyhow",
  "log",
@@ -6810,7 +6811,7 @@ dependencies = [
 [[package]]
 name = "vera20k-i18n"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "icu_locale_core",
  "icu_plurals",
@@ -6823,7 +6824,7 @@ dependencies = [
 [[package]]
 name = "vera20k-map"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "anyhow",
  "glam",
@@ -6840,7 +6841,7 @@ dependencies = [
 [[package]]
 name = "vera20k-net"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "anyhow",
  "log",
@@ -6856,7 +6857,7 @@ dependencies = [
 [[package]]
 name = "vera20k-play-cli"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "anyhow",
  "serde",
@@ -6872,7 +6873,7 @@ dependencies = [
 [[package]]
 name = "vera20k-relay-protocol"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "getrandom 0.3.4",
  "hmac",
@@ -6884,7 +6885,7 @@ dependencies = [
 [[package]]
 name = "vera20k-render"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -6904,7 +6905,7 @@ dependencies = [
  "vera20k-map",
  "vera20k-render-voxel",
  "vera20k-rules",
- "vera20k-sim",
+ "vera20k-sim-world",
  "vera20k-ui",
  "vera20k-util",
  "wgpu",
@@ -6915,7 +6916,7 @@ dependencies = [
 [[package]]
 name = "vera20k-render-voxel"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "glam",
  "vera20k-assets",
@@ -6925,7 +6926,7 @@ dependencies = [
 [[package]]
 name = "vera20k-rules"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "anyhow",
  "flate2",
@@ -6943,7 +6944,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "vera20k-sim-snapshot",
 ]
@@ -6951,7 +6952,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-base"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "serde",
  "serde_json",
@@ -6966,7 +6967,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-bridge"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "serde",
  "vera20k-map",
@@ -6979,7 +6980,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-commander"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "log",
  "serde",
@@ -6996,7 +6997,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-execution"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "log",
  "rayon",
@@ -7008,7 +7009,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-ext"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "log",
  "serde",
@@ -7028,15 +7029,33 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-formations"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-movement-core"
+version = "0.1.0"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
+dependencies = [
+ "log",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-sim-storage",
+ "vera20k-sim-tracks",
+ "vera20k-sim-world",
  "vera20k-util",
 ]
 
 [[package]]
 name = "vera20k-sim-order"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "serde",
  "vera20k-sim-storage",
@@ -7046,7 +7065,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-pathfinding"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "log",
  "serde",
@@ -7059,7 +7078,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-production"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "serde",
  "serde_json",
@@ -7072,7 +7091,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-radiation"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "log",
  "serde",
@@ -7085,7 +7104,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-runtime"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "anyhow",
  "fixed",
@@ -7104,6 +7123,7 @@ dependencies = [
  "vera20k-sim-base",
  "vera20k-sim-bridge",
  "vera20k-sim-formations",
+ "vera20k-sim-movement-core",
  "vera20k-sim-order",
  "vera20k-sim-pathfinding",
  "vera20k-sim-production",
@@ -7119,7 +7139,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-snapshot"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "anyhow",
  "flate2",
@@ -7143,7 +7163,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-storage"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "serde",
 ]
@@ -7151,7 +7171,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-teams"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "log",
  "serde",
@@ -7168,7 +7188,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-tracks"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "serde",
 ]
@@ -7176,7 +7196,7 @@ dependencies = [
 [[package]]
 name = "vera20k-sim-world"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "fixed",
  "glam",
@@ -7202,7 +7222,7 @@ dependencies = [
 [[package]]
 name = "vera20k-skirmish-launch"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "serde",
  "vera20k-map",
@@ -7214,7 +7234,7 @@ dependencies = [
 [[package]]
 name = "vera20k-ui"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "getrandom 0.3.4",
  "log",
@@ -7234,7 +7254,7 @@ dependencies = [
 [[package]]
 name = "vera20k-util"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "anyhow",
  "fixed",
@@ -7253,9 +7273,11 @@ dependencies = [
 [[package]]
 name = "vera20k-wasm-ext"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
+ "core-foundation 0.10.1",
  "js-sys",
+ "security-framework",
  "serde",
  "vera20k-wasm-ext-abi",
  "wasm-bindgen",
@@ -7268,7 +7290,7 @@ dependencies = [
 [[package]]
 name = "vera20k-wasm-ext-abi"
 version = "0.1.0"
-source = "git+https://github.com/YuriPlanet/vera20k?rev=467d1da70dcef9bbfbde1a13c60b469bec236e50#467d1da70dcef9bbfbde1a13c60b469bec236e50"
+source = "git+https://github.com/YuriPlanet/vera20k?rev=c7ffe88853875b178ea5a10ffc243bc6b3ea55b6#c7ffe88853875b178ea5a10ffc243bc6b3ea55b6"
 dependencies = [
  "serde",
 ]

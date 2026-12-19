@@ -659,6 +659,7 @@ impl TerrainGpu {
             self.pipelines.world.clone(),
             target,
             preview,
+            &self.world,
         )?))
     }
 
@@ -853,6 +854,7 @@ mod tests {
             (
                 key(1),
                 Arc::new(TileImage {
+                    mip_mask: Vec::new(),
                     rgba: vec![1, 2, 3, 255, 4, 5, 6, 0, 7, 8, 9, 255, 10, 11, 12, 255],
                     depth: vec![1, 29, 0, 255],
                     width: 2,
@@ -864,6 +866,7 @@ mod tests {
             (
                 key(2),
                 Arc::new(TileImage {
+                    mip_mask: Vec::new(),
                     rgba: vec![50, 60, 70, 255],
                     depth: vec![91],
                     width: 1,
@@ -892,6 +895,7 @@ mod tests {
         let images = HashMap::from([(
             key(1),
             Arc::new(TileImage {
+                mip_mask: Vec::new(),
                 rgba: vec![1, 2, 3, 255],
                 depth: vec![],
                 width: 1,

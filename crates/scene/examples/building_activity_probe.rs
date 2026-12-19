@@ -129,7 +129,7 @@ fn main() -> Result<()> {
                 "binary_frame":s.sample.binary_frame})).collect::<Vec<_>>() }));
     }
     let report = json!({"scope":"fresh completed unoccupied building slots; actual installed assets/Rules, no live power lifecycle or original-game parity",
-        "engine_revision":"467d1da70dcef9bbfbde1a13c60b469bec236e50","source":input,"building":id,"cell":cell,
+        "engine_revision":"c7ffe88853875b178ea5a10ffc243bc6b3ea55b6","source":input,"building":id,"cell":cell,
         "resource_revision":session.revision().id(),"samples":rows});
     std::fs::write(out.join("report.json"), serde_json::to_vec_pretty(&report)?)?;
     println!("{}", serde_json::to_string_pretty(&report)?);

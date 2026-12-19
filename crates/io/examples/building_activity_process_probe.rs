@@ -141,7 +141,7 @@ fn main() -> Result<()> {
     process.close(&|| false)?;
     drop(process);
     let report = json!({"passed":true,"scope":"real installation and isolated native building session, exact binary snapshots versus direct sampler and scene substitution; no GUI or original-game pixel parity",
-        "worker_pid":pid,"engine_revision":"467d1da70dcef9bbfbde1a13c60b469bec236e50","resource_revision":direct.revision().id(),"memory_limit":limits.memory_bytes,"request_timeout_ms":limits.request_timeout.as_millis(),"open_ms":open_ms,"samples":rows});
+        "worker_pid":pid,"engine_revision":"c7ffe88853875b178ea5a10ffc243bc6b3ea55b6","resource_revision":direct.revision().id(),"memory_limit":limits.memory_bytes,"request_timeout_ms":limits.request_timeout.as_millis(),"open_ms":open_ms,"samples":rows});
     std::fs::write(out.join("report.json"), serde_json::to_vec_pretty(&report)?)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())

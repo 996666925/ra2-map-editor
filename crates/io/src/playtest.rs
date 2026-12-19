@@ -12,6 +12,11 @@ pub(crate) struct PlaytestBot {
     digest: String,
 }
 
+/// Use VERA's regular-file checks for both manual bot validation and launch.
+pub fn read_bot(path: &std::path::Path) -> Result<Vec<u8>> {
+    crate::wasm_mission::read_module_file(vera20k_core::util::file_system::regular_file(path)?)
+}
+
 /// Validate a computer-seat module with the engine's Bot limits, not the map-module ABI.
 pub fn verify_bot(bytes: &[u8]) -> Result<()> {
     ensure!(
@@ -133,13 +138,12 @@ impl PlayOptions {
         if self.mission || self.ai == 0 || self.ai_bot.is_empty() {
             return Ok(None);
         }
-        let bytes = crate::wasm_mission::read_module(std::path::Path::new(&self.ai_bot))
-            .with_context(|| {
-                tr!(
-                    playtest.failed_read_playtest_ai_module_path,
-                    path = self.ai_bot
-                )
-            })?;
+        let bytes = read_bot(std::path::Path::new(&self.ai_bot)).with_context(|| {
+            tr!(
+                playtest.failed_read_playtest_ai_module_path,
+                path = self.ai_bot
+            )
+        })?;
         verify_bot(&bytes)?;
         let digest = vera20k_core::util::sha256::sha256_hex(&bytes);
         Ok(Some(PlaytestBot { bytes, digest }))
@@ -253,6 +257,10 @@ impl PlayOptions {
             tr!(playtest.map_does_not_enough_valid_starting, count = self.ai)
         );
         let yes = |v| if v { "Yes" } else { "No" };
+        let bases = map
+            .ini
+            .section_or_empty("MultiplayerDialogSettings")
+            .read_bool("Bases", true);
         let mut out = format!(
             "[Settings]\nScenario=spawnmap.ini\nAres={ares}\nIsSinglePlayer=No\nGameMode=1\nSpecialHouseIsAlly=No\nPlayerCount=1\nAIPlayers={}\nGameSpeed={}\nSeed={}\nCredits={}\nUnitCount={}\nTechLevel={}\nBases={}\nSuperweapons={}\nCrates={}\nShortGame={}\n",
             self.ai,
@@ -261,13 +269,10 @@ impl PlayOptions {
             self.credits,
             self.units,
             self.tech,
-            yes(map
-                .ini
-                .section_or_empty("MultiplayerDialogSettings")
-                .read_bool("Bases", true)),
+            yes(bases),
             yes(self.superweapons),
             yes(self.crates),
-            yes(self.short_game)
+            yes(bases && self.short_game)
         );
         if self.observer {
             out.push_str("[IsSpectator]\nMulti1=yes\n[SpawnLocations]\n");

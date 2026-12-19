@@ -572,6 +572,7 @@ fn scene() -> MapScene {
     let back = cell(0, 0);
     let front = cell(1, 1);
     let image = || TileImage {
+        mip_mask: Vec::new(),
         rgba: [100, 150, 200, 255].repeat(16),
         depth: vec![0; 16],
         width: 4,

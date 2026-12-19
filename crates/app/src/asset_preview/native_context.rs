@@ -672,6 +672,7 @@ fn context_sprite(
     }
     Ok(ContextSprite {
         draw: Draw {
+            light_level: None,
             surface: 0,
             position: position.map(f32::round),
             base: -row,
@@ -685,6 +686,7 @@ fn context_sprite(
             rgba,
             original: Vec::new(),
             framework: Vec::new(),
+            mip_mask: Vec::new(),
             unlit: Vec::new(),
             depth,
             blend: if shadow { 1 } else { 0 },

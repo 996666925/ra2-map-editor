@@ -401,8 +401,9 @@ pub(crate) fn load(
                     catalog,
                     id,
                     &image_id,
-                    metadata_image,
-                    art,
+                    catalog
+                        .art
+                        .resolve_metadata_entry(id, catalog.building_art_image(id)),
                     preview,
                     facings,
                     building_rules.as_ref(),

@@ -679,6 +679,7 @@ impl MapView {
                         }
                     }
                     if let Some(recipe) = recipe {
+                        self.workbench.random_dialog.previous = Some(recipe.clone());
                         self.workbench.random_options = recipe;
                     }
                     self.center = scene.bounds.center();

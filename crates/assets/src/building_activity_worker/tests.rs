@@ -761,21 +761,21 @@ fn raw_map_parser_uses_selected_installation_ares_mode_not_ambient_thread() {
         };
         let request = WorkerRequest::Open {
             source: Box::new(source),
-            // Retail keeps the first key; Ares keeps the later key. MISSING
-            // intentionally has no ART declaration or body resource.
-            map: b"[Map]\nTheater=TEMPERATE\n[GI]\nImage=GI\nImage=MISSING\n".to_vec(),
+            // Exercise the parsed map header directly, before ART lookup can
+            // fall back to the type's own metadata for a missing image.
+            map: b"[Map]\nTheater=TEMPERATE\nTheater=SNOW\n".to_vec(),
             multiplayer: false,
             mode: None,
             extra_art: None,
             id: "GI".into(),
         };
         let result = ChildState::default().handle(request);
-        assert_eq!(
-            result.is_ok(),
-            !reads_ares,
-            "wrong dialect for {setting:?}: {:?}",
-            result.err().map(|error| format!("{error:#}"))
-        );
+        if reads_ares {
+            let error = result.err().expect("Ares should select the second theater");
+            assert!(format!("{error:#}").contains("Map/source theater mismatch"));
+        } else {
+            assert!(matches!(result.unwrap(), WorkerResponse::Opened { .. }));
+        }
         assert_eq!(
             vera20k_core::rules::ares_switch::ares_way(),
             !reads_ares,

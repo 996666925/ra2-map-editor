@@ -1,6 +1,8 @@
 //! Immutable static scene shared by GPU preview, pixel picking and publication.
 use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 mod aircraft_context;
+mod lamps;
+pub use lamps::{LampMode, Lamps};
 mod object_preview;
 use crate::map::MapScene;
 pub use aircraft_context::{AircraftContextCommand, AircraftContextSnapshot, ContextSprite};
@@ -90,6 +92,8 @@ pub struct Surface {
     pub original: Vec<u8>,
     /// Alternate terrain material with the same alpha and depth admission.
     pub framework: Vec<u8>,
+    /// TMP palette indices. Opaque index-zero ramp filler is only valid at native resolution.
+    pub mip_mask: Vec<u8>,
     /// Per-pixel light bypass for Picture= mask green pixels.
     pub unlit: Vec<u8>,
     pub depth: Vec<u16>,
@@ -97,12 +101,67 @@ pub struct Surface {
     pub blend: u8,
 }
 impl Surface {
-    /// Match the GPU's screen-pixel coverage filter for magnified framework art.
-    fn framework_sample(
+    /// Build one half-resolution level per image, before atlas packing. Keep
+    /// the native alpha and depth test separate from zoomed-out color sampling.
+    pub fn color_mip(&self, rgba: &[u8]) -> Vec<u8> {
+        static LINEAR: std::sync::LazyLock<[f32; 256]> = std::sync::LazyLock::new(|| {
+            std::array::from_fn(|i| {
+                let s = i as f32 / 255.;
+                if s <= 0.04045 {
+                    s / 12.92
+                } else {
+                    ((s + 0.055) / 1.055).powf(2.4)
+                }
+            })
+        });
+        let [w, h] = self.size.map(|n| n as usize);
+        let mut out = Vec::with_capacity(w.div_ceil(2) * h.div_ceil(2) * 4);
+        for y in (0..h).step_by(2) {
+            for x in (0..w).step_by(2) {
+                let mut sum = [0.; 3];
+                let mut count = 0;
+                for row in y..(y + 2).min(h) {
+                    for col in x..(x + 2).min(w) {
+                        let i = row * w + col;
+                        if rgba[4 * i + 3] != 255
+                            || self.mip_mask.get(i) == Some(&0)
+                            || self.unlit.get(i).is_some_and(|&v| v != 0)
+                        {
+                            continue;
+                        }
+                        for c in 0..3 {
+                            sum[c] += LINEAR[usize::from(rgba[4 * i + c])];
+                        }
+                        count += 1;
+                    }
+                }
+                if count == 0 {
+                    out.extend_from_slice(&[0; 4]);
+                } else {
+                    out.extend(sum.map(|v| {
+                        let l = v / count as f32;
+                        let s = if l <= 0.0031308 {
+                            12.92 * l
+                        } else {
+                            1.055 * l.powf(1. / 2.4) - 0.055
+                        };
+                        (s * 255.).round() as u8
+                    }));
+                    out.push(255);
+                }
+            }
+        }
+        out
+    }
+
+    /// One screen pixel of transition between opaque texels, matching world.wgsl.
+    fn sharp_sample(
         &self,
+        pixels: &[u8],
         point: egui::Pos2,
         footprint: egui::Vec2,
         nearest: &[u8],
+        framework: bool,
     ) -> [u8; 4] {
         let uv = point - egui::vec2(0.5, 0.5);
         let lo = uv.floor();
@@ -112,8 +171,15 @@ impl Surface {
             let x = (lo.x as i32 + dx).clamp(0, self.size[0] as i32 - 1) as usize;
             let y = (lo.y as i32 + dy).clamp(0, self.size[1] as i32 - 1) as usize;
             let p = (y * self.size[0] as usize + x) * 4;
-            let rgba = &self.framework[p..p + 4];
-            if rgba[3] == 255 { rgba } else { nearest }
+            let rgba = &pixels[p..p + 4];
+            if rgba[3] == 255
+                && self.unlit.get(p / 4).is_none_or(|&v| v == 0)
+                && (framework || self.mip_mask.get(p / 4) != Some(&0))
+            {
+                rgba
+            } else {
+                nearest
+            }
         };
         let [a, b, c, d] = [pixel(0, 0), pixel(1, 0), pixel(0, 1), pixel(1, 1)];
         std::array::from_fn(|i| {
@@ -129,6 +195,8 @@ pub struct Draw {
     pub position: [f32; 2],
     pub base: i32,
     pub tint: [f32; 3],
+    /// Ground plane used to project a sprite pixel onto the lightmap.
+    pub light_level: Option<(i16, LampMode)>,
     pub layer: u32,
     pub writes: bool,
     pub owner: Option<u64>,
@@ -146,8 +214,9 @@ pub struct VisualScene {
     pub owners: HashMap<u64, (String, String)>,
     buckets: HashMap<(i32, i32), Vec<usize>>,
     surface_cache: HashMap<String, usize>,
-    terrain_cache: HashMap<(vera20k_core::map::theater::TileKey, u8), usize>,
+    terrain_cache: HashMap<(vera20k_core::map::theater::TileKey, u8), (usize, LampMode)>,
     light: Option<Arc<lighting::CellLightGrid>>,
+    pub lamps: Option<Arc<Lamps>>,
     pub(crate) profile: Option<ra2_map_document::lighting::Profile>,
     static_draws: usize,
     terrain_draws: Arc<HashMap<Cell, u32>>,
@@ -268,7 +337,7 @@ impl VisualScene {
                 };
                 let key = MapScene::key(cell);
                 let height_tile = scene.palette.framework_height_tile(key);
-                let surface = *tiles
+                let (surface, mode) = *tiles
                     .entry((key, if height_tile { cell.z } else { 0 }))
                     .or_insert_with(|| {
                         let id = out.surfaces.len();
@@ -281,11 +350,12 @@ impl VisualScene {
                             rgba: image.rgba.clone(),
                             original: Vec::new(),
                             framework,
+                            mip_mask: image.mip_mask.clone(),
                             unlit: Vec::new(),
                             depth: image.depth.iter().map(|&n| 32768 + u16::from(n)).collect(),
                             blend: 0,
                         }));
-                        id
+                        (id, LampMode::terrain(&image.depth))
                     });
                 terrain_draws.insert([cell.rx, cell.ry], out.draws.len() as u32);
                 out.draws.push(Draw {
@@ -295,6 +365,7 @@ impl VisualScene {
                         cell.screen_y + image.offset_y as f32,
                     ],
                     base: -(i32::from(cell.rx) + i32::from(cell.ry)) * 15 - 30,
+                    light_level: Some((i16::from(cell.z as i8), mode)),
                     tint: light.terrain_tile_tint_at((cell.rx, cell.ry)),
                     layer: 0,
                     writes: true,
@@ -369,6 +440,7 @@ impl VisualScene {
                     ],
                     [cell.rx, cell.ry],
                     level,
+                    Some(LampMode::Cell),
                     1,
                     None,
                     light.overlay_tint_at((cell.rx, cell.ry)),
@@ -398,6 +470,12 @@ impl VisualScene {
             included_ids.insert(*id);
             records.insert(*id, record.clone());
         }
+        out.lamps = Lamps::build(
+            scene,
+            &records,
+            profile.units(&ini),
+            previous.and_then(|old| old.lamps.as_ref()),
+        );
         let mut objects: Vec<_> = records
             .iter()
             .filter(|(_, r)| r.section != "Waypoints")
@@ -498,6 +576,7 @@ impl VisualScene {
                                     },
                                     at,
                                     i16::from(cell.z as i8),
+                                    None,
                                     2,
                                     None,
                                     [1.; 3],
@@ -615,9 +694,18 @@ impl VisualScene {
                             };
                             (point, style)
                         };
-                        let tint = if turret_part
+                        let lamp_mode = if turret_part
                             && appearance.shp_turret.as_ref().unwrap().normal_light
                         {
+                            None
+                        } else if matches!(r.section.as_str(), "Smudge" | "Terrain")
+                            || (r.section == "Structures" && art.is_some_and(|a| a.terrain_palette))
+                        {
+                            Some(LampMode::Cell)
+                        } else {
+                            Some(LampMode::Scheme)
+                        };
+                        let tint = if lamp_mode.is_none() {
                             [1.; 3]
                         } else if r.section == "Smudge" {
                             light.terrain_tile_tint_at((at[0], at[1]))
@@ -646,6 +734,7 @@ impl VisualScene {
                                 point,
                                 at,
                                 level,
+                                lamp_mode,
                                 tint,
                                 ramp,
                                 shape: shape.clone(),
@@ -672,6 +761,7 @@ impl VisualScene {
                                 point,
                                 at,
                                 level,
+                                lamp_mode,
                                 2,
                                 (!read_only).then_some(id),
                                 tint,
@@ -696,6 +786,7 @@ impl VisualScene {
                                     point,
                                     at,
                                     level,
+                                    lamp_mode,
                                     2,
                                     (!read_only).then_some(id),
                                     tint,
@@ -721,6 +812,7 @@ impl VisualScene {
                                     point,
                                     at,
                                     level,
+                                    None,
                                     2,
                                     None,
                                     [1.; 3],
@@ -763,6 +855,7 @@ impl VisualScene {
         point: [f32; 2],
         at: [u16; 2],
         level: i16,
+        lamp_mode: Option<LampMode>,
         layer: u32,
         owner: Option<u64>,
         tint: [f32; 3],
@@ -891,6 +984,7 @@ impl VisualScene {
                 rgba,
                 original: image.rgba.clone(),
                 framework: Vec::new(),
+                mip_mask: Vec::new(),
                 unlit: image
                     .indices
                     .iter()
@@ -909,6 +1003,7 @@ impl VisualScene {
             surface,
             position,
             base: -row,
+            light_level: lamp_mode.map(|mode| (level, mode)),
             tint,
             layer,
             writes: matches!(style, DepthStyle::Building { .. } | DepthStyle::Bridge),
@@ -986,7 +1081,10 @@ impl VisualScene {
         edits: &BTreeMap<Cell, TerrainValue>,
     ) -> Option<TerrainPreview> {
         use vera20k_core::map::{terrain::iso_to_screen, theater::TileKey};
-        let mut visual = Self::default();
+        let mut visual = Self {
+            lamps: self.lamps.clone(),
+            ..Self::default()
+        };
         let mut entries: Vec<_> = edits
             .iter()
             .map(|(&at, value)| (self.terrain_draws.get(&at).copied(), at, value))
@@ -1002,7 +1100,7 @@ impl VisualScene {
             };
             let image = palette.images.get(&key)?;
             let depth = palette.depths.get(&key)?;
-            let surface = *visual
+            let (surface, mode) = *visual
                 .terrain_cache
                 .entry((
                     key,
@@ -1021,11 +1119,12 @@ impl VisualScene {
                         framework: palette
                             .framework_rgba(key, value.level)
                             .map_or_else(Vec::new, |rgba| rgba.into_owned()),
+                        mip_mask: image.indices.clone(),
                         unlit: Vec::new(),
                         depth: depth.iter().map(|&z| 32768 + u16::from(z)).collect(),
                         blend: 0,
                     }));
-                    id
+                    (id, LampMode::terrain(depth))
                 });
             if let Some(id) = original {
                 replaced.push(id);
@@ -1039,6 +1138,7 @@ impl VisualScene {
                     sy + image.info.offset[1] as f32,
                 ],
                 base: -(i32::from(x) + i32::from(y)) * 15 - 30,
+                light_level: Some((i16::from(value.level as i8), mode)),
                 tint: self
                     .light
                     .as_ref()
@@ -1089,8 +1189,11 @@ impl VisualScene {
                 blend_surface(
                     &mut color,
                     &rgba[p * 4..p * 4 + 4],
-                    if options.lighting && !(options.framework && d.layer == 0) {
-                        d.tint
+                    if options.lighting
+                        && !(options.framework && d.layer == 0)
+                        && s.unlit.get(p).is_none_or(|&v| v == 0)
+                    {
+                        self.pixel_tint(d, x as usize, y as usize)
                     } else {
                         [1.; 3]
                     },
@@ -1134,6 +1237,10 @@ impl VisualScene {
             size[0] as f32 / rect.width(),
             size[1] as f32 / rect.height(),
         );
+        let mut mips = HashMap::new();
+        let footprint = egui::vec2(1. / scale.x, 1. / scale.y);
+        let zoom_out = (footprint.max_elem() - 1.).clamp(0., 1.);
+        let fractional = (scale - scale.round()).abs().max_elem() > 0.001;
         for (index, d) in self.draws.iter().enumerate() {
             if index % 128 == 0 {
                 crate::work::checkpoint(cancelled)?;
@@ -1163,6 +1270,12 @@ impl VisualScene {
                 .ceil()
                 .max(0.) as u32)
                 .min(size[1]);
+            if left >= right || top >= bottom {
+                continue;
+            }
+            let framework = options.framework && d.layer == 0;
+            let mip = (zoom_out > 0. && !framework && s.blend == 0)
+                .then(|| mips.entry(d.surface).or_insert_with(|| s.color_mip(rgba)));
             for y in top..bottom {
                 if y % 64 == 0 {
                     crate::work::checkpoint(cancelled)?;
@@ -1171,6 +1284,9 @@ impl VisualScene {
                 for x in left..right {
                     let sx =
                         ((x as f32 + 0.5) / scale.x + rect.left() - d.position[0]).floor() as usize;
+                    if sx >= s.size[0] as usize || sy >= s.size[1] as usize {
+                        continue;
+                    }
                     let src = sy * s.size[0] as usize + sx;
                     if src >= s.depth.len() {
                         continue;
@@ -1187,32 +1303,50 @@ impl VisualScene {
                         continue;
                     }
                     let nearest = &rgba[src * 4..src * 4 + 4];
+                    let unlit = s.unlit.get(src).is_some_and(|&mask| mask != 0);
                     let filtered;
-                    let color = if options.framework
-                        && d.layer == 0
-                        && !s.framework.is_empty()
-                        && nearest[3] == 255
-                        && scale.x > 1.
+                    let color = if nearest[3] != 255 || unlit || s.blend != 0 {
+                        nearest
+                    } else if let Some(mip) = &mip {
+                        let p = ((sy / 2) * (s.size[0] as usize).div_ceil(2) + sx / 2) * 4;
+                        if mip[p + 3] == 0 {
+                            nearest
+                        } else if s.mip_mask.get(src) == Some(&0) {
+                            &mip[p..p + 4]
+                        } else {
+                            filtered = std::array::from_fn::<_, 4, _>(|c| {
+                                egui::lerp(f32::from(nearest[c])..=f32::from(mip[p + c]), zoom_out)
+                                    .round() as u8
+                            });
+                            &filtered
+                        }
+                    } else if scale.x > 1.
                         && scale.y > 1.
+                        && (if framework {
+                            !s.framework.is_empty()
+                        } else {
+                            fractional
+                        })
                     {
-                        filtered = s.framework_sample(
+                        filtered = s.sharp_sample(
+                            rgba,
                             egui::pos2(
                                 (x as f32 + 0.5) / scale.x + rect.left() - d.position[0],
                                 (y as f32 + 0.5) / scale.y + rect.top() - d.position[1],
                             ),
-                            egui::vec2(1. / scale.x, 1. / scale.y),
+                            footprint,
                             nearest,
+                            framework,
                         );
                         &filtered
                     } else {
                         nearest
                     };
-                    let unlit = s.unlit.get(src).is_some_and(|&mask| mask != 0);
                     blend_surface(
                         &mut pixels[dst * 4..dst * 4 + 4],
                         color,
                         if options.lighting && !(options.framework && d.layer == 0) && !unlit {
-                            d.tint
+                            self.pixel_tint(d, sx, sy)
                         } else {
                             [1.; 3]
                         },

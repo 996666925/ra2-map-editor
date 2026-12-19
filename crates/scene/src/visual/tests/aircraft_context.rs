@@ -11,6 +11,7 @@ fn material(size: [u32; 2]) -> Arc<Surface> {
         rgba: vec![255; pixels * 4],
         original: Vec::new(),
         framework: Vec::new(),
+        mip_mask: Vec::new(),
         unlit: Vec::new(),
         depth: vec![32768; pixels],
         blend: 0,
@@ -32,6 +33,7 @@ fn record(passes: [Range<usize>; 3]) -> CachedRecord {
 
 fn draw(label: i32, owner: Option<u64>) -> Draw {
     Draw {
+        light_level: None,
         surface: 0,
         position: [1., 1.],
         base: label,
@@ -420,6 +422,7 @@ fn colored_surface(colors: &[[u8; 4]], depths: &[u16], blend: u8) -> Arc<Surface
         rgba: colors.iter().flatten().copied().collect(),
         original: Vec::new(),
         framework: Vec::new(),
+        mip_mask: Vec::new(),
         unlit: Vec::new(),
         depth: depths.to_vec(),
         blend,
@@ -430,6 +433,7 @@ fn replacement(surface: Arc<Surface>, owner: Option<u64>) -> ContextSprite {
     ContextSprite {
         surface,
         draw: Draw {
+            light_level: None,
             surface: usize::MAX, // Composition must remap, never dereference this.
             position: [0., 0.],
             base: 0,

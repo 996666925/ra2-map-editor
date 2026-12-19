@@ -408,6 +408,10 @@ fn random_map_controls_follow_landscape_and_resource_availability_in_both_langua
             .with_accessibility_check(false)
             .with_size([1280., 1000.])
             .build_ui(|ui| view.borrow_mut().settings_dialogs(ui.ctx(), &mut directory));
+        harness.run();
+        harness
+            .get_by_label(crate::i18n::tr!(map.rmg_tab_land))
+            .click();
         for landscape in [0, 1, 3, 4] {
             view.borrow_mut().workbench.random_options.terrain.map_type = landscape;
             harness.run();
@@ -439,20 +443,6 @@ fn random_map_controls_follow_landscape_and_resource_availability_in_both_langua
             .click_accesskit();
         harness.run();
         assert!(!view.borrow().workbench.random_options.ore);
-        harness
-            .get_by_label(crate::i18n::tr!(map.generate_neutral_towns))
-            .click_accesskit();
-        harness.run();
-        assert!(view.borrow().workbench.random_options.terrain.urban_enabled);
-        assert!(
-            !harness
-                .get_by_role_and_label(
-                    egui::accesskit::Role::Slider,
-                    crate::i18n::tr!(map.town_size)
-                )
-                .accesskit_node()
-                .is_disabled()
-        );
         for (label, role) in [
             (
                 crate::i18n::tr!(map.resource_field_spread),
@@ -474,6 +464,52 @@ fn random_map_controls_follow_landscape_and_resource_availability_in_both_langua
                     .is_disabled()
             );
         }
+        harness
+            .get_by_label(crate::i18n::tr!(map.rmg_tab_towns))
+            .click();
+        harness.run();
+        harness
+            .get_by_label(crate::i18n::tr!(map.generate_neutral_towns))
+            .click_accesskit();
+        harness.run();
+        assert!(view.borrow().workbench.random_options.terrain.urban_enabled);
+        assert!(
+            !harness
+                .get_by_role_and_label(
+                    egui::accesskit::Role::Slider,
+                    crate::i18n::tr!(map.town_size)
+                )
+                .accesskit_node()
+                .is_disabled()
+        );
+        for (tab, label) in [
+            (
+                crate::i18n::tr!(map.rmg_tab_neutral),
+                crate::i18n::tr!(map.rmg_ruins),
+            ),
+            (
+                crate::i18n::tr!(map.rmg_tab_extras),
+                crate::i18n::tr!(map.rmg_base_room),
+            ),
+            (
+                crate::i18n::tr!(map.rmg_tab_share),
+                crate::i18n::tr!(map.rmg_save_preset),
+            ),
+        ] {
+            harness.get_by_label(tab).click();
+            harness.run();
+            harness.get_by_label(label);
+        }
+        harness
+            .get_by_label(crate::i18n::tr!(map.rmg_save_preset))
+            .click();
+        harness.run();
+        view.borrow_mut().workbench.random_options.ore = true;
+        harness
+            .get_by_label(crate::i18n::tr!(map.rmg_load_preset))
+            .click();
+        harness.run();
+        assert!(!view.borrow().workbench.random_options.ore);
         drop(harness);
         drop(view);
         std::fs::remove_dir_all(root).unwrap();

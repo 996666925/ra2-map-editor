@@ -23,6 +23,7 @@ pub(super) struct Workbench {
     pub(super) wasm_mission: crate::wasm_mission_ui::WasmMissionUi,
     pub(super) new_map: bool,
     pub(super) random_map: bool,
+    pub(super) random_dialog: random_map_ui::RandomDialog,
     pub(super) random_options: ra2_map_document::random_map::RandomMapOptions,
     pub(super) help: bool,
     pub(super) canvas_pan: bool,
