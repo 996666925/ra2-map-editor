@@ -234,8 +234,13 @@ impl Editor {
         );
         if !subtiles && mode != TerrainMode::Fill {
             ensure!(
-                subtile == 0 && scene.palette.templates.contains_key(&(tile_id, variant)),
-                "Whole template requires subtile zero and prepared template geometry"
+                scene
+                    .palette
+                    .templates
+                    .get(&(tile_id, variant))
+                    .and_then(|t| t.cells.get(usize::from(subtile)))
+                    .is_some_and(Option::is_some),
+                "Whole template requires a valid anchor in the prepared template geometry"
             );
         }
         if mode == TerrainMode::Fill {

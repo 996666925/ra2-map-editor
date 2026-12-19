@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn manual_ramps_preview_and_stamp_from_the_lowest_subtile_on_level_zero() {
+    let (mut e, _, root) = editor();
+    let scene = scene_at_level(0);
+    e.attach(&scene);
+    let at = [35, 35];
+    // Temperate #385 and #386 start three levels up. #384 and #387 start with a hole.
+    for (name, anchor) in [("ramp02", 7), ("ramp03", 3), ("ramp01", 6), ("ramp04", 2)] {
+        let choices = terrain_ui::choices(&scene, None, None, false, false, name);
+        assert_eq!(choices.len(), 1);
+        e.select_prepared_terrain_material(&scene, choices[0], false)
+            .unwrap();
+        let brush = &scene.brushes[e.brush];
+        let plan = terrain_tools::template_placement(
+            e.document().unwrap(),
+            &scene,
+            brush,
+            at,
+            e.template_level,
+        )
+        .unwrap();
+        assert_eq!(brush.key.sub_tile, anchor);
+        assert!(plan.iter().any(|(cell, v)| *cell == at && v.level == 0));
+        assert_eq!(plan.iter().map(|(_, v)| v.level).max(), Some(4));
+        e.pointer(&scene, Some(at), true, true, false, None);
+        e.pointer(&scene, Some(at), false, false, true, None);
+        for (cell, value) in plan {
+            assert_eq!(e.document().unwrap().terrain(cell), Some(value));
+        }
+        e.history(false, &scene);
+    }
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn ramp_gesture_widens_and_shrinks_preview_then_commits_once() {
     let (mut e, _, root) = editor();
     let scene = scene();

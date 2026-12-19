@@ -92,7 +92,8 @@ fn matches_brush(
             || metadata.is_some_and(|g| g.category.name().contains(filter)))
 }
 
-/// Complete cliff templates use the lowest available subtile as their default anchor.
+/// Anchor complete templates at their lowest available subtile so the low end
+/// of a ramp or cliff can follow level-zero ground.
 pub(super) fn choices(
     scene: &MapScene,
     category: Option<TerrainCategory>,
@@ -102,16 +103,11 @@ pub(super) fn choices(
     filter: &str,
 ) -> Vec<usize> {
     let mut seen = BTreeSet::new();
-    let mut cliff_anchors = HashMap::new();
+    let mut anchors = HashMap::new();
     if !subtiles {
         for (i, brush) in scene.brushes.iter().enumerate() {
             let key = brush.key;
-            if !scene
-                .palette
-                .groups
-                .get(&key.tile_id)
-                .is_some_and(|g| g.category == TerrainCategory::Cliff)
-            {
+            if !variants && key.variant != 0 {
                 continue;
             }
             let Some(cell) = scene
@@ -124,7 +120,7 @@ pub(super) fn choices(
                 continue;
             };
             let candidate = (cell.height, key.sub_tile, i);
-            let best = cliff_anchors
+            let best = anchors
                 .entry((key.tile_id, key.variant))
                 .or_insert(candidate);
             *best = (*best).min(candidate);
@@ -140,7 +136,7 @@ pub(super) fn choices(
                 && (subtiles || seen.insert((b.key.tile_id, b.key.variant)))
         })
         .map(|(i, b)| {
-            cliff_anchors
+            anchors
                 .get(&(b.key.tile_id, b.key.variant))
                 .map_or(i, |&(_, _, anchor)| anchor)
         })
