@@ -7,6 +7,7 @@ use ra2_map_document::{
     lighting::Profile,
     source::SourceMap,
 };
+use ra2_map_i18n::source;
 use serde::Serialize;
 use std::sync::Arc;
 use vera20k_core::rules::ini_parser::IniFile;
@@ -223,7 +224,7 @@ pub fn update_records_planned(
     let parsing = std::time::Instant::now();
     let (source, map) = SourceMap::parse_with_assets(
         old.source.name.clone(),
-        "编辑快照".into(),
+        source!(workspace.editing_snapshot).into(),
         bytes,
         after.base.reads_ares,
         &install.manager,

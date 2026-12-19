@@ -17,6 +17,7 @@
 //! promise that WAE will recognize or preserve an extended entry. Unknown colour
 //! tokens display as unmarked. Only an explicit set/clear replaces that token;
 //! reading, listing, and changing other triggers never normalize its bytes.
+use ra2_map_i18n::tr;
 
 use crate::{
     document::{MapDocument, Target},
@@ -195,7 +196,7 @@ where
             ini_edit::validate_target(SECTION, &trigger)?;
             ensure!(
                 doc.ini_value("Triggers", &trigger).is_some(),
-                "触发器不存在：{trigger}"
+                tr!(mission.trigger_does_not_exist_trigger, trigger = trigger)
             );
             let old = read(doc, &trigger).raw;
             if old.is_none() && color.is_none() {
@@ -217,7 +218,10 @@ where
                     .count();
                 ensure!(
                     physical_rows <= 1,
-                    "触发器颜色元数据存在重复条目：{trigger}"
+                    tr!(
+                        mission.duplicate_trigger_color_metadata_trigger,
+                        trigger = trigger
+                    )
                 );
                 // Keep an empty scalar on clear, not a deleted line: its original
                 // whitespace and inline comment still belong to the map author.

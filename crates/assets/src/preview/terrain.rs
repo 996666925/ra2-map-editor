@@ -6,6 +6,7 @@
 //! visibility still uses terrain_library's signed base + raw Z comparison; the
 //! displayed gray is the winning raw byte, including ExtraZ.
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use vera20k_core::assets::{pal_file::Palette, tmp_decode, tmp_file::TmpFile};
 
 use super::PreviewLimits;
@@ -40,24 +41,39 @@ pub(super) fn decode(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<TerrainFrame> {
     check(cancelled)?;
-    ensure!(bytes.len() <= limits.max_file_bytes, "TMP 文件大小超过限制");
+    ensure!(
+        bytes.len() <= limits.max_file_bytes,
+        tr!(preview.tmp_file_exceeds_size_limit)
+    );
     let width = dword(bytes, 0)?;
     let height = dword(bytes, 4)?;
     ensure!(
         width > 0 && height > 0 && width <= 255 && height <= 255,
-        "无效 TMP 模板尺寸 {width}×{height}"
+        tr!(
+            preview.invalid_tmp_template_size_width_height,
+            width = width,
+            height = height
+        )
     );
     let count = (width as usize)
         .checked_mul(height as usize)
-        .context("TMP 槽位数量溢出")?;
-    ensure!(count <= limits.max_frames, "TMP 槽位数量超过限制");
+        .context(tr!(preview.tmp_slot_count_overflow))?;
+    ensure!(
+        count <= limits.max_frames,
+        tr!(preview.tmp_slot_count_exceeds_limit)
+    );
     let table_end = count
         .checked_mul(4)
         .and_then(|n| n.checked_add(16))
-        .context("TMP 偏移表尺寸溢出")?;
-    let table = bytes.get(16..table_end).context("TMP 偏移表不完整")?;
+        .context(tr!(preview.tmp_offset_table_size_overflow))?;
+    let table = bytes
+        .get(16..table_end)
+        .context(tr!(preview.incomplete_tmp_offset_table))?;
     let canvas = [dword(bytes, 8)?, dword(bytes, 12)?];
-    ensure!(canvas[0] >= 4 && canvas[1] >= 2, "TMP 基础单块尺寸过小");
+    ensure!(
+        canvas[0] >= 4 && canvas[1] >= 2,
+        tr!(preview.tmp_base_tile_too_small)
+    );
     pixel_count(canvas, limits)?;
 
     // Charge file bytes and an upper bound for metadata BEFORE collecting slots.
@@ -70,7 +86,7 @@ pub(super) fn decode(
                 Option<vera20k_core::assets::tmp_file::TmpTile>,
             >())
         })
-        .context("TMP 工作集尺寸溢出")?;
+        .context(tr!(preview.tmp_working_set_size_overflow))?;
     let mut working = bytes.len();
     charge(&mut working, metadata, limits)?;
     let mut available = Vec::new();
@@ -82,14 +98,23 @@ pub(super) fn decode(
         }
     }
     let index = if index == usize::MAX || (index == 0 && available.first() != Some(&0)) {
-        *available.first().context("TMP 模板没有可用子块")?
+        *available
+            .first()
+            .context(tr!(preview.tmp_template_no_available_subtiles))?
     } else {
         index
     };
-    ensure!(index < count, "TMP 子块 {index} 越界（共 {count} 个槽位）");
+    ensure!(
+        index < count,
+        tr!(
+            preview.tmp_subtile_index_out_range_count,
+            index = index,
+            count = count
+        )
+    );
     ensure!(
         available.binary_search(&index).is_ok(),
-        "TMP 子块 {index} 是空槽"
+        tr!(preview.tmp_subtile_index_empty, index = index)
     );
 
     let mut parts = Vec::new();
@@ -102,16 +127,21 @@ pub(super) fn decode(
         check(cancelled)?;
         let file_offset = dword(table, slot * 4)? as usize;
         // A nonzero offset must point past the complete file header/table.
-        ensure!(file_offset >= table_end, "TMP 子块偏移指向头部或偏移表");
+        ensure!(
+            file_offset >= table_end,
+            tr!(preview.tmp_subtile_offset_points_header_offset)
+        );
         let cell = bytes
             .get(file_offset..)
             .and_then(|v| v.get(..52))
-            .context("TMP 子块头不完整")?;
+            .context(tr!(preview.incomplete_tmp_subtile_header))?;
         let (size, offset) = cell_bounds(cell, canvas)?;
         let pixels = pixel_count(size, limits)?;
         charge(
             &mut working,
-            pixels.checked_mul(6).context("TMP 工作集尺寸溢出")?,
+            pixels
+                .checked_mul(6)
+                .context(tr!(preview.tmp_working_set_size_overflow))?,
             limits,
         )?;
         // Exact terrain_library placement: fixed RA2 30/15 steps, not stored
@@ -139,12 +169,12 @@ pub(super) fn decode(
         });
     }
     let size = [
-        u32::try_from(bounds[2] - bounds[0]).context("TMP 模板宽度溢出")?,
-        u32::try_from(bounds[3] - bounds[1]).context("TMP 模板高度溢出")?,
+        u32::try_from(bounds[2] - bounds[0]).context(tr!(preview.tmp_template_width_overflow))?,
+        u32::try_from(bounds[3] - bounds[1]).context(tr!(preview.tmp_template_height_overflow))?,
     ];
     let offset = [
-        i32::try_from(bounds[0]).context("TMP 模板 X 原点溢出")?,
-        i32::try_from(bounds[1]).context("TMP 模板 Y 原点溢出")?,
+        i32::try_from(bounds[0]).context(tr!(preview.tmp_template_x_origin_overflow))?,
+        i32::try_from(bounds[1]).context(tr!(preview.tmp_template_y_origin_overflow))?,
     ];
     let pixels = pixel_count(size, limits)?;
     // Whole canvas: RGBA + signed Z. Must fit together with the conservative
@@ -152,7 +182,9 @@ pub(super) fn decode(
     if whole_template {
         charge(
             &mut working,
-            pixels.checked_mul(8).context("TMP 画布尺寸溢出")?,
+            pixels
+                .checked_mul(8)
+                .context(tr!(preview.tmp_canvas_size_overflow))?,
             limits,
         )?;
     }
@@ -179,12 +211,12 @@ pub(super) fn decode(
         ensure!(
             [tile.pixel_width, tile.pixel_height] == part.size
                 && [tile.offset_x, tile.offset_y] == part.offset,
-            "TMP 引擎尺寸与预检不一致"
+            tr!(preview.tmp_dimensions_engine_differ_preflight)
         );
         let cell_pixels = pixel_count(part.size, limits)?;
         ensure!(
             tile.pixels.len() == cell_pixels && tile.depth.len() == cell_pixels,
-            "TMP 引擎像素数量与尺寸不符"
+            tr!(preview.tmp_pixel_count_engine_does_not)
         );
         check(cancelled)?;
         let single = TmpFile {
@@ -199,10 +231,12 @@ pub(super) fn decode(
         // checks cancellation on EVERY row, as well as between engine calls.
         let mut cell_rgba = single.tile_to_rgba(0, palette)?;
         check(cancelled)?;
-        let tile = single.tiles[0].as_ref().context("TMP 引擎返回空槽")?;
+        let tile = single.tiles[0]
+            .as_ref()
+            .context(tr!(preview.tmp_engine_returned_empty_slot))?;
         ensure!(
             cell_rgba.len() == cell_pixels * 4,
-            "TMP 引擎 RGBA 数量与尺寸不符"
+            tr!(preview.number_rgba_values_tmp_engine_does)
         );
         let left = (part.position[0] - bounds[0]) as usize;
         let top = (part.position[1] - bounds[1]) as usize;
@@ -236,7 +270,7 @@ pub(super) fn decode(
                 .into_iter()
                 .next()
                 .flatten()
-                .context("TMP 引擎返回空槽")?
+                .context(tr!(preview.tmp_engine_returned_empty_slot))?
                 .pixels;
         }
     }
@@ -263,11 +297,12 @@ fn cell_bounds(cell: &[u8], canvas: [u32; 2]) -> Result<([u32; 2], [i32; 2])> {
                 i64::from(dword(cell, extra)? as i32) - i64::from(dword(cell, stored)? as i32);
             ensure!(
                 i32::try_from(relative).is_ok(),
-                "TMP extra 平面相对偏移溢出"
+                tr!(preview.relative_offset_overflow_tmp_extra_plane)
             );
             let min = 0i64.min(relative);
             let max = i64::from(canvas[axis]).max(relative + i64::from(dword(cell, span)?));
-            size[axis] = u32::try_from(max - min).context("TMP extra 平面尺寸溢出")?;
+            size[axis] =
+                u32::try_from(max - min).context(tr!(preview.tmp_extra_plane_size_overflow))?;
             offset[axis] = i32::try_from(min)?;
         }
     }
@@ -277,27 +312,36 @@ fn cell_bounds(cell: &[u8], canvas: [u32; 2]) -> Result<([u32; 2], [i32; 2])> {
 fn pixel_count(size: [u32; 2], limits: PreviewLimits) -> Result<usize> {
     ensure!(
         size[0] <= limits.max_dimension && size[1] <= limits.max_dimension,
-        "预览尺寸 {}×{} 超过边长限制 {}",
-        size[0],
-        size[1],
-        limits.max_dimension
+        tr!(
+            preview.preview_size_width_height_exceeds_maximum,
+            width = size[0],
+            height = size[1],
+            limit = limits.max_dimension
+        )
     );
     let pixels = u64::from(size[0]) * u64::from(size[1]);
     ensure!(
         pixels <= limits.max_pixels as u64 && pixels <= (usize::MAX / 8) as u64,
-        "预览像素数量 {pixels} 超过限制 {}",
-        limits.max_pixels
+        tr!(
+            preview.preview_pixel_count_pixels_exceeds_limit,
+            pixels = pixels,
+            limit = limits.max_pixels
+        )
     );
     Ok(pixels as usize)
 }
 
 fn charge(working: &mut usize, bytes: usize, limits: PreviewLimits) -> Result<()> {
-    *working = working.checked_add(bytes).context("TMP 工作集尺寸溢出")?;
+    *working = working
+        .checked_add(bytes)
+        .context(tr!(preview.tmp_working_set_size_overflow))?;
     ensure!(
         *working <= limits.max_cached_bytes,
-        "TMP 累计工作集 {} 字节超过限制 {}",
-        *working,
-        limits.max_cached_bytes
+        tr!(
+            preview.tmp_working_set_size_bytes_exceeds,
+            size = *working,
+            limit = limits.max_cached_bytes
+        )
     );
     Ok(())
 }
@@ -310,17 +354,19 @@ fn zeroed(len: usize) -> Result<Vec<u8>> {
 }
 
 fn dword(bytes: &[u8], offset: usize) -> Result<u32> {
-    let end = offset.checked_add(4).context("TMP 资源头偏移溢出")?;
+    let end = offset
+        .checked_add(4)
+        .context(tr!(preview.tmp_header_offset_overflow))?;
     Ok(u32::from_le_bytes(
         bytes
             .get(offset..end)
-            .context("TMP 资源头不完整")?
+            .context(tr!(preview.incomplete_tmp_header))?
             .try_into()?,
     ))
 }
 
 fn check(cancelled: &dyn Fn() -> bool) -> Result<()> {
-    ensure!(!cancelled(), "预览请求已取消");
+    ensure!(!cancelled(), tr!(preview.preview_request_canceled));
     Ok(())
 }
 

@@ -1,22 +1,86 @@
 //! Room defaults and forced options shared by the GUI and external Agents.
 use crate::document::MapDocument;
+use ra2_map_i18n::{source, tr};
 use std::collections::BTreeMap;
 pub const FIELDS: [(&str, &str, i32, i32, i32, bool); 15] = [
-    ("GameSpeed", "游戏速度", 1, 0, 6, false),
-    ("Credits", "初始资金", 10000, 0, 1_000_000, false),
-    ("UnitCount", "初始单位数", 0, 0, 100, false),
-    ("TechLevel", "科技等级", 10, 1, 10, false),
-    ("ShortGame", "短局", 0, 0, 1, true),
-    ("Bases", "开局给基地车", 1, 0, 1, true),
-    ("BridgeDestroy", "桥能被炸毁", 1, 0, 1, true),
-    ("Superweapons", "超级武器", 1, 0, 1, true),
-    ("BuildOffAlly", "能在盟友建筑旁边建造", 0, 0, 1, true),
-    ("Crates", "随机箱子", 0, 0, 1, true),
-    ("MCVRedeploy", "基地车能重新打包", 1, 0, 1, true),
-    ("FogOfWar", "战争迷雾", 0, 0, 1, true),
-    ("MultiEngineer", "多工程师占领", 0, 0, 1, true),
-    ("HarvesterTruce", "矿车不会被攻击", 0, 0, 1, true),
-    ("AlliesAllowed", "游戏里可以结盟", 0, 0, 1, true),
+    ("GameSpeed", source!(playtest.game_speed), 1, 0, 6, false),
+    (
+        "Credits",
+        source!(settings.starting_credits),
+        10000,
+        0,
+        1_000_000,
+        false,
+    ),
+    (
+        "UnitCount",
+        source!(settings.starting_units),
+        0,
+        0,
+        100,
+        false,
+    ),
+    ("TechLevel", source!(playtest.tech_level), 10, 1, 10, false),
+    ("ShortGame", source!(settings.short_game), 0, 0, 1, true),
+    ("Bases", source!(settings.start_mcv), 1, 0, 1, true),
+    (
+        "BridgeDestroy",
+        source!(settings.destroyable_bridges_hint),
+        1,
+        0,
+        1,
+        true,
+    ),
+    (
+        "Superweapons",
+        source!(playtest.superweapons),
+        1,
+        0,
+        1,
+        true,
+    ),
+    (
+        "BuildOffAlly",
+        source!(settings.build_near_allied_structures),
+        0,
+        0,
+        1,
+        true,
+    ),
+    ("Crates", source!(common.random_crates), 0, 0, 1, true),
+    (
+        "MCVRedeploy",
+        source!(settings.redeployable_mcv),
+        1,
+        0,
+        1,
+        true,
+    ),
+    ("FogOfWar", source!(settings.fog_war), 0, 0, 1, true),
+    (
+        "MultiEngineer",
+        source!(settings.multi_engineer_capture),
+        0,
+        0,
+        1,
+        true,
+    ),
+    (
+        "HarvesterTruce",
+        source!(settings.harvester_truce_hint),
+        0,
+        0,
+        1,
+        true,
+    ),
+    (
+        "AlliesAllowed",
+        source!(settings.game_allying),
+        0,
+        0,
+        1,
+        true,
+    ),
 ];
 const CHECKS: [(&str, &str); 8] = [
     ("chkShortGame", "ShortGame"),
@@ -64,13 +128,15 @@ impl Draft {
         let field = FIELDS
             .iter()
             .find(|f| f.0.eq_ignore_ascii_case(key))
-            .ok_or_else(|| anyhow::anyhow!("Unknown room option: {key}"))?;
+            .ok_or_else(|| anyhow::anyhow!(tr!(settings.unknown_room_option_key, key = key)))?;
         anyhow::ensure!(
             value.is_none_or(|v| (field.3..=field.4).contains(&v)),
-            "Room option {} must be in {}..={}",
-            field.0,
-            field.3,
-            field.4
+            tr!(
+                settings.room_option_key_min_max,
+                key = field.0,
+                min = field.3,
+                max = field.4
+            )
         );
         let values = if forced {
             &mut self.forced
@@ -170,13 +236,12 @@ impl Draft {
     pub fn apply(&self, doc: &mut MapDocument) -> anyhow::Result<()> {
         for values in [&self.defaults, &self.forced] {
             for (key, value) in values {
-                let field = FIELDS
-                    .iter()
-                    .find(|f| f.0 == key)
-                    .ok_or_else(|| anyhow::anyhow!("Unknown room option: {key}"))?;
+                let field = FIELDS.iter().find(|f| f.0 == key).ok_or_else(|| {
+                    anyhow::anyhow!(tr!(settings.unknown_room_option_key, key = key))
+                })?;
                 anyhow::ensure!(
                     value.is_none_or(|v| (field.3..=field.4).contains(&v)),
-                    "Room option {key} is out of range"
+                    tr!(settings.room_option_key_out_range, key = key)
                 );
             }
         }

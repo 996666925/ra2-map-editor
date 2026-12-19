@@ -66,7 +66,7 @@ pub(super) fn show(
                 if ui
                     .add_sized(
                         [48., 32.],
-                        egui::Button::selectable(!preview_only, tr!("设计")),
+                        egui::Button::selectable(!preview_only, tr!(layout.design)),
                     )
                     .clicked()
                 {
@@ -75,9 +75,9 @@ pub(super) fn show(
                 if ui
                     .add_sized(
                         [48., 32.],
-                        egui::Button::selectable(preview_only, tr!("预览")),
+                        egui::Button::selectable(preview_only, tr!(common.preview)),
                     )
-                    .on_hover_text(tr!("隐藏编辑辅助线，查看界面布局"))
+                    .on_hover_text(tr!(layout.hide_editing_guides_preview_interface_layout))
                     .clicked()
                 {
                     preview_only = true;
@@ -99,24 +99,24 @@ pub(super) fn show(
                             ui.selectable_value(&mut preset, index, name);
                         }
                         ui.separator();
-                        ui.selectable_value(&mut preset, PRESETS.len(), tr!("自定义尺寸"));
+                        ui.selectable_value(&mut preset, PRESETS.len(), tr!(layout.custom_size));
                         if preset == PRESETS.len() {
                             let mut size = screen_size(&ctx);
                             ui.horizontal(|ui| {
-                                ui.label(tr!("宽"));
+                                ui.label(tr!(layout.width));
                                 ui.add(
                                     egui::DragValue::new(&mut size.x)
                                         .range(320.0..=7680.0)
                                         .speed(1.0),
                                 )
-                                .accessible_name(tr!("画布宽度"));
-                                ui.label(tr!("高"));
+                                .accessible_name(tr!(layout.artboard_width));
+                                ui.label(tr!(layout.height));
                                 ui.add(
                                     egui::DragValue::new(&mut size.y)
                                         .range(200.0..=4320.0)
                                         .speed(1.0),
                                 )
-                                .accessible_name(tr!("画布高度"));
+                                .accessible_name(tr!(layout.artboard_height));
                             });
                             ctx.data_mut(|data| {
                                 data.insert_temp(egui::Id::unique(CUSTOM_SIZE_ID), size)
@@ -124,11 +124,11 @@ pub(super) fn show(
                         }
                     })
                     .response
-                    .accessible_name(tr!("画布尺寸"));
+                    .accessible_name(tr!(layout.artboard_size));
                 ctx.data_mut(|data| data.insert_temp(egui::Id::unique(PREVIEW_SIZE_ID), preset));
                 if ui
-                    .add_sized([80., 32.], egui::Button::new(tr!("适合窗口")))
-                    .on_hover_text(tr!("适合窗口 · Home"))
+                    .add_sized([80., 32.], egui::Button::new(tr!(layout.fit)))
+                    .on_hover_text(tr!(layout.fit_window_home))
                     .clicked()
                 {
                     fit_view = true;
@@ -145,8 +145,8 @@ pub(super) fn show(
                         [32., 32.],
                         egui::Button::new(egui::RichText::new("−").size(18.)),
                     )
-                    .accessible_name(tr!("缩小"))
-                    .on_hover_text(tr!("缩小"))
+                    .accessible_name(tr!(layout.zoom_out))
+                    .on_hover_text(tr!(layout.zoom_out))
                     .clicked()
                 {
                     zoom = (zoom / 1.25).max(0.1);
@@ -169,27 +169,27 @@ pub(super) fn show(
                         }
                     })
                     .response
-                    .accessible_name(tr!("画布缩放"));
+                    .accessible_name(tr!(layout.artboard_zoom));
                 if ui
                     .add_sized(
                         [32., 32.],
                         egui::Button::new(egui::RichText::new("+").size(18.)),
                     )
-                    .accessible_name(tr!("放大"))
-                    .on_hover_text(tr!("放大"))
+                    .accessible_name(tr!(layout.zoom))
+                    .on_hover_text(tr!(layout.zoom))
                     .clicked()
                 {
                     zoom = (zoom * 1.25).min(16.);
                 }
                 ui.separator();
                 if ui
-                    .add_sized([48., 32.], egui::Button::selectable(grid, tr!("网格")))
+                    .add_sized([48., 32.], egui::Button::selectable(grid, tr!(layout.grid)))
                     .clicked()
                 {
                     grid = !grid;
                 }
                 if ui
-                    .add_sized([48., 32.], egui::Button::selectable(snap, tr!("吸附")))
+                    .add_sized([48., 32.], egui::Button::selectable(snap, tr!(layout.snap)))
                     .clicked()
                 {
                     snap = !snap;
@@ -203,7 +203,7 @@ pub(super) fn show(
                         }
                     })
                     .response
-                    .accessible_name(tr!("网格间距"));
+                    .accessible_name(tr!(layout.grid_spacing));
             });
         });
     let size = screen_size(&ctx);
@@ -365,15 +365,15 @@ pub(super) fn show(
     set_selected_part(&ctx, selected);
     if !preview_only {
         response.context_menu(|ui| {
-            ui.label(tr!("添加组件"));
+            ui.label(tr!(layout.add_component));
             for (kind, label) in [
-                (ComponentKind::Text, tr!("文本")),
-                (ComponentKind::Button, tr!("按钮")),
-                (ComponentKind::Image, tr!("图片")),
-                (ComponentKind::Bar, tr!("进度条")),
-                (ComponentKind::List, tr!("列表")),
-                (ComponentKind::Row, tr!("横向容器")),
-                (ComponentKind::Column, tr!("纵向容器")),
+                (ComponentKind::Text, tr!(layout.text)),
+                (ComponentKind::Button, tr!(layout.button)),
+                (ComponentKind::Image, tr!(layout.image)),
+                (ComponentKind::Bar, tr!(layout.progress_bar)),
+                (ComponentKind::List, tr!(layout.list)),
+                (ComponentKind::Row, tr!(layout.row)),
+                (ComponentKind::Column, tr!(layout.vertical_container)),
             ] {
                 if ui.button(label).clicked() {
                     let index = add_part(draft, None, kind);
@@ -429,7 +429,7 @@ pub(super) fn show(
                     );
                 } else {
                     ui.label(
-                        egui::RichText::new(tr!("画布"))
+                        egui::RichText::new(tr!(layout.artboard))
                             .size(11.)
                             .color(crate::ui_theme::MUTED),
                     );
@@ -607,7 +607,7 @@ fn empty_artboard(
         |ui| {
             ui.add_space(12.);
             ui.label(
-                egui::RichText::new(tr!("空白界面"))
+                egui::RichText::new(tr!(layout.blank_interface))
                     .size(19.)
                     .color(crate::ui_theme::TEXT),
             );
@@ -616,10 +616,10 @@ fn empty_artboard(
                 if width >= 280. {
                     ui.add_space(((ui.available_width() - 254.) * 0.5).max(0.));
                 }
-                if ui.button(tr!("＋ 添加文本组件")).clicked() {
+                if ui.button(tr!(layout.add_text)).clicked() {
                     added = Some(add_part(draft, None, ComponentKind::Text));
                 }
-                if ui.button(tr!("＋ 添加按钮组件")).clicked() {
+                if ui.button(tr!(layout.add_button)).clicked() {
                     added = Some(add_part(draft, None, ComponentKind::Button));
                 }
             };
@@ -629,11 +629,11 @@ fn empty_artboard(
                 ui.horizontal(add_buttons);
             }
             ui.add_space(8.);
-            ui.menu_button(tr!("从布局模板开始"), |ui| {
+            ui.menu_button(tr!(layout.start_layout_template), |ui| {
                 for (template, label) in [
-                    (0, tr!("任务信息")),
-                    (1, tr!("底部操作栏")),
-                    (2, tr!("资源状态")),
+                    (0, tr!(layout.mission_information)),
+                    (1, tr!(layout.bottom_action_bar)),
+                    (2, tr!(layout.resource_status)),
                 ] {
                     if ui.button(label).clicked() {
                         added = Some(add_template(draft, template));

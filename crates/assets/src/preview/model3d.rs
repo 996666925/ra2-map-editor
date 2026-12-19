@@ -3,6 +3,7 @@
 pub use super::model3d_game::{GameClipPose3d, ModelPart};
 use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Vec3};
+use ra2_map_i18n::Message;
 use std::sync::Arc;
 pub use vera20k_core::{
     assets::model_file::{Model, ModelBounds, ModelImage},
@@ -477,7 +478,7 @@ pub struct ModelScene3d {
     pub animation_bounds: Option<ModelBounds>,
     pub sidecars: ModelSidecars3d,
     pub dependencies: Vec<ModelDependency3d>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Message>,
     /// Conservative request ledger, including source/parser/codec peak.
     /// Not measured resident bytes or GPU memory. GPU must budget uploads/mips.
     pub memory_bytes: usize,

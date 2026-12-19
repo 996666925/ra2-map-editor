@@ -14,7 +14,7 @@ pub fn picker(
     let custom_id = id.with("custom");
     let mut custom = ui.data(|d| d.get_temp::<bool>(custom_id).unwrap_or(false));
     let selected = if value.is_empty() {
-        tr!("使用默认值").to_owned()
+        tr!(common.use_default).to_owned()
     } else {
         choices
             .iter()
@@ -24,7 +24,7 @@ pub fn picker(
                 |(token, label)| format!("{token} · {label}"),
             )
     };
-    let button_text = tr!("自定义…");
+    let button_text = tr!(common.custom);
     let button_width = (ui
         .painter()
         .layout_no_wrap(
@@ -56,10 +56,10 @@ pub fn picker(
                                     .data(|d| d.get_temp::<String>(search_id).unwrap_or_default());
                                 ui.add(
                                     egui::TextEdit::singleline(&mut filter)
-                                        .hint_text(tr!("搜索名称或编号…")),
+                                        .hint_text(tr!(common.search_name_id)),
                                 )
-                                .accessible_name(tr!("搜索{arg0}", arg0 = name));
-                                ui.selectable_value(value, String::new(), tr!("使用默认值"));
+                                .accessible_name(tr!(common.search_field, arg0 = name));
+                                ui.selectable_value(value, String::new(), tr!(common.use_default));
                                 let lower = filter.to_lowercase();
                                 for (token, label) in choices
                                     .iter()

@@ -30,7 +30,7 @@ impl Plan {
                     .object_types
                     .get(&record.section)
                     .is_some_and(|types| types.contains(&draft.type_id)),
-                tr!("对象类型不在当前目录中")
+                tr!(editing.object_type_not_found_current_catalog)
             );
         }
         let old = record.fields();
@@ -51,7 +51,7 @@ impl Plan {
                             .owner
                             .bytes()
                             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')),
-                tr!("所属方必须是 ASCII ID")
+                tr!(editing.house_ascii_id)
             );
             for (index, value) in [
                 (0, draft.owner.clone()),
@@ -71,17 +71,19 @@ impl Plan {
                 {
                     match field.kind {
                         Kind::Number(min, max) => {
-                            let number = value.parse::<i32>().context(tr!("属性必须为整数"))?;
+                            let number = value
+                                .parse::<i32>()
+                                .context(tr!(editing.property_integer))?;
                             ensure!(
                                 (min..=max).contains(&number),
                                 "{}",
-                                tr!("{arg0} 超出范围", arg0 = crate::i18n::text(field.name))
+                                tr!(editing.out_range, arg0 = crate::i18n::text(field.name))
                             );
                         }
                         Kind::Flag => {
                             ensure!(
                                 matches!(value.as_str(), "0" | "1"),
-                                tr!("布尔标志须为 0 或 1")
+                                tr!(editing.boolean_flags_0_1)
                             )
                         }
                         Kind::Text => {
@@ -89,7 +91,7 @@ impl Plan {
                                 ensure!(
                                     value.eq_ignore_ascii_case("None")
                                         || vera20k_core::rules::mission_data::MissionType::from_map_name(value).is_some(),
-                                    tr!("初始任务名称无效")
+                                    tr!(editing.invalid_initial_mission_name)
                                 );
                             }
                         }
@@ -127,10 +129,10 @@ impl Plan {
                 .as_deref()
                 .map(|infantry| -> Result<_> {
                     let count = garrison_capacity(scene, &draft.type_id)
-                        .context(tr!("这类建筑没有可用的驻军容量"))?;
+                        .context(tr!(editing.building_type_no_usable_garrison_capacity))?;
                     ensure!(
                         can_garrison(scene, infantry),
-                        tr!("请选择具有驻军能力的步兵")
+                        tr!(editing.select_infantry_garrison_building)
                     );
                     Ok((infantry.to_owned(), count))
                 })

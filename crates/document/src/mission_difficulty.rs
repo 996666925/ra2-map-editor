@@ -9,6 +9,7 @@ use super::copy_safety::{audit_copies, number, rows, tokens};
 use super::{Kind, authoring, graph, ids, next_id, references, same_id, schema};
 use crate::document::MapDocument;
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::{source, tr};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
@@ -169,42 +170,49 @@ pub fn preview(doc: &MapDocument, request: &Request) -> Result<Preview> {
 pub fn apply(doc: &mut MapDocument, preview: &Preview) -> Result<String> {
     ensure!(
         identity(doc) == preview.identity,
-        "难度迁移预览已失效，请重新预览"
+        tr!(mission.difficulty_migration_preview_expired_preview)
     );
     ensure!(
         preview.can_apply(),
-        "迁移涉及共享或无法检查的依赖，请改用独立依赖或取消对应映射"
+        tr!(mission.migration_affects_shared_dependencies)
     );
     doc.atomic(|doc| {
         let plan = build(doc, &preview.request)?;
-        ensure!(plan == preview.plan, "难度副本或迁移位置已变化，请重新预览");
+        ensure!(
+            plan == preview.plan,
+            tr!(mission.difficulty_copy_migration_location_changed)
+        );
         write_changes(doc, &plan)?;
         Ok(plan.trigger)
     })
 }
 
 fn mappings(request: &Request) -> Result<BTreeMap<u32, u32>> {
-    ensure!(request.difficulty < 3, "难度须为 0、1 或 2");
+    ensure!(request.difficulty < 3, tr!(mission.difficulty_0_1_2));
     let in_range = |value: u32| (value as usize) < crate::campaign::GLOBAL_COUNT;
     ensure!(
         request.global_catalog.iter().all(|v| in_range(*v)),
-        "全局变量目录含越界编号"
+        tr!(mission.global_variable_catalog_contains_out_range)
     );
     let mut result = BTreeMap::new();
     for mapping in &request.mappings {
         ensure!(
             in_range(mapping.source) && in_range(mapping.target),
-            "全局变量须为 0～49"
+            tr!(common.global_variable_0_49)
         );
         ensure!(
             request.global_catalog.contains(&mapping.target),
-            "目标全局变量不在调用者目录中：{}",
-            mapping.target
+            tr!(
+                mission.target_global_variable_target_missing,
+                target = mapping.target
+            )
         );
         ensure!(
             result.insert(mapping.source, mapping.target).is_none(),
-            "源全局变量重复映射：{}",
-            mapping.source
+            tr!(
+                mission.source_global_variable_source_mapped_more,
+                source = mapping.source
+            )
         );
     }
     Ok(result)
@@ -228,7 +236,7 @@ fn build(doc: &mut MapDocument, request: &Request) -> Result<Plan> {
     let source = ids(doc, Kind::Trigger)
         .into_iter()
         .find(|id| same_id(Kind::Trigger, id, &request.trigger))
-        .context("源触发器不存在")?;
+        .context(tr!(mission.source_trigger_does_not_exist))?;
     super::copy_safety::preflight(doc)?;
     let trigger = next_id(doc, Kind::Trigger);
     // Use the allocation-returning primitive beneath duplicate_variant so the
@@ -269,12 +277,12 @@ fn build(doc: &mut MapDocument, request: &Request) -> Result<Plan> {
     )?;
     let raw = doc
         .ini_value("Triggers", &trigger)
-        .context("副本触发器不存在")?;
+        .context(tr!(mission.copied_trigger_does_not_exist))?;
     let mut columns = raw
         .split(|b| *b == b',')
         .map(<[u8]>::to_vec)
         .collect::<Vec<_>>();
-    ensure!(columns.len() >= 7, "触发器 header 格式不完整");
+    ensure!(columns.len() >= 7, tr!(mission.trigger_header_incomplete));
     // Same root presentation as authoring::duplicate_variant, without decoding.
     columns[2].extend_from_slice(
         [
@@ -352,7 +360,7 @@ fn scan(
                 section: section.into(),
                 key: key.into(),
                 instruction,
-                reason: "未知指令或非标准参数布局；字节保留，未检查全局引用".into(),
+                reason: source!(mission.unknown_instruction_nonstandard_parameter).into(),
             });
             return Ok(());
         };
@@ -363,13 +371,22 @@ fn scan(
         {
             let range = fields
                 .get(parameter.index)
-                .context("全局引用字段缺失")?
+                .context(tr!(mission.missing_global_reference_field))?
                 .clone();
-            let source: u32 = number(raw, &range)
-                .with_context(|| format!("{section}/{key}: 全局变量编号无效"))?;
+            let source: u32 = number(raw, &range).with_context(|| {
+                tr!(
+                    mission.section_key_invalid_global_variable_id,
+                    section = section,
+                    key = key
+                )
+            })?;
             ensure!(
                 (source as usize) < crate::campaign::GLOBAL_COUNT,
-                "{section}/{key}: 全局变量超出 0～49"
+                tr!(
+                    mission.section_key_global_variable_id_outside,
+                    section = section,
+                    key = key
+                )
             );
             let Some(&target) = mapping.get(&source) else {
                 continue;
@@ -403,7 +420,9 @@ fn scan(
     match node.kind {
         Kind::Trigger => {
             for (section, event) in [("Events", true), ("Actions", false)] {
-                let raw = doc.ini_value(section, &node.id).context("触发器指令缺失")?;
+                let raw = doc
+                    .ini_value(section, &node.id)
+                    .context(tr!(mission.missing_trigger_instructions))?;
                 for (row, parsed) in rows(&raw, event)?.into_iter().enumerate() {
                     let opcode = schema::opcode(event, parsed.opcode);
                     let compatible =
@@ -458,7 +477,7 @@ fn write_changes(doc: &mut MapDocument, plan: &Plan) -> Result<()> {
             plan.allocations
                 .iter()
                 .any(|a| a.target == change.location.definition),
-            "不能修改共享原始依赖"
+            tr!(mission.shared_original_dependencies_cannot_modified)
         );
         groups
             .entry((&change.location.section, &change.location.key))
@@ -466,13 +485,15 @@ fn write_changes(doc: &mut MapDocument, plan: &Plan) -> Result<()> {
             .push(change);
     }
     for ((section, key), mut changes) in groups {
-        let mut raw = doc.ini_value(section, key).context("迁移目标不存在")?;
+        let mut raw = doc
+            .ini_value(section, key)
+            .context(tr!(mission.migration_target_does_not_exist))?;
         changes.sort_by_key(|c| c.location.bytes.start);
         for change in changes.into_iter().rev() {
             let range = change.location.bytes.clone();
             ensure!(
                 raw.get(range.clone()) == Some(change.before.as_slice()),
-                "迁移操作数已变化"
+                tr!(mission.migration_operand_changed)
             );
             raw.splice(range, change.after.iter().copied());
         }

@@ -1,5 +1,6 @@
 //! Original map bytes and metadata, independent of rendering and game resources.
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -31,14 +32,16 @@ impl MapInput {
     }
     pub fn validate(&self) -> Result<()> {
         match self {
-            Self::Disk { path } => ensure!(!path.as_os_str().is_empty(), "Map path is empty"),
+            Self::Disk { path } => {
+                ensure!(!path.as_os_str().is_empty(), tr!(document.map_path_empty))
+            }
             Self::Archive { name } | Self::Bundled { name } => {
                 ensure!(
                     !name.is_empty()
                         && name != "."
                         && name != ".."
                         && !name.contains(['/', '\\', ':', '\0']),
-                    "Archive or bundled map requires a single member name"
+                    tr!(document.archive_bundled_map_requires_single_member)
                 );
             }
         }
@@ -75,8 +78,12 @@ impl SourceMap {
         ares: bool,
     ) -> Result<(Self, MapFile)> {
         let _dialect = vera20k_core::rules::ares_switch::read_ares_way(ares);
-        ensure!(bytes.len() <= MAX_SOURCE_BYTES, "地图原文超过 32 MiB 上限");
-        let map = map_file::load_from_bytes(bytes.clone()).context("地图解析失败")?;
+        ensure!(
+            bytes.len() <= MAX_SOURCE_BYTES,
+            tr!(document.map_source_exceeds_32_mib)
+        );
+        let map =
+            map_file::load_from_bytes(bytes.clone()).context(tr!(document.failed_parse_map))?;
         Self::from_parsed_map(name, origin, bytes, ares, map)
     }
 
@@ -92,8 +99,12 @@ impl SourceMap {
         assets: &vera20k_core::assets::asset_manager::AssetManager,
     ) -> Result<(Self, MapFile)> {
         let _dialect = vera20k_core::rules::ares_switch::read_ares_way(ares);
-        ensure!(bytes.len() <= MAX_SOURCE_BYTES, "地图原文超过 32 MiB 上限");
-        let physical = map_file::load_from_bytes(bytes.clone()).context("地图解析失败")?;
+        ensure!(
+            bytes.len() <= MAX_SOURCE_BYTES,
+            tr!(document.map_source_exceeds_32_mib)
+        );
+        let physical =
+            map_file::load_from_bytes(bytes.clone()).context(tr!(document.failed_parse_map))?;
         let (expanded, _) = vera20k_core::rules::retail_sources::expand_ini_with_assets(
             assets,
             physical.ini,
@@ -104,8 +115,9 @@ impl SourceMap {
             },
         )
         .map_err(anyhow::Error::msg)
-        .context("地图 INI 指令展开失败")?;
-        let map = MapFile::from_ini(expanded.ini).context("解析展开后的地图失败")?;
+        .context(tr!(document.failed_expand_map_ini_directives))?;
+        let map =
+            MapFile::from_ini(expanded.ini).context(tr!(document.failed_parse_expanded_map))?;
         Self::from_parsed_map(name, origin, bytes, ares, map)
     }
 
@@ -167,7 +179,12 @@ impl SourceMap {
             .write(true)
             .create_new(true)
             .open(path)
-            .with_context(|| format!("无法创建副本（目标必须不存在）：{}", path.display()))?;
+            .with_context(|| {
+                tr!(
+                    document.cannot_create_copy_path_destination_not,
+                    path = path.display()
+                )
+            })?;
         file.write_all(&self.bytes)?;
         file.sync_all()?;
         Ok(())

@@ -77,6 +77,39 @@ fn image(
 }
 
 #[test]
+fn reused_picture_worker_switches_language_per_request() {
+    let mut worker = Worker::default();
+    let main = png([2, 1], [11, 22, 33, 255]);
+    let tiny = Limits {
+        max_dimension: 1,
+        ..limits()
+    };
+    let _child = ra2_map_i18n::enter(Language::Chinese);
+    for language in [Language::English, Language::Chinese] {
+        let (packet, sample, expected) = {
+            let _host = ra2_map_i18n::enter(language);
+            (
+                encode_open(1, tiny, &main, None).unwrap(),
+                encode_sample(1, 0, PictureView::Color).unwrap(),
+                ra2_map_i18n::tr!(
+                    preview.image_size_width_height_exceeds_maximum,
+                    width = 2,
+                    height = 1,
+                    limit = 1
+                ),
+            )
+        };
+        error(&mut worker, packet, 1, &expected);
+        assert_eq!(ra2_map_i18n::selected_language(), Language::Chinese);
+        let (header, _) = metadata::<RequestHeader>(&sample, MAX_REQUEST_BYTES).unwrap();
+        assert_eq!(header.language(), language);
+    }
+    let legacy = request(sample_header(1), &[]);
+    let (header, _) = metadata::<RequestHeader>(&legacy, MAX_REQUEST_BYTES).unwrap();
+    assert_eq!(header.language(), Language::default());
+}
+
+#[test]
 fn constants_limits_and_headers_are_bounded() {
     assert_eq!(CLI_FLAG, "--__picture-worker");
     assert_eq!(MAX_REQUEST_BYTES, (64 << 20) + (64 << 10));

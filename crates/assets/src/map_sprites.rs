@@ -1,4 +1,5 @@
 //! Map-sized idle appearances, prepared on the resource worker, never in the UI.
+use ra2_map_i18n::deferred;
 pub(crate) mod building;
 mod model_material;
 #[cfg(test)]
@@ -950,32 +951,33 @@ pub(crate) fn model_frames(
     let (_, declaration) = catalog
         .art
         .resolve_declared_model(id, image)
-        .with_context(|| format!("[{id}] 没有可用的 Model= 声明"))?;
+        .with_context(|| deferred!(assets.id_no_usable_model_declaration, id = id))?;
     let source = install
         .manager
         .resolve_ref(&declaration.file)
-        .with_context(|| format!("找不到模型 {}", declaration.file))?;
+        .with_context(|| deferred!(assets.model_not_found_name, name = declaration.file))?;
     let model = vera20k_core::assets::model_file::Model::from_glb(source.bytes)
-        .with_context(|| format!("解析模型 {} 失败", declaration.file))?;
+        .with_context(|| deferred!(assets.failed_parse_model_name, name = declaration.file))?;
     let body = model
         .part(vera20k_core::assets::model_file::ModelPart::Body)
-        .with_context(|| format!("模型 {} 缺少 body 节点", declaration.file))?;
+        .with_context(|| deferred!(assets.model_name_lacks_body_node, name = declaration.file))?;
     let length = model
         .body_bounds()
         .map(|bounds| bounds.max[2] - bounds.min[2])
         .unwrap_or(0.0);
     ensure!(
         length > 0.0,
-        "模型 {} 的 body 没有有效长度",
-        declaration.file
+        deferred!(
+            assets.body_model_name_no_valid_length,
+            name = declaration.file
+        )
     );
     let units = f64::from_bits(vera20k_core::util::lepton::MODEL_UNITS_PER_LEPTON_BITS) as f32;
     let scale = declaration.size as f32 * units / length;
     let nodes = model_body_nodes(&model, body);
     ensure!(
         !nodes.is_empty(),
-        "模型 {} 的 body 没有网格",
-        declaration.file
+        deferred!(assets.body_model_name_no_mesh, name = declaration.file)
     );
     let materials = model_material::Materials::new(install, &model, &declaration.file);
     let vpl = install
@@ -1131,7 +1133,10 @@ fn render_model_frame(
             }
         }
     }
-    ensure!(!triangles.is_empty(), "模型 {} 没有可绘制三角形", name);
+    ensure!(
+        !triangles.is_empty(),
+        deferred!(assets.model_name_no_triangles_draw, name = name)
+    );
     let min_x = triangles
         .iter()
         .flat_map(|triangle| triangle.vertices.map(|vertex| vertex.screen[0]))
@@ -1156,8 +1161,7 @@ fn render_model_frame(
     let height = (max_y - min_y).max(1.0) as u32;
     ensure!(
         width <= 4096 && height <= 4096,
-        "模型 {} 预览尺寸过大",
-        name
+        deferred!(assets.model_name_too_large_preview, name = name)
     );
     let pixels = (width * height) as usize;
     *remaining_pixels = remaining_pixels
@@ -1305,7 +1309,7 @@ pub(crate) fn voxel_frames(
     let source = install
         .manager
         .resolve_ref(&name)
-        .with_context(|| format!("未找到体素 {name}"))?;
+        .with_context(|| deferred!(assets.voxel_not_found_name, name = name))?;
     let model = VxlFile::from_bytes(source.bytes)?;
     let hva = install
         .manager
@@ -1366,7 +1370,7 @@ pub(crate) fn voxel_frames(
         let sprite = merge_voxels(&layers);
         ensure!(
             sprite.palette_indices.iter().any(|i| *i != 0),
-            "{name} 没有可见体素"
+            deferred!(assets.name_no_visible_voxels, name = name)
         );
         let rgba = sprite
             .palette_indices

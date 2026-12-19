@@ -10,17 +10,19 @@ pub fn spawn<T: Send + 'static>(
     task: impl FnOnce() -> T + Send + 'static,
 ) -> Result<Receiver<T>> {
     let (sender, receiver) = mpsc::channel();
+    let language = crate::i18n::selected_language();
     let wake = RepaintOnDrop(ctx.clone());
     std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
             let _wake = wake;
+            let _language = crate::i18n::enter(language);
             // Drop the sender before waking the UI, including during unwinding.
             let completed = sender;
             // The originating panel may have closed before the job finished.
             let _ = completed.send(task());
         })
-        .with_context(|| format!("无法启动后台任务：{name}"))?;
+        .with_context(|| crate::tr!(common.could_not_start_background_task_name, name = name))?;
     Ok(receiver)
 }
 
@@ -38,6 +40,24 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
+
+    #[test]
+    fn worker_keeps_the_submitting_language_when_the_ui_switches() {
+        use crate::i18n::{Language, enter};
+        let ctx = egui::Context::default();
+        let (start, ready) = mpsc::channel();
+        let result = {
+            let _language = enter(Language::English);
+            spawn(&ctx, "localized-task", move || {
+                ready.recv_timeout(Duration::from_secs(5)).unwrap();
+                crate::tr!(common.save)
+            })
+            .unwrap()
+        };
+        start.send(()).unwrap();
+        assert_eq!(result.recv_timeout(Duration::from_secs(5)).unwrap(), "Save");
+        assert_eq!(crate::tr!(common.save), "保存");
+    }
 
     #[test]
     fn panicking_task_disconnects_before_waking_the_ui() {

@@ -23,7 +23,8 @@ impl Browser {
         if ui
             .add_enabled(
                 available,
-                egui::Button::new(tr!("车辆模型")).selected(self.vehicle_view.is_some()),
+                egui::Button::new(tr!(object_preview.vehicle_models))
+                    .selected(self.vehicle_view.is_some()),
             )
             .clicked()
             && self.vehicle_view.is_none()
@@ -51,7 +52,7 @@ impl Browser {
         self.clear_aircraft_preview();
         self.vehicle_view.as_mut().expect("vehicle mode").id = id.to_owned();
         let Some(binding) = binding else {
-            self.error = Some(tr!("此车辆没有已加载的 Rules GLB 绑定。").into());
+            self.error = Some(tr!(object_preview.vehicle_no_loaded_rules_glb_binding).into());
             return;
         };
         self.select_resource(binding.model_file, AssetKind::Model, 0, true);
@@ -96,9 +97,9 @@ impl Browser {
         }
         let objects = self.current_objects()?;
         Some(if objects.catalog.vehicle_appearances.is_empty() {
-            tr!("请切换到包含车辆 GLB 的资源来源。").into()
+            tr!(object_preview.switch_resource_source_containing_vehicle).into()
         } else {
-            tr!("请从左侧选择车辆 Rules 类型。").into()
+            tr!(object_preview.select_vehicle_rules_type_list_left).into()
         })
     }
 
@@ -111,8 +112,8 @@ impl Browser {
             return;
         };
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        ui.heading(tr!("车辆模型"));
-        let label = ui.label(tr!("搜索 Rules 类型或 Image"));
+        ui.heading(tr!(object_preview.vehicle_models));
+        let label = ui.label(tr!(object_preview.search_rules_type_image));
         ui.add(egui::TextEdit::singleline(&mut view.query).desired_width(ui.available_width()))
             .labelled_by(label.id);
         let query = view.query.trim().to_ascii_uppercase();
@@ -144,10 +145,10 @@ impl Browser {
         let mut selected = None;
         if catalog.vehicle_appearances.is_empty() {
             self.list_rect = None;
-            ui.label(tr!("当前资源没有可预览的车辆 GLB 绑定。"));
+            ui.label(tr!(object_preview.current_resources_contain_no_previewable));
         } else if view.filtered.is_empty() {
             self.list_rect = None;
-            ui.label(tr!("没有匹配的车辆类型。"));
+            ui.label(tr!(object_preview.no_matching_vehicle_types));
         } else {
             let list = egui::ScrollArea::vertical()
                 .id_salt("rules-vehicle-list")
@@ -166,17 +167,20 @@ impl Browser {
         }
         if let Some(a) = selected_binding {
             for text in [
-                format!("Rules: {}", view.id),
-                format!("Image: {}", a.image),
-                format!("ART: {}", a.art_section),
-                format!("Model: {}", a.model_file),
-                format!("ModelSize: {} · NoShadow: {}", a.model_size, a.no_shadow),
+                tr!(object_preview.vehicle_rules, id = view.id),
+                tr!(object_preview.vehicle_image, image = a.image),
+                tr!(object_preview.vehicle_art, section = a.art_section),
+                tr!(object_preview.vehicle_model, file = a.model_file),
+                tr!(
+                    object_preview.vehicle_model_settings,
+                    size = a.model_size,
+                    no_shadow = a.no_shadow
+                ),
             ] {
                 ui.add(egui::Label::new(&text).truncate())
                     .on_hover_text(text);
             }
-            let hint =
-                tr!("部件帧和地面姿态是独立检视输入；地图对照显示已发布状态，不同步这些输入。");
+            let hint = tr!(object_preview.part_frames_ground_poses_independent);
             ui.add(egui::Label::new(egui::RichText::new(hint).small()).truncate())
                 .on_hover_text(hint);
         }
@@ -194,13 +198,16 @@ impl Browser {
         }
         let records = self.vehicle_map_records(&id);
         let mut compare = None;
-        egui::CollapsingHeader::new(tr!("地图记录对照"))
+        egui::CollapsingHeader::new(tr!(object_preview.map_record_comparison))
             .id_salt("rules-vehicle-records")
             .default_open(true)
             .show(ui, |ui| {
                 if records.is_empty() {
                     ui.add(
-                        egui::Label::new(tr!("当前发布地图没有此 Rules 类型的车辆记录。")).wrap(),
+                        egui::Label::new(
+                            tr!(object_preview.published_map_no_vehicle_records_rules),
+                        )
+                        .wrap(),
                     );
                     return;
                 }

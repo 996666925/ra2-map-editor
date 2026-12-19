@@ -4,6 +4,7 @@ use crate::{
     new_map::MAX_PLAYERS,
 };
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use std::collections::BTreeSet;
 use vera20k_core::map::playfield::PlayfieldBounds;
 
@@ -66,7 +67,10 @@ pub fn from_document(doc: &MapDocument) -> Vec<u8> {
 pub fn set_count(doc: &mut MapDocument, count: u8) -> Result<()> {
     ensure!(
         (2..=MAX_PLAYERS).contains(&count),
-        "出生点数量须在 2～{MAX_PLAYERS} 之间"
+        tr!(
+            map.number_starting_positions_between_2_max,
+            max = MAX_PLAYERS
+        )
     );
     doc.atomic(|doc| {
         let old = from_document(doc);
@@ -118,7 +122,7 @@ pub fn set_count(doc: &mut MapDocument, count: u8) -> Result<()> {
                             .min()
                             .unwrap_or(0)
                     })
-                    .context("可玩区域无法容纳所需的不同出生点")?;
+                    .context(tr!(map.insufficient_spawn_points))?;
                 doc.waypoint(u32::from(slot), at)?;
                 positions.push(at);
                 candidates.retain(|&candidate| candidate != at);

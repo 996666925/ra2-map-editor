@@ -491,6 +491,7 @@ fn game_layout_instance_cap_is_aggregate_across_named_parts() {
 
 #[test]
 fn game_layout_and_sample_cancellation_publish_nothing_and_allow_retry() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let model = animated_model();
     assert!(
         format!(

@@ -254,6 +254,7 @@ fn model_limits_checked_sizes_and_decoded_image_contract() {
     assert!(
         ModelPipeline::preflight(&scene(), &low)
             .unwrap_err()
+            .to_string()
             .contains("128 MiB")
     );
 }
@@ -318,6 +319,7 @@ fn model_material_and_texture_descriptor_caps_precede_gpu_allocation() {
     assert!(
         ModelPipeline::preflight(&source, &limits)
             .unwrap_err()
+            .to_string()
             .contains("material allocation")
     );
     source.instances.truncate(MAX_MATERIALS - 1);
@@ -345,6 +347,7 @@ fn model_material_and_texture_descriptor_caps_precede_gpu_allocation() {
     assert!(
         ModelPipeline::preflight(&source, &limits)
             .unwrap_err()
+            .to_string()
             .contains("texture allocation")
     );
     source.instances.truncate(MAX_TEXTURES - FALLBACK_TEXTURES);
@@ -479,6 +482,7 @@ fn model_emissive_normal_and_sidecar_limits_preflight_all_channels() {
     assert!(
         ModelPipeline::preflight(&source, &limits)
             .unwrap_err()
+            .to_string()
             .contains("texture allocation")
     );
     source.instances.pop();

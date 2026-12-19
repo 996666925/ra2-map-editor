@@ -110,7 +110,7 @@ impl Node {
     fn color_label(&self) -> Option<String> {
         self.color.map(|color| {
             tr!(
-                "当前颜色：{color}",
+                triggers.current_color_color,
                 color = crate::i18n::text(super::markers::color_label(color))
             )
         })
@@ -119,10 +119,10 @@ impl Node {
         // Status comes first: a marker must never hide a missing definition.
         let mut parts = Vec::new();
         if !self.defined {
-            parts.push(tr!("未定义").to_owned());
+            parts.push(tr!(triggers.undefined).to_owned());
         }
         if !self.tags.is_empty() {
-            parts.push(format!("Tags: {}", self.tags.join(", ")));
+            parts.push(tr!(triggers.tags_tags, tags = self.tags.join(", ")));
         }
         if let Some(color) = self.color_label() {
             parts.push(color);
@@ -133,7 +133,7 @@ impl Node {
         format!(
             "{}\n{}\n{}",
             self.label(),
-            tr!("单击选中并高亮关联；双击打开定义"),
+            tr!(triggers.click_select_highlight_connections_double),
             self.status_text()
         )
     }
@@ -152,11 +152,11 @@ enum Relation {
 impl Relation {
     fn label(&self) -> String {
         match self {
-            Self::Direct => tr!("直接引用").into(),
-            Self::ViaTag(tag) => format!("{}: {tag}", tr!("经 Tag 引用")),
+            Self::Direct => tr!(triggers.direct_reference).into(),
+            Self::ViaTag(tag) => format!("{}: {tag}", tr!(triggers.reference_via_tag)),
             Self::Linked => "Triggers.Linked".into(),
-            Self::Read => tr!("读取变量").into(),
-            Self::Write => tr!("写入变量").into(),
+            Self::Read => tr!(triggers.read_variable).into(),
+            Self::Write => tr!(triggers.write_variable).into(),
         }
     }
 }
@@ -645,115 +645,271 @@ fn show_model(ui: &mut egui::Ui, state: &mut GraphState, model: Arc<Model>) -> O
     ui.push_id("mission-reference-graph", |ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         ui.spacing_mut().interact_size = ui.spacing().interact_size.max(egui::vec2(32.0, 32.0));
-        ui.label(tr!("只读引用；箭头不表示执行顺序或逻辑组合。"));
+        ui.label(tr!(triggers.read_references_arrows_do_not_indicate));
         let width = ui.available_width();
         let compact = width < 600.0 || ui.available_height() < 400.0;
-        ui.add(egui::TextEdit::singleline(&mut state.query).hint_text(tr!("按名称或 ID 搜索…")).desired_width(width))
-            .accessible_name(tr!("搜索关系节点"));
+        ui.add(
+            egui::TextEdit::singleline(&mut state.query)
+                .hint_text(tr!(triggers.search_name_id))
+                .desired_width(width),
+        )
+        .accessible_name(tr!(triggers.search_reference_nodes));
         ui.horizontal_wrapped(|ui| {
-            if button(ui, tr!("恢复全图")).clicked() {
+            if button(ui, tr!(triggers.restore_full_graph)).clicked() {
                 state.reset_view();
             }
-            if !compact { direction_controls(ui, state); }
-            if button(ui, tr!("自动布局")).clicked() { state.auto_layout(); }
-            if button(ui, tr!("适应视图")).clicked() { state.fit_view(); }
-            if !compact && button(ui, tr!("实际大小")).clicked() { state.one_to_one(); }
+            if !compact {
+                direction_controls(ui, state);
+            }
+            if button(ui, tr!(triggers.auto_layout)).clicked() {
+                state.auto_layout();
+            }
+            if button(ui, tr!(common.fit_view)).clicked() {
+                state.fit_view();
+            }
+            if !compact && button(ui, tr!(triggers.actual_size)).clicked() {
+                state.one_to_one();
+            }
             if compact {
-                ui.menu_button(tr!("图形选项"), |ui| {
+                ui.menu_button(tr!(triggers.graph_options), |ui| {
                     crate::mission_ui::picker_spacing(ui);
-                    if button(ui, tr!("实际大小")).clicked() {
+                    if button(ui, tr!(triggers.actual_size)).clicked() {
                         state.one_to_one();
                         ui.close();
                     }
                     direction_controls(ui, state);
                     zoom_control(ui, state);
                 });
-            } else { zoom_control(ui, state); }
+            } else {
+                zoom_control(ui, state);
+            }
         });
         if let Some(&index) = state.focus.as_ref().and_then(|key| model.lookup.get(key)) {
-            ui.label(format!("{}: {}", tr!("当前聚焦"), model.nodes[index].label()));
+            ui.label(format!(
+                "{}: {}",
+                tr!(triggers.current_focus),
+                model.nodes[index].label()
+            ));
         }
-        if previous_filter != (state.query.clone(), state.focus.clone(), state.direction) { state.node_page = 0; state.edge_page = 0; }
+        if previous_filter != (state.query.clone(), state.focus.clone(), state.direction) {
+            state.node_page = 0;
+            state.edge_page = 0;
+        }
         let prepared = prepare(state, &model);
         let view = &prepared.view;
         if !compact || view.node_pages > 1 || view.edge_pages > 1 {
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(view.node_page > 0, egui::Button::new(tr!("上一页节点")).min_size(egui::vec2(32.0, 32.0))).clicked() { state.node_page -= 1; }
-            ui.label(tr!("节点页 {page}/{pages}", page = view.node_page + 1, pages = view.node_pages));
-            if ui.add_enabled(view.node_page + 1 < view.node_pages, egui::Button::new(tr!("下一页节点")).min_size(egui::vec2(32.0, 32.0))).clicked() { state.node_page += 1; }
-            if ui.add_enabled(view.edge_page > 0, egui::Button::new(tr!("上一页引用")).min_size(egui::vec2(32.0, 32.0))).clicked() { state.edge_page -= 1; }
-            ui.label(tr!("引用页 {page}/{pages}", page = view.edge_page + 1, pages = view.edge_pages));
-            if ui.add_enabled(view.edge_page + 1 < view.edge_pages, egui::Button::new(tr!("下一页引用")).min_size(egui::vec2(32.0, 32.0))).clicked() { state.edge_page += 1; }
-        });
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        view.node_page > 0,
+                        egui::Button::new(tr!(triggers.previous_node_page))
+                            .min_size(egui::vec2(32.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    state.node_page -= 1;
+                }
+                ui.label(tr!(
+                    triggers.node_page_page_pages,
+                    page = view.node_page + 1,
+                    pages = view.node_pages
+                ));
+                if ui
+                    .add_enabled(
+                        view.node_page + 1 < view.node_pages,
+                        egui::Button::new(tr!(triggers.next_node_page))
+                            .min_size(egui::vec2(32.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    state.node_page += 1;
+                }
+                if ui
+                    .add_enabled(
+                        view.edge_page > 0,
+                        egui::Button::new(tr!(triggers.previous_edge_page))
+                            .min_size(egui::vec2(32.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    state.edge_page -= 1;
+                }
+                ui.label(tr!(
+                    triggers.edge_page_page_pages,
+                    page = view.edge_page + 1,
+                    pages = view.edge_pages
+                ));
+                if ui
+                    .add_enabled(
+                        view.edge_page + 1 < view.edge_pages,
+                        egui::Button::new(tr!(triggers.next_edge_page))
+                            .min_size(egui::vec2(32.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    state.edge_page += 1;
+                }
+            });
         }
-        ui.label(tr!("显示节点 {shown}/{candidates}，全图 {total}；显示边 {edges}/{available}，全图 {all_edges}；搜索匹配 {matches}",
-            shown = view.nodes.len(), candidates = view.candidate_count, total = model.nodes.len(), edges = view.edges.len(),
-            available = view.edge_count, all_edges = model.edges.len(), matches = view.matches));
+        ui.label(tr!(
+            triggers.nodes_shown_shown_candidates_total_total,
+            shown = view.nodes.len(),
+            candidates = view.candidate_count,
+            total = model.nodes.len(),
+            edges = view.edges.len(),
+            available = view.edge_count,
+            all_edges = model.edges.len(),
+            matches = view.matches
+        ));
         if view.candidate_count > view.nodes.len() || view.edge_count > view.edges.len() {
-            ui.weak(tr!("当前为分页视图，可翻页、搜索或聚焦节点查看其余引用。"));
+            ui.weak(tr!(triggers.view_paginated_change_pages_search_focus));
         }
-        if view.boundary_edges > 0 { ui.weak(tr!("跨节点页的引用：{count}；下方可定位来源或聚焦端点。", count = view.boundary_edges)); }
+        if view.boundary_edges > 0 {
+            ui.weak(tr!(
+                triggers.references_across_node_pages_count_locate,
+                count = view.boundary_edges
+            ));
+        }
         if model.invalid_lists > 0 || model.unresolved_tags > 0 {
-            ui.weak(tr!("无法解析的指令列表：{lists}；无法解析目标的 Tag 引用：{tags}", lists = model.invalid_lists, tags = model.unresolved_tags));
+            ui.weak(tr!(
+                triggers.unparseable_instruction_lists_lists,
+                lists = model.invalid_lists,
+                tags = model.unresolved_tags
+            ));
         }
         let height = ui.available_height().clamp(0.0, 760.0);
-        egui::ScrollArea::vertical().id_salt("graph-content").max_height(height).min_scrolled_height(0.0).show(ui, |ui| {
-            if view.nodes.is_empty() { ui.weak(tr!("没有匹配的节点。")); return; }
-            egui::CollapsingHeader::new(tr!("图形视图")).default_open(true).show(ui, |ui| {
-                draw(ui, &model, view, &prepared.cells, state, &mut target);
-            }).header_response.on_hover_text(tr!("滚轮围绕鼠标缩放；右键或中键拖动；单击节点选中，双击打开定义；点击连线编号定位来源。"));
-            egui::CollapsingHeader::new(tr!("节点导航")).default_open(true).show(ui, |ui| {
-                for &index in &view.nodes {
-                    let node = &model.nodes[index];
-                    ui.push_id(("node", index), |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if button(ui, tr!("打开定义")).accessible_name(format!("{}: {}", tr!("打开定义"), node.label())).clicked() {
-                                target = Some(node.target());
-                            }
-                            if button(ui, tr!("聚焦节点")).accessible_name(format!("{}: {}", tr!("聚焦节点"), node.label())).clicked() { focus(state, node); }
-                            ui.label(node.label());
-                            if !node.defined { ui.weak(tr!("未定义")); }
-                            if let Some(color) = node.color_label() { ui.weak(color); }
-                        });
-                        if !node.tags.is_empty() { ui.weak(format!("Tags → {}: {}", node.id, node.tags.join(", "))); }
-                    });
+        egui::ScrollArea::vertical()
+            .id_salt("graph-content")
+            .max_height(height)
+            .min_scrolled_height(0.0)
+            .show(ui, |ui| {
+                if view.nodes.is_empty() {
+                    ui.weak(tr!(triggers.no_matching_nodes));
+                    return;
                 }
-            });
-            egui::CollapsingHeader::new(tr!("边与来源")).default_open(true).show(ui, |ui| {
-                for &index in &view.edges {
-                    let edge = &model.edges[index];
-                    ui.push_id(("edge", index), |ui| {
-                        ui.group(|ui| {
-                            ui.label(format!("{} · {} → {} · {}", index + 1, model.nodes[edge.from].label(), model.nodes[edge.to].label(), edge.relation.label()));
-                            ui.horizontal_wrapped(|ui| {
-                                if button(ui, tr!("定位来源")).accessible_name(format!("{}: {} · {} → {} · {}", tr!("定位来源"), edge.source_label(), model.nodes[edge.from].id, model.nodes[edge.to].id, edge.relation.label())).clicked() {
-                                    target = Some(edge.source.clone());
+                egui::CollapsingHeader::new(tr!(triggers.graph_view))
+                    .id_salt("trigger-graph-view")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        draw(ui, &model, view, &prepared.cells, state, &mut target);
+                    })
+                    .header_response
+                    .on_hover_text(tr!(triggers.scroll_zoom_around_pointer_right_middle));
+                egui::CollapsingHeader::new(tr!(triggers.node_navigation))
+                    .id_salt("trigger-graph-nodes")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for &index in &view.nodes {
+                            let node = &model.nodes[index];
+                            ui.push_id(("node", index), |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    if button(ui, tr!(triggers.open_definition))
+                                        .accessible_name(format!(
+                                            "{}: {}",
+                                            tr!(triggers.open_definition),
+                                            node.label()
+                                        ))
+                                        .clicked()
+                                    {
+                                        target = Some(node.target());
+                                    }
+                                    if button(ui, tr!(triggers.focus_node))
+                                        .accessible_name(format!(
+                                            "{}: {}",
+                                            tr!(triggers.focus_node),
+                                            node.label()
+                                        ))
+                                        .clicked()
+                                    {
+                                        focus(state, node);
+                                    }
+                                    ui.label(node.label());
+                                    if !node.defined {
+                                        ui.weak(tr!(triggers.undefined));
+                                    }
+                                    if let Some(color) = node.color_label() {
+                                        ui.weak(color);
+                                    }
+                                });
+                                if !node.tags.is_empty() {
+                                    ui.weak(tr!(
+                                        triggers.tags_pointing_id_tags,
+                                        id = node.id,
+                                        tags = node.tags.join(", ")
+                                    ));
                                 }
-                                ui.label(edge.source_label());
-                                if let Some(row) = edge.source.row { ui.weak(tr!("行索引 {row}", row = row)); }
                             });
-                            ui.horizontal_wrapped(|ui| {
-                                for (side, node_index) in [edge.from, edge.to].into_iter().enumerate() {
-                                    let node = &model.nodes[node_index];
-                                    ui.push_id(side, |ui| {
-                                        if button(ui, format!("{}: {}", tr!("聚焦节点"), node.id)).clicked() { focus(state, node); }
+                        }
+                    });
+                egui::CollapsingHeader::new(tr!(triggers.edges_sources))
+                    .id_salt("trigger-graph-edges")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for &index in &view.edges {
+                            let edge = &model.edges[index];
+                            ui.push_id(("edge", index), |ui| {
+                                ui.group(|ui| {
+                                    ui.label(format!(
+                                        "{} · {} → {} · {}",
+                                        index + 1,
+                                        model.nodes[edge.from].label(),
+                                        model.nodes[edge.to].label(),
+                                        edge.relation.label()
+                                    ));
+                                    ui.horizontal_wrapped(|ui| {
+                                        if button(ui, tr!(triggers.go_source))
+                                            .accessible_name(format!(
+                                                "{}: {} · {} → {} · {}",
+                                                tr!(triggers.go_source),
+                                                edge.source_label(),
+                                                model.nodes[edge.from].id,
+                                                model.nodes[edge.to].id,
+                                                edge.relation.label()
+                                            ))
+                                            .clicked()
+                                        {
+                                            target = Some(edge.source.clone());
+                                        }
+                                        ui.label(edge.source_label());
+                                        if let Some(row) = edge.source.row {
+                                            ui.weak(tr!(triggers.row_index_row, row = row));
+                                        }
                                     });
-                                }
+                                    ui.horizontal_wrapped(|ui| {
+                                        for (side, node_index) in
+                                            [edge.from, edge.to].into_iter().enumerate()
+                                        {
+                                            let node = &model.nodes[node_index];
+                                            ui.push_id(side, |ui| {
+                                                if button(
+                                                    ui,
+                                                    format!(
+                                                        "{}: {}",
+                                                        tr!(triggers.focus_node),
+                                                        node.id
+                                                    ),
+                                                )
+                                                .clicked()
+                                                {
+                                                    focus(state, node);
+                                                }
+                                            });
+                                        }
+                                    });
+                                });
                             });
-                        });
+                        }
                     });
-                }
             });
-        });
     });
     target
 }
 fn direction_controls(ui: &mut egui::Ui, state: &mut GraphState) {
     ui.add_enabled_ui(state.focus.is_some(), |ui| {
         for (direction, label) in [
-            (Direction::Upstream, tr!("上游")),
-            (Direction::Downstream, tr!("下游")),
-            (Direction::Both, tr!("上下游")),
+            (Direction::Upstream, tr!(triggers.upstream)),
+            (Direction::Downstream, tr!(triggers.downstream)),
+            (Direction::Both, tr!(triggers.upstream_downstream)),
         ] {
             if ui
                 .add(
@@ -782,7 +938,7 @@ fn zoom_control(ui: &mut egui::Ui, state: &mut GraphState) {
                         .trim_end_matches('.')
                         .to_owned()
                 })
-                .text(tr!("缩放")),
+                .text(tr!(triggers.zoom)),
         )
         .changed()
     {
@@ -964,7 +1120,7 @@ fn draw(
                     ui.is_enabled(),
                     format!(
                         "{}: {} · {} → {} · {}",
-                        tr!("定位来源"),
+                        tr!(triggers.go_source),
                         edge.source_label(),
                         model.nodes[edge.from].id,
                         model.nodes[edge.to].id,

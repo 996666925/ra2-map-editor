@@ -87,6 +87,7 @@ struct CommittedCut {
 struct CutDraft {
     selection: Option<CliffCut>,
     probe: Option<(Cell, std::result::Result<(), String>)>,
+    probe_language: crate::i18n::Language,
     document: u64,
     revision: u64,
     palette: Weak<ra2_map_assets::catalog::TerrainPalette>,
@@ -106,7 +107,8 @@ impl CutDraft {
         start: Cell,
         end: Cell,
     ) -> std::result::Result<&CliffCut, String> {
-        if self.probe.as_ref().is_none_or(|(at, _)| *at != end) {
+        let language = crate::i18n::selected_language();
+        if self.probe_language != language || self.probe.as_ref().is_none_or(|(at, _)| *at != end) {
             let result = (|| -> Result<()> {
                 let wall = CliffCut::first_wall(doc, scene, start, end)?;
                 if self
@@ -119,6 +121,7 @@ impl CutDraft {
                 Ok(())
             })();
             self.probe = Some((end, result.map_err(|e| e.to_string())));
+            self.probe_language = language;
         }
         self.probe.as_ref().unwrap().1.clone()?;
         Ok(self.selection.as_ref().unwrap())
@@ -203,9 +206,7 @@ impl Gesture {
                 .map(|&at| {
                     Editor::mirror_cell(scene, at, symmetry, axis)
                         .filter(|&at| doc.contains_cell(at))
-                        .context(tr!(
-                            "水域或岸线选区不能完整映射到对称轴另一侧，请调整选区或对称轴"
-                        ))
+                        .context(tr!(terrain.water_shoreline_selection_cannot_fully))
                 })
                 .collect::<Result<Vec<_>>>()?;
             selection.extend(mirrored);
@@ -223,6 +224,7 @@ impl Gesture {
 }
 #[derive(PartialEq)]
 struct Key {
+    language: crate::i18n::Language,
     document: u64,
     palette: usize,
     state: u64,
@@ -310,12 +312,15 @@ impl PlateauEdit {
         at: Cell,
         cut: CutOptions,
     ) -> std::result::Result<Arc<PlateauPlan>, String> {
-        let g = self.gesture.as_mut().ok_or(tr!("按下并拖动绘制高台"))?;
+        let g = self
+            .gesture
+            .as_mut()
+            .ok_or(tr!(terrain.press_drag_draw_plateau))?;
         let (symmetry, offset) = g.symmetry;
         let mirror = |at| {
             Editor::mirror_cell(scene, at, symmetry, offset)
                 .filter(|&at| doc.contains_cell(at))
-                .context(tr!("路线不能完整映射到对称轴另一侧，请调整端点或对称轴"))
+                .context(tr!(terrain.route_cannot_fully_mirrored_across_symmetry))
         };
         let mirror =
             (symmetry != SymmetryMode::Off).then_some(&mirror as &dyn Fn(Cell) -> Result<Cell>);
@@ -332,7 +337,7 @@ impl PlateauEdit {
         let palette = Arc::as_ptr(&scene.palette) as usize;
         let selection = if let Some(draft) = &mut g.cut {
             if !draft.is_current(doc, scene) {
-                return Err("地图或地形资源已变化，请取消后重新选择削切起点".into());
+                return Err(tr!(terrain.map_terrain_assets_changed_cancel_pick).into());
             }
             Some(draft.resolve(doc, scene, g.start, at)?)
         } else {
@@ -370,6 +375,7 @@ impl PlateauEdit {
             }
         };
         let key = Key {
+            language: crate::i18n::selected_language(),
             document: doc.id,
             palette,
             state: doc.edit_revision(),
@@ -437,7 +443,7 @@ impl PlateauEdit {
                         let plan = cliff_authoring::repair(doc, scene, &brush.cells)?;
                         anyhow::ensure!(
                             !plan.edits.is_empty(),
-                            "未找到可修补的连接，请将画笔覆盖缺口及两侧悬崖"
+                            tr!(terrain.no_repairable_connection_found_brush_over)
                         );
                         return Ok(Arc::new(plan));
                     }
@@ -534,7 +540,7 @@ impl PlateauEdit {
                 );
                 cliff_authoring::reshape(doc, scene, interior, plan.base, false)
                     .map(Arc::new)
-                    .context(tr!("对称悬崖无法完整闭合，本笔未修改"))
+                    .context(tr!(terrain.mirrored_cliffs_could_not_fully_closed))
             })
             .map_err(|e| format!("{e:#}"));
             let huts_result = if key.mode == TerrainMode::Bridge && key.bridge_repair_huts {
@@ -723,8 +729,8 @@ impl Editor {
                             });
                         }
                         self.status = tr!(
-                            "{arg0} · {arg1} 格 · {arg2} 个地形模板 · {arg3} 个桥面格",
-                            arg0 = mode.name(),
+                            terrain.cells_terrain_templates_deck_cells,
+                            arg0 = crate::i18n::text(mode.name()),
                             arg1 = self.gesture.feedback.len(),
                             arg2 = plan.cliffs.len(),
                             arg3 = plan.overlays.len()
@@ -733,7 +739,7 @@ impl Editor {
                             self.status = format!(
                                 "{} · {}",
                                 self.status,
-                                tr!("添加 {arg0} 个维修小屋", arg0 = hut_count)
+                                tr!(terrain.added_repair_huts, arg0 = hut_count)
                             );
                         }
                     }
@@ -751,7 +757,7 @@ impl Editor {
                 self.session
                     .document
                     .as_ref()
-                    .context(tr!("没有地图文档"))?,
+                    .context(tr!(common.no_map_document))?,
                 scene,
                 at,
                 self.cliff_cut,
@@ -852,11 +858,11 @@ impl Editor {
                     self.status = crate::i18n::text(&error.to_string()).into();
                     return true;
                 }
-                self.status =
-                    tr!("移动鼠标让切线穿过悬崖，点击第二点提交。Esc 或右键取消。").into();
+                self.status = tr!(terrain.move_pointer_so_line_crosses_cliff).into();
                 Some(CutDraft {
                     selection: None,
                     probe: None,
+                    probe_language: crate::i18n::selected_language(),
                     document: doc.id,
                     revision: doc.edit_revision(),
                     palette: Arc::downgrade(&scene.palette),
@@ -1024,15 +1030,15 @@ impl Editor {
                 rect.left_top() + egui::vec2(12., 12.),
                 egui::Align2::LEFT_TOP,
                 if self.gesture.picking_height {
-                    tr!("点击崖顶或地面拾取高度；此次点击不会修改地图。")
+                    tr!(terrain.click_cliff_ground_cell_pick_height)
                 } else if self.two_point_cut_selected() {
-                    tr!("第一点请点在悬崖下方的低地")
+                    tr!(terrain.start_low_ground_below_cliff)
                 } else if self.terrain_mode == TerrainMode::CliffPolyline {
-                    tr!("地图内外均可点击添加折点。点击起点闭合，Enter 生成，Backspace 撤回折点，Esc 取消。")
+                    tr!(terrain.click_inside_outside_map_add_vertices)
                 } else if self.terrain_mode == TerrainMode::WaterPolyline {
-                    tr!("点击添加折点，点击起点或按 Enter 闭合填水。Backspace 撤回折点，Esc 取消。")
+                    tr!(terrain.click_add_vertices_click_start_press)
                 } else if self.terrain_mode == TerrainMode::RoadPolyline {
-                    tr!("点击或拖动添加路段。Enter 铺设路线，Backspace 撤回一段，Esc 取消。")
+                    tr!(terrain.click_drag_add_road_segments_enter)
                 } else {
                     crate::i18n::text(self.terrain_mode.name())
                 },
@@ -1054,7 +1060,7 @@ impl Editor {
             painter.text(
                 rect.left_top() + egui::vec2(12., 12.),
                 egui::Align2::LEFT_TOP,
-                tr!("移动鼠标让切线穿过悬崖，点击第二点提交。Esc 或右键取消。"),
+                tr!(terrain.move_pointer_so_line_crosses_cliff),
                 egui::FontId::proportional(13.),
                 Color32::LIGHT_GREEN,
             );
@@ -1347,7 +1353,7 @@ impl Editor {
                             painter.text(
                                 center,
                                 egui::Align2::CENTER_CENTER,
-                                "修",
+                                tr!(terrain.r),
                                 egui::FontId::proportional((9. * camera.zoom).max(7.)),
                                 Color32::WHITE,
                             );
@@ -1356,23 +1362,25 @@ impl Editor {
                 }
                 let g = self.gesture.plateau.gesture.as_ref().unwrap();
                 let heights = if g.mode == TerrainMode::CliffHeightRepair {
-                    tr!("低地基准 {arg0} 层；保留原悬崖子块", arg0 = plan.base)
-                } else if g.mode == TerrainMode::HeightFill {
-                    tr!("目标高度 {arg0} 层；保留原悬崖", arg0 = plan.base)
-                } else if g.mode == TerrainMode::CliffPolyline && plan.base < g.base {
                     tr!(
-                        "坑：外侧 {arg0} / 坑底 {arg1} 层",
-                        arg0 = g.base,
-                        arg1 = plan.base
+                        terrain.low_ground_level_preserve_existing_cliff,
+                        arg0 = plan.base
                     )
+                } else if g.mode == TerrainMode::HeightFill {
+                    tr!(
+                        terrain.target_level_preserve_existing_cliffs,
+                        arg0 = plan.base
+                    )
+                } else if g.mode == TerrainMode::CliffPolyline && plan.base < g.base {
+                    tr!(terrain.pit_exterior_floor, arg0 = g.base, arg1 = plan.base)
                 } else if g.mode == TerrainMode::CliffPolyline && !plan.interior.is_empty() {
                     tr!(
-                        "高台：外侧 {arg0} / 内部 {arg1} 层",
+                        terrain.plateau_exterior_interior,
                         arg0 = g.base,
                         arg1 = plan.base + 4
                     )
                 } else if g.mode == TerrainMode::CliffRepair {
-                    tr!("按两侧悬崖的朝向和高度连接缺口").into()
+                    tr!(terrain.connect_gap_using_direction_height_adjacent).into()
                 } else if g.mode == TerrainMode::ShoreRepair {
                     let adjusted = plan
                         .edits
@@ -1383,17 +1391,17 @@ impl Editor {
                         })
                         .count();
                     if adjusted == 0 {
-                        tr!("保留水陆边界").into()
+                        tr!(terrain.preserves_shoreline).into()
                     } else {
-                        tr!("微调 {arg0} 格水陆边界", arg0 = adjusted)
+                        tr!(terrain.adjusts_shoreline_cells, arg0 = adjusted)
                     }
                 } else if g.mode.joining() {
-                    tr!("按原高度连接地形").into()
+                    tr!(terrain.connect_terrain_original_height).into()
                 } else if g.mode == TerrainMode::Bridge && !g.bridge.high() {
-                    tr!("桥面与地面 {arg0} 层", arg0 = plan.base)
+                    tr!(terrain.deck_ground_level, arg0 = plan.base)
                 } else {
                     tr!(
-                        "低地 {arg0} / 高地 {arg1} 层",
+                        terrain.low_ground_high_ground_levels,
                         arg0 = plan.base,
                         arg1 = plan.base + 4
                     )
@@ -1408,26 +1416,35 @@ impl Editor {
                                 return e.clone();
                             }
                             tr!(
-                                "预览 {arg0} 排桥面 · {e}；红色时松开不会放置，Esc 取消",
+                                terrain.preview_deck_rows_e_red_blocks,
                                 arg0 = plan.overlays.len() / 3,
                                 e = e
                             )
                         })
                         .unwrap_or_else(|| {
                             if g.cut.is_some() {
-                                tr!("削至 {arg0} 层 · {arg1} 格修改 · 点击第二点提交，Esc 取消", arg0 = self.cliff_cut.height(plan.base), arg1 = plan.edits.len())
+                                tr!(
+                                    terrain.cut_level_cells_changed_click_second,
+                                    arg0 = self.cliff_cut.height(plan.base),
+                                    arg1 = plan.edits.len()
+                                )
                             } else if g.mode == TerrainMode::CliffPolyline {
-                                format!("{heights} · {}", tr!("地图内外均可点击添加折点。点击起点闭合，Enter 生成，Backspace 撤回折点，Esc 取消。"))
+                                format!(
+                                    "{heights} · {}",
+                                    tr!(terrain.click_inside_outside_map_add_vertices)
+                                )
                             } else if g.mode == TerrainMode::WaterPolyline {
-                                tr!("点击添加折点，点击起点或按 Enter 闭合填水。Backspace 撤回折点，Esc 取消。").into()
+                                tr!(terrain.click_add_vertices_click_start_press).into()
                             } else if g.mode == TerrainMode::RoadPolyline {
-                                tr!("点击或拖动添加路段。Enter 铺设路线，Backspace 撤回一段，Esc 取消。").into()
-                            } else { tr!(
-                                "{arg0} 格修改 · {arg1} 个地形模板 · {arg2}；松开放置，Esc 取消",
-                                arg0 = plan.edits.len() + plan.overlays.len(),
-                                arg1 = plan.cliffs.len(),
-                                arg2 = heights
-                            ) }
+                                tr!(terrain.click_drag_add_road_segments_enter).into()
+                            } else {
+                                tr!(
+                                    terrain.cells_changed_terrain_templates_release,
+                                    arg0 = plan.edits.len() + plan.overlays.len(),
+                                    arg1 = plan.cliffs.len(),
+                                    arg2 = heights
+                                )
+                            }
                         }),
                     egui::FontId::proportional(13.),
                     if error.is_some() {
@@ -1473,12 +1490,9 @@ impl Editor {
                     egui::Align2::LEFT_TOP,
                     error.unwrap_or_else(|| {
                         if starting_road {
-                            tr!(
-                                "点击或拖动添加路段。Enter 铺设路线，Backspace 撤回一段，Esc 取消。"
-                            )
-                            .into()
+                            tr!(terrain.click_drag_add_road_segments_enter).into()
                         } else {
-                            tr!("无法生成预览").into()
+                            tr!(terrain.cannot_generate_preview).into()
                         }
                     }),
                     egui::FontId::proportional(13.),
@@ -1662,16 +1676,16 @@ impl Editor {
         if self.terrain_mode == TerrainMode::PlateauCut {
             ui.add_enabled_ui(!self.gesture_active(), |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(tr!("切除方式"));
+                    ui.label(tr!(terrain.cut_method));
                     ui.selectable_value(
                         &mut configuration.plateau_cut_method,
                         Method::Rectangle,
-                        tr!("矩形拖选"),
+                        tr!(terrain.drag_rectangle),
                     );
                     ui.selectable_value(
                         &mut configuration.plateau_cut_method,
                         Method::TwoPoint,
-                        tr!("两点切线"),
+                        tr!(terrain.two_point_line),
                     );
                 });
             });
@@ -1680,9 +1694,17 @@ impl Editor {
             && configuration.plateau_cut_method == Method::TwoPoint
         {
             ui.horizontal_wrapped(|ui| {
-                ui.label(tr!("削切方向"));
-                ui.selectable_value(&mut configuration.cut_side, TerrainSide::Left, tr!("左侧"));
-                ui.selectable_value(&mut configuration.cut_side, TerrainSide::Right, tr!("右侧"));
+                ui.label(tr!(terrain.cut_side));
+                ui.selectable_value(
+                    &mut configuration.cut_side,
+                    TerrainSide::Left,
+                    tr!(terrain.left),
+                );
+                ui.selectable_value(
+                    &mut configuration.cut_side,
+                    TerrainSide::Right,
+                    tr!(terrain.right),
+                );
             });
             let base = self
                 .gesture
@@ -1696,7 +1718,10 @@ impl Editor {
                 CutHeight::Fixed { level } => Some(level),
             };
             let mut manual = target.is_some();
-            if ui.checkbox(&mut manual, tr!("指定削切高度")).changed() {
+            if ui
+                .checkbox(&mut manual, tr!(terrain.set_cut_height))
+                .changed()
+            {
                 target = manual.then_some(base.unwrap_or(0));
             }
             if let Some(height) = &mut target {
@@ -1704,83 +1729,72 @@ impl Editor {
                 ui.add(
                     egui::Slider::new(height, bounds)
                         .smart_aim(false)
-                        .text(tr!("目标高度")),
+                        .text(tr!(common.target_height)),
                 );
             } else if let Some(base) = base {
-                ui.small(tr!("自动削至崖脚 {arg0} 层", arg0 = base));
+                ui.small(tr!(
+                    terrain.automatically_cut_down_cliff_base_level,
+                    arg0 = base
+                ));
             } else {
-                ui.small(tr!("默认削至崖脚"));
+                ui.small(tr!(terrain.defaults_cliff_base));
             }
             configuration.cut_height =
                 target.map_or(CutHeight::Auto, |level| CutHeight::Fixed { level });
-            ui.small(tr!(
-                "先点悬崖下方的低地，再移动鼠标让切线穿过悬崖。左右以第一点看向第二点为准。"
-            ));
-            ui.small(tr!(
-                "到崖脚时重建崖壁，中间高度用坡面衔接。Esc 或右键取消。"
-            ));
+            ui.small(tr!(terrain.start_low_ground_below_cliff_move));
+            ui.small(tr!(terrain.cutting_base_rebuilds_cliff_intermediate));
             return;
         }
         if self.terrain_mode == TerrainMode::CliffPolyline {
             ui.add_enabled_ui(!self.gesture_active(), |ui| {
-                let label = ui.label(tr!("高侧方向"));
+                let label = ui.label(tr!(terrain.high_side));
                 egui::ComboBox::from_id_salt("cliff-polyline-high-side")
                     .selected_text(if configuration.cliff_high_side == TerrainSide::Left {
-                        tr!("绘制方向左侧")
+                        tr!(terrain.left_drawing_direction)
                     } else {
-                        tr!("绘制方向右侧")
+                        tr!(terrain.right_drawing_direction)
                     })
                     .width(ui.available_width())
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
                             &mut configuration.cliff_high_side,
                             TerrainSide::Left,
-                            tr!("绘制方向左侧"),
+                            tr!(terrain.left_drawing_direction),
                         );
                         ui.selectable_value(
                             &mut configuration.cliff_high_side,
                             TerrainSide::Right,
-                            tr!("绘制方向右侧"),
+                            tr!(terrain.right_drawing_direction),
                         );
                     })
                     .response
                     .labelled_by(label.id);
             });
-            ui.small(tr!(
-                "箭头始终指向所选高侧；闭合后按绕行方向生成高台或坑，内外相差 4 层，外侧地面保持原高。"
-            ));
+            ui.small(tr!(terrain.arrows_always_point_selected_high_side));
         }
         if self.terrain_mode == TerrainMode::CliffRepair {
             ui.add_enabled(
                 !self.gesture_active(),
                 egui::Slider::new(&mut configuration.cliff_brush_width, 1..=MAX_BRUSH_SIZE)
-                    .text(tr!("画笔宽度（格）")),
+                    .text(tr!(terrain.brush_width_cells)),
             );
-            ui.small(tr!("按住左键涂抹缺口或错接处，松开修复；Esc 或右键取消。支持缺失子块、断线、转角和手工斜向错接，未填高的悬崖线也能连接。"));
-            ui.small(tr!("按完整模板修补；手工错接会沿原线走势调整相连地块，绿色预览可能超出画笔。遇到道路、坡道或对象占用时不提交。"));
+            ui.small(tr!(terrain.brush_over_gap_misplaced_join_left));
+            ui.small(tr!(terrain.repairs_whole_templates_misplaced_manual));
             return;
         }
         if self.terrain_mode == TerrainMode::CliffHeightRepair {
             ui.add(
                 egui::Slider::new(&mut configuration.cliff_repair_base, 0..=123)
-                    .text(tr!("低地高度")),
+                    .text(tr!(terrain.low_ground_height)),
             );
-            ui.small(tr!(
-                "拖框选中已有悬崖，按低地基准修正各子块高度；不改变图块、轮廓或内部平地。"
-            ));
-            ui.small(tr!(
-                "零层地面上逐格拼出的悬崖，低地高度设为 0。修正后再用填高地将内部升到 4 层。"
-            ));
+            ui.small(tr!(terrain.drag_rectangle_over_existing_cliffs_restore));
+            ui.small(tr!(terrain.cliffs_assembled_level_0_ground_set));
             return;
         }
         if self.terrain_mode == TerrainMode::HeightFill {
             self.height_pick_options(ui);
-            ui.small(tr!(
-                "先点击崖顶或地面拾取高度，再点击围合区域内部；按住预览，松开填高。"
-            ));
-            ui.small(tr!(
-                "只填充同高度的连通平地，保留悬崖和材质；区域通到地图边缘或有对象占用时拒绝修改。"
-            ));
+            ui.small(tr!(terrain.first_pick_height_cliff_ground_cell));
+            ui.small(tr!(terrain.fill_connected_flat_ground_same_starting));
             return;
         }
         if self.terrain_mode.joining() {
@@ -1790,15 +1804,18 @@ impl Editor {
             ) {
                 let styles: Vec<_> = Self::supported_road_styles(scene);
                 let Some(&first) = styles.first() else {
-                    ui.colored_label(Color32::LIGHT_RED, tr!("当前环境没有可自动绘制的道路素材"));
+                    ui.colored_label(
+                        Color32::LIGHT_RED,
+                        tr!(terrain.no_automatic_road_templates_available),
+                    );
                     return;
                 };
                 if !styles.contains(&configuration.road_style) {
                     configuration.road_style = first;
                 }
                 let label = |style| match style {
-                    Style::Paved => tr!("铺装公路（3 格宽）"),
-                    Style::Dirt => tr!("土路（2 格宽）"),
+                    Style::Paved => tr!(terrain.paved_road_3_cells_wide),
+                    Style::Dirt => tr!(terrain.dirt_road_2_cells_wide),
                 };
                 ui.add_enabled_ui(self.gesture.plateau.road_draft_end().is_none(), |ui| {
                     egui::ComboBox::from_id_salt("road_style")
@@ -1816,51 +1833,43 @@ impl Editor {
             }
             let text = match self.terrain_mode {
                 TerrainMode::Water => {
-                    tr!("拖动矩形绘制水域；自动生成直岸、内角和外角，与已有水域合并。")
+                    tr!(terrain.drag_rectangle_create_water_straight_shores)
                 }
                 TerrainMode::WaterOutline => {
-                    tr!(
-                        "按住描绘水域轮廓，松开闭合并填水；无法拼接的细小折角会按 2×2 格向外规整，以预览为准。"
-                    )
+                    tr!(terrain.drag_water_outline_release_close_fill)
                 }
                 TerrainMode::WaterPolyline => {
-                    tr!("点击添加折点，点击起点或按 Enter 闭合填水。Backspace 撤回折点，Esc 取消。")
+                    tr!(terrain.click_add_vertices_click_start_press)
                 }
                 TerrainMode::LandFill => {
-                    tr!("拖动矩形回填为平地；自动移除旧岸线，修补湖岸和岛屿。")
+                    tr!(terrain.drag_rectangle_reclaim_flat_land_removing)
                 }
                 TerrainMode::ShoreRepair => {
                     ui.add_enabled(
                         !self.gesture_active(),
                         egui::Slider::new(&mut configuration.shore_brush_width, 1..=MAX_BRUSH_SIZE)
-                            .text(tr!("画笔宽度（格）")),
+                            .text(tr!(terrain.brush_width_cells)),
                     );
-                    tr!(
-                        "按住左键沿岸线刷过要修复的区域，松开应用，Esc 取消。自动补齐岸线和沙滩过渡。单格锯齿无法拼接时，可在刷区内按 2×2 格微调水陆边界。"
-                    )
+                    tr!(terrain.hold_left_mouse_button_brush_along)
                 }
                 TerrainMode::CoastalCliff => {
-                    tr!(
-                        "框选已有正面悬崖；按低地是否临水，切换水悬崖或陆地悬崖。背面方向保持原样。"
-                    )
+                    tr!(terrain.select_existing_front_cliffs_switch_between)
                 }
                 TerrainMode::Road => {
-                    tr!("拖出一条线段，松开生成道路。斜线自动拼接弯道，按住 Shift 锁定轴向。")
+                    tr!(terrain.drag_line_release_lay_road_diagonal)
                 }
                 TerrainMode::RoadPolyline => {
-                    tr!("点击或拖动添加路段。Enter 铺设路线，Backspace 撤回一段，Esc 取消。")
+                    tr!(terrain.click_drag_add_road_segments_enter)
                 }
-                TerrainMode::RoadCut => tr!("切除所选类型的平路，并修复相连路段的端点和路口。"),
+                TerrainMode::RoadCut => tr!(terrain.remove_flat_roads_selected_type_repair),
                 _ => unreachable!("joining mode without sidebar instructions"),
             };
             ui.small(text);
             if self.terrain_mode == TerrainMode::WaterPolyline {
-                ui.small(tr!(
-                    "自动连接末点与起点，保留凹形轮廓。岸线无法拼接时按 2×2 格向外规整。"
-                ));
+                ui.small(tr!(terrain.closure_joins_last_vertex_first_preserves));
             }
             if self.terrain_mode == TerrainMode::RoadPolyline {
-                ui.small(tr!("按住 Shift 锁定下一段的轴向。"));
+                ui.small(tr!(terrain.hold_shift_lock_next_segment_map));
                 let ready = self
                     .gesture
                     .plateau
@@ -1868,7 +1877,7 @@ impl Editor {
                     .as_ref()
                     .is_some_and(|g| g.path.len() >= 2);
                 if ui
-                    .add_enabled(ready, egui::Button::new(tr!("铺设路线")))
+                    .add_enabled(ready, egui::Button::new(tr!(terrain.lay_road_route)))
                     .clicked()
                 {
                     self.finish_plateau(scene);
@@ -1878,18 +1887,14 @@ impl Editor {
                 self.terrain_mode,
                 TerrainMode::Road | TerrainMode::RoadPolyline
             ) {
-                ui.small(tr!(
-                    "接入同类型道路可生成转角和路口。道路沿匹配的一层直坡升降，坡道两端需接到平地。"
-                ));
+                ui.small(tr!(terrain.connect_roads_same_type_form_turns));
             } else if !matches!(
                 self.terrain_mode,
                 TerrainMode::RoadCut | TerrainMode::CoastalCliff
             ) {
-                ui.small(tr!(
-                    "水道和陆地至少宽 2 格；狭窄急转角请适当加宽。水域保持原高度，岸线两侧需等高。"
-                ));
+                ui.small(tr!(terrain.waterways_land_least_2_cells_wide));
             }
-            ui.small(tr!("自动选择当前环境资源；保护建筑、对象、桥面和特殊地形。绿色可放置，红色说明原因，Esc 取消。"));
+            ui.small(tr!(terrain.selects_current_theater_assets_automatically));
             return;
         }
         let supported = scene
@@ -1899,7 +1904,7 @@ impl Editor {
         if !supported {
             ui.colored_label(
                 Color32::LIGHT_RED,
-                tr!("当前环境没有标准陆地悬崖，无法自动生成高台。"),
+                tr!(terrain.theater_no_standard_land_cliffs_automatic),
             );
         }
         let mut fixed = self.template_level.is_some();
@@ -1908,9 +1913,9 @@ impl Editor {
             .checkbox(
                 &mut fixed,
                 if polyline {
-                    tr!("指定基准地面高度")
+                    tr!(terrain.specify_reference_ground_height)
                 } else {
-                    tr!("指定低地基准高度")
+                    tr!(terrain.set_low_ground_base_height)
                 },
             )
             .changed()
@@ -1930,52 +1935,44 @@ impl Editor {
                 .smart_aim(false)
                 .drag_value_speed(1.)
                 .text(if polyline {
-                    tr!("基准地面高度")
+                    tr!(terrain.reference_ground_height)
                 } else {
-                    tr!("低地高度")
+                    tr!(terrain.low_ground_height)
                 }),
             );
             if !polyline {
-                ui.small(tr!("可点击数字直接输入高度；高地比低地高 4 层。"));
+                ui.small(tr!(terrain.click_number_enter_height_high_ground));
             }
         } else {
             if !polyline {
-                ui.small(tr!("自动识别所选高台的低地高度；悬崖高差为 4 层。"));
+                ui.small(tr!(terrain.detects_selected_plateau_low_ground));
             }
         }
         if polyline {
-            ui.small(tr!("闭合时以外侧地面为基准：高台内部加 4 层，坑内减 4 层。地面低于 4 层时请先抬高再挖坑。"));
+            ui.small(tr!(terrain.closed_paths_use_exterior_ground_their));
         }
         match self.terrain_mode {
             TerrainMode::CliffPolyline => {
-                ui.small(tr!("地图内外均可点击添加折点。点击起点闭合，Enter 生成，Backspace 撤回折点，Esc 取消。"));
-                ui.small(tr!(
-                    "开放折线只沿线放置一侧崖壁，周围地面保持原高；不生成坡道、填高区域或末端封口。闭合后才统一内部高度。"
-                ));
+                ui.small(tr!(terrain.click_inside_outside_map_add_vertices));
+                ui.small(tr!(terrain.open_paths_place_single_cliff_face));
             }
             TerrainMode::Plateau => {
-                ui.small(tr!("拖到对角格：新建、扩建或合并同层高台，重建悬崖边界。"));
+                ui.small(tr!(terrain.drag_opposite_corner_create_extend_merge));
             }
             TerrainMode::PlateauCut => {
-                ui.small(tr!("拖到对角格：切除所选高台，修补剩余边界；可整块删除。"));
-                ui.small(tr!("黄色框线显示拖选范围，绿色预览显示切除后的地形。"));
+                ui.small(tr!(terrain.drag_opposite_corner_cut_plateau_repair));
+                ui.small(tr!(terrain.yellow_outline_shows_selection_green_preview));
             }
             TerrainMode::RampEntrance => {
-                ui.small(tr!("在悬崖边缘按住左键拖动加宽；点在矩形角落会生成向外下降的坡面；接到同高度、同坡向的已有入口时自动合并，松开生成。"));
+                ui.small(tr!(terrain.left_drag_along_cliff_edge_widen));
             }
             _ => {
-                ui.small(tr!(
-                    "按住左键描绘高台轮廓：松开闭合，与触及的同层高台合并。"
-                ));
+                ui.small(tr!(terrain.left_drag_plateau_outline_release_close));
             }
         }
-        ui.small(tr!(
-            "使用标准陆地悬崖，保留未改变的对象；修改范围内的覆盖物和对象会阻止放置。"
-        ));
+        ui.small(tr!(terrain.uses_standard_land_cliffs_retains_unchanged));
         if self.terrain_mode != TerrainMode::CliffPolyline {
-            ui.small(tr!(
-                "绿色为可生成预览；红色说明原因。松开整笔提交，Esc 取消。"
-            ));
+            ui.small(tr!(terrain.green_previews_generated_red_explains));
         }
     }
 }

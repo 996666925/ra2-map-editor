@@ -4,6 +4,7 @@ use crate::raw_ini::{RawIni, base64, pack_lines};
 use anyhow::Context;
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use fnv::FnvHasher;
+use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::{
     hash::Hasher,
@@ -102,7 +103,7 @@ impl Workspace {
         let json = serde_json::to_vec(&layout)?;
         ensure!(
             json.len() <= MAX_LAYOUT_BYTES,
-            "独立地图图层数据超过大小限制"
+            tr!(map.independent_map_layer_data_exceeds_size)
         );
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
         encoder.write_all(&json)?;
@@ -111,7 +112,7 @@ impl Workspace {
         output.extend_from_slice(&pack_lines(&encoder.finish()?, b"\r\n"));
         ensure!(
             output.len() <= crate::source::MAX_SOURCE_BYTES,
-            "保存多地图后的文件超过地图大小限制"
+            tr!(map.saving_combined_maps_exceed_map_file)
         );
         Ok(output)
     }
@@ -123,21 +124,30 @@ impl Workspace {
         if raw.entries(SECTION).next().is_none() {
             return Ok(None);
         }
-        let packed = raw.packed(SECTION).context("读取独立地图图层失败")?;
+        let packed = raw
+            .packed(SECTION)
+            .context(tr!(map.could_not_read_independent_map_layers))?;
         let mut json = Vec::new();
         ZlibDecoder::new(packed.as_slice())
             .take(MAX_LAYOUT_BYTES as u64 + 1)
             .read_to_end(&mut json)?;
         ensure!(
             json.len() <= MAX_LAYOUT_BYTES,
-            "独立地图图层数据超过大小限制"
+            tr!(map.independent_map_layer_data_exceeds_size)
         );
-        let layout: Layout = serde_json::from_slice(&json).context("独立地图图层数据无效")?;
-        ensure!(layout.version == 1, "不支持的多地图布局版本");
+        let layout: Layout =
+            serde_json::from_slice(&json).context(tr!(map.invalid_independent_map_layer_data))?;
+        ensure!(
+            layout.version == 1,
+            tr!(map.unsupported_multi_map_layout_version)
+        );
         if layout.checksum != checksum(&raw) {
             return Ok(None);
         }
-        ensure!(!layout.pieces.is_empty(), "独立地图图层列表为空");
+        ensure!(
+            !layout.pieces.is_empty(),
+            tr!(map.list_independent_map_layers_empty)
+        );
         let baseline = vera20k_core::util::base64::base64_decode(&layout.baseline)
             .map_err(anyhow::Error::msg)?;
         let (source, _) = crate::source::SourceMap::parse_with_ares(
@@ -165,13 +175,13 @@ impl Workspace {
                             [1 - width as i32, width as i32 + 1],
                             [width as i32 + 1, width as i32 + 2 * height as i32 + 1]
                         ],
-                "独立地图尺寸无效"
+                tr!(map.invalid_independent_map_dimensions)
             );
             let mut clip = saved.clip;
             clip.resource_profile = doc.resource_profile.clone();
             ensure!(
                 clip.theater.eq_ignore_ascii_case(&doc.base.header.theater),
-                "独立地图目标环境无效"
+                tr!(map.invalid_destination_theater_independent_map)
             );
             let cells: BTreeSet<_> = clip.cells.iter().map(|c| c.at).collect();
             ensure!(
@@ -185,13 +195,13 @@ impl Workspace {
                             && (1 - width..width).contains(&(x - y))
                             && (width + 1..=width + 2 * height).contains(&(x + y))
                     }),
-                "独立地图格网无效"
+                tr!(map.invalid_independent_map_grid)
             );
             ensure!(
                 clip.records
                     .iter()
                     .all(|(_, r)| r.cell().is_some_and(|at| cells.contains(&at))),
-                "独立地图对象坐标无效"
+                tr!(map.invalid_object_coordinates_independent_map)
             );
             let max_level = clip
                 .cells
@@ -216,7 +226,7 @@ impl Workspace {
         };
         ensure!(
             workspace.geometry()?.1 == layout.shift,
-            "独立地图坐标偏移无效"
+            tr!(map.invalid_coordinate_offset_independent_map)
         );
         Ok(Some((workspace, layout.shift)))
     }

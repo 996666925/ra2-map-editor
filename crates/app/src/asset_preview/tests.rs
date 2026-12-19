@@ -50,7 +50,7 @@ fn display(ctx: &egui::Context, browser: &mut Browser) {
         metadata: PreviewMetadata {
             resolved_name: "test.shp".into(),
             frame_duration_ms: None,
-            view_note: String::new(),
+            view_note: "".into(),
             name: "test.shp".into(),
             kind: AssetKind::Shp,
             source: "synthetic.mix".into(),
@@ -196,12 +196,12 @@ fn resource_browser_keeps_controls_and_canvas_usable_at_native_minimum_size() {
         harness.run();
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
         for label in [
-            tr!("打开资源"),
-            tr!("上一帧"),
-            tr!("下一帧"),
-            tr!("播放"),
-            tr!("适应视图"),
-            tr!("导出 PNG…"),
+            tr!(preview.open_asset),
+            tr!(common.previous_frame),
+            tr!(common.next_frame),
+            tr!(common.play),
+            tr!(common.fit_view),
+            tr!(common.export_png),
         ] {
             let rect = harness.get_by_label(label).rect();
             assert!(bounds.contains_rect(rect), "{label}: {rect:?}");
@@ -227,7 +227,10 @@ fn library_search_keyboard_moves_and_opens_the_filtered_selection() {
     harness.state_mut().browser.search = "unit0001".into();
     harness.run();
     harness
-        .get_by_role_and_label(egui::accesskit::Role::TextInput, tr!("搜索文件名…"))
+        .get_by_role_and_label(
+            egui::accesskit::Role::TextInput,
+            tr!(preview.search_filenames),
+        )
         .click();
     harness.run();
     assert_eq!(harness.state().browser.filtered.len(), 10);
@@ -253,8 +256,8 @@ fn empty_search_is_recoverable_and_does_not_change_committed_preview() {
     let mut harness = harness([900., 600.], 100);
     harness.state_mut().browser.search = "not-a-real-file".into();
     harness.run();
-    harness.get_by_label(tr!("没有匹配的资源。"));
-    harness.get_by_label(tr!("清除搜索")).click();
+    harness.get_by_label(tr!(common.no_matching_resources));
+    harness.get_by_label(tr!(common.clear_search)).click();
     harness.run();
     assert!(harness.state().browser.search.is_empty());
     assert_eq!(harness.state().browser.filtered.len(), 100);
@@ -308,14 +311,18 @@ fn english_minimum_size_and_expanded_errors_keep_canvas_inside_window() {
     let mut harness = harness([900., 600.], 100);
     harness.run();
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 600.));
-    for label in [tr!("打开资源"), tr!("播放"), tr!("导出 PNG…")] {
+    for label in [
+        tr!(preview.open_asset),
+        tr!(common.play),
+        tr!(common.export_png),
+    ] {
         assert!(bounds.contains_rect(harness.get_by_label(label).rect()));
     }
     let browser = &mut harness.state_mut().browser;
     browser.error = Some("Long decoder diagnostic\n".repeat(30));
     browser.displayed.as_mut().unwrap().metadata.source = "archive -> path/".repeat(50);
     harness.run();
-    harness.get_by_label(tr!("来源与调色板")).click();
+    harness.get_by_label(tr!(common.source_palette)).click();
     harness.run();
     let canvas = harness.state().browser.canvas_rect.unwrap();
     assert!(canvas.height() >= 110., "{canvas:?}");
@@ -425,9 +432,9 @@ fn capability_menu_only_exposes_game_resource_previews() {
     harness.run();
     assert!(harness.query_by_label("地图文档").is_none());
     assert!(harness.query_by_label("归档索引").is_none());
-    harness.get_by_label(tr!("资源工具")).click();
+    harness.get_by_label(tr!(preview.resource_tools)).click();
     harness.run();
-    harness.get_by_label(tr!("格式支持")).click();
+    harness.get_by_label(tr!(preview.format_support)).click();
     harness.run();
     harness.get_by_label("GLB");
     harness.get_by_label("VXL");
@@ -701,11 +708,23 @@ fn picture_channel_buttons_decode_selected_frame_and_stop_playback() {
         .open_name("picture.png".into(), 1);
     finish_ui_preview_request(&mut harness);
     for (view, label, rgba) in [
-        (PictureView::MaskRed, tr!("遮罩 R"), [11, 11, 11, 255]),
-        (PictureView::MaskGreen, tr!("遮罩 G"), [33, 33, 33, 255]),
-        (PictureView::MaskBlue, tr!("遮罩 B"), [77, 77, 77, 255]),
-        (PictureView::MaskAlpha, tr!("遮罩 A"), [99, 99, 99, 255]),
-        (PictureView::Color, tr!("原图"), [7, 22, 99, 255]),
+        (PictureView::MaskRed, tr!(preview.mask_r), [11, 11, 11, 255]),
+        (
+            PictureView::MaskGreen,
+            tr!(preview.mask_g),
+            [33, 33, 33, 255],
+        ),
+        (
+            PictureView::MaskBlue,
+            tr!(preview.mask_b),
+            [77, 77, 77, 255],
+        ),
+        (PictureView::MaskAlpha, tr!(preview.mask), [99, 99, 99, 255]),
+        (
+            PictureView::Color,
+            tr!(preview.original_image),
+            [7, 22, 99, 255],
+        ),
     ] {
         harness.get_by_label(label).click();
         harness.state_mut().browser.playing = true;
@@ -758,7 +777,7 @@ fn missing_or_invalid_mask_can_switch_back_to_original_without_reopening_resourc
             .image
             .rgba
             .clone();
-        harness.get_by_label(tr!("遮罩 R")).click();
+        harness.get_by_label(tr!(preview.mask_r)).click();
         harness.run_steps(1);
         finish_ui_preview_request(&mut harness);
         let browser = &harness.state().browser;
@@ -769,11 +788,11 @@ fn missing_or_invalid_mask_can_switch_back_to_original_without_reopening_resourc
         );
         assert!(!browser.playing);
         assert_eq!(browser.selection.as_ref().unwrap().index, 1);
-        harness.get_by_label(tr!("无法预览资源"));
-        harness.get_by_label(tr!("重试所选资源"));
+        harness.get_by_label(tr!(preview.cannot_preview_asset));
+        harness.get_by_label(tr!(common.retry_selected_asset));
 
         // Format controls must survive inspector's no-Displayed early return.
-        harness.get_by_label(tr!("原图")).click();
+        harness.get_by_label(tr!(preview.original_image)).click();
         harness.run_steps(1);
         finish_ui_preview_request(&mut harness);
         let browser = &harness.state().browser;
@@ -784,10 +803,14 @@ fn missing_or_invalid_mask_can_switch_back_to_original_without_reopening_resourc
         assert_eq!(displayed.metadata.index, 1);
         assert_eq!(displayed.image.rgba, original);
         assert!(browser.canvas_rect.is_some());
-        assert!(harness.query_by_label(tr!("无法预览资源")).is_none());
+        assert!(
+            harness
+                .query_by_label(tr!(preview.cannot_preview_asset))
+                .is_none()
+        );
         assert!(
             !harness
-                .get_by_label(tr!("导出 PNG…"))
+                .get_by_label(tr!(common.export_png))
                 .accesskit_node()
                 .is_disabled()
         );
@@ -819,17 +842,21 @@ fn pcx_color_key_toggle_redecodes_pixels_without_picture_or_playback_controls() 
             displayed.image.rgba,
             [255, 0, 255, if keyed { 0 } else { 255 }, 7, 31, 219, 255]
         );
-        assert!(harness.query_by_label(tr!("原图")).is_none());
-        assert!(harness.query_by_label(tr!("播放")).is_none());
         assert!(
             harness
-                .query_by_label(tr!("文件时序（最短 10ms）"))
+                .query_by_label(tr!(preview.original_image))
+                .is_none()
+        );
+        assert!(harness.query_by_label(tr!(common.play)).is_none());
+        assert!(
+            harness
+                .query_by_label(tr!(preview.file_timing_10_ms_minimum))
                 .is_none()
         );
         assert_eq!(browser.selection.as_ref().unwrap().index, 0);
         if step < 2 {
             harness
-                .get_by_label(tr!("预览透明键：精确 RGB 洋红"))
+                .get_by_label(tr!(preview.preview_color_key_exact_rgb_magenta))
                 .click();
             // The production click starts asynchronous decoding and a spinner.
             // Wait for its actual request completion below, not repaint idleness.
@@ -857,7 +884,7 @@ fn picture_playback_uses_native_timing_and_gui_stop_control() {
     }
     h.state_mut().browser.publish_image_playing(true);
     h.step();
-    h.get_by_label(tr!("暂停")).click();
+    h.get_by_label(tr!(common.pause)).click();
     h.run();
     assert!(!h.state().browser.playing);
     h.state_mut()
@@ -1024,7 +1051,9 @@ fn picture_file_timing_checkbox_changes_delay_without_requesting_new_pixels() {
         let fps = harness.get_by_value("4 fps");
         assert_eq!(fps.accesskit_node().is_disabled(), native);
         if step < 2 {
-            harness.get_by_label(tr!("文件时序（最短 10ms）")).click();
+            harness
+                .get_by_label(tr!(preview.file_timing_10_ms_minimum))
+                .click();
             harness.run();
         }
     }
@@ -1049,20 +1078,20 @@ fn raster_and_whole_template_controls_fit_compact_windows_in_both_languages() {
                 let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
                 let labels = match kind {
                     AssetKind::Picture => vec![
-                        tr!("原图"),
-                        tr!("遮罩 R"),
-                        tr!("遮罩 G"),
-                        tr!("遮罩 B"),
-                        tr!("遮罩 A"),
-                        tr!("文件时序（最短 10ms）"),
+                        tr!(preview.original_image),
+                        tr!(preview.mask_r),
+                        tr!(preview.mask_g),
+                        tr!(preview.mask_b),
+                        tr!(preview.mask),
+                        tr!(preview.file_timing_10_ms_minimum),
                     ],
-                    AssetKind::Pcx => vec![tr!("预览透明键：精确 RGB 洋红")],
-                    AssetKind::Tmp => vec![tr!("整模板"), tr!("深度数据")],
+                    AssetKind::Pcx => vec![tr!(preview.preview_color_key_exact_rgb_magenta)],
+                    AssetKind::Tmp => vec![tr!(preview.whole_template), tr!(preview.depth_data)],
                     _ => unreachable!(),
                 };
                 for label in labels
                     .into_iter()
-                    .chain([tr!("适应视图"), tr!("导出 PNG…")])
+                    .chain([tr!(common.fit_view), tr!(common.export_png)])
                 {
                     harness.get_by_label(label).scroll_to_me();
                     harness.run();
@@ -1081,13 +1110,13 @@ fn raster_and_whole_template_controls_fit_compact_windows_in_both_languages() {
                     canvas.width() >= 300. && canvas.height() >= 110.,
                     "{language:?} {kind:?} {size:?}: {canvas:?}"
                 );
-                harness.get_by_label(tr!("来源与调色板")).click();
+                harness.get_by_label(tr!(common.source_palette)).click();
                 harness.run();
                 let browser = &mut harness.state_mut().browser;
                 browser.error = Some("Long decoder diagnostic\n".repeat(30));
                 let metadata = &mut browser.displayed.as_mut().unwrap().metadata;
                 metadata.source = "archive -> path/".repeat(50);
-                metadata.view_note = "format-specific data note ".repeat(50);
+                metadata.view_note = "format-specific data note ".repeat(50).into();
                 harness.run();
                 let canvas = harness.state().browser.canvas_rect.unwrap();
                 assert!(
@@ -1128,12 +1157,12 @@ fn whole_template_disables_slot_navigation_without_hiding_canvas_or_export() {
         .clone();
     assert!(
         harness
-            .get_by_role_and_label(egui::accesskit::Role::SpinButton, tr!("子块"))
+            .get_by_role_and_label(egui::accesskit::Role::SpinButton, tr!(common.subtile))
             .accesskit_node()
             .is_disabled(),
         "whole-template mode must also disable the editable slot index"
     );
-    for label in [tr!("上一帧"), tr!("下一帧")] {
+    for label in [tr!(common.previous_frame), tr!(common.next_frame)] {
         let button = harness.get_by_label(label);
         assert!(button.accesskit_node().is_disabled(), "{label}");
         button.click();
@@ -1146,11 +1175,11 @@ fn whole_template_disables_slot_navigation_without_hiding_canvas_or_export() {
             &harness.state().browser.displayed.as_ref().unwrap().image,
         ));
     }
-    assert!(harness.query_by_label(tr!("播放")).is_none());
+    assert!(harness.query_by_label(tr!(common.play)).is_none());
     assert!(harness.state().browser.canvas_rect.unwrap().height() >= 110.);
     assert!(
         !harness
-            .get_by_label(tr!("导出 PNG…"))
+            .get_by_label(tr!(common.export_png))
             .accesskit_node()
             .is_disabled()
     );
@@ -1171,10 +1200,10 @@ fn resource_tasks_stay_discoverable_without_a_published_map() {
         h.run();
         let bounds = h.ctx.content_rect();
         for label in [
-            tr!("文件预览"),
-            tr!("步兵动作"),
-            tr!("飞机模型"),
-            tr!("地图对象"),
+            tr!(preview.file_preview),
+            tr!(object_preview.infantry_actions),
+            tr!(object_preview.aircraft_models),
+            tr!(object_preview.map_objects),
         ] {
             let node = h.get_by_role_and_label(egui::accesskit::Role::Button, label);
             assert!(
@@ -1184,14 +1213,17 @@ fn resource_tasks_stay_discoverable_without_a_published_map() {
             );
             assert_eq!(
                 node.accesskit_node().is_disabled(),
-                label != tr!("文件预览")
+                label != tr!(preview.file_preview)
             );
         }
-        h.get_by_label(tr!("资源来源")).click();
+        h.get_by_label(tr!(preview.resource_source)).click();
         h.run();
-        let input = h.get_by_role_and_label(egui::accesskit::Role::TextInput, tr!("游戏目录"));
+        let input = h.get_by_role_and_label(
+            egui::accesskit::Role::TextInput,
+            tr!(preview.game_directory),
+        );
         assert!(bounds.contains_rect(input.rect()), "{:?}", input.rect());
-        for label in [tr!("浏览…"), tr!("加载目录")] {
+        for label in [tr!(common.browse), tr!(preview.load_directory)] {
             let node = h.get_by_label(label);
             assert!(
                 bounds.contains_rect(node.rect()),
@@ -1211,7 +1243,7 @@ fn empty_type_filter_recovers_without_reloading_the_committed_preview() {
     h.run();
     assert!(h.state().browser.filtered.is_empty());
     let image = h.state().browser.displayed.as_ref().unwrap().image.clone();
-    h.get_by_label(tr!("重置类型筛选")).click();
+    h.get_by_label(tr!(preview.reset_type_filter)).click();
     h.run();
     assert!(h.state().browser.filter.is_none());
     assert_eq!(h.state().browser.filtered.len(), 100);
@@ -1232,9 +1264,9 @@ fn display_settings_are_reachable_without_changing_the_displayed_resource() {
         let mut h = harness([900., 600.], 100);
         h.run();
         let image = h.state().browser.displayed.as_ref().unwrap().image.clone();
-        h.get_by_label(tr!("显示设置")).click();
+        h.get_by_label(tr!(preview.display_settings)).click();
         h.run();
-        for label in [tr!("透明棋盘"), tr!("自定义调色板…")] {
+        for label in [tr!(preview.transparency_grid), tr!(preview.custom_palette)] {
             assert!(
                 h.ctx
                     .content_rect()
@@ -1242,7 +1274,7 @@ fn display_settings_are_reachable_without_changing_the_displayed_resource() {
                 "{label}"
             );
         }
-        h.get_by_label(tr!("透明棋盘")).click();
+        h.get_by_label(tr!(preview.transparency_grid)).click();
         h.run();
         assert!(!h.state().browser.preferences.checkerboard);
         assert!(Arc::ptr_eq(
@@ -1266,10 +1298,10 @@ fn failed_video_has_a_bounded_error_and_reachable_retry_instead_of_loading_state
         browser.error = Some("decoder failure with a long resource path\n".repeat(100));
         browser.displayed = None;
         h.run();
-        let retry = h.get_by_label(tr!("重试所选资源")).rect();
+        let retry = h.get_by_label(tr!(common.retry_selected_asset)).rect();
         assert!(h.ctx.content_rect().contains_rect(retry), "{retry:?}");
-        h.get_by_label(tr!("视频尚未加载。"));
-        assert!(h.query_by_label(tr!("正在读取资源…")).is_none());
+        h.get_by_label(tr!(media.no_video_loaded));
+        assert!(h.query_by_label(tr!(common.reading_assets)).is_none());
         assert!(h.state().browser.request_id.is_none());
     }
 }
@@ -1284,12 +1316,12 @@ fn repeated_image_request_transitions_do_not_move_settings_controls() {
         let mut h = harness([1024., 768.], 0);
         h.run();
         let canvas = h.state().browser.canvas_rect;
-        let before = h.get_by_label(tr!("适应视图")).rect();
+        let before = h.get_by_label(tr!(common.fit_view)).rect();
         for i in 0..24 {
             h.state_mut().browser.request_id = (i % 2 == 0).then_some(9999);
             h.step();
             assert_eq!(
-                h.get_by_label(tr!("适应视图")).rect(),
+                h.get_by_label(tr!(common.fit_view)).rect(),
                 before,
                 "busy transition {i} must not move the controls being edited"
             );
@@ -1316,7 +1348,7 @@ fn native_pending_raster_keeps_diagnostics_and_actions_stationary() {
         b.native3d.accept(&b.displayed.as_ref().unwrap().metadata);
     }
     h.run();
-    let before = h.get_by_label(tr!("适应视图")).rect();
+    let before = h.get_by_label(tr!(common.fit_view)).rect();
     let committed = h.state_mut().browser.displayed.take().unwrap();
     for i in 0..24 {
         let b = &mut h.state_mut().browser;
@@ -1333,11 +1365,14 @@ fn native_pending_raster_keeps_diagnostics_and_actions_stationary() {
         };
         h.step();
         assert_eq!(
-            h.get_by_label(tr!("适应视图")).rect(),
+            h.get_by_label(tr!(common.fit_view)).rect(),
             before,
             "native request transition {i} must keep the action row fixed"
         );
-        assert!(h.query_by_label(tr!("模型来源与诊断")).is_some());
+        assert!(
+            h.query_by_label(tr!(model.model_sources_diagnostics))
+                .is_some()
+        );
     }
 }
 
@@ -1370,17 +1405,17 @@ fn repeated_format_clicks_keep_metadata_controls_without_retaining_stale_pixels(
             })
             .build_ui_state(|ui, b: &mut Browser| b.preview(ui), b);
         h.run();
-        let before = h.get_by_label(tr!("适应视图")).rect();
+        let before = h.get_by_label(tr!(common.fit_view)).rect();
         let camera = h
             .state_mut()
             .camera
             .view(egui::vec2(600., 500.), egui::vec2(4., 4.));
         for label in [
-            tr!("遮罩 R"),
-            tr!("遮罩 G"),
-            tr!("遮罩 B"),
-            tr!("遮罩 A"),
-            tr!("原图"),
+            tr!(preview.mask_r),
+            tr!(preview.mask_g),
+            tr!(preview.mask_b),
+            tr!(preview.mask),
+            tr!(preview.original_image),
         ]
         .into_iter()
         .cycle()
@@ -1401,9 +1436,13 @@ fn repeated_format_clicks_keep_metadata_controls_without_retaining_stale_pixels(
                 "pending options must revoke old pixels"
             );
             assert!(h.state().pending_image_metadata.is_some());
-            assert_eq!(h.get_by_label(tr!("适应视图")).rect(), before, "{label}");
+            assert_eq!(
+                h.get_by_label(tr!(common.fit_view)).rect(),
+                before,
+                "{label}"
+            );
             assert!(
-                h.get_by_label(tr!("导出 PNG…"))
+                h.get_by_label(tr!(common.export_png))
                     .accesskit_node()
                     .is_disabled()
             );
@@ -1456,16 +1495,16 @@ fn assert_repeated_settings_toggle_stays_stationary(native: bool) {
                 })
                 .build_ui_state(|ui, b: &mut Browser| b.preview(ui), b);
             h.run();
-            if h.query_by_label(tr!("适应视图")).is_none() {
-                h.get_by_label(tr!("预览设置")).click();
+            if h.query_by_label(tr!(common.fit_view)).is_none() {
+                h.get_by_label(tr!(common.preview_settings)).click();
                 h.run();
             }
             let toggle = if native {
-                tr!("阵营换色")
+                tr!(model.house_remap)
             } else {
-                tr!("整模板")
+                tr!(preview.whole_template)
             };
-            let labels = [tr!("适应视图"), "1:1", tr!("导出 PNG…")];
+            let labels = [tr!(common.fit_view), "1:1", tr!(common.export_png)];
             let before = labels.map(|label| h.get_by_label(label).rect());
             for (label, rect) in labels.iter().zip(before) {
                 assert!(
@@ -1487,7 +1526,7 @@ fn assert_repeated_settings_toggle_stays_stationary(native: bool) {
                     );
                 }
                 assert!(
-                    h.get_by_label(tr!("导出 PNG…"))
+                    h.get_by_label(tr!(common.export_png))
                         .accesskit_node()
                         .is_disabled()
                 );

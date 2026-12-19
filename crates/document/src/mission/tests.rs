@@ -280,6 +280,40 @@ fn cell_tags_follow_map_format_reject_collisions_and_undo_together() {
 }
 
 #[test]
+fn localized_diagnostics_keep_reference_ids_and_raw_fields() {
+    let mut doc = parse(crate::new_map::NewMapOptions::default().bytes().unwrap());
+    let trigger = seed(&mut doc).unwrap();
+    put(
+        &mut doc,
+        "Actions",
+        &trigger,
+        encode_list(&[action(4, "MISSING_{id}")]),
+    )
+    .unwrap();
+    let before = doc.snapshot().bytes().unwrap();
+    let issue = || {
+        diagnostics(&doc, None)
+            .into_iter()
+            .find(|d| d.field == "Actions" && d.severity == Severity::Warning)
+            .unwrap()
+            .issue
+    };
+    assert!(issue().message.contains("未在地图定义"));
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
+    let translated = issue();
+    assert_eq!(translated.id, trigger);
+    assert!(translated.message.contains("MISSING_{id}"));
+    assert!(
+        translated
+            .message
+            .contains("MISSING_{id} is undefined on this map"),
+        "{}",
+        translated.message
+    );
+    assert_eq!(before, doc.snapshot().bytes().unwrap());
+}
+
+#[test]
 fn fixed_references_use_map_precedence_and_distinguish_missing_from_unavailable() {
     let mut doc = parse(crate::new_map::NewMapOptions::default().bytes().unwrap());
     let trigger = seed(&mut doc).unwrap();

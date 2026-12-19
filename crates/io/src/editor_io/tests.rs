@@ -15,6 +15,35 @@ fn root() -> PathBuf {
 }
 
 #[test]
+fn io_worker_uses_the_language_of_each_request() {
+    use ra2_map_i18n::{Language, enter};
+    let root = tempfile::tempdir().unwrap();
+    let io = EditorIo::new(egui::Context::default(), root.path().to_owned()).unwrap();
+    let receive = || {
+        io.results
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+    };
+    assert!(matches!(receive(), Done::Scan(Ok(_))));
+    assert!(matches!(receive(), Done::PlaytestScan(Ok(_))));
+    let file = root.path().join("bad.yrrec");
+    fs::write(&file, b"invalid header").unwrap();
+    for language in [Language::English, Language::Chinese] {
+        let _language = enter(language);
+        io.send(Job::Restore(file.clone())).unwrap();
+    }
+    for expected in ["Invalid recovery file header", "恢复文件头无效"] {
+        let Done::Restore {
+            result: Err(error), ..
+        } = receive()
+        else {
+            panic!("expected invalid recovery file")
+        };
+        assert_eq!(error.to_string(), expected);
+    }
+}
+
+#[test]
 fn recovery_worker_retains_the_document_ini_dialect() {
     let root = root();
     let mut bytes = ra2_map_document::new_map::NewMapOptions::default()

@@ -53,7 +53,7 @@ impl BaseNodesUi {
     pub fn cancel_drag(&mut self) -> bool {
         let cancelled = self.drag.take().is_some();
         if cancelled {
-            self.message = tr!("已取消节点拖动。").into();
+            self.message = tr!(workspace.node_drag_canceled).into();
         }
         cancelled
     }
@@ -66,7 +66,7 @@ impl BaseNodesUi {
     ) {
         match result {
             Ok(()) => {
-                self.message = tr!("{name}，可撤销。", name = name);
+                self.message = tr!(workspace.name_undone, name = name);
             }
             Err(e) => self.message = format!("{e:#}"),
         }
@@ -74,7 +74,7 @@ impl BaseNodesUi {
     pub fn panel(&mut self, ctx: &egui::Context, editor: &mut Editor, scene: &MapScene) {
         crate::ui_theme::window(
             ctx,
-            tr!("基地节点图形编辑"),
+            tr!(workspace.base_node_editor),
             "base-nodes-canvas",
             egui::vec2(450., 520.),
         )
@@ -88,10 +88,8 @@ impl BaseNodesUi {
                 self.stop();
                 return;
             }
-            ui.label(tr!("所属方：{arg0}", arg0 = self.house));
-            ui.label(tr!(
-                "点击空格创建节点；拖动节点移动。Esc 取消本次拖动，再按退出。中键/右键平移。"
-            ));
+            ui.label(tr!(workspace.house, arg0 = self.house));
+            ui.label(tr!(workspace.click_empty_cell_create_node_drag));
             egui::ComboBox::from_id_salt("base-building")
                 .selected_text(scene.catalog.object_label(&self.building))
                 .show_ui(ui, |ui| {
@@ -109,7 +107,7 @@ impl BaseNodesUi {
                 Ok(nodes) => nodes,
                 Err(e) => {
                     ui.colored_label(Color32::YELLOW, format!("{e:#}"));
-                    if ui.button(tr!("返回任务面板")).clicked() {
+                    if ui.button(tr!(workspace.return_mission_panel)).clicked() {
                         self.stop();
                     }
                     return;
@@ -120,19 +118,24 @@ impl BaseNodesUi {
             }
             ui.add_enabled_ui(self.drag.is_none(), |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button(tr!("撤销")).clicked() {
+                    if ui.button(tr!(common.undo)).clicked() {
                         editor.history(false, scene);
                         self.selected = None;
                     }
-                    if ui.button(tr!("重做")).clicked() {
+                    if ui.button(tr!(common.redo)).clicked() {
                         editor.history(true, scene);
                         self.selected = None;
                     }
-                    if ui.button(tr!("从本方建筑补齐节点")).clicked() {
-                        let result = editor.edit_document(scene, tr!("补齐基地节点"), |doc| {
-                            base_nodes::import_structures(doc, &self.house).map(|_| ())
-                        });
-                        self.finish(result, editor, scene, tr!("补齐基地节点"));
+                    if ui
+                        .button(tr!(workspace.add_missing_nodes_house_buildings))
+                        .clicked()
+                    {
+                        let result = editor.edit_document(
+                            scene,
+                            crate::i18n::source!(workspace.add_missing_base_nodes),
+                            |doc| base_nodes::import_structures(doc, &self.house).map(|_| ()),
+                        );
+                        self.finish(result, editor, scene, tr!(workspace.add_missing_base_nodes));
                     }
                 });
                 let mut percent = editor
@@ -149,13 +152,13 @@ impl BaseNodesUi {
                         egui::DragValue::new(&mut percent)
                             .range(0..=100)
                             .suffix(" %"),
-                        tr!("初始建成比例"),
+                        tr!(workspace.initially_built_percentage),
                     )
                     .changed()
                     {
                         let result = editor.edit_document(
                             scene,
-                            tr!("修改基地初始建成比例"),
+                            crate::i18n::source!(workspace.change_initially_built_percentage),
                             |doc| {
                                 doc.set_ini(
                                     &self.house,
@@ -164,12 +167,15 @@ impl BaseNodesUi {
                                 )
                             },
                         );
-                        self.finish(result, editor, scene, tr!("修改基地初始建成比例"));
+                        self.finish(
+                            result,
+                            editor,
+                            scene,
+                            tr!(workspace.change_initially_built_percentage),
+                        );
                     }
                 });
-                ui.small(tr!(
-                    "节点只规划 AI 建造位置，不直接放置建筑；建造仍需施工场、资金和 AI 生产启用。"
-                ));
+                ui.small(tr!(workspace.nodes_plan_ai_building_locations));
                 egui::ScrollArea::vertical()
                     .id_salt("base-plan-list")
                     .max_height(190.)
@@ -198,7 +204,7 @@ impl BaseNodesUi {
                             {
                                 ui.colored_label(
                                     Color32::LIGHT_RED,
-                                    tr!("此建筑类型未在当前规则中注册"),
+                                    tr!(workspace.building_type_not_registered_current_rules),
                                 );
                             }
                         }
@@ -206,30 +212,36 @@ impl BaseNodesUi {
                 if let Some(i) = self.selected.filter(|&i| i < nodes.len()) {
                     ui.horizontal(|ui| {
                         for (label, to, enabled) in [
-                            (tr!("前移"), i.saturating_sub(1), i > 0),
-                            (tr!("后移"), i + 1, i + 1 < nodes.len()),
+                            (tr!(workspace.move_up), i.saturating_sub(1), i > 0),
+                            (tr!(workspace.move_down), i + 1, i + 1 < nodes.len()),
                         ] {
                             if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
                                 let result = editor.edit_document(
                                     scene,
-                                    tr!("调整基地节点顺序"),
+                                    crate::i18n::source!(workspace.reorder_base_nodes),
                                     |doc| base_nodes::reorder(doc, &self.house, i, to),
                                 );
                                 if result.is_ok() {
                                     self.selected = Some(to);
                                 }
-                                self.finish(result, editor, scene, tr!("调整基地节点顺序"));
+                                self.finish(
+                                    result,
+                                    editor,
+                                    scene,
+                                    tr!(workspace.reorder_base_nodes),
+                                );
                             }
                         }
-                        if ui.button(tr!("删除节点")).clicked() {
-                            let result =
-                                editor.edit_document(scene, tr!("删除基地节点"), |doc| {
-                                    base_nodes::remove(doc, &self.house, i)
-                                });
+                        if ui.button(tr!(workspace.delete_node)).clicked() {
+                            let result = editor.edit_document(
+                                scene,
+                                crate::i18n::source!(workspace.delete_base_node),
+                                |doc| base_nodes::remove(doc, &self.house, i),
+                            );
                             if result.is_ok() {
                                 self.selected = None;
                             }
-                            self.finish(result, editor, scene, tr!("删除基地节点"));
+                            self.finish(result, editor, scene, tr!(workspace.delete_base_node));
                         }
                     });
                     let doc = editor.document().unwrap();
@@ -240,29 +252,33 @@ impl BaseNodesUi {
                             .get(8)
                             .is_some_and(|v| v == "1");
                         if ui
-                            .checkbox(&mut rebuild, tr!("对应现有建筑：AI 重建"))
-                            .on_hover_text(tr!(
-                                "保存建筑记录中的标志；实际重建还取决于基地计划和所属方的生产条件。"
-                            ))
+                            .checkbox(&mut rebuild, tr!(workspace.matching_building_ai_rebuilding))
+                            .on_hover_text(
+                                tr!(workspace.saves_building_record_flag_rebuilding_also),
+                            )
                             .changed()
                         {
-                            let result =
-                                editor.edit_document(scene, tr!("修改建筑 AI 重建"), |doc| {
-                                    base_nodes::set_rebuild(doc, &self.house, i, rebuild)
-                                });
-                            self.finish(result, editor, scene, tr!("修改建筑 AI 重建"));
+                            let result = editor.edit_document(
+                                scene,
+                                crate::i18n::source!(workspace.change_building_ai_rebuilding),
+                                |doc| base_nodes::set_rebuild(doc, &self.house, i, rebuild),
+                            );
+                            self.finish(
+                                result,
+                                editor,
+                                scene,
+                                tr!(workspace.change_building_ai_rebuilding),
+                            );
                         }
                     } else {
-                        ui.small(tr!(
-                            "此节点没有唯一匹配的现有建筑；移动/删除节点不会移动/删除建筑。"
-                        ));
+                        ui.small(tr!(workspace.no_unique_existing_building_matches_node));
                     }
                 }
             });
             if !self.message.is_empty() {
                 ui.label(&self.message);
             }
-            if ui.button(tr!("返回任务面板")).clicked() {
+            if ui.button(tr!(workspace.return_mission_panel)).clicked() {
                 self.stop();
             }
         });
@@ -368,7 +384,7 @@ impl BaseNodesUi {
         }
         if self.drag.as_ref().is_some_and(|d| d.key != key) {
             self.drag = None;
-            self.message = tr!("文档已变化，已取消节点拖动。").into();
+            self.message = tr!(workspace.document_changed_node_drag_canceled).into();
             return;
         }
         if enabled
@@ -401,14 +417,16 @@ impl BaseNodesUi {
             && let Some(drag) = self.drag.take()
         {
             if !enabled || drag.at.is_none() {
-                self.message = tr!("未在有效地图格释放，节点未修改。").into();
+                self.message = tr!(workspace.released_outside_valid_map_cells_node).into();
                 return;
             }
             let at = drag.at.unwrap();
             let result = if let Some(i) = drag.index {
-                editor.edit_document(scene, tr!("编辑基地节点"), |doc| {
-                    base_nodes::move_node(doc, &self.house, i, at)
-                })
+                editor.edit_document(
+                    scene,
+                    crate::i18n::source!(workspace.edit_base_nodes),
+                    |doc| base_nodes::move_node(doc, &self.house, i, at),
+                )
             } else if scene
                 .catalog
                 .object_types
@@ -416,14 +434,18 @@ impl BaseNodesUi {
                 .is_some_and(|ids| ids.contains(&self.building))
             {
                 editor
-                    .edit_document(scene, tr!("编辑基地节点"), |doc| {
-                        base_nodes::append(doc, &self.house, &self.building, at)
-                    })
+                    .edit_document(
+                        scene,
+                        crate::i18n::source!(workspace.edit_base_nodes),
+                        |doc| base_nodes::append(doc, &self.house, &self.building, at),
+                    )
                     .map(|i| self.selected = Some(i))
             } else {
-                Err(anyhow::anyhow!(tr!("请选择已注册的建筑类型")))
+                Err(anyhow::anyhow!(tr!(
+                    workspace.choose_registered_building_type
+                )))
             };
-            self.finish(result, editor, scene, tr!("编辑基地节点"));
+            self.finish(result, editor, scene, tr!(workspace.edit_base_nodes));
         }
     }
 }

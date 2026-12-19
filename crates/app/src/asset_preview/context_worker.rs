@@ -1,5 +1,6 @@
 //! Latest-only work for a frozen native-context preview.
 //! Register this module from asset_preview when integrating its UI consumer.
+use crate::i18n::tr;
 use anyhow::{Context, Result, bail, ensure};
 use eframe::egui;
 use ra2_map_scene::visual::ObjectPreviewImage;
@@ -25,6 +26,7 @@ pub(super) struct Response {
 pub(super) type Render = Box<dyn FnOnce(&dyn Fn() -> bool) -> Result<Rendered> + Send + 'static>;
 
 struct Job {
+    language: crate::i18n::Language,
     id: u64,
     render: Render,
 }
@@ -66,7 +68,11 @@ impl Service {
                     ctx: ctx.clone(),
                 };
                 loop {
-                    let Job { id, render } = {
+                    let Job {
+                        id,
+                        render,
+                        language,
+                    } = {
                         let mut state = worker.state.lock().unwrap_or_else(|e| e.into_inner());
                         while state.pending.is_none() && !state.stopped {
                             state = worker.wake.wait(state).unwrap_or_else(|e| e.into_inner());
@@ -76,6 +82,7 @@ impl Service {
                         }
                         state.pending.take().expect("pending checked under lock")
                     };
+                    let _language = crate::i18n::enter(language);
                     let cancelled = || {
                         let state = worker.state.lock().unwrap_or_else(|e| e.into_inner());
                         state.stopped || state.current != Some(id)
@@ -98,8 +105,7 @@ impl Service {
                             }
                         }
                         Err(payload) => {
-                            let message =
-                                "Native context preview worker panicked; recreate the service";
+                            let message = tr!(preview.native_context_preview_worker_panicked);
                             let retired = {
                                 let mut state =
                                     worker.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -125,7 +131,7 @@ impl Service {
                     }
                 }
             })
-            .context("Unable to start native context preview worker")?;
+            .context(tr!(preview.unable_start_native_context_preview_worker))?;
         Ok(Self { shared })
     }
 
@@ -138,16 +144,20 @@ impl Service {
             "{}",
             state
                 .failure
-                .unwrap_or("Native context preview worker stopped")
+                .unwrap_or(tr!(preview.native_context_preview_worker_stopped))
         );
         let id = state
             .last_id
             .checked_add(1)
-            .context("Native context preview request ID exhausted")?;
+            .context(tr!(preview.native_context_preview_request_id_exhausted))?;
         state.last_id = id;
         state.current = Some(id);
         let retired = (
-            state.pending.replace(Job { id, render }),
+            state.pending.replace(Job {
+                id,
+                render,
+                language: crate::i18n::selected_language(),
+            }),
             state.response.take(),
         );
         drop(state);
@@ -168,7 +178,7 @@ impl Service {
         let failure = state.stopped.then_some(
             state
                 .failure
-                .unwrap_or("Native context preview worker stopped"),
+                .unwrap_or(tr!(preview.native_context_preview_worker_stopped)),
         );
         drop(state);
         drop(response);
@@ -209,11 +219,12 @@ struct WorkerExit {
 
 impl Drop for WorkerExit {
     fn drop(&mut self) {
+        let _language = crate::i18n::enter(crate::i18n::selected(&self.ctx));
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
         state.stopped = true;
         state
             .failure
-            .get_or_insert("Native context preview worker exited");
+            .get_or_insert(tr!(preview.native_context_preview_worker_exited));
         let pending = state.pending.take();
         drop(state);
         self.shared.wake.notify_all();
@@ -315,6 +326,22 @@ mod tests {
         assert_eq!(result.bounds.size(), egui::vec2(1., 1.));
         assert_eq!(result.draw_count, 7);
         assert!(service.try_recv().unwrap().is_none());
+    }
+
+    #[test]
+    fn each_request_uses_the_callers_language_on_the_same_worker() {
+        let service = service();
+        for language in [
+            crate::i18n::Language::English,
+            crate::i18n::Language::Chinese,
+        ] {
+            let _language = crate::i18n::enter(language);
+            service
+                .request(Box::new(|_| bail!(tr!(common.invalid_map_context_pixels))))
+                .unwrap();
+            let error = receive(&service).result.err().unwrap();
+            assert_eq!(error.to_string(), tr!(common.invalid_map_context_pixels));
+        }
     }
 
     #[test]
@@ -538,7 +565,7 @@ mod tests {
                 .err()
                 .unwrap()
                 .to_string()
-                .contains("panicked")
+                .contains(tr!(preview.native_context_preview_worker_panicked))
         );
         assert!(
             service
@@ -546,7 +573,7 @@ mod tests {
                 .err()
                 .unwrap()
                 .to_string()
-                .contains("panicked")
+                .contains(tr!(preview.native_context_preview_worker_panicked))
         );
         assert!(service.request(Box::new(|_| Ok(rendered(2)))).is_err());
     }
@@ -581,7 +608,7 @@ mod tests {
                 .err()
                 .unwrap()
                 .to_string()
-                .contains("panicked")
+                .contains(tr!(preview.native_context_preview_worker_panicked))
         );
         assert!(service.request(Box::new(|_| Ok(rendered(3)))).is_err());
     }
@@ -717,7 +744,7 @@ mod tests {
                 .err()
                 .unwrap()
                 .to_string()
-                .contains("exited")
+                .contains(tr!(preview.native_context_preview_worker_exited))
         );
         assert!(service.request(Box::new(|_| Ok(rendered(2)))).is_err());
     }

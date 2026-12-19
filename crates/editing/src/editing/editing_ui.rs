@@ -57,8 +57,12 @@ impl Editor {
 
     fn height_change_options(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.height_absolute, false, tr!("按层数升降"));
-            ui.selectable_value(&mut self.height_absolute, true, tr!("指定目标高度"));
+            ui.selectable_value(&mut self.height_absolute, false, tr!(editing.change_levels));
+            ui.selectable_value(
+                &mut self.height_absolute,
+                true,
+                tr!(editing.set_target_height),
+            );
         });
         if self.height_absolute {
             ui.add(
@@ -66,14 +70,17 @@ impl Editor {
                     &mut self.height_target,
                     0..=if self.smooth_heights { 12 } else { 127 },
                 )
-                .text(tr!("目标高度")),
+                .text(tr!(common.target_height)),
             );
-            ui.small(tr!("升高只抬高低于目标的地面，降低只压低高于目标的地面。"));
+            ui.small(tr!(editing.raise_lifts_ground_below_target_lower));
             if !self.smooth_heights {
-                ui.small(tr!("悬崖以崖顶作为目标高度，完整模板保持相对高度差。"));
+                ui.small(tr!(editing.cliff_targets_refer_cliff_top_complete));
             }
         } else {
-            ui.add(egui::Slider::new(&mut self.height_step, 1..=127).text(tr!("每笔升降层数")));
+            ui.add(
+                egui::Slider::new(&mut self.height_step, 1..=127)
+                    .text(tr!(editing.levels_per_stroke)),
+            );
         }
     }
 
@@ -102,7 +109,7 @@ impl Editor {
             self.session.document.is_some() && !self.saving && !self.gesture_active(),
             |ui| {
                 if theme::button_with_height(ui, Icon::Save, "", 28., toolbar_button_height, false)
-                    .on_hover_text(tr!("保存当前地图  Ctrl+S"))
+                    .on_hover_text(tr!(editing.save_current_map_ctrl_s))
                     .clicked()
                 {
                     self.save_requested = Some(false);
@@ -115,8 +122,8 @@ impl Editor {
             .as_ref()
             .map(|doc| {
                 (
-                    doc.undo_name().map(str::to_owned),
-                    doc.redo_name().map(str::to_owned),
+                    doc.history_display_name(false).map(str::to_owned),
+                    doc.history_display_name(true).map(str::to_owned),
                 )
             })
             .unwrap_or_default();
@@ -125,14 +132,11 @@ impl Editor {
             |ui| {
                 if theme::button_with_height(ui, Icon::Undo, "", 28., toolbar_button_height, false)
                     .on_hover_text(if self.gesture_active() {
-                        tr!("取消当前一笔  Ctrl+Z / Esc").into()
+                        tr!(editing.cancel_current_stroke_ctrl_z_esc).into()
                     } else if self.object_properties_dirty() {
-                        tr!("取消当前属性输入  Ctrl+Z").into()
+                        tr!(editing.cancel_property_input_ctrl_z).into()
                     } else {
-                        tr!(
-                            "撤销  Ctrl+Z\n{arg0}",
-                            arg0 = crate::i18n::text(&undo.unwrap_or_default())
-                        )
+                        tr!(editing.undo_hint, arg0 = undo.unwrap_or_default())
                     })
                     .clicked()
                 {
@@ -142,10 +146,7 @@ impl Editor {
         );
         ui.add_enabled_ui(redo.is_some(), |ui| {
             if theme::button_with_height(ui, Icon::Redo, "", 28., toolbar_button_height, false)
-                .on_hover_text(tr!(
-                    "重做  Ctrl+Y\n{arg0}",
-                    arg0 = crate::i18n::text(&redo.unwrap_or_default())
-                ))
+                .on_hover_text(tr!(editing.redo_hint, arg0 = redo.unwrap_or_default()))
                 .clicked()
             {
                 self.history(true, scene);
@@ -160,11 +161,11 @@ impl Editor {
         ui.spacing_mut().button_padding.x = 4.;
         ui.spacing_mut().item_spacing.x = 3.;
         for (index, name) in [
-            (0, tr!("地形")),
-            (1, tr!("对象")),
-            (2, tr!("航点")),
-            (3, tr!("覆盖物")),
-            (4, tr!("动画")),
+            (0, tr!(common.terrain)),
+            (1, tr!(common.objects)),
+            (2, tr!(common.waypoints)),
+            (3, tr!(editing.overlay)),
+            (4, tr!(common.animations)),
         ] {
             if theme::navigation_tab(ui, name, self.ui_state.tab == index, enabled).clicked() {
                 self.ui_state.tab = index;
@@ -192,19 +193,27 @@ impl Editor {
         }
         let Some(scene) = scene else {
             ui.add_space(24.);
-            ui.label(RichText::new(tr!("先打开一张地图")).color(theme::MUTED));
-            ui.small(tr!("地形素材在独立面板显示，其他素材在工具参数中选择。"));
+            ui.label(RichText::new(tr!(editing.open_map_first)).color(theme::MUTED));
+            ui.small(tr!(editing.terrain_tiles_appear_separate_panel_select));
             return;
         };
         ui.add_space(4.);
-        theme::section(ui, tr!("对称绘制"), "");
+        theme::section(ui, tr!(editing.symmetry), "");
         let mut configuration = self.symmetry_configuration(scene);
         ui.add_enabled_ui(!self.gesture_active(), |ui| {
             use ra2_map_mcp::contracts::SymmetryMode as Mode;
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut configuration.mode, Mode::Off, tr!("关闭"));
-                ui.selectable_value(&mut configuration.mode, Mode::Horizontal, tr!("水平轴"));
-                ui.selectable_value(&mut configuration.mode, Mode::Vertical, tr!("垂直轴"));
+                ui.selectable_value(&mut configuration.mode, Mode::Off, tr!(common.off));
+                ui.selectable_value(
+                    &mut configuration.mode,
+                    Mode::Horizontal,
+                    tr!(editing.horizontal_axis),
+                );
+                ui.selectable_value(
+                    &mut configuration.mode,
+                    Mode::Vertical,
+                    tr!(editing.vertical_axis),
+                );
             });
             let axis = match configuration.mode {
                 Mode::Off => None,
@@ -219,18 +228,18 @@ impl Editor {
             };
             if let Some((offset, limit)) = axis {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(tr!("轴偏移"));
+                    ui.label(tr!(editing.axis_offset));
                     ui.add(egui::DragValue::new(&mut *offset).range(-limit..=limit));
                     if ui
-                        .add_enabled(*offset != 0, egui::Button::new(tr!("居中")))
+                        .add_enabled(*offset != 0, egui::Button::new(tr!(common.center)))
                         .clicked()
                     {
                         *offset = 0;
                     }
                 });
                 ui.small(match configuration.mode {
-                    Mode::Horizontal => tr!("按地图行移动，正值向下。"),
-                    _ => tr!("按地图列移动，正值向右。"),
+                    Mode::Horizontal => tr!(editing.move_map_rows_positive_values_move),
+                    _ => tr!(editing.move_map_columns_positive_values_move),
                 });
             }
         });
@@ -251,9 +260,10 @@ impl Editor {
                     )
                 {
                     egui::CollapsingHeader::new(tr!(
-                        "{arg0} · 设置",
+                        editing.options,
                         arg0 = crate::i18n::text(self.terrain_mode.name())
                     ))
+                    .id_salt(("terrain-mode-options", self.terrain_mode.name()))
                     .show(ui, |ui| self.tool_options(ui, scene));
                 } else {
                     self.tool_options(ui, scene);
@@ -268,14 +278,14 @@ impl Editor {
                 || self.terrain_mode == TerrainMode::IceFill)
         {
             if self.terrain_mode != TerrainMode::IceFill {
-                ui.small(tr!("此工具自动选用当前环境的地形，无需挑选素材。"));
+                ui.small(tr!(editing.tool_selects_terrain_current_theater));
             }
             if ui
                 .add_enabled(
                     !self.gesture_active(),
-                    egui::Button::new(tr!("手工拼贴地形…")),
+                    egui::Button::new(tr!(editing.place_terrain_templates_manually)),
                 )
-                .on_hover_text(tr!("切换到完整模板模式，自行选择悬崖、坡面等素材"))
+                .on_hover_text(tr!(editing.switch_full_templates_select_cliffs_slopes))
                 .clicked()
             {
                 self.activate_terrain_mode(TerrainMode::Template);
@@ -283,7 +293,7 @@ impl Editor {
             return;
         }
         if !self.terrain_library_active() {
-            theme::section(ui, tr!("素材库"), "");
+            theme::section(ui, tr!(editing.asset_library), "");
             ui.add_enabled_ui(!self.gesture_active(), |ui| {
                 // Long option rows above must not widen the catalog past its dock.
                 ui.set_max_width(sidebar_width);
@@ -294,11 +304,11 @@ impl Editor {
 
     pub fn asset_library(&mut self, ui: &mut egui::Ui, scene: Option<&MapScene>) {
         let Some(scene) = scene else {
-            ui.label(tr!("先打开一张地图"));
+            ui.label(tr!(editing.open_map_first));
             return;
         };
         if !scene.sprites.complete {
-            ui.small("完整素材库尚未就绪；地图尚未用到的对象暂不能放置。");
+            ui.small(tr!(editing.full_asset_library_still_loading_place));
         }
         if self.ui_state.tab == 0
             && self.tool == Tool::Terrain
@@ -306,7 +316,7 @@ impl Editor {
                 || self.terrain_mode.edits_height()
                 || self.terrain_mode == TerrainMode::IceFill)
         {
-            ui.small(tr!("此工具自动选用当前环境的地形，无需挑选素材。"));
+            ui.small(tr!(editing.tool_selects_terrain_current_theater));
             return;
         }
         if self.ui_state.tab != 0 && self.ui_state.tab != 2 {
@@ -320,7 +330,7 @@ impl Editor {
                     egui::TextEdit::singleline(
                         &mut self.ui_state.filters[self.ui_state.tab as usize],
                     )
-                    .hint_text(tr!("筛选名称或编号…"))
+                    .hint_text(tr!(common.filter_name_id))
                     .desired_width(search_width),
                 );
                 if self.ui_state.tab == 1 {
@@ -373,16 +383,12 @@ impl Editor {
                         .is_none_or(|p| p.image.is_none())
                 });
                 ui.label(
-                    RichText::new(tr!(
-                        "{arg0} / {arg1} 个对象",
-                        arg0 = matching.len(),
-                        arg1 = total
-                    ))
-                    .color(theme::MUTED)
-                    .size(11.),
+                    RichText::new(tr!(editing.objects, arg0 = matching.len(), arg1 = total))
+                        .color(theme::MUTED)
+                        .size(11.),
                 );
                 if animations {
-                    ui.small(tr!("动画预览；游戏中的生成由规则或触发器控制。"));
+                    ui.small(tr!(editing.animation_preview_game_spawning_controlled));
                 }
                 let columns = (ui.available_width() / 190.).floor().max(1.) as usize;
                 egui::ScrollArea::vertical()
@@ -411,11 +417,13 @@ impl Editor {
                                                 section,
                                                 id,
                                             );
-                                            let detail = scene
-                                                .sprites
-                                                .get(section, id)
-                                                .map(|p| p.detail.as_str())
-                                                .unwrap_or(tr!("无图像"));
+                                            let detail = || {
+                                                scene
+                                                    .sprites
+                                                    .get(section, id)
+                                                    .map(|p| p.detail.to_string())
+                                                    .unwrap_or_else(|| tr!(common.no_image).into())
+                                            };
                                             theme::thumbnail(ui, texture.as_ref(), detail);
                                             let ready = scene.sprites.object_is_ready(section, id);
                                             if ui
@@ -433,7 +441,7 @@ impl Editor {
                                                 .inner
                                                 .on_hover_ui(|ui| {
                                                     ui.label(scene.catalog.object_label(id));
-                                                    ui.label(detail);
+                                                    ui.label(detail());
                                                     if let Some(texture) = sprite_texture(
                                                         &mut self.ui_state.sprites,
                                                         ui.ctx(),
@@ -471,7 +479,7 @@ impl Editor {
                     });
             }
             3 => {
-                ui.small(tr!("墙、桥、箱子及其他覆盖物；每格一个类型。"));
+                ui.small(tr!(editing.walls_bridges_crates_other_overlays_one));
                 let entries: Vec<_> = scene
                     .catalog
                     .overlays
@@ -480,7 +488,7 @@ impl Editor {
                     .filter(|(_, id)| scene.catalog.object_matches(id, &filter))
                     .collect();
                 ui.small(tr!(
-                    "{arg0} / {arg1} 个覆盖物",
+                    editing.overlays,
                     arg0 = entries.len(),
                     arg1 = scene.catalog.overlays.len()
                 ));
@@ -510,11 +518,13 @@ impl Editor {
                                                 "Overlay",
                                                 id,
                                             );
-                                            let detail = scene
-                                                .sprites
-                                                .get("Overlay", id)
-                                                .map(|p| p.detail.as_str())
-                                                .unwrap_or(tr!("无图像"));
+                                            let detail = || {
+                                                scene
+                                                    .sprites
+                                                    .get("Overlay", id)
+                                                    .map(|p| p.detail.to_string())
+                                                    .unwrap_or_else(|| tr!(common.no_image).into())
+                                            };
                                             theme::thumbnail(ui, texture.as_ref(), detail);
                                             let ready = scene.sprites.complete
                                                 || scene
@@ -543,10 +553,10 @@ impl Editor {
                                                     },
                                                 )
                                                 .inner
-                                                .on_hover_text(format!(
-                                                    "{}\n{detail}",
-                                                    scene.catalog.object_label(id)
-                                                ));
+                                                .on_hover_ui(|ui| {
+                                                    ui.label(scene.catalog.object_label(id));
+                                                    ui.label(detail());
+                                                });
                                             if response.clicked()
                                                 && let Err(error) =
                                                     self.select_overlay_material(scene, id)
@@ -562,7 +572,7 @@ impl Editor {
             }
             _ => {
                 ui.label(
-                    RichText::new(tr!("遭遇战起点"))
+                    RichText::new(tr!(editing.skirmish_starts))
                         .color(theme::MUTED)
                         .size(11.),
                 );
@@ -587,7 +597,11 @@ impl Editor {
                         })
                     });
                 ui.add_space(8.);
-                ui.label(RichText::new(tr!("地图航点")).color(theme::MUTED).size(11.));
+                ui.label(
+                    RichText::new(tr!(editing.map_waypoints))
+                        .color(theme::MUTED)
+                        .size(11.),
+                );
                 let entries: Vec<_> = self
                     .records
                     .iter()
@@ -607,7 +621,7 @@ impl Editor {
                                     [ui.available_width(), 28.],
                                     theme::catalog_row(
                                         tr!(
-                                            "航点 {key}     {arg0}, {arg1}",
+                                            editing.waypoint_key,
                                             key = key,
                                             arg0 = cell[0],
                                             arg1 = cell[1]
@@ -629,14 +643,14 @@ impl Editor {
         let flatten = self.terrain_mode == TerrainMode::Flatten;
         if flatten {
             if ui
-                .checkbox(&mut self.flatten_fixed, tr!("固定目标高度"))
+                .checkbox(&mut self.flatten_fixed, tr!(editing.fixed_target_height))
                 .changed()
                 && !self.flatten_fixed
             {
                 self.gesture.picking_height = false;
             }
             if !self.flatten_fixed {
-                ui.small(tr!("每笔从按下处取高，按住拖刷；松手提交，Esc 取消。"));
+                ui.small(tr!(editing.each_stroke_samples_pressed_cell_hold));
             }
         }
         let max = if self.terrain_mode == TerrainMode::Flatten && self.smooth_heights {
@@ -647,14 +661,14 @@ impl Editor {
         if ui
             .add_enabled(
                 !flatten || self.flatten_fixed,
-                egui::Slider::new(&mut self.flatten_level, 0..=max).text(tr!("目标高度")),
+                egui::Slider::new(&mut self.flatten_level, 0..=max).text(tr!(common.target_height)),
             )
             .changed()
         {
             self.gesture.picking_height = false;
         }
         if ui
-            .toggle_value(&mut self.gesture.picking_height, tr!("拾取高度"))
+            .toggle_value(&mut self.gesture.picking_height, tr!(editing.pick_height))
             .clicked()
             && flatten
             && self.gesture.picking_height
@@ -662,23 +676,23 @@ impl Editor {
             self.flatten_fixed = true;
         }
         if self.gesture.picking_height {
-            ui.small(tr!("点击崖顶或地面拾取高度；此次点击不会修改地图。"));
+            ui.small(tr!(terrain.click_cliff_ground_cell_pick_height));
         }
     }
 
     pub fn tool_options(&mut self, ui: &mut egui::Ui, scene: &MapScene) {
         if self.tool == Tool::Place {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(tr!("放置设置")).strong().size(13.));
-                ui.small(tr!("操作帮助")).on_hover_ui(|ui| {
-                    ui.small(tr!("轮廓显示实际占地；红色表示越界、占用或高低不平。"));
-                    ui.small(tr!(
-                        "按住左键拖动连刷，同一笔按占地去重；不可放置的位置自动跳过。"
-                    ));
-                    ui.small(tr!(
-                        "按住 Shift 锁定地图轴向；松开恢复自由连刷，拖动中也可按下。"
-                    ));
-                    ui.small(tr!("松手提交，Esc / 右键取消整笔，Ctrl+Z 整笔撤销。"));
+                ui.label(
+                    RichText::new(tr!(editing.placement_settings))
+                        .strong()
+                        .size(13.),
+                );
+                ui.small(tr!(common.controls_help)).on_hover_ui(|ui| {
+                    ui.small(tr!(editing.outlines_show_footprint_red_indicates_bounds));
+                    ui.small(tr!(editing.left_drag_place_repeatedly_once_per));
+                    ui.small(tr!(editing.axis_lock_stroke_hint));
+                    ui.small(tr!(editing.release_apply_esc_right_click_cancels));
                 });
             });
             ui.add_space(2.);
@@ -702,7 +716,7 @@ impl Editor {
                         .as_ref()
                         .err()
                         .map(String::as_str)
-                        .unwrap_or(tr!("当前地图仅支持查看")),
+                        .unwrap_or(tr!(editing.map_read)),
                 )
                 .color(theme::MUTED),
             );
@@ -715,20 +729,25 @@ impl Editor {
                     || self.terrain_mode.planned()))
         {
             ui.add_space(4.);
-            ui.label(RichText::new(tr!("笔刷大小")).color(theme::MUTED).size(11.));
+            ui.label(
+                RichText::new(tr!(editing.brush_size))
+                    .color(theme::MUTED)
+                    .size(11.),
+            );
             let max_size = self.max_brush_size();
-            ui.add(egui::Slider::new(self.brush_size_mut(), 1..=max_size).text(tr!("格")));
+            ui.add(egui::Slider::new(self.brush_size_mut(), 1..=max_size).text(tr!(editing.cells)));
         }
         match self.tool {
             Tool::Terrain => {
                 if self.terrain_mode == TerrainMode::IceFill {
                     if scene.palette.bundled_ice_sets.is_some() {
                         self.fill_controls(ui);
-                        ui.checkbox(&mut self.ice_soften_shore, tr!("临岸碎冰过渡"))
-                            .on_hover_text(tr!(
-                                "宽阔冰面接岸时留一格碎冰水域，不改岸线。需要冰面直接接岸时可关闭。"
-                            ));
-                        ui.checkbox(&mut self.ice_fill_growth, tr!("铺冰时标记可再冻结"));
+                        ui.checkbox(&mut self.ice_soften_shore, tr!(editing.broken_ice_shores))
+                            .on_hover_text(tr!(editing.leave_one_cell_broken_ice_water));
+                        ui.checkbox(
+                            &mut self.ice_fill_growth,
+                            tr!(editing.mark_painted_ice_regrowth),
+                        );
                     }
                     return;
                 }
@@ -739,13 +758,20 @@ impl Editor {
                     && !self.terrain_mode.planned()
                 {
                     ui.add(
-                        egui::Label::new(RichText::new(&brush.label).size(11.).color(theme::MUTED))
-                            .truncate(),
+                        egui::Label::new(
+                            RichText::new(crate::labels::terrain_brush(&brush.label))
+                                .size(11.)
+                                .color(theme::MUTED),
+                        )
+                        .truncate(),
                     );
                 }
                 ui.add_space(6.);
                 if !self.terrain_mode.planned() {
-                    ui.checkbox(&mut self.auto_lat, tr!("自动地表过渡（LAT）"));
+                    ui.checkbox(
+                        &mut self.auto_lat,
+                        tr!(editing.automatic_terrain_transitions_lat),
+                    );
                 }
                 if self.terrain_mode == TerrainMode::Bridge {
                     let mut configuration = self.terrain_configuration();
@@ -764,89 +790,77 @@ impl Editor {
                         });
                     ui.checkbox(
                         &mut configuration.bridge_repair_huts,
-                        tr!("添加桥梁维修小屋"),
+                        tr!(editing.add_bridge_repair_huts),
                     )
-                    .on_hover_text(tr!(
-                        "在桥梁两端各放置一个中立维修小屋；需要桥头旁有平坦空地。"
-                    ));
+                    .on_hover_text(tr!(editing.places_one_neutral_repair_hut_each));
                     self.publish_terrain_configuration(&configuration);
                     if self.bridge_kind.high() {
-                        ui.small(tr!("从一侧高地或悬崖拖到另一侧，端点自动贴合崖边。两岸等高，桥下地形可以继续降低。"));
+                        ui.small(tr!(editing.drag_between_plateaus_cliffs_snap_their));
                     } else {
-                        ui.small(tr!("按住左键从一岸拖到另一岸，桥面预览随鼠标变长。未接岸时显示红色预览，接齐同高陆地后变绿，松开放置。"));
+                        ui.small(tr!(editing.left_drag_between_banks_extend_bridge));
                     }
-                    ui.small(tr!(
-                        "拖动自动吸附两个地图轴向；桥头附近需留出足够宽的平坦通路。"
-                    ));
-                    ui.small(tr!(
-                        "自动放置桥面；高桥同时替换桥头。绿色可放置，红色说明原因，Esc 取消。"
-                    ));
+                    ui.small(tr!(editing.dragging_snaps_both_map_axes_leave));
+                    ui.small(tr!(editing.places_deck_automatically_elevated_bridges));
                 } else if self.terrain_mode.planned() {
                     self.plateau_options(ui, scene);
                 } else if self.terrain_mode.edits_height() {
-                    ui.checkbox(&mut self.smooth_heights, tr!("自动生成连续坡面"));
+                    ui.checkbox(
+                        &mut self.smooth_heights,
+                        tr!(editing.generate_continuous_slopes_automatically),
+                    );
                     if self.smooth_heights {
-                        ui.checkbox(&mut self.height_vertices, tr!("顶点模式 A"));
-                        ui.small(tr!("Shift 陡坡；Ctrl+Shift 强制塑形；Alt+Shift 锁轴画线。"));
+                        ui.checkbox(&mut self.height_vertices, tr!(editing.vertex_mode));
+                        ui.small(tr!(editing.shift_steep_slopes_ctrl_shift_force));
                     }
                     if self.terrain_mode == TerrainMode::Flatten {
                         self.height_pick_options(ui);
-                        ui.small(tr!("鼠标所在处可用 ↑ / ↓ 升降一层；滚轮保持缩放地图。"));
+                        ui.small(tr!(editing.use_up_down_cursor_raise_lower));
                         if !self.smooth_heights {
-                            ui.small(tr!("平整会保留悬崖高度；改变崖壁基准请使用修正悬崖高度。"));
+                            ui.small(tr!(editing.flattening_preserves_cliff_heights_use));
                         }
                     } else {
                         self.height_change_options(ui);
                         if !self.height_vertices || !self.smooth_heights {
-                            ui.small(tr!(
-                                "点击悬崖直接整体升降；Ctrl 扩展到相连的同组悬崖，忽略笔刷大小。"
-                            ));
+                            ui.small(tr!(editing.click_cliff_raise_lower_whole_template));
                         }
                         if !self.smooth_heights {
-                            ui.small(tr!("悬崖按完整模板一起升降，保持子块高度差；模板不完整或高度越界时拒绝修改。"));
+                            ui.small(tr!(editing.raise_lower_each_complete_cliff_template));
                         }
                     }
-                    ui.small(tr!("拖动选择区域，释放后整笔塑形。每格每笔只升降一次。"));
+                    ui.small(tr!(editing.drag_select_area_release_reshape_one));
                 } else if self.terrain_mode == TerrainMode::Template {
                     self.terrain_template_options(ui, scene);
                 } else if self.terrain_mode == TerrainMode::Fill {
-                    ui.small(tr!(
-                        "保留每格高度；绿色为铺地范围，橙色为保留的坡道、悬崖、道路和水岸。"
-                    ));
-                    ui.small(tr!("自动 LAT 会修补边缘，浅蓝色标出范围外的过渡调整。"));
+                    ui.small(tr!(editing.preserves_cell_heights_green_shows_fill));
+                    ui.small(tr!(editing.automatic_lat_repairs_edges_light_blue));
                 } else {
                     if self.terrain_mode == TerrainMode::Subtile {
                         let mut fixed = self.template_level.is_some();
-                        if ui.checkbox(&mut fixed, tr!("指定模板基准高度")).changed() {
+                        if ui
+                            .checkbox(&mut fixed, tr!(common.set_template_base_height))
+                            .changed()
+                        {
                             self.template_level = fixed.then_some(0);
                         }
                         if let Some(level) = &mut self.template_level {
-                            ui.add(egui::Slider::new(level, 0..=127).text(tr!("基准高度")));
+                            ui.add(egui::Slider::new(level, 0..=127).text(tr!(common.base_height)));
                         }
-                        ui.small(tr!(
-                            "PageUp / PageDown 调整放置基准高度；取消指定高度可恢复跟随地面。"
-                        ));
+                        ui.small(tr!(editing.page_up_page_down_adjusts_placement));
                     }
-                    ui.small(tr!(
-                        "拖动连续绘制；悬崖子块按低地基准加模板高度，重复绘制不会叠高。"
-                    ));
-                    ui.small(tr!(
-                        "Ctrl 点击连通铺地；Alt 拖动直线；Ctrl+Shift 放置时关闭自动 LAT。"
-                    ));
+                    ui.small(tr!(editing.drag_paint_cliff_subtiles_include_their));
+                    ui.small(tr!(editing.ctrl_click_fills_connected_ground_alt));
                 }
                 if !self.terrain_mode.planned()
                     && self.terrain_mode != TerrainMode::Fill
                     && !(self.terrain_mode.edits_height() && self.smooth_heights)
                 {
-                    ui.small(tr!(
-                        "按住 Shift 锁定地图轴向；松开恢复自由绘制，拖动中也可按下。"
-                    ));
+                    ui.small(tr!(editing.hold_shift_lock_map_axis_release));
                 }
             }
             Tool::Ore | Tool::Gems => {
                 ui.add_space(4.);
                 ui.label(
-                    RichText::new(tr!("矿石储量阶段"))
+                    RichText::new(tr!(editing.ore_amount_stage))
                         .color(theme::MUTED)
                         .size(11.),
                 );
@@ -859,78 +873,93 @@ impl Editor {
                     .overlays
                     .get(self.overlay_id as usize)
                     .map(String::as_str)
-                    .unwrap_or(tr!("未知"));
-                theme::field(ui, tr!("覆盖物"), scene.catalog.object_label(id));
+                    .unwrap_or(tr!(common.unknown));
+                theme::field(ui, tr!(editing.overlay), scene.catalog.object_label(id));
                 let frame_max = self.tool_overlay_frame_max(scene, self.tool);
                 // Keep a long translated label from widening the sidebar and
                 // pushing the restored catalog under the canvas.
-                ui.label(tr!("帧 / 连接阶段"));
+                ui.label(tr!(editing.frame_connection_stage));
                 ui.add(egui::Slider::new(&mut self.overlay_frame, 0..=frame_max))
-                    .accessible_name(tr!("帧 / 连接阶段"));
-                ui.checkbox(&mut self.auto_walls, tr!("自动连接同类墙体"));
-                ui.small(tr!("拖动放置；桥梁连接帧需手动选择。"));
+                    .accessible_name(tr!(editing.frame_connection_stage));
+                ui.checkbox(
+                    &mut self.auto_walls,
+                    tr!(editing.automatically_connect_matching_walls),
+                );
+                ui.small(tr!(editing.drag_place_choose_bridge_connection_frames));
             }
             Tool::Region | Tool::Paste | Tool::RegionMove => {
                 self.region_options(ui, scene);
             }
             Tool::Clone => {
-                ui.checkbox(&mut self.allow_overlap, tr!("允许对象重叠"));
-                ui.small(tr!("点击目标位置克隆完整属性，Esc 退出。"));
+                ui.checkbox(
+                    &mut self.allow_overlap,
+                    tr!(editing.allow_overlapping_objects),
+                );
+                ui.small(tr!(editing.click_destination_clone_all_properties_esc));
             }
             Tool::Place => {
                 let houses = self.houses(scene);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(tr!("所属方")).size(11.).color(theme::MUTED));
+                    ui.label(
+                        RichText::new(tr!(common.house))
+                            .size(11.)
+                            .color(theme::MUTED),
+                    );
                     ui.vertical(|ui| {
                         Self::house_picker(ui, "placement-owner", &mut self.owner, &houses);
                     });
                 });
                 if self.section == "Infantry" {
                     ui.horizontal(|ui| {
-                        ui.label(tr!("子格"));
+                        ui.label(tr!(editing.subcell));
                         ui.add(egui::DragValue::new(&mut self.infantry_subcell).range(0..=4))
-                            .accessible_name(tr!("步兵子格"));
+                            .accessible_name(tr!(editing.infantry_subcell));
                     });
                 }
-                ui.checkbox(&mut self.allow_overlap, tr!("允许对象重叠"));
+                ui.checkbox(
+                    &mut self.allow_overlap,
+                    tr!(editing.allow_overlapping_objects),
+                );
             }
             Tool::Waypoint => {
                 ui.add(
                     egui::DragValue::new(&mut self.waypoint)
                         .range(0..=MAX_WAYPOINT_INDEX)
-                        .prefix(tr!("航点编号  ")),
+                        .prefix(tr!(editing.waypoint_number_field)),
                 );
-                ui.small(tr!("点击地图设置航点位置。0～7 用于出生点；9～120 人地图还使用扩展编号。可在“设置 → 地图信息”中增减数量。"));
+                ui.small(tr!(editing.click_map_position_waypoint_0_7));
             }
             Tool::Tunnel => self.tunnel_options(ui, scene),
             Tool::Move => {
-                ui.checkbox(&mut self.allow_overlap, tr!("允许对象重叠"));
-                ui.small(tr!("先选择对象，再点击地图上的目标位置。"));
+                ui.checkbox(
+                    &mut self.allow_overlap,
+                    tr!(editing.allow_overlapping_objects),
+                );
+                ui.small(tr!(editing.select_object_click_destination_map));
             }
             Tool::Select => {
-                ui.small(tr!(
-                    "点击格子检查地形；点击对象或航点后拖动或再点击目标格移动。"
-                ));
+                ui.small(tr!(editing.click_cell_inspect_terrain_click_object));
             }
             Tool::Pick => {
-                ui.small(tr!("点击地图吸取地形，并切换到地形画笔。"));
+                ui.small(tr!(editing.click_map_pick_terrain_switch_terrain));
             }
             Tool::Erase => {
                 ui.add_enabled_ui(!self.gesture_active(), |ui| {
                     let layers = &mut self.erase_layers;
-                    ui.checkbox(&mut layers.overlays, tr!("擦除覆盖物"))
-                        .on_hover_text(tr!(
-                            "拖动清除矿石、覆盖物及高桥桥头；桥头按完整模板擦除并补回悬崖。"
-                        ));
-                    ui.checkbox(&mut layers.terrain, tr!("擦除地形"))
-                        .on_hover_text(tr!("将刷过的格子恢复为当前地图主题的基础地形。"));
-                    ui.checkbox(&mut layers.height, tr!("擦除高度"))
-                        .on_hover_text(tr!("将刷过的格子高度归零。"));
-                    ui.checkbox(&mut layers.objects, tr!("擦除对象"))
-                        .on_hover_text(tr!("删除笔刷碰到的建筑、单位、树木及污迹；保留航点。"));
+                    ui.checkbox(&mut layers.overlays, tr!(editing.erase_overlays))
+                        .on_hover_text(tr!(editing.drag_erase_ore_overlays_high_bridgeheads));
+                    ui.checkbox(&mut layers.terrain, tr!(editing.erase_terrain))
+                        .on_hover_text(tr!(editing.restore_brushed_cells_theater_base));
+                    ui.checkbox(&mut layers.height, tr!(editing.erase_height))
+                        .on_hover_text(tr!(editing.set_elevation_brushed_cells_zero));
+                    ui.checkbox(&mut layers.objects, tr!(editing.erase_objects))
+                        .on_hover_text(tr!(editing.remove_buildings_units_trees_smudges_touched));
                 });
                 if self.erase_layers.overlays || self.erase_layers.objects {
-                    ui.checkbox(&mut self.auto_walls, tr!("自动重连剩余墙体"));
+                    ui.checkbox(
+                        &mut self.auto_walls,
+                        tr!(editing.reconnect_remaining_walls_automatically),
+                    );
                 }
             }
         }
@@ -938,13 +967,13 @@ impl Editor {
 }
 fn category(section: Option<&str>) -> &str {
     match section {
-        None => tr!("全部"),
-        Some("Structures") => tr!("建筑"),
-        Some("Units") => tr!("车辆"),
-        Some("Infantry") => tr!("步兵"),
-        Some("Aircraft") => tr!("飞机"),
-        Some("Terrain") => tr!("树木 / 地形对象"),
-        Some("Smudge") => tr!("弹坑 / 污迹"),
+        None => tr!(common.all),
+        Some("Structures") => tr!(common.buildings),
+        Some("Units") => tr!(editing.vehicles),
+        Some("Infantry") => tr!(editing.infantry),
+        Some("Aircraft") => tr!(editing.aircraft),
+        Some("Terrain") => tr!(editing.trees_terrain_objects),
+        Some("Smudge") => tr!(editing.craters_smudges),
         Some(section) => section,
     }
 }

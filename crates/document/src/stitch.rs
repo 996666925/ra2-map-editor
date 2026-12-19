@@ -6,6 +6,7 @@ use crate::{
     region::{Clipboard, RegionLayers},
 };
 use anyhow::{Result, ensure};
+use ra2_map_i18n::{source, tr};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -35,16 +36,16 @@ impl SourceProvenance {
     fn validate(&self) -> Result<()> {
         ensure!(
             !self.source.is_empty() && self.source.chars().count() <= 32767,
-            "独立地图来源路径无效"
+            tr!(map.invalid_source_path_independent_map)
         );
         ensure!(
             self.source_sha256.len() == 64
                 && self.source_sha256.bytes().all(|b| b.is_ascii_hexdigit()),
-            "独立地图来源摘要无效"
+            tr!(map.invalid_source_digest_independent_map)
         );
         ensure!(
             (1..=crate::source::MAX_SOURCE_BYTES as u64).contains(&self.byte_length),
-            "独立地图来源大小无效"
+            tr!(map.invalid_source_size_independent_map)
         );
         Ok(())
     }
@@ -204,7 +205,7 @@ impl Workspace {
                 storage::without_layout(&crate::raw_ini::RawIni::parse(
                     doc.snapshot().bytes()?.into(),
                 )?),
-                "清理旧布局",
+                source!(map.clear_old_layout),
             )?;
         }
         // The original map retains its missions, keys, waypoints and bindings.
@@ -260,7 +261,7 @@ impl Workspace {
 
     /// Normalize free signed workspace coordinates into the smallest valid Size.
     fn geometry(&self) -> Result<(Options, [i32; 2])> {
-        ensure!(!self.pieces.is_empty(), "没有可拼接的地图");
+        ensure!(!self.pieces.is_empty(), tr!(map.there_no_maps_stitch));
         let mut lo = [i32::MAX; 2];
         let mut hi = [i32::MIN; 2];
         for piece in &self.pieces {
@@ -269,7 +270,7 @@ impl Workspace {
                     .offset
                     .iter()
                     .all(|v| (-i32::from(MAX_MAP_SPAN)..=i32::from(MAX_MAP_SPAN)).contains(v)),
-                "地图偏移超出范围"
+                tr!(map.map_offset_out_range)
             );
             let [min, max] = piece.projected_bounds();
             lo[0] = lo[0].min(min[0]);
@@ -294,7 +295,7 @@ impl Workspace {
         let height = ((hi[1] + dv - width + 1) / 2).max(i32::from(MIN_MAP_DIMENSION));
         ensure!(
             width + height <= i32::from(MAX_MAP_SPAN),
-            "拼接后的地图宽度＋高度超过 1024，请缩小间距或减少地图"
+            tr!(map.combined_width_height_stitched_map_exceed)
         );
         let shift = [(dv + du) / 2, (dv - du) / 2];
         let delta = [current[0] + shift[0], current[1] + shift[1]];
@@ -312,7 +313,7 @@ impl Workspace {
         options.validate()?;
         ensure!(
             options.delta(self.baseline.base.header.width) == delta,
-            "地图偏移无法对齐"
+            tr!(map.map_offsets_cannot_aligned)
         );
         Ok((options, shift))
     }
@@ -328,7 +329,7 @@ impl Workspace {
         let migrated = map_settings::plan(&self.baseline, options, footprints)?;
         ensure!(
             migrated.can_apply(),
-            "当前地图存在无法迁移的空间引用，请先修正地图"
+            tr!(map.fix_spatial_references_cannot_migrated)
         );
         let (source, _) = crate::source::SourceMap::parse_with_ares(
             "stitch.yrm".into(),
@@ -343,7 +344,7 @@ impl Workspace {
                 [0, 1].map(|i| i32::from(piece.clip.origin[i]) + piece.offset[i] + shift[i]);
             ensure!(
                 at.iter().all(|&n| (0..1024).contains(&n)),
-                "导入地图超出格网"
+                tr!(map.imported_map_extends_outside_grid)
             );
             let plan = piece.clip.plan(&result, [at[0] as u16, at[1] as u16])?;
             let cells: BTreeSet<Cell> = plan.cells.iter().map(|c| c.at).collect();
@@ -382,7 +383,10 @@ impl Workspace {
                     for &(dx, dy) in footprints.get(&r.type_id()).into_iter().flatten() {
                         let x = i32::from(at[0]) + i32::from(dx);
                         let y = i32::from(at[1]) + i32::from(dy);
-                        ensure!(x >= 0 && y >= 0 && x < 1024 && y < 1024, "建筑占地超出格网");
+                        ensure!(
+                            x >= 0 && y >= 0 && x < 1024 && y < 1024,
+                            tr!(map.building_footprint_extends_outside_grid)
+                        );
                         result.check_cell([x as u16, y as u16])?;
                     }
                 }
@@ -397,8 +401,11 @@ impl Workspace {
     }
 
     pub fn apply(&mut self, doc: &mut MapDocument, composition: Composition) -> Result<bool> {
-        ensure!(self.matches(doc), "当前地图已经改变，请重新进入多地图管理");
-        let changed = doc.replace_bytes(composition.bytes, "地图拼接")?;
+        ensure!(
+            self.matches(doc),
+            tr!(map.current_map_changed_reopen_multi_map)
+        );
+        let changed = doc.replace_bytes(composition.bytes, source!(map.stitch_maps))?;
         self.identity = (doc.id, doc.state_id, doc.edit_revision());
         Ok(changed)
     }
@@ -408,8 +415,11 @@ impl Workspace {
         doc: &mut MapDocument,
         prepared: PreparedReplacement,
     ) -> Result<bool> {
-        ensure!(self.matches(doc), "当前地图已经改变，请重新进入多地图管理");
-        let changed = doc.replace_prepared(prepared, "地图拼接")?;
+        ensure!(
+            self.matches(doc),
+            tr!(map.current_map_changed_reopen_multi_map)
+        );
+        let changed = doc.replace_prepared(prepared, source!(map.stitch_maps))?;
         self.identity = (doc.id, doc.state_id, doc.edit_revision());
         Ok(changed)
     }

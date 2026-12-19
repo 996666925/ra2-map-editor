@@ -1,5 +1,6 @@
 //! User templates live outside map files; filenames never come from display names.
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -39,7 +40,7 @@ impl Store {
             !id.is_empty()
                 && id.len() <= 100
                 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
-            "Invalid template identifier"
+            tr!(scripting.invalid_template_identifier)
         );
         Ok(self.root.join(format!("{id}.json")))
     }
@@ -48,11 +49,11 @@ impl Store {
             !name.trim().is_empty()
                 && name.chars().count() <= 120
                 && !name.chars().any(char::is_control),
-            "Template name must contain 1 to 120 printable characters"
+            tr!(scripting.template_name_contain_1_120_printable)
         );
         ensure!(
             !package.is_empty() && package.len() <= 4 * 1024 * 1024,
-            "Invalid package size"
+            tr!(scripting.invalid_package_size)
         );
         let id = format!(
             "{:x}-{:x}",
@@ -64,7 +65,10 @@ impl Store {
             name: name.trim().into(),
             package: package.to_vec(),
         })?;
-        ensure!(bytes.len() as u64 <= LIMIT, "Template too large");
+        ensure!(
+            bytes.len() as u64 <= LIMIT,
+            tr!(scripting.template_too_large)
+        );
         Ok(PreparedSave {
             path: self.path(&id)?,
             entry: entry(id, name.trim().into(), &bytes, package),
@@ -81,16 +85,19 @@ impl Store {
     fn decode(&self, id: &str, bytes: &[u8]) -> Result<(Saved, Entry)> {
         self.path(id)?;
         let saved: Saved = serde_json::from_slice(bytes)?;
-        ensure!(saved.version == 1, "Unsupported template version");
+        ensure!(
+            saved.version == 1,
+            tr!(scripting.unsupported_template_version)
+        );
         ensure!(
             !saved.name.trim().is_empty()
                 && saved.name.chars().count() <= 120
                 && !saved.name.chars().any(char::is_control),
-            "Invalid template name"
+            tr!(scripting.invalid_template_name)
         );
         ensure!(
             !saved.package.is_empty() && saved.package.len() <= 4 * 1024 * 1024,
-            "Invalid template package"
+            tr!(scripting.invalid_template_package)
         );
         let metadata = entry(id.into(), saved.name.clone(), bytes, &saved.package);
         Ok((saved, metadata))
@@ -100,7 +107,7 @@ impl Store {
         let (saved, entry) = self.load(id)?;
         ensure!(
             entry.package_sha256 == expected_package_sha256,
-            "Template package changed; read the library again"
+            tr!(scripting.template_package_changed_read_library_again)
         );
         Ok(saved.package)
     }
@@ -111,7 +118,7 @@ impl Store {
         let (_, entry) = self.load(id)?;
         ensure!(
             entry.file_sha256 == expected_file_sha256,
-            "Template file changed; read the library again"
+            tr!(scripting.template_file_changed_read_library_again)
         );
         fs::remove_file(self.path(id)?)?;
         Ok(())
@@ -137,7 +144,7 @@ impl Store {
             scanned += 1;
             ensure!(
                 scanned <= 4096,
-                "Template library exceeds 4096 files; scan incomplete"
+                tr!(scripting.template_library_exceeds_4096_files_scan)
             );
             let file = file?;
             let path = file.path();
@@ -147,22 +154,22 @@ impl Store {
             let metadata = fs::symlink_metadata(&path)?;
             ensure!(
                 metadata.is_file() && !metadata.file_type().is_symlink(),
-                "Template scan requires regular files; scan incomplete"
+                tr!(scripting.template_scan_requires_regular_files_scan)
             );
             // Budget against the bytes actually captured, even if another writer grows a file.
             ensure!(
                 metadata.len() <= LIMIT,
-                "Template file exceeds 16MiB; scan incomplete"
+                tr!(scripting.template_file_exceeds_16mi_b_scan)
             );
             ensure!(
                 bytes_seen.saturating_add(metadata.len()) <= 64 * 1024 * 1024,
-                "Template library exceeds 64MiB scan budget; scan incomplete"
+                tr!(scripting.template_library_exceeds_64mi_b_scan)
             );
             let raw = read_limited(&path)?;
             bytes_seen = bytes_seen.saturating_add(raw.len() as u64);
             ensure!(
                 bytes_seen <= 64 * 1024 * 1024,
-                "Template library exceeds 64MiB scan budget; scan incomplete"
+                tr!(scripting.template_library_exceeds_64mi_b_scan)
             );
             files.push((
                 file.file_name().as_encoded_bytes().to_vec(),
@@ -216,33 +223,40 @@ pub struct PreparedSave {
 }
 impl PreparedSave {
     pub fn apply(self) -> Result<Entry> {
-        let parent = self.path.parent().context("Missing template directory")?;
+        let parent = self
+            .path
+            .parent()
+            .context(tr!(scripting.missing_template_directory))?;
         fs::create_dir_all(parent)?;
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
         temp.write_all(&self.bytes)?;
         temp.as_file().sync_all()?;
         temp.persist_noclobber(&self.path)
             .map_err(|e| e.error)
-            .context("Publish template without replacing an existing ID")?;
+            .context(tr!(scripting.publish_template_without_replacing_existing))?;
         Ok(self.entry)
     }
 }
 pub fn read_limited(path: &Path) -> Result<Vec<u8>> {
-    let file = fs::File::open(path).with_context(|| format!("Cannot read {}", path.display()))?;
-    ensure!(file.metadata()?.len() <= LIMIT, "File too large");
+    let file = fs::File::open(path)
+        .with_context(|| tr!(scripting.cannot_read_path, path = path.display()))?;
+    ensure!(
+        file.metadata()?.len() <= LIMIT,
+        tr!(scripting.file_too_large)
+    );
     let mut bytes = Vec::new();
     file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 <= LIMIT, "File too large");
+    ensure!(bytes.len() as u64 <= LIMIT, tr!(scripting.file_too_large));
     Ok(bytes)
 }
 /// Export never truncates an existing package if writing the replacement fails.
 pub fn export_file(path: &Path, bytes: &[u8]) -> Result<()> {
     ensure!(
         !bytes.is_empty() && bytes.len() <= 4 * 1024 * 1024,
-        "Invalid package size"
+        tr!(scripting.invalid_package_size)
     );
     if path.exists() {
-        ensure!(path.is_file(), "Export destination is not a file");
+        ensure!(path.is_file(), tr!(scripting.export_destination_not_file));
     }
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();

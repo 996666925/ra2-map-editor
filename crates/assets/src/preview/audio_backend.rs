@@ -1,6 +1,7 @@
 //! Audio uses the same mounted winner and applied revision as image/model previews.
 use super::*;
 use crate::preview::audio::{self, AudioFormat, AudioSelection};
+use ra2_map_i18n::tr;
 
 impl Backend {
     pub fn decode_audio(
@@ -13,15 +14,15 @@ impl Backend {
         validate_name(name)?;
         self.pictures.clear();
         self.picture_key.clear();
-        let kind = AssetKind::from_name(name).context("Unknown audio format")?;
+        let kind = AssetKind::from_name(name).context(tr!(media.unknown_audio_format))?;
         ensure!(
             matches!(kind, AssetKind::Audio | AssetKind::SoundBag),
-            "Audio resource required"
+            tr!(media.audio_resource_required)
         );
         let wanted = if kind == AssetKind::SoundBag {
             let (stem, _) = name
                 .rsplit_once('.')
-                .context("BAG/IDX extension required")?;
+                .context(tr!(media.bag_idx_extension_required))?;
             vec![
                 format!("{stem}.bag").to_ascii_lowercase(),
                 format!("{stem}.idx").to_ascii_lowercase(),
@@ -43,12 +44,12 @@ impl Backend {
             limits.max_working_bytes = limits
                 .max_working_bytes
                 .checked_sub(1024 * std::mem::size_of::<[f32; 2]>())
-                .context("Audio waveform exceeds working budget")?;
+                .context(tr!(media.audio_waveform_exceeds_working_budget))?;
         }
         if kind == AssetKind::Audio {
             ensure!(
                 request.entry.is_none(),
-                "A standalone audio file has no BAG entry"
+                tr!(media.standalone_audio_file_no_bag_entry)
             );
             let asset = self
                 .manager
@@ -59,16 +60,22 @@ impl Backend {
                         .min(limits.max_working_bytes / 2)
                         .min(self.limits.max_cached_bytes),
                 )?
-                .with_context(|| format!("Missing audio resource {name}"))?;
+                .with_context(|| tr!(media.missing_audio_resource_name, name = name))?;
             self.retained
                 .insert(name.to_ascii_lowercase(), asset.bytes.len());
             check(cancelled)?;
-            let extension = name.rsplit_once('.').context("Audio extension required")?.1;
+            let extension = name
+                .rsplit_once('.')
+                .context(tr!(media.audio_extension_required))?
+                .1;
             let format = match extension.to_ascii_lowercase().as_str() {
                 "wav" => AudioFormat::Wav,
                 "aud" => AudioFormat::Aud,
                 "opus" => AudioFormat::Opus,
-                _ => anyhow::bail!("Unsupported audio extension {extension}"),
+                _ => anyhow::bail!(tr!(
+                    media.unsupported_audio_extension_extension,
+                    extension = extension
+                )),
             };
             let clip = audio::decode(
                 asset.bytes,
@@ -90,7 +97,7 @@ impl Backend {
         }
         let (stem, _) = name
             .rsplit_once('.')
-            .context("BAG/IDX extension required")?;
+            .context(tr!(media.bag_idx_extension_required))?;
         let bag_name = format!("{stem}.bag");
         let idx_name = format!("{stem}.idx");
         let idx = self
@@ -102,7 +109,7 @@ impl Backend {
                     .min(limits.max_working_bytes / 8)
                     .min(self.limits.max_cached_bytes),
             )?
-            .with_context(|| format!("Missing companion IDX {idx_name}"))?;
+            .with_context(|| tr!(media.missing_companion_idx_idx_name, idx_name = idx_name))?;
         self.retained
             .insert(idx_name.to_ascii_lowercase(), idx.bytes.len());
         let idx_source = idx.source_archive.to_owned();
@@ -115,7 +122,7 @@ impl Backend {
                 &bag_name,
                 (remaining / 2).min(self.limits.max_cached_bytes.saturating_sub(idx.bytes.len())),
             )?
-            .with_context(|| format!("Missing companion BAG {bag_name}"))?;
+            .with_context(|| tr!(media.missing_companion_bag_bag_name, bag_name = bag_name))?;
         self.retained
             .insert(bag_name.to_ascii_lowercase(), bag.bytes.len());
         check(cancelled)?;
@@ -145,11 +152,11 @@ impl Backend {
             let entry = directory
                 .entries()
                 .get(index)
-                .context("BAG entry out of range")?;
+                .context(tr!(media.bag_entry_out_range))?;
             let payload = bag
                 .bytes
                 .get(usize::try_from(range.start)?..usize::try_from(range.end)?)
-                .context("BAG entry range exceeds source")?;
+                .context(tr!(media.bag_entry_range_exceeds_source))?;
             Some(audio::decode(
                 payload,
                 &AudioSelection::BagEntry(entry.clone()),
@@ -407,7 +414,12 @@ mod tests {
             .decode_audio(&request("tone.wav", None), &|| false)
             .err()
             .unwrap();
-        assert!(error.to_string().contains("waveform"), "{error:#}");
+        assert!(
+            error
+                .to_string()
+                .contains(tr!(media.audio_waveform_exceeds_working_budget)),
+            "{error:#}"
+        );
         assert!(limited.retained.is_empty());
     }
 

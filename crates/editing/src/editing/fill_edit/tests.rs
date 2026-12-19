@@ -42,6 +42,36 @@ fn setup() -> MapScene {
 }
 
 #[test]
+fn cached_fill_errors_follow_language_changes_without_pointer_movement() {
+    let scene = terrain_scene();
+    let doc = ra2_map_document::test_support::document();
+    let mut fill = FillEdit {
+        gesture: Some(Gesture {
+            interaction_id: "test".into(),
+            start: [20, 20],
+            last: [20, 20],
+            material: Material::Ground {
+                brush: usize::MAX,
+                lat: false,
+            },
+            shape: Shape::Rectangle,
+            previous: None,
+            brushed: BTreeSet::new(),
+        }),
+        preview: None,
+    };
+    assert_eq!(
+        fill.generate(&doc, &scene).err().as_deref(),
+        Some("请选择填充地表")
+    );
+    let _english = crate::i18n::enter(crate::i18n::Language::English);
+    assert_eq!(
+        fill.generate(&doc, &scene).err().as_deref(),
+        Some("Choose a fill surface")
+    );
+}
+
+#[test]
 fn fill_brush_size_keeps_its_default_and_clamps_at_fifty_cells() {
     let (mut e, _, root) = editor();
     e.terrain_mode = TerrainMode::Fill;
@@ -565,14 +595,14 @@ fn ice_fill_is_in_water_tools_and_manual_ice_templates_remain() {
             })
             .collect::<Vec<_>>()
     };
-    let ice_label = tr!("可破裂冰面");
-    let growth_label = tr!("铺冰时标记可再冻结");
-    let shore_label = tr!("临岸碎冰过渡");
+    let ice_label = tr!(terrain.breakable_ice);
+    let growth_label = tr!(editing.mark_painted_ice_regrowth);
+    let shore_label = tr!(editing.broken_ice_shores);
     let ground_panel = frame(&mut editor, &scene, vec![]);
     assert!(text_positions(&ground_panel, ice_label).is_empty());
     assert!(text_positions(&ground_panel, "#4096").is_empty());
-    assert!(!text_positions(&ground_panel, tr!("筛选")).is_empty());
-    assert!(!text_positions(&ground_panel, tr!("框选铺地")).is_empty());
+    assert!(!text_positions(&ground_panel, tr!(common.filter)).is_empty());
+    assert!(!text_positions(&ground_panel, tr!(terrain.fill_rectangle)).is_empty());
     let click = |editor: &mut Editor, pos| {
         for pressed in [true, false] {
             frame(
@@ -590,7 +620,10 @@ fn ice_fill_is_in_water_tools_and_manual_ice_templates_remain() {
             );
         }
     };
-    click(&mut editor, text_positions(&ground_panel, tr!("水域"))[0]);
+    click(
+        &mut editor,
+        text_positions(&ground_panel, tr!(terrain.water))[0],
+    );
     let water_panel = frame(&mut editor, &scene, vec![]);
     let positions = text_positions(&water_panel, ice_label);
     assert_eq!(positions.len(), 1);
@@ -607,15 +640,21 @@ fn ice_fill_is_in_water_tools_and_manual_ice_templates_remain() {
     assert_eq!(shore.len(), 1);
     click(&mut editor, shore[0]);
     assert!(!editor.ice_soften_shore);
-    assert!(text_positions(&ice_panel, tr!("筛选")).is_empty());
-    assert_eq!(text_positions(&ice_panel, tr!("框选铺冰")).len(), 1);
-    let brush = text_positions(&ice_panel, tr!("涂抹铺冰"));
+    assert!(text_positions(&ice_panel, tr!(common.filter)).is_empty());
+    assert_eq!(
+        text_positions(&ice_panel, tr!(terrain.ice_rectangle)).len(),
+        1
+    );
+    let brush = text_positions(&ice_panel, tr!(terrain.ice_brush));
     assert_eq!(brush.len(), 1);
     click(&mut editor, brush[0]);
     assert!(editor.fill_brushing());
     let brush_panel = frame(&mut editor, &scene, vec![]);
-    assert_eq!(text_positions(&brush_panel, tr!("笔刷宽度（格）")).len(), 1);
-    let manual = text_positions(&brush_panel, tr!("手工拼贴地形…"));
+    assert_eq!(
+        text_positions(&brush_panel, tr!(terrain.stroke_width_cells)).len(),
+        1
+    );
+    let manual = text_positions(&brush_panel, tr!(editing.place_terrain_templates_manually));
     assert_eq!(manual.len(), 1);
     click(&mut editor, manual[0]);
     assert_eq!(editor.terrain_mode, TerrainMode::Template);

@@ -1,6 +1,7 @@
 //! Editable keys shared with the pinned engine's scenario lighting reader.
 use crate::document::{MapDocument, Snapshot};
 use anyhow::{Result, ensure};
+use ra2_map_i18n::{source, tr};
 use std::collections::BTreeMap;
 use vera20k_core::{
     map::lighting::{self, CellRelightProfile},
@@ -17,9 +18,9 @@ impl Profile {
     pub const ALL: [Self; 3] = [Self::Normal, Self::Ion, Self::Dominator];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Normal => "普通",
-            Self::Ion => "闪电风暴",
-            Self::Dominator => "心灵控制器",
+            Self::Normal => source!(common.normal),
+            Self::Ion => source!(settings.lightning_storm),
+            Self::Dominator => source!(settings.psychic_dominator),
         }
     }
     pub fn prefix(self) -> &'static str {
@@ -70,7 +71,10 @@ impl Draft {
     }
     pub fn validate(&self) -> Result<()> {
         for (key, value) in &self.values {
-            ensure!(keys().contains(key), "未知光照字段 {key}");
+            ensure!(
+                keys().contains(key),
+                tr!(settings.unknown_lighting_field_key, key = key)
+            );
             if value.trim().is_empty() {
                 continue;
             }
@@ -78,10 +82,10 @@ impl Draft {
                 / if value.ends_with('%') { 100. } else { 1. };
             ensure!(
                 n.is_finite() && (-16.0..=16.0).contains(&n),
-                "{key} 须为 -16～16 的有限值"
+                tr!(settings.key_finite_value_16_16, key = key)
             );
             if key.ends_with("ChangeRate") {
-                ensure!(n > 0., "过渡间隔必须大于 0");
+                ensure!(n > 0., tr!(settings.transition_interval_greater_than_0));
             }
         }
         Ok(())

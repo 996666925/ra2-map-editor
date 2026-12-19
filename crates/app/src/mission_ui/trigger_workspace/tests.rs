@@ -153,6 +153,11 @@ fn searchable_catalogs_match_names_ids_and_parameter_labels() {
     assert!(opcode_matches(event, "13"));
     assert!(opcode_matches(event, "时间"));
     assert!(!opcode_matches(event, "not-an-opcode"));
+    {
+        let _language = crate::i18n::enter(crate::i18n::Language::English);
+        assert!(opcode_matches(event, "Time relative to the trigger"));
+        assert!(opcode_matches(event, "相对触发器计时"));
+    }
     let mut doc = ra2_map_document::test_support::document();
     let id = authoring::create(&mut doc, Template::TimedVictory).unwrap();
     assert!(matches_search(&doc, &id, "定时胜利"));
@@ -711,6 +716,7 @@ fn english_workspace_renders_translated_controls_without_translating_map_names()
     h.get_by_label("1. Events");
     h.get_by_label("Actions");
     let id = &h.state().form.selected;
+    h.get_by_label(&format!("Select trigger {id}"));
     assert_eq!(
         mission::csv(
             &h.state()

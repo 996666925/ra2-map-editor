@@ -2,6 +2,7 @@
 //! reexport `VideoResource` through preview. The worker owns the returned session.
 use super::*;
 use crate::preview::video::{VideoAudioMode, VideoFormat, VideoInfo, VideoLimits, VideoSession};
+use ra2_map_i18n::{LocalizedString, deferred, tr};
 use std::cell::Cell;
 use vera20k_core::assets::webm_file::replacement_name;
 
@@ -23,7 +24,7 @@ pub struct VideoResource {
     /// flushes codec/audio state and publishes a fresh generation from zero.
     pub session: VideoSession,
     /// A rejected WebM replacement's diagnostic when the BIK succeeds.
-    pub fallback_note: Option<String>,
+    pub fallback_note: Option<LocalizedString>,
 }
 
 // Each step already bounds packets and PCM work. Cap total probe work as well,
@@ -48,11 +49,17 @@ impl Backend {
         check(&is_cancelled)?;
         let name = name.trim();
         validate_name(name)?;
-        let extension = name.rsplit_once('.').context("Video extension required")?.1;
+        let extension = name
+            .rsplit_once('.')
+            .context(tr!(media.video_extension_required))?
+            .1;
         let format = match extension.to_ascii_lowercase().as_str() {
             "bik" => VideoFormat::Bink,
             "webm" => VideoFormat::Webm,
-            _ => anyhow::bail!("Unsupported video extension {extension}"),
+            _ => anyhow::bail!(tr!(
+                media.unsupported_video_extension_extension,
+                extension = extension
+            )),
         };
         self.pictures.clear();
         self.picture_key.clear();
@@ -68,9 +75,16 @@ impl Backend {
                 Ok(None) => {}
                 Err(error) => {
                     check(&is_cancelled)?;
-                    fallback_note = Some(format!(
-                        "WebM replacement {replacement} rejected for preview; using BIK {name}: {error:#}"
-                    ));
+                    // Format the full error chain while its deferred context
+                    // is still available, without retaining the failed decoder.
+                    fallback_note = Some(LocalizedString::new(|| {
+                        tr!(
+                            media.cannot_preview_web_m_replacement_replacement,
+                            replacement = replacement,
+                            name = name,
+                            error = format!("{error:#}")
+                        )
+                    }));
                 }
             }
         }
@@ -78,7 +92,7 @@ impl Backend {
         let result = self
             .open_video_candidate(name, name, format, &is_cancelled)
             .and_then(|resource| {
-                resource.with_context(|| format!("Missing video resource {name}"))
+                resource.with_context(|| tr!(media.missing_video_resource_name, name = name))
             });
         let mut resource = match result {
             Ok(resource) => resource,
@@ -113,11 +127,14 @@ impl Backend {
         check(cancelled)?;
         let limits = VideoLimits::default();
         let maximum = video_read_limit(limits, self.limits.max_cached_bytes);
-        ensure!(maximum > 0, "Video input/shared cache budget is zero");
+        ensure!(
+            maximum > 0,
+            deferred!(media.video_input_shared_cache_budget_zero)
+        );
         let Some(asset) = self
             .manager
             .resolve_ref_bounded(resolved, maximum)
-            .with_context(|| format!("Bounded video read {resolved}"))?
+            .with_context(|| deferred!(media.bounded_video_read_resolved, resolved = resolved))?
         else {
             return Ok(None);
         };
@@ -130,9 +147,20 @@ impl Backend {
         let bytes = Arc::<[u8]>::from(asset.bytes);
         check(cancelled)?;
         let mut session = VideoSession::open(bytes, format, session_limits, cancelled)
-            .with_context(|| format!("Open video {resolved} from {source}"))?;
-        probe_first_frame(&mut session, cancelled)
-            .with_context(|| format!("First picture of {resolved} from {source}"))?;
+            .with_context(|| {
+                deferred!(
+                    media.open_video_resolved_source,
+                    source = source,
+                    resolved = resolved
+                )
+            })?;
+        probe_first_frame(&mut session, cancelled).with_context(|| {
+            deferred!(
+                media.first_picture_resolved_source,
+                source = source,
+                resolved = resolved
+            )
+        })?;
         check(cancelled)?;
         session.rewind();
         let info = session.info().clone();
@@ -161,7 +189,7 @@ fn video_session_limits(mut limits: VideoLimits, retained: usize) -> Result<Vide
     limits.max_working_bytes = limits
         .max_working_bytes
         .checked_sub(retained)
-        .context("Video retained snapshot exceeds working budget")?;
+        .with_context(|| deferred!(media.video_retained_snapshot_exceeds_working))?;
     Ok(limits)
 }
 
@@ -172,18 +200,19 @@ fn probe_first_frame(session: &mut VideoSession, cancelled: &dyn Fn() -> bool) -
         if step.reached_target {
             ensure!(
                 step.frame.is_some(),
-                "Video first-picture probe produced no RGBA"
+                deferred!(media.video_first_picture_probe_produced_no)
             );
             return Ok(());
         }
         ensure!(
             step.packets_decoded > 0,
-            "Video first-picture probe made no progress"
+            deferred!(media.video_first_picture_probe_made_no)
         );
     }
-    anyhow::bail!(
-        "Video first-picture probe exceeds preview work budget ({FIRST_FRAME_PROBE_STEPS} bounded steps)"
-    )
+    anyhow::bail!(deferred!(
+        media.video_first_picture_probe_exceeds_preview,
+        steps = FIRST_FRAME_PROBE_STEPS
+    ))
 }
 
 #[cfg(test)]

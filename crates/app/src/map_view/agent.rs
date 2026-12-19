@@ -177,7 +177,7 @@ impl AgentUi {
         let parent = self
             .preference
             .parent()
-            .context("Missing preference directory")?;
+            .context(tr!(workspace.agent_connection_settings_folder_not_found))?;
         std::fs::create_dir_all(parent)?;
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
         temporary.write_all(if enabled { b"true" } else { b"false" })?;
@@ -193,7 +193,10 @@ impl AgentUi {
             match Server::start(&transport::discovery_root(), move || wake.request_repaint()) {
                 Ok(server) => self.server = Some(server),
                 Err(e) => {
-                    self.error = format!("{e:#}");
+                    self.error = tr!(
+                        workspace.could_not_start_mcp_service_error,
+                        error = format!("{e:#}")
+                    );
                     self.enabled = false;
                 }
             }
@@ -233,7 +236,9 @@ impl AgentUi {
                 });
             match worker {
                 Ok(_) => self.worker = Some((send, results)),
-                Err(e) => self.error = e.to_string(),
+                Err(e) => {
+                    self.error = tr!(workspace.could_not_start_map_image_processing, error = e)
+                }
             }
         }
     }
@@ -950,14 +955,14 @@ impl AgentUi {
 
     pub(crate) fn windows(&mut self, _view: &mut MapView, ctx: &egui::Context) {
         let mut open = self.open;
-        egui::Window::new(tr!("Agent 连接设置"))
+        egui::Window::new(tr!(workspace.agent_connection_settings))
             .open(&mut open)
             .default_width(520.)
             .show(ctx, |ui| {
-                ui.label(tr!("启用后，可从支持 MCP 的客户端查看和编辑地图。"));
+                ui.label(tr!(workspace.enable_connections_view_edit_maps_mcp));
                 let mut enabled = self.enabled;
                 if ui
-                    .checkbox(&mut enabled, tr!("允许 Agent 连接此编辑器"))
+                    .checkbox(&mut enabled, tr!(workspace.allow_agent_connections_editor))
                     .changed()
                 {
                     match self.save_enabled(enabled) {
@@ -965,16 +970,21 @@ impl AgentUi {
                             self.enabled = enabled;
                             self.error.clear();
                         }
-                        Err(error) => self.error = format!("{error:#}"),
+                        Err(error) => {
+                            self.error = tr!(
+                                workspace.could_not_save_agent_connection_settings,
+                                error = format!("{error:#}")
+                            );
+                        }
                     }
                 }
                 ui.label(if self.server.is_some() {
-                    tr!("MCP 服务已启动。")
+                    tr!(workspace.mcp_service_running)
                 } else {
-                    tr!("本机连接未启用。")
+                    tr!(workspace.local_connections_disabled)
                 });
                 if !self.last_client.is_empty() {
-                    ui.label(tr!("最近的客户端：{name}", name = &self.last_client));
+                    ui.label(tr!(workspace.last_client_name, name = &self.last_client));
                 }
                 let exe =
                     std::env::current_exe()
@@ -987,18 +997,16 @@ impl AgentUi {
                 if !exe.is_file() {
                     ui.colored_label(
                         egui::Color32::YELLOW,
-                        tr!("未找到 MCP 程序。请安装完整版本，并将它与编辑器放在同一文件夹中。"),
+                        tr!(workspace.mcp_executable_not_found_install_full),
                     );
                 }
-                ui.label(tr!(
-                    "将下方配置添加到 MCP 客户端后，就可以在客户端中操作地图。"
-                ));
+                ui.label(tr!(workspace.add_configuration_below_mcp_client_edit));
                 let configuration = connection_configuration(&exe, "user-agent");
-                if ui.button(tr!("复制 MCP 配置")).clicked() {
+                if ui.button(tr!(workspace.copy_mcp_configuration)).clicked() {
                     ui.ctx()
                         .copy_text(serde_json::to_string_pretty(&configuration["stdio"]).unwrap());
                 }
-                if ui.button(tr!("复制 Codex 添加命令")).clicked() {
+                if ui.button(tr!(workspace.copy_codex_add_command)).clicked() {
                     ui.ctx().copy_text(
                         connection_configuration(&exe, "codex")["codex_powershell"]
                             .as_str()
@@ -1006,7 +1014,10 @@ impl AgentUi {
                             .into(),
                     );
                 }
-                if ui.button(tr!("复制 DeepSeek Harness 配置")).clicked() {
+                if ui
+                    .button(tr!(workspace.copy_deep_seek_harness_config))
+                    .clicked()
+                {
                     ui.ctx().copy_text(
                         connection_configuration(&exe, "deepseek-harness")["deepseek_harness"]
                             .as_str()
@@ -1015,7 +1026,7 @@ impl AgentUi {
                     );
                 }
                 ui.separator();
-                ui.label(tr!("地图编辑支持 Ctrl+Z 撤销。"));
+                ui.label(tr!(workspace.use_ctrl_z_undo_map_edits));
                 if !self.error.is_empty() {
                     ui.colored_label(egui::Color32::RED, &self.error);
                 }

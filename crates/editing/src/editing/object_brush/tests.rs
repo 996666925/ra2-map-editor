@@ -33,6 +33,32 @@ fn start(e: &mut Editor, section: &str, type_id: &str) {
 }
 
 #[test]
+fn object_brush_feedback_and_history_follow_the_selected_language() {
+    let (mut e, _, root) = editor();
+    let scene = scene();
+    e.attach(&scene);
+    start(&mut e, "Units", "HTNK");
+    {
+        let _english = crate::i18n::enter(crate::i18n::Language::English);
+        e.pointer(&scene, Some([20, 20]), true, true, false, None);
+        assert!(e.status.contains("Painting objects · Placed 1 · Skipped 0"));
+        e.pointer(&scene, Some([20, 20]), false, false, true, None);
+        assert_eq!(e.status, "Paint objects · Placed 1 · Skipped 0");
+    }
+    e.history(false, &scene);
+    assert_eq!(e.status, "已撤销：刷对象");
+    {
+        let _english = crate::i18n::enter(crate::i18n::Language::English);
+        e.history(true, &scene);
+        assert_eq!(e.status, "Redone: Paint objects");
+        e.history(true, &scene);
+        assert_eq!(e.status, "Nothing to redo.");
+    }
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn crossed_object_stroke_keeps_both_halves_without_creating_duplicates() {
     let (mut e, _, root) = editor();
     let scene = scene();

@@ -21,24 +21,26 @@ pub(super) fn parameter(
     let mut pick = false;
     ui.horizontal_wrapped(|ui| {
         let label = ui.label(crate::i18n::text(p.label));
-        if let P::Integer { min, max, unit } = p.kind {
+        if let P::Integer { min, max, unit, .. } = p.kind {
             label.on_hover_text(format!("{min}–{max} {}", crate::i18n::text(unit)));
         }
         let choices = choices::get(ui.ctx(), p.kind, doc, scene);
         let mut resource_choices = None;
         match p.kind {
             P::Integer { unit, .. } => {
-                ui.small(if unit == "秒（15 逻辑帧/秒）" {
-                    tr!("秒")
-                } else {
-                    crate::i18n::text(unit)
-                });
+                ui.small(
+                    if unit == crate::i18n::source!(mission.seconds_15_logic_frames_s) {
+                        tr!(common.seconds)
+                    } else {
+                        crate::i18n::text(unit)
+                    },
+                );
             }
             P::Waypoint { .. } => {
-                pick = ui.button(tr!("从地图选取")).clicked();
+                pick = ui.button(tr!(mission.pick_map)).clicked();
             }
             P::Type(_) => {
-                pick = ui.button(tr!("从地图选对象")).clicked();
+                pick = ui.button(tr!(mission.pick_object_map)).clicked();
             }
             P::Reference(_) | P::Country => {}
             P::Csf | P::Sound | P::Eva | P::Theme => {
@@ -53,7 +55,7 @@ pub(super) fn parameter(
                 }
             }
             P::Cell128 => {
-                pick = ui.button(tr!("从地图选格子")).clicked();
+                pick = ui.button(tr!(mission.pick_cell_map)).clicked();
             }
         }
         let choices = resource_choices.unwrap_or(choices.as_slice());
@@ -67,7 +69,7 @@ pub(super) fn parameter(
         );
         if !choices.is_empty() {
             egui::ComboBox::from_id_salt(p.index)
-                .selected_text(tr!("选择…"))
+                .selected_text(tr!(common.choose))
                 .width(90.)
                 .height(220.)
                 .show_ui(ui, |ui| {
@@ -78,10 +80,10 @@ pub(super) fn parameter(
                     let mut filter = ui.data_mut(|d| d.get_temp::<String>(id).unwrap_or_default());
                     ui.add(
                         egui::TextEdit::singleline(&mut filter)
-                            .hint_text(tr!("搜索名称或编号…"))
+                            .hint_text(tr!(common.search_name_id))
                             .desired_width(f32::INFINITY),
                     )
-                    .accessible_name(tr!("搜索{arg0}", arg0 = crate::i18n::text(p.label)));
+                    .accessible_name(tr!(common.search_field, arg0 = crate::i18n::text(p.label)));
                     let lower = filter.to_lowercase();
                     for (token, label) in choices
                         .iter()
@@ -107,21 +109,11 @@ pub(super) fn parameter(
         if !valid {
             ui.colored_label(
                 egui::Color32::YELLOW,
-                tr!("当前规则目录中没有此类型（原文仍可保存）"),
+                tr!(mission.type_not_found_current_rules_raw),
             );
         }
     }
     if let Some(error) = schema::parameter_error(doc, p.kind, value) {
-        let error = if let P::Integer { min, max, unit } = p.kind {
-            tr!(
-                "须为 {min}～{max} 的整数（{unit}）",
-                min = min,
-                max = max,
-                unit = crate::i18n::text(unit)
-            )
-        } else {
-            crate::i18n::text(&error).to_owned()
-        };
         ui.colored_label(egui::Color32::LIGHT_RED, error);
     }
     pick
@@ -148,10 +140,10 @@ pub(super) fn slots(
         ui.push_id(&key, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(format!("{}", index + 1));
-                if ui.button(tr!("插入")).clicked() {
+                if ui.button(tr!(mission.insert)).clicked() {
                     edit = Some(Edit::Insert(index));
                 }
-                if ui.button(tr!("复制")).clicked() {
+                if ui.button(tr!(common.copy)).clicked() {
                     edit = Some(Edit::Copy(index));
                 }
                 if ui
@@ -170,7 +162,7 @@ pub(super) fn slots(
                 {
                     edit = Some(Edit::Move(index, index + 1));
                 }
-                if ui.button(tr!("删除")).clicked() {
+                if ui.button(tr!(common.delete)).clicked() {
                     edit = Some(Edit::Remove(index));
                 }
             });
@@ -182,7 +174,7 @@ pub(super) fn slots(
                     egui::ComboBox::from_id_salt("opcode")
                         .selected_text(
                             scripts::opcode(fields[0].parse().unwrap_or(-1)).map_or_else(
-                                || tr!("原始动作 {arg0}", arg0 = fields[0]),
+                                || tr!(mission.raw_action, arg0 = fields[0]),
                                 |s| format!("{} {}", s.id, crate::i18n::text(s.name)),
                             ),
                         )
@@ -216,11 +208,11 @@ pub(super) fn slots(
                 } else {
                     let mut count = fields[0].parse::<i32>().unwrap_or(1);
                     ui.horizontal(|ui| {
-                        ui.label(tr!("数量"));
+                        ui.label(tr!(common.count));
                         if crate::form_edit::number(
                             ui,
                             egui::DragValue::new(&mut count).range(1..=i32::MAX),
-                            tr!("数量"),
+                            tr!(common.count),
                         )
                         .changed()
                         {
@@ -229,7 +221,7 @@ pub(super) fn slots(
                     });
                     let p = schema::Parameter {
                         index: 1,
-                        label: tr!("成员类型"),
+                        label: tr!(common.member_type),
                         kind: P::Type("Foot"),
                     };
                     if parameter(ui, p, &mut fields[1], doc, scene) {
@@ -245,10 +237,12 @@ pub(super) fn slots(
                     *value = fields.join(",");
                 }
             }
-            egui::CollapsingHeader::new(tr!("原始行")).show(ui, |ui| {
-                ui.text_edit_singleline(value)
-                    .accessible_name(tr!("原始行"));
-            });
+            egui::CollapsingHeader::new(tr!(mission.raw_row))
+                .id_salt("mission-raw-row")
+                .show(ui, |ui| {
+                    ui.text_edit_singleline(value)
+                        .accessible_name(tr!(mission.raw_row));
+                });
             ui.separator();
         });
     }
@@ -256,7 +250,7 @@ pub(super) fn slots(
     if ui
         .add_enabled(
             len < if script { 50 } else { 6 },
-            egui::Button::new(tr!("＋列表行")),
+            egui::Button::new(tr!(mission.list_row)),
         )
         .clicked()
     {

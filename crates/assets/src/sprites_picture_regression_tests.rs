@@ -1,11 +1,79 @@
 //! Regression coverage for Picture isolation, declaration identity and optional bibs.
 use super::bounded_tests::{error, remaining, scene, solid};
 use super::*;
+use ra2_map_i18n::{Language, enter};
 use std::borrow::Cow;
 
 use crate::picture_input::test_support::{
     chunk, compressed_zeroes, custom_png, metadata_bomb, with_metadata, zlib_stored,
 };
+
+#[test]
+fn cached_sprite_failures_switch_language_after_the_install_is_dropped() {
+    let _chinese = enter(Language::Chinese);
+    let (picture, model, shp, voxel) = {
+        let (_fixture, install, catalog) = scene(
+            "[PICT]\nPicture=missing-{name}.png\n[OTHER]\nVoxel=yes\nModel=missing.glb\nModelSize=120\n[VXL]\nVoxel=yes\n",
+            &[],
+        );
+        let sprites = SpritePalette::load(&install, &catalog);
+        (
+            sprites.get("Units", "PICT").unwrap().detail.clone(),
+            sprites.get("Units", "OTHER").unwrap().detail.clone(),
+            preview(&install, &catalog, "Units", "NOIMAGE").detail,
+            preview(&install, &catalog, "Units", "VXL").detail,
+        )
+    };
+    for language in [Language::Chinese, Language::English, Language::Chinese] {
+        let _language = enter(language);
+        assert_eq!(
+            picture.to_string(),
+            tr!(
+                assets.picture_art_unavailable_error,
+                error = tr!(
+                    assets.file_not_found_id_picture_file,
+                    id = "PICT",
+                    file = "missing-{name}.png"
+                )
+            )
+        );
+        assert_eq!(
+            model.to_string(),
+            tr!(
+                assets.model_art_unavailable_error,
+                error = tr!(assets.model_not_found_name, name = "missing.glb")
+            )
+        );
+        assert!(
+            shp.to_string()
+                .starts_with(&tr!(assets.image_not_found_names, names = ""))
+        );
+        assert_eq!(
+            voxel.to_string(),
+            tr!(assets.voxel_not_found_name, name = "VXL.vxl")
+        );
+    }
+}
+
+#[test]
+fn cached_picture_failure_preserves_the_original_decoder_diagnostic() {
+    let _english = enter(Language::English);
+    let bytes = b"invalid png";
+    let (_fixture, install, catalog) = scene("[PICT]\nPicture=bad.png\n", &[("bad.png", bytes)]);
+    let detail = preview(&install, &catalog, "Units", "PICT").detail;
+    let diagnostic = error(PictureFrames::decode(bytes).map_err(Into::into));
+    for language in [Language::English, Language::Chinese] {
+        let _language = enter(language);
+        let context = tr!(assets.failed_parse_picture_file_name, name = "bad.png");
+        assert_eq!(
+            detail.to_string(),
+            tr!(
+                assets.picture_art_unavailable_error,
+                error = format!("{context}: {diagnostic}")
+            )
+        );
+    }
+}
 
 #[test]
 fn bounded_metadata_bomb_never_reaches_either_engine_decoder_and_charges_raw_sources() {

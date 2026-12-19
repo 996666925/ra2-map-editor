@@ -130,7 +130,7 @@ fn art_scene() -> ModelScene3d {
 
 fn assert_no_drawable(source: &ModelScene3d) {
     let error = ModelPipeline::preflight(source, &wgpu::Limits::default()).unwrap_err();
-    assert_eq!(error, "GLB has no drawable triangles");
+    assert_eq!(error.to_string(), "GLB has no drawable triangles");
 }
 
 #[test]
@@ -267,7 +267,10 @@ fn model_empty_does_not_weaken_attribute_index_or_reference_validation() {
         let mut source = mixed_scene();
         Arc::make_mut(&mut source.model).meshes[0].primitives[0] = invalid;
         let error = ModelPipeline::preflight(&source, &limits).unwrap_err();
-        assert!(error.contains("invalid attributes"), "case {case}: {error}");
+        assert!(
+            error.to_string().contains("invalid attributes"),
+            "case {case}: {error}"
+        );
     }
     for case in 0..7 {
         let mut source = mixed_scene();
@@ -320,6 +323,7 @@ fn model_empty_instances_still_count_toward_bounded_work() {
     assert!(
         ModelPipeline::preflight(&source, &limits)
             .unwrap_err()
+            .to_string()
             .contains("instance count")
     );
 
@@ -347,6 +351,7 @@ fn model_empty_instances_still_count_toward_bounded_work() {
     assert!(
         ModelPipeline::preflight(&source, &limits)
             .unwrap_err()
+            .to_string()
             .contains("unique primitive")
     );
 }
@@ -439,7 +444,8 @@ fn gpu_model_empty_mixed_raw_and_art_keep_source_indices() {
         pipeline
             .upload(&device, &queue, Arc::new(source))
             .err()
-            .unwrap(),
+            .unwrap()
+            .to_string(),
         "GLB has no drawable triangles"
     );
     gpu_empty_parent_animation(&device, &queue, &pipeline);

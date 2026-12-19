@@ -4,6 +4,7 @@ use crate::{
     raw_ini::{lcw_encode, pack_lines},
 };
 use anyhow::{Result, ensure};
+use ra2_map_i18n::{source, tr};
 use vera20k_core::{
     map::{
         entities::EntityCategory,
@@ -13,9 +14,30 @@ use vera20k_core::{
     util::lzo,
 };
 
-pub const LANDSCAPES: [&str; 5] = ["群岛", "大陆", "海中岛屿", "内陆湖泊", "山地"];
-pub const ENVIRONMENTS: [&str; 5] = ["温带", "雪地", "城市", "沙漠", "新城市"];
-pub const SIZES: [&str; 8] = ["小", "中", "大", "特大", "巨大", "超大", "极大", "最大"];
+pub const LANDSCAPES: [&str; 5] = [
+    source!(map.archipelago),
+    source!(map.continent),
+    source!(map.team_continents),
+    source!(map.inland_lakes),
+    source!(map.mountains),
+];
+pub const ENVIRONMENTS: [&str; 5] = [
+    source!(map.temperate),
+    source!(map.snow),
+    source!(map.urban),
+    source!(map.desert),
+    source!(map.new_urban),
+];
+pub const SIZES: [&str; 8] = [
+    source!(map.small),
+    source!(workspace.medium),
+    source!(map.large),
+    source!(map.extra_large),
+    source!(map.huge),
+    source!(map.giant),
+    source!(map.enormous),
+    source!(map.colossal),
+];
 
 #[derive(Clone, Debug)]
 pub struct RandomMapOptions {
@@ -138,18 +160,27 @@ impl RandomMapOptions {
 
     pub fn validate(&self) -> Result<()> {
         let t = &self.terrain;
-        ensure!((0..=4).contains(&t.theater), "随机地图环境无效");
-        ensure!((0..=4).contains(&t.map_type), "随机地图地貌无效");
+        ensure!(
+            (0..=4).contains(&t.theater),
+            tr!(map.invalid_random_map_theater)
+        );
+        ensure!(
+            (0..=4).contains(&t.map_type),
+            tr!(map.invalid_random_map_terrain_type)
+        );
         ensure!(
             (0..=vera20k_core::map::rmg::MAX_SIZE_OPTION).contains(&t.width)
                 && (0..=vera20k_core::map::rmg::MAX_SIZE_OPTION).contains(&t.height),
-            "随机地图尺寸档位无效"
+            tr!(map.invalid_random_map_size_preset)
         );
         ensure!(
             (2..=i32::from(MAX_PLAYERS)).contains(&t.num_players),
-            "随机地图支持 2～{MAX_PLAYERS} 个玩家起点"
+            tr!(map.random_maps_support_2_max_player, max = MAX_PLAYERS)
         );
-        ensure!((0..=65535).contains(&t.seed), "随机种子须在 0～65535 之间");
+        ensure!(
+            (0..=65535).contains(&t.seed),
+            tr!(map.random_seed_between_0_65535)
+        );
         ensure!(
             [
                 t.water_amount,
@@ -169,10 +200,13 @@ impl RandomMapOptions {
             .iter()
             .all(|v| (0..=100).contains(v))
                 && (1..=100).contains(&t.tiberium),
-            "随机地图比例参数超出范围"
+            tr!(map.random_map_ratio_out_range)
         );
-        ensure!((0..=3).contains(&t.resources), "资源类型无效");
-        ensure!((0..=3).contains(&t.time), "光照时段无效");
+        ensure!(
+            (0..=3).contains(&t.resources),
+            tr!(map.invalid_resource_type)
+        );
+        ensure!((0..=3).contains(&t.time), tr!(map.invalid_time_day));
         let (width, height) = self.dimensions();
         NewMapOptions {
             title: self.title.clone(),
@@ -197,7 +231,7 @@ impl RandomMapOptions {
         let h = &map.header;
         ensure!(
             map.waypoints.len() == self.terrain.num_players as usize,
-            "未能生成全部玩家起点，请减少水量、玩家数或更换种子"
+            tr!(map.player_starts_could_not_placed_reduce)
         );
         let wide = map.overlays.iter().any(|o| o.overlay_id >= 255);
         let format = if wide { 5 } else { 4 };
@@ -248,7 +282,7 @@ impl RandomMapOptions {
         for entry in &map.overlays {
             ensure!(
                 usize::from(entry.rx) < side && usize::from(entry.ry) < side,
-                "生成的覆盖物越界"
+                tr!(map.generated_overlay_out_bounds)
             );
             let at = usize::from(entry.ry) * side + usize::from(entry.rx);
             overlay[at] = entry.overlay_id;
@@ -269,7 +303,7 @@ impl RandomMapOptions {
             let start = map
                 .waypoints
                 .get(&slot)
-                .ok_or_else(|| anyhow::anyhow!("玩家起点编号不完整"))?;
+                .ok_or_else(|| anyhow::anyhow!(tr!(map.incomplete_player_start_numbering)))?;
             out.extend_from_slice(
                 format!(
                     "{slot}={}\r\n",

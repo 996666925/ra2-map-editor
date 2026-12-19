@@ -9,6 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn same_tileset(scene: &MapScene, a: u16, b: u16) -> bool {
@@ -102,8 +103,14 @@ fn adapt_inner(
     p: &mut PlateauPlan,
     strict: bool,
 ) -> Result<()> {
-    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
-    let land = ids.cliffs.cliff_set.context("缺少陆地悬崖")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?;
+    let land = ids
+        .cliffs
+        .cliff_set
+        .with_context(|| tr!(landscape.missing_land_cliffs))?;
     let target = |index, water| {
         if water {
             ids.cliffs
@@ -148,7 +155,10 @@ fn adapt_inner(
                     }
                     continue;
                 }
-                ensure!(!strict, "当前环境缺少拆分临水悬崖所需的窄模板");
+                ensure!(
+                    !strict,
+                    tr!(landscape.theater_lacks_narrow_templates_needed_split)
+                );
                 cliffs.push(s.clone());
                 continue;
             }
@@ -157,8 +167,10 @@ fn adapt_inner(
         let Some(tile) = target(index, water) else {
             ensure!(
                 !strict,
-                "当前环境缺少与第 {} 块悬崖兼容的水悬崖模板",
-                index + 1
+                tr!(
+                    landscape.theater_no_coastal_cliff_template_compatible,
+                    index = index + 1
+                )
             );
             cliffs.push(s.clone());
             continue;
@@ -227,23 +239,23 @@ pub(crate) fn gather(
             .palette
             .templates
             .get(&(tile, 0))
-            .context("悬崖模板缺失")?;
+            .with_context(|| tr!(landscape.missing_cliff_template))?;
         let origin = offset(
             at,
             -(i32::from(v.sub) % i32::from(t.width)),
             -(i32::from(v.sub) / i32::from(t.width)),
         )
-        .context("悬崖越界")?;
+        .with_context(|| tr!(landscape.cliff_out_bounds))?;
         let base = v
             .level
             .checked_sub(
                 t.cells
                     .get(usize::from(v.sub))
                     .and_then(|s| *s)
-                    .context("悬崖子块无效")?
+                    .with_context(|| tr!(common.invalid_cliff_subtile))?
                     .height,
             )
-            .context("悬崖高度无效")?;
+            .with_context(|| tr!(landscape.invalid_cliff_height))?;
         stamps.insert((tile, origin, base));
     }
     stamps
@@ -252,7 +264,7 @@ pub(crate) fn gather(
             let cells = cliff_authoring::stamp_clipped(doc, scene, tile, origin, base)?;
             ensure!(
                 cells.iter().all(|(&at, &v)| value(doc, scene, at) == v),
-                "已有悬崖模板不完整，请先修复该模板"
+                tr!(landscape.existing_cliff_template_incomplete_repair)
             );
             Ok(CliffStamp { tile, origin, base })
         })
@@ -274,7 +286,7 @@ pub fn plan(doc: &MapDocument, scene: &MapScene, selection: BTreeSet<Cell>) -> R
     let stamps = gather(doc, scene, &selection)?;
     ensure!(
         !stamps.is_empty(),
-        "请选择标准正面悬崖；水悬崖不包含陆地背面方向"
+        tr!(landscape.select_standard_front_facing_cliff_coastal)
     );
     let mut p = PlateauPlan {
         edits: BTreeMap::new(),

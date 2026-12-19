@@ -125,6 +125,7 @@ fn attach_png(doc: &mut Value, bin: &mut Vec<u8>, png: &[u8]) {
 
 #[test]
 fn model_static_retains_core_geometry_and_exact_source_dependencies() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = Fixture::with_startup_archives();
     let (doc, bin) = triangle();
     put(&fixture, "triangle.glb", doc, bin);
@@ -147,18 +148,16 @@ fn model_static_retains_core_geometry_and_exact_source_dependencies() {
         fs::metadata(fixture.0.join("triangle.glb")).unwrap().len() as usize
     );
     assert!(scene.clips.is_empty());
-    assert!(
-        scene
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("game axis conversion are not applied"))
-    );
-    assert!(
-        !scene
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("inspection uses game Z-up axis only"))
-    );
+    assert!(scene.warnings.iter().any(|warning| {
+        warning
+            .to_string()
+            .contains("game axis conversion are not applied")
+    }));
+    assert!(!scene.warnings.iter().any(|warning| {
+        warning
+            .to_string()
+            .contains("inspection uses game Z-up axis only")
+    }));
     assert!(scene.animation_bounds.is_none());
     assert!(scene.memory_bytes <= PreviewLimits::default().max_cached_bytes);
 }
@@ -369,7 +368,7 @@ fn model_png_decode_budget_reuses_still_scratch_between_textures() {
     let diagnostic = format!("{error:#}");
     assert!(diagnostic.contains("large.mask.png"), "{diagnostic}");
     assert!(
-        diagnostic.contains("GLB decoded image / codec peak"),
+        diagnostic.contains(tr!(model.budget_glb_image_decode)),
         "{diagnostic}"
     );
 }
@@ -632,6 +631,7 @@ fn model_real_drone_retains_png_and_all_four_rotor_channels() {
 
 #[test]
 fn model_common_scene_preserves_raw_local_bounds_and_root_once() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = Fixture::with_startup_archives();
     let (mut doc, _) = triangle();
     let bin = [1.0f32, 2., 3., 5., 2., 3., 1., 7., 11.]
@@ -671,21 +671,56 @@ fn model_common_scene_preserves_raw_local_bounds_and_root_once() {
         scene
             .warnings
             .iter()
-            .any(|warning| warning == coordinate_warning)
+            .any(|warning| warning.to_string() == coordinate_warning)
     );
     assert!(
         payload
             .warnings
             .iter()
-            .any(|warning| warning == coordinate_warning)
+            .any(|warning| warning.to_string() == coordinate_warning)
     );
+    assert!(!scene.warnings.iter().any(|warning| {
+        warning
+            .to_string()
+            .contains("game axis conversion are not applied")
+    }));
+    assert_eq!(scene.warnings, payload.warnings);
+}
+
+#[test]
+fn cached_model_warnings_follow_display_language_across_wrapping() {
+    use ra2_map_i18n::{Language, enter};
+
+    let fixture = Fixture::with_startup_archives();
+    let (doc, bin) = triangle();
+    put(&fixture, "localized.glb", doc, bin);
+    let limits = PreviewLimits::default();
+    let mut backend = backend(&fixture, limits);
+    let _english = enter(Language::English);
+    let raw = backend
+        .decode_model(&selection("localized.glb"), &|| false)
+        .unwrap();
+    assert!(raw.warnings.contains(&raw_model_note()));
+    let scene = {
+        let _chinese = enter(Language::Chinese);
+        let scene = wrap_model_scene3d(raw, limits, &|| false).unwrap();
+        assert!(!scene.warnings.contains(&raw_model_note()));
+        assert!(
+            scene
+                .warnings
+                .iter()
+                .any(|w| w.to_string().contains("使用 GLB 原始原点和单位"))
+        );
+        scene
+    };
+    let model = scene.model.as_ref().unwrap();
+    assert_eq!(scene.warnings, model.warnings);
     assert!(
-        !scene
+        model
             .warnings
             .iter()
-            .any(|warning| warning.contains("game axis conversion are not applied"))
+            .any(|w| w.to_string().contains("Raw GLB origin/units"))
     );
-    assert_eq!(scene.warnings, payload.warnings);
 }
 
 #[test]
@@ -725,6 +760,7 @@ fn model_common_parts_match_primitive_instances_without_mesh_box_aliasing() {
 
 #[test]
 fn model_all_clip_envelope_covers_between_key_rotation_and_nonunit_endpoints() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = Fixture::with_startup_archives();
     let (mut doc, mut bin) = triangle();
     doc["nodes"] = json!([{"translation":[7,11,13],"scale":[2,3,4],"children":[1]}, {"mesh":0}]);
@@ -789,7 +825,12 @@ fn model_all_clip_envelope_covers_between_key_rotation_and_nonunit_endpoints() {
     );
     assert!(middle[0] > 8.9 && middle[0] <= bounds.max[0]);
     assert!(quaternion_gain([0., 0., 2., 1.]) > 8.);
-    assert!(!scene.warnings.iter().any(|w| w.contains("rest pose only")));
+    assert!(
+        !scene
+            .warnings
+            .iter()
+            .any(|w| w.to_string().contains("rest pose only"))
+    );
 }
 
 #[test]

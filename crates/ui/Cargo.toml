@@ -10,6 +10,7 @@ test-support = []
 ui-test-video = ["egui_kittest/video", "egui_kittest/wgpu"]
 
 [dependencies]
+ra2-map-i18n.workspace = true
 ra2-map-document.workspace = true
 ra2-map-assets.workspace = true
 ra2-map-io.workspace = true

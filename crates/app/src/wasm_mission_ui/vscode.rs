@@ -1,5 +1,6 @@
 //! Launch the desktop editor directly; egui's OpenUrl goes through the browser backend.
 
+use crate::i18n::tr;
 use anyhow::{Context, Result, ensure};
 use std::{
     path::{Path, PathBuf},
@@ -8,7 +9,9 @@ use std::{
 
 pub(super) fn open_project(project: &Path) -> Result<()> {
     let mut command = project_command(project, candidates())?;
-    let mut child = command.spawn().context("Start VS Code")?;
+    let mut child = command
+        .spawn()
+        .context(tr!(scripting.could_not_start_vs_code))?;
     // Do not block the UI, and reap the launcher when it exits (also on Unix).
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -19,14 +22,14 @@ pub(super) fn open_project(project: &Path) -> Result<()> {
 fn project_command(project: &Path, candidates: Vec<PathBuf>) -> Result<Command> {
     ensure!(
         project.is_dir(),
-        "The extension project directory no longer exists"
+        tr!(scripting.extension_project_directory_no_longer_exists)
     );
     let project =
-        std::path::absolute(project).context("Resolve the extension project directory")?;
+        std::path::absolute(project).context(tr!(scripting.could_not_resolve_extension_project))?;
     let executable = candidates
         .into_iter()
         .find(|path| path.is_file())
-        .context("VS Code was not found. Install VS Code or add its bin directory to PATH.")?;
+        .context(tr!(scripting.vs_code_not_found_install_vs))?;
     let mut command = Command::new(executable);
     command
         .arg("--new-window")
@@ -136,9 +139,15 @@ mod tests {
     #[test]
     fn missing_vscode_is_an_error_not_a_browser_fallback() {
         let root = tempfile::tempdir().unwrap();
-        let error =
-            project_command(root.path(), vec![root.path().join("missing.exe")]).unwrap_err();
-        assert!(error.to_string().contains("VS Code was not found"));
+        for (language, expected) in [
+            (crate::i18n::Language::Chinese, "未找到 VS Code"),
+            (crate::i18n::Language::English, "VS Code was not found"),
+        ] {
+            let _language = crate::i18n::enter(language);
+            let error =
+                project_command(root.path(), vec![root.path().join("missing.exe")]).unwrap_err();
+            assert!(error.to_string().contains(expected));
+        }
     }
 
     #[cfg(windows)]

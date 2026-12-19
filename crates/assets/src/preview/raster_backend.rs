@@ -1,6 +1,7 @@
 //! Stateful truecolor decoding. Source bytes stay bounded and stream-owned.
 use super::picture::{PictureDecoder, PicturePlan, RasterFrame};
 use super::*;
+use ra2_map_i18n::tr;
 use vera20k_core::assets::picture_file::find_picture;
 
 impl Backend {
@@ -27,7 +28,7 @@ impl Backend {
                 self.manager.contains(name).then(|| name.to_owned())
             })
             .map(|(_, name)| name)
-            .with_context(|| format!("找不到图片：{requested}"))?
+            .with_context(|| tr!(preview.image_not_found, name = requested))?
         } else {
             requested.to_owned()
         };
@@ -43,7 +44,7 @@ impl Backend {
                     self.manager.contains(name).then(|| name.to_owned())
                 })
                 .map(|(_, name)| name)
-                .with_context(|| format!("找不到 Picture 遮罩：{name}"))?,
+                .with_context(|| tr!(preview.picture_mask_not_found_name, name = name))?,
             )
         } else {
             None
@@ -106,7 +107,7 @@ impl Backend {
             let asset = self
                 .manager
                 .resolve_ref_bounded(name, self.limits.max_file_bytes.min(available))?
-                .with_context(|| format!("找不到图片：{name}"))?;
+                .with_context(|| tr!(preview.image_not_found, name = name))?;
             self.retained.insert(key, asset.bytes.len());
             sources.insert((*name).clone(), asset.source_archive.to_owned());
             if selection.kind == AssetKind::Picture {
@@ -124,7 +125,7 @@ impl Backend {
                         let asset = self
                             .manager
                             .resolve_ref_bounded(name, self.limits.max_file_bytes)?
-                            .context("图片预检后不可用")?;
+                            .context(tr!(preview.image_unavailable_after_preflight))?;
                         PicturePlan::read(asset.bytes, self.limits, cancelled)?
                     }
                 };
@@ -142,21 +143,25 @@ impl Backend {
                     .checked_add(plan.retained_bytes)
                     .and_then(|n| n.checked_add(plan.canvas_bytes))
                     .and_then(|n| n.checked_add(plan.temporary_bytes))
-                    .context("图片及遮罩工作集预算溢出")
+                    .context(tr!(preview.image_mask_memory_budget_overflow))
             },
         )?;
         ensure!(
             required <= self.limits.max_cached_bytes,
-            "图片及遮罩工作集超过缓存预算；请降低尺寸或仅查看原图"
+            tr!(preview.image_mask_exceed_cache_limit_reduce)
         );
         if let Some(mask) = &mask
             && !isolated
         {
-            let main = plans.get(&resolved).context("图片预检计划不可用")?;
-            let mask = plans.get(mask).context("遮罩预检计划不可用")?;
+            let main = plans
+                .get(&resolved)
+                .context(tr!(preview.image_preflight_plan_unavailable))?;
+            let mask = plans
+                .get(mask)
+                .context(tr!(preview.mask_preflight_plan_unavailable))?;
             ensure!(
                 main.header() == mask.header(),
-                "Picture 遮罩尺寸或帧数与原图不匹配"
+                tr!(preview.picture_mask_dimensions_frame_count_do)
             );
         }
         for name in wanted {
@@ -168,8 +173,10 @@ impl Backend {
                 let asset = self
                     .manager
                     .resolve_ref_bounded(name, self.limits.max_file_bytes)?
-                    .context("图片预检后不可用")?;
-                let plan = *plans.get(name).context("图片预检计划不可用")?;
+                    .context(tr!(preview.image_unavailable_after_preflight))?;
+                let plan = *plans
+                    .get(name)
+                    .context(tr!(preview.image_preflight_plan_unavailable))?;
                 let decoder = PictureDecoder::from_plan(asset.bytes, plan, self.limits, cancelled)?;
                 self.pictures.insert(name.clone(), decoder);
             }
@@ -179,13 +186,13 @@ impl Backend {
         } else if selection.kind == AssetKind::Picture {
             self.pictures
                 .get_mut(&resolved)
-                .context("图片流未就绪")?
+                .context(tr!(preview.image_stream_not_ready))?
                 .frame(selection.index, cancelled)?
         } else {
             let asset = self
                 .manager
                 .resolve_ref_bounded(&resolved, self.limits.max_file_bytes)?
-                .context("PCX 图片已不可用")?;
+                .context(tr!(preview.pcx_image_no_longer_available))?;
             let mut limits = self.limits;
             // decode_pcx already counts its own input; subtract only other
             // AssetManager snapshots so that the aggregate stays bounded.
@@ -209,11 +216,11 @@ impl Backend {
             let mask_frame = self
                 .pictures
                 .get_mut(mask_name)
-                .context("遮罩流未就绪")?
+                .context(tr!(preview.mask_stream_not_ready))?
                 .frame(selection.index, cancelled)?;
             ensure!(
                 frame.size == mask_frame.size && frame.count == mask_frame.count,
-                "Picture 遮罩尺寸或帧数与原图不匹配"
+                tr!(preview.picture_mask_dimensions_frame_count_do)
             );
             let channel = match selection.options.picture_view {
                 PictureView::Color => unreachable!("mask exists only for a channel view"),
@@ -236,41 +243,55 @@ impl Backend {
         let mut loaded = loaded_raster(selection, frame);
         loaded.metadata.resolved_name = resolved.clone();
         loaded.metadata.source = sources.get(&resolved).cloned().unwrap_or_default();
-        loaded.metadata.palette = if embedded {
-            "Embedded palette (decoded RGBA)"
-        } else {
-            "RGBA (no external palette)"
-        }
-        .into();
-        if let Some(mask_name) = mask {
-            loaded.metadata.view_note = format!(
-                "Mask {:?}: {} ({}) — raw channel, not game shading",
-                selection.options.picture_view,
-                mask_name,
-                sources.get(&mask_name).map_or("", String::as_str)
-            );
-        } else if selection.kind == AssetKind::Pcx {
-            loaded.metadata.view_note = if selection.options.pcx_color_key {
-                "PCX magenta color key enabled"
+        loaded.metadata.palette = LocalizedString::new(|| {
+            if embedded {
+                tr!(preview.embedded_palette_decoded_rgba)
             } else {
-                "PCX original colors; no color key"
+                tr!(preview.rgba_no_external_palette)
             }
-            .into();
-        } else {
-            loaded.metadata.view_note = "Original composited RGBA; no ART scale, remap or lighting; companion mask not validated".into();
-        }
-        if isolated {
-            let child_bytes = self
-                .picture_factory
-                .as_ref()
-                .map_or(0, |f| f.memory_limit_bytes());
-            loaded.metadata.view_note.push_str(&format!(
-                "; isolated WebP pair: host source/IPC budget {} MiB, child committed-memory cap {} MiB",
-                self.limits.max_cached_bytes >> 20, child_bytes >> 20,
-            ));
-        }
+            .to_owned()
+        });
+        loaded.metadata.view_note = LocalizedString::new(|| {
+            let mut note = if let Some(mask_name) = &mask {
+                let channel = match selection.options.picture_view {
+                    PictureView::Color => tr!(preview.original_image),
+                    PictureView::MaskRed => "R",
+                    PictureView::MaskGreen => "G",
+                    PictureView::MaskBlue => "B",
+                    PictureView::MaskAlpha => "A",
+                };
+                tr!(
+                    preview.mask_channel_name_source_showing_raw,
+                    channel = channel,
+                    name = mask_name,
+                    source = sources.get(mask_name).map_or("", String::as_str)
+                )
+            } else if selection.kind == AssetKind::Pcx {
+                if selection.options.pcx_color_key {
+                    tr!(preview.pcx_magenta_color_key_enabled)
+                } else {
+                    tr!(preview.pcx_original_colors_no_color_key)
+                }
+                .to_owned()
+            } else {
+                tr!(preview.original_composited_rgba_no_art_scale).to_owned()
+            };
+            if isolated {
+                let child_bytes = self
+                    .picture_factory
+                    .as_ref()
+                    .map_or(0, |f| f.memory_limit_bytes());
+                note.push('\n');
+                note.push_str(&tr!(
+                    preview.isolated_web_p_pair_host_source,
+                    host = self.limits.max_cached_bytes >> 20,
+                    child = child_bytes >> 20
+                ));
+            }
+            note
+        });
         loaded.image.info.source = loaded.metadata.source.clone();
-        loaded.image.info.palette = loaded.metadata.palette.clone();
+        loaded.image.info.palette = loaded.metadata.palette.to_string();
         loaded.catalog = self.catalog.clone();
         check(cancelled)?;
         Ok(loaded)
@@ -297,7 +318,7 @@ impl Backend {
             let factory = self
                 .picture_factory
                 .as_ref()
-                .context("WebP 预览需要受限子进程；当前宿主未提供隔离解码器，已拒绝进程内解码")?;
+                .context(tr!(preview.web_p_preview_requires_isolated_decoder))?;
             let main = self
                 .manager
                 .resolve_ref_bounded(main, self.limits.max_file_bytes)?
@@ -348,11 +369,11 @@ pub(super) fn loaded_raster(selection: &PreviewSelection, frame: RasterFrame) ->
     let metadata = PreviewMetadata {
         resolved_name: selection.name.clone(),
         frame_duration_ms: frame.delay_ms,
-        view_note: String::new(),
+        view_note: "".into(),
         name: selection.name.clone(),
         kind: selection.kind,
         source: String::new(),
-        palette: String::new(),
+        palette: "".into(),
         palette_source: String::new(),
         index: frame.index,
         count: frame.count,

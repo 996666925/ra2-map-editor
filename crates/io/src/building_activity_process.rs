@@ -8,6 +8,7 @@ use ra2_map_assets::{
     building_activity_worker::{self as wire, WorkerRequest, WorkerResponse, WorkerSample},
     map_sprites::HouseBlackoutSprite,
 };
+use ra2_map_i18n::tr;
 use std::{path::Path, sync::Arc};
 
 pub struct BuildingActivityProcess {
@@ -25,9 +26,9 @@ impl BuildingActivityProcess {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self> {
         let WorkerRequest::Open { source, id, .. } = request else {
-            bail!("A building activity process must start with Open");
+            bail!(tr!(files.building_activity_process_start_open));
         };
-        ensure!(!cancelled(), "Building activity opening cancelled");
+        ensure!(!cancelled(), tr!(files.building_activity_opening_cancelled));
         // Validate and bound the request before allocating any OS resources.
         let payload = wire::encode_request(request)?;
         let mut process = PreviewProcess::start(editor, limits)?;
@@ -77,7 +78,7 @@ impl BuildingActivityProcess {
             .and_then(|response| {
                 ensure!(
                     matches!(response, WorkerResponse::Closed),
-                    "Unexpected building activity Close response"
+                    tr!(files.unexpected_building_activity_close_response)
                 );
                 Ok(())
             });
@@ -93,10 +94,13 @@ impl BuildingActivityProcess {
         let process = self
             .process
             .as_mut()
-            .context("Building activity process is closed")?;
+            .context(tr!(files.building_activity_process_closed))?;
         let response = wire::decode_response(&process.exchange(payload, cancelled)?)?;
         if let WorkerResponse::Error { message } = response {
-            bail!("Building activity worker: {message}");
+            bail!(tr!(
+                files.building_activity_worker_message,
+                message = message
+            ));
         }
         Ok(response)
     }
@@ -112,17 +116,22 @@ fn validate_open(response: WorkerResponse, id: &str, revision: &str) -> Result<(
                 protocol_version == wire::PROTOCOL_VERSION
                     && actual.eq_ignore_ascii_case(id)
                     && actual_revision == revision,
-                "Building worker opened a different source/type/protocol"
+                tr!(files.building_worker_opened_different_source_type)
             );
             Ok(())
         }
-        WorkerResponse::Error { message } => bail!("Building activity worker: {message}"),
-        _ => bail!("Unexpected building activity Open response"),
+        WorkerResponse::Error { message } => {
+            bail!(tr!(
+                files.building_activity_worker_message,
+                message = message
+            ))
+        }
+        _ => bail!(tr!(files.unexpected_building_activity_open_response)),
     }
 }
 fn validate_sample(response: WorkerResponse, tick: u32) -> Result<BuildingActivitySample> {
     let WorkerResponse::Sample(sample) = response else {
-        bail!("Unexpected building activity Sample response");
+        bail!(tr!(files.unexpected_building_activity_sample_response));
     };
     let WorkerSample {
         tick: actual_tick,
@@ -134,7 +143,7 @@ fn validate_sample(response: WorkerResponse, tick: u32) -> Result<BuildingActivi
     } = *sample;
     ensure!(
         actual_tick == tick,
-        "Building activity response has stale tick"
+        tr!(files.building_activity_response_stale_tick)
     );
     Ok(BuildingActivitySample {
         pose: HouseBlackoutSprite {
@@ -231,6 +240,7 @@ mod tests {
     }
     #[test]
     fn invalid_open_and_pre_cancelled_start_do_not_spawn_a_process() {
+        let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
         let limits = PreviewProcessLimits::default();
         assert!(
             BuildingActivityProcess::start(

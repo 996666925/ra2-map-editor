@@ -52,11 +52,11 @@ fn update_dialog_keeps_version_comparison_and_actions_visible_after_resize() {
             harness.set_size(size.into());
             harness.run();
             let bounds = harness.ctx.content_rect();
-            let current = harness.get_by_label(tr!("当前版本")).rect();
-            let next = harness.get_by_label(tr!("新版本")).rect();
-            let later = harness.get_by_label(tr!("稍后")).rect();
-            let install = harness.get_by_label(tr!("下载并安装")).rect();
-            let manual = harness.get_by_label(tr!("手动下载")).rect();
+            let current = harness.get_by_label(tr!(settings.current_version)).rect();
+            let next = harness.get_by_label(tr!(settings.new_version)).rect();
+            let later = harness.get_by_label(tr!(settings.later)).rect();
+            let install = harness.get_by_label(tr!(settings.download_install)).rect();
+            let manual = harness.get_by_label(tr!(settings.manual_download)).rect();
             assert!(
                 [current, next, later, install, manual]
                     .into_iter()
@@ -65,7 +65,7 @@ fn update_dialog_keeps_version_comparison_and_actions_visible_after_resize() {
             assert!(current.right() < next.left());
             assert!(later.right() < install.left());
         }
-        harness.get_by_label(tr!("稍后")).click();
+        harness.get_by_label(tr!(settings.later)).click();
         harness.run();
         assert!(!harness.state().show_dialog);
         assert!(matches!(harness.state().status, Status::Available(_)));
@@ -113,7 +113,7 @@ fn install_dialog_displays_download_progress_and_install_stages() {
     use egui_kittest::kittest::Queryable as _;
 
     let _language = enter(Language::English);
-    let (finish, result) = mpsc::channel();
+    let (finish, result) = std::sync::mpsc::channel();
     let progress = Arc::new(Mutex::new(InstallProgress::Downloading {
         bytes: 2 * 1024 * 1024,
         total: Some(8 * 1024 * 1024),

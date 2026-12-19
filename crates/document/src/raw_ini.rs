@@ -1,5 +1,6 @@
 //! Byte-oriented physical INI editing. Unchanged lines are copied verbatim.
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 pub use vera20k_core::util::base64::base64_encode as base64;
 
@@ -34,7 +35,7 @@ impl RawIni {
     pub fn parse(bytes: Arc<[u8]>) -> Result<Self> {
         ensure!(
             !bytes.contains(&0),
-            "包装或含 NUL 的地图仅支持原样导出，P2 编辑需普通 INI 地图"
+            tr!(document.packed_maps_maps_containing_nul_exported)
         );
         let mut lines = Vec::new();
         let mut section = String::new();
@@ -47,7 +48,7 @@ impl RawIni {
                 && let Some(close) = text.iter().position(|b| *b == b']')
             {
                 section = String::from_utf8(text[1..close].to_vec())
-                    .context("非 ASCII section 不可编辑")?;
+                    .context(tr!(document.sections_non_ascii_names_cannot_edited))?;
             }
             let mut key = None;
             let mut value = end..end;
@@ -150,8 +151,10 @@ impl RawIni {
             };
             ensure!(
                 output_len <= capacity,
-                "packed {} 输出超过编辑器上限",
-                section
+                tr!(
+                    document.unpacked_size_section_exceeds_editor_limit,
+                    section = section
+                )
             );
             let mut decoded = vec![0; output_len];
             let written = match codec {

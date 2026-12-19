@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn layout_validation_translates_the_message_without_interpreting_component_names() {
+    let mut draft = Draft::default();
+    let name = "Panel{key}";
+    draft.roots.push(name.into());
+    draft.parts.push(Part::new(
+        name.into(),
+        vec![("Type".into(), "Bar".into()), ("Width".into(), "0".into())],
+    ));
+    let error = || draft.validate().unwrap_err().to_string();
+    assert_eq!(error(), "部件 Panel{key} 的 Width 必须大于 0");
+    let _english = crate::i18n::enter(crate::i18n::Language::English);
+    assert_eq!(
+        error(),
+        "Width must be greater than 0 for component Panel{key}"
+    );
+}
+
+#[test]
 fn removing_part_removes_its_properties_and_invalid_or_duplicate_parts_are_rejected() {
     let mut doc = document();
     let original = Draft {

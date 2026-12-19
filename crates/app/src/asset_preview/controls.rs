@@ -15,7 +15,7 @@ impl Browser {
                 && self.vehicle_view.is_none()
                 && self.placed_view.is_none();
             if ui
-                .add(egui::Button::new(tr!("文件预览")).selected(files))
+                .add(egui::Button::new(tr!(preview.file_preview)).selected(files))
                 .clicked()
                 && !files
             {
@@ -26,24 +26,24 @@ impl Browser {
             self.vehicle_mode_button(ui);
             self.placed_mode_button(ui);
             ui.separator();
-            ui.menu_button(tr!("资源来源"), |ui| {
+            ui.menu_button(tr!(preview.resource_source), |ui| {
                 ui.set_max_width(520.);
-                ui.label(tr!("资源来源"));
+                ui.label(tr!(preview.resource_source));
                 let old = self.preferences.map_source;
                 if ui
                     .add_enabled(
                         map.is_some(),
-                        egui::Button::new(tr!("当前地图资源"))
+                        egui::Button::new(tr!(preview.current_map_resources))
                             .selected(self.preferences.map_source && map.is_some()),
                     )
-                    .on_disabled_hover_text(tr!("打开地图后可跟随地图资源。"))
+                    .on_disabled_hover_text(tr!(preview.open_map_follow_resources))
                     .clicked()
                 {
                     self.preferences.map_source = true;
                 }
                 if ui
                     .add(
-                        egui::Button::new(tr!("独立游戏目录"))
+                        egui::Button::new(tr!(preview.separate_game_directory))
                             .selected(!self.preferences.map_source || map.is_none()),
                     )
                     .clicked()
@@ -62,11 +62,11 @@ impl Browser {
                     ui.small(&source.theater);
                 }
             });
-            ui.menu_button(tr!("资源工具"), |ui| {
+            ui.menu_button(tr!(preview.resource_tools), |ui| {
                 ui.set_max_width(440.);
-                ui.menu_button(tr!("格式支持"), |ui| {
+                ui.menu_button(tr!(preview.format_support), |ui| {
                     ui.set_max_width(400.);
-                    ui.label(tr!("可按文件名打开已挂载的图像、模型、音频和视频资源。"));
+                    ui.label(tr!(preview.open_mounted_images_models_audio_video));
                     ui.separator();
                     egui::ScrollArea::vertical()
                         .max_height(280.)
@@ -78,8 +78,8 @@ impl Browser {
                                         ui.label(format.label)
                                             .on_hover_text(format.extensions.join(", "));
                                         ui.label(match format.preview_kind {
-                                            Some(_) => tr!("可预览"),
-                                            None => tr!("已识别 · 预览待实现"),
+                                            Some(_) => tr!(preview.preview_available),
+                                            None => tr!(preview.recognized_preview_not_implemented),
                                         });
                                         ui.end_row();
                                     }
@@ -87,7 +87,10 @@ impl Browser {
                         });
                 });
                 if ui
-                    .add_enabled(self.source.is_some(), egui::Button::new(tr!("重新扫描")))
+                    .add_enabled(
+                        self.source.is_some(),
+                        egui::Button::new(tr!(preview.rescan)),
+                    )
                     .clicked()
                     && let Some(source) = self.source.clone()
                 {
@@ -95,38 +98,38 @@ impl Browser {
                     ui.close();
                 }
             });
-            ui.menu_button(tr!("显示设置"), |ui| {
+            ui.menu_button(tr!(preview.display_settings), |ui| {
                 ui.set_max_width(440.);
                 self.display_settings(ui, map.is_some());
             });
             if self.request_id.is_some() {
-                ui.spinner().on_hover_text(tr!("正在读取资源…"));
+                ui.spinner().on_hover_text(tr!(common.reading_assets));
             }
         });
     }
 
     fn directory_controls(&mut self, ui: &mut egui::Ui, directory: &mut String) {
         ui.horizontal_wrapped(|ui| {
-            ui.label(tr!("游戏目录"));
+            ui.label(tr!(preview.game_directory));
             let width = (ui.available_width() - 210.).clamp(40., 600.);
             let input = ui
                 .add(
                     egui::TextEdit::singleline(directory)
                         .desired_width(width)
-                        .hint_text(tr!("尤里的复仇游戏目录")),
+                        .hint_text(tr!(preview.yuri_revenge_game_directory)),
                 )
-                .accessible_name(tr!("游戏目录"));
+                .accessible_name(tr!(preview.game_directory));
             let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let mut open = false;
-            if ui.button(tr!("浏览…")).clicked()
+            if ui.button(tr!(common.browse)).clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .set_title(tr!("选择尤里的复仇游戏目录"))
+                    .set_title(tr!(preview.choose_yuri_revenge_game_directory))
                     .pick_folder()
             {
                 *directory = path.to_string_lossy().into_owned();
                 open = true;
             }
-            if ui.button(tr!("加载目录")).clicked() || enter || open {
+            if ui.button(tr!(preview.load_directory)).clicked() || enter || open {
                 self.preferences.map_source = false;
                 self.mount(
                     PreviewSource {
@@ -146,7 +149,7 @@ impl Browser {
         let original_settings = self.image_settings();
         let raw = self.raw_image_mode();
         ui.horizontal_wrapped(|ui| {
-            ui.label(tr!("环境"));
+            ui.label(tr!(common.theater));
             let old = self.preferences.theater.clone();
             ui.add_enabled_ui(!self.preferences.map_source || !map_available, |ui| {
                 egui::ComboBox::from_id_salt("preview-theater")
@@ -163,7 +166,7 @@ impl Browser {
                     });
             })
             .response
-            .on_hover_text(tr!("当前地图模式跟随地图环境；独立目录模式可自行切换。"));
+            .on_hover_text(tr!(preview.current_map_mode_follows_map_theater));
             if old != self.preferences.theater
                 && let Some(mut source) = self.source.clone()
             {
@@ -174,10 +177,10 @@ impl Browser {
                 s.kind.uses_palette() && !(s.kind == AssetKind::Tmp && self.options.tmp_depth)
             });
             ui.add_enabled_ui(uses_palette, |ui| {
-                ui.label(tr!("调色板"));
+                ui.label(tr!(preview.palette));
                 let auto = self.preferences.palette.is_empty();
                 let selected = if auto {
-                    tr!("自动（TMP: ISO / SHP: UNIT / 鼠标: MOUSE）").to_owned()
+                    tr!(preview.automatic_tmp_iso_shp_unit_mouse).to_owned()
                 } else {
                     self.preferences.palette.clone()
                 };
@@ -189,7 +192,7 @@ impl Browser {
                         ui.selectable_value(
                             &mut self.preferences.palette,
                             String::new(),
-                            tr!("自动（TMP: ISO / SHP: UNIT / 鼠标: MOUSE）"),
+                            tr!(preview.automatic_tmp_iso_shp_unit_mouse),
                         );
                         if let Some(catalog) = &self.catalog {
                             for entry in catalog
@@ -205,13 +208,13 @@ impl Browser {
                             }
                         }
                     });
-                ui.menu_button(tr!("自定义调色板…"), |ui| {
-                    ui.label(tr!("调色板文件名（空白表示自动）"));
+                ui.menu_button(tr!(preview.custom_palette), |ui| {
+                    ui.label(tr!(preview.palette_filename_blank_automatic));
                     let input = ui.add(
                         egui::TextEdit::singleline(&mut self.palette_draft).hint_text("custom.pal"),
                     );
                     let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.button(tr!("应用调色板")).clicked() || enter {
+                    if ui.button(tr!(preview.apply_palette)).clicked() || enter {
                         self.preferences.palette = self.palette_draft.trim().to_owned();
                         ui.close();
                     }
@@ -228,7 +231,10 @@ impl Browser {
                     self.submit_selection(selection, false);
                 }
             });
-            ui.checkbox(&mut self.preferences.checkerboard, tr!("透明棋盘"));
+            ui.checkbox(
+                &mut self.preferences.checkerboard,
+                tr!(preview.transparency_grid),
+            );
         });
         if raw {
             self.finish_image_settings(original_settings);
@@ -236,7 +242,7 @@ impl Browser {
     }
 
     pub(super) fn library(&mut self, ui: &mut egui::Ui) {
-        theme::section(ui, tr!("资源文件"), tr!("只读"));
+        theme::section(ui, tr!(common.resource_files), tr!(preview.read));
         let search_id = ui.make_persistent_id("preview-file-search");
         let navigation = ui.memory(|memory| memory.has_focus(search_id)).then(|| {
             ui.input_mut(|input| {
@@ -249,24 +255,24 @@ impl Browser {
         ui.add(
             egui::TextEdit::singleline(&mut self.search)
                 .id(search_id)
-                .hint_text(tr!("搜索文件名…"))
+                .hint_text(tr!(preview.search_filenames))
                 .desired_width(f32::INFINITY),
         )
-        .accessible_name(tr!("搜索文件名…"))
-        .on_hover_text(tr!("在搜索框中用上／下方向键选择结果，按 Enter 打开。"));
+        .accessible_name(tr!(preview.search_filenames))
+        .on_hover_text(tr!(preview.use_up_down_search_field_select));
         // A fixed-height selector leaves room for the virtualized file list
         // as more resource families are added, including at 900x600.
         egui::ComboBox::from_id_salt("preview-kind-filter")
             .width(ui.available_width() - 12.)
-            .selected_text(self.filter.map_or(tr!("全部"), AssetKind::label))
+            .selected_text(self.filter.map_or(tr!(common.all), AssetKind::label))
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.filter, None, tr!("全部"));
+                ui.selectable_value(&mut self.filter, None, tr!(common.all));
                 for kind in AssetKind::ALL {
                     ui.selectable_value(&mut self.filter, Some(kind), kind.label());
                 }
             });
         ui.separator();
-        ui.small(tr!("按名称打开（含未列出的 MIX 文件）"));
+        ui.small(tr!(preview.open_name_including_unlisted_mix_files));
         let input = ui.add(
             egui::TextEdit::singleline(&mut self.preferences.name)
                 .hint_text("gi.shp / clear01.tem")
@@ -276,9 +282,12 @@ impl Browser {
         let open = ui
             .horizontal(|ui| {
                 let open = ui
-                    .add_enabled(self.source.is_some(), egui::Button::new(tr!("打开资源")))
+                    .add_enabled(
+                        self.source.is_some(),
+                        egui::Button::new(tr!(preview.open_asset)),
+                    )
                     .clicked();
-                ui.label(tr!("索引"));
+                ui.label(tr!(preview.index));
                 ui.add(egui::DragValue::new(&mut self.manual_index).range(0..=65535));
                 open
             })
@@ -290,18 +299,21 @@ impl Browser {
         self.refresh_filter();
         ui.separator();
         ui.horizontal(|ui| {
-            ui.small(tr!("{count} 个已知文件名", count = self.filtered.len()));
+            ui.small(tr!(
+                preview.count_known_filenames,
+                count = self.filtered.len()
+            ));
             ui.label("ⓘ")
-                .on_hover_text(tr!("MIX 的匿名哈希条目无法全部还原；可直接输入文件名。"));
+                .on_hover_text(tr!(preview.anonymous_mix_hashes_cannot_all_reversed));
             if let Some(catalog) = &self.catalog
                 && !catalog.notes.is_empty()
             {
-                ui.menu_button(tr!("说明"), |ui| {
+                ui.menu_button(tr!(preview.notes), |ui| {
                     egui::ScrollArea::vertical()
                         .max_height(180.)
                         .show(ui, |ui| {
                             for note in &catalog.notes {
-                                ui.label(note);
+                                ui.label(note.to_string());
                             }
                         });
                 });
@@ -310,18 +322,21 @@ impl Browser {
         if let Some(catalog) = &self.catalog
             && catalog.truncated
         {
-            ui.colored_label(theme::ACCENT, tr!("目录达到安全上限，部分条目未列出。"));
+            ui.colored_label(
+                theme::ACCENT,
+                tr!(preview.catalog_safety_limit_reached_entries_not),
+            );
         }
         if self.filtered.is_empty() {
             ui.label(if self.catalog.is_none() {
-                tr!("加载目录后显示可浏览的资源。")
+                tr!(preview.load_directory_browse_resources)
             } else {
-                tr!("没有匹配的资源。")
+                tr!(common.no_matching_resources)
             });
-            if !self.search.is_empty() && ui.button(tr!("清除搜索")).clicked() {
+            if !self.search.is_empty() && ui.button(tr!(common.clear_search)).clicked() {
                 self.search.clear();
             }
-            if self.filter.is_some() && ui.button(tr!("重置类型筛选")).clicked() {
+            if self.filter.is_some() && ui.button(tr!(preview.reset_type_filter)).clicked() {
                 self.filter = None;
             }
         }

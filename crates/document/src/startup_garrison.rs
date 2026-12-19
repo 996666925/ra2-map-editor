@@ -5,6 +5,7 @@ use crate::{
     startup_owner,
 };
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 
 pub const MAX_COUNT: u16 = 255;
 
@@ -67,15 +68,21 @@ fn deployment(doc: &MapDocument, record: &Record) -> Option<Deployment> {
 
 fn team_house(doc: &MapDocument, record: &Record) -> Result<String> {
     if let Some(slot) = startup_owner::get(doc, record) {
-        ensure!(slot < 8, "开局驻军支持原版玩家起点 0～7");
+        ensure!(
+            slot < 8,
+            tr!(document.starting_garrisons_support_original_player)
+        );
         return Ok(format!("<Player @ {}>", char::from(b'A' + slot)));
     }
     let owner = record
         .fields()
         .into_iter()
         .next()
-        .context("建筑缺少所属方")?;
-    ensure!(!owner.is_empty() && owner.is_ascii(), "建筑所属方无效");
+        .context(tr!(document.building_no_owner))?;
+    ensure!(
+        !owner.is_empty() && owner.is_ascii(),
+        tr!(document.invalid_building_owner)
+    );
     Ok(owner)
 }
 
@@ -141,14 +148,20 @@ fn allocate(doc: &MapDocument) -> Result<String> {
                     && doc.ini_value("Events", &candidate).is_none()
             })
         })
-        .context("无法分配驻军任务 ID")
+        .context(tr!(document.could_not_allocate_garrison_mission_id))
 }
 
 /// Creates or updates a one-shot reinforcement at the building's waypoint.
 /// Existing object tags (including startup ownership) are independent.
 pub fn set(doc: &mut MapDocument, record_id: u64, garrison: Option<(&str, u16)>) -> Result<()> {
-    let record = doc.record(record_id).cloned().context("建筑不存在")?;
-    ensure!(record.section == "Structures", "只有建筑支持开局驻军");
+    let record = doc
+        .record(record_id)
+        .cloned()
+        .context(tr!(document.building_does_not_exist))?;
+    ensure!(
+        record.section == "Structures",
+        tr!(document.buildings_support_starting_garrisons)
+    );
     let existing = deployment(doc, &record);
     doc.atomic(|doc| {
         let Some((infantry, count)) = garrison else {
@@ -157,23 +170,31 @@ pub fn set(doc: &mut MapDocument, record_id: u64, garrison: Option<(&str, u16)>)
             }
             return Ok(());
         };
-        ensure!(valid_infantry_id(infantry), "驻军步兵 ID 无效");
-        ensure!((1..=MAX_COUNT).contains(&count), "驻军人数超出范围");
+        ensure!(
+            valid_infantry_id(infantry),
+            tr!(document.invalid_garrison_infantry_id)
+        );
+        ensure!(
+            (1..=MAX_COUNT).contains(&count),
+            tr!(document.garrison_size_out_range)
+        );
         let house = team_house(doc, &record)?;
-        let cell = record.cell().context("建筑坐标无效")?;
+        let cell = record
+            .cell()
+            .context(tr!(document.invalid_building_coordinates))?;
         let (id, waypoint) = if let Some(existing) = existing {
             let id = &existing.id;
             let team = format!("{id}T");
             ensure!(
                 !other_team_references(doc, &team, "Script", &format!("{id}S"))
                     && !other_team_references(doc, &team, "TaskForce", &format!("{id}F")),
-                "开局驻军的脚本或特遣部队被其他小队共用，请先解除引用"
+                tr!(document.other_teams_share_starting_garrison_s)
             );
             (existing.id, existing.waypoint)
         } else {
             ensure!(
                 doc.ini_value(SECTION, &record.key).is_none(),
-                "驻军配置无效"
+                tr!(document.invalid_garrison_configuration)
             );
             let id = allocate(doc)?;
             let waypoint = doc.insert_record(Record {
@@ -187,7 +208,7 @@ pub fn set(doc: &mut MapDocument, record_id: u64, garrison: Option<(&str, u16)>)
             })?;
             let waypoint = doc
                 .record(waypoint)
-                .context("驻军航点不存在")?
+                .context(tr!(document.garrison_waypoint_does_not_exist))?
                 .key
                 .parse()?;
             for (suffix, kind) in [
@@ -297,7 +318,7 @@ pub(crate) fn record_change(
 ) -> Result<()> {
     ensure!(
         new == Some(old) || !owns_waypoint(doc, old),
-        "该航点由开局驻军自动管理"
+        tr!(document.waypoint_managed_automatically_starting)
     );
     let Some(deployment) = deployment(doc, old) else {
         return Ok(());
@@ -322,9 +343,15 @@ pub(crate) fn record_change(
         }
         if moved {
             // Temporarily release the waypoint ownership guard for this move.
-            let value = doc.ini_value(SECTION, &old.key).context("驻军配置不存在")?;
+            let value = doc
+                .ini_value(SECTION, &old.key)
+                .context(tr!(document.garrison_configuration_does_not_exist))?;
             doc.set_ini(SECTION, &old.key, None)?;
-            doc.waypoint(deployment.waypoint, new.cell().context("建筑坐标无效")?)?;
+            doc.waypoint(
+                deployment.waypoint,
+                new.cell()
+                    .context(tr!(document.invalid_building_coordinates))?,
+            )?;
             doc.set_ini(SECTION, &old.key, Some(value))?;
         }
         Ok(())

@@ -1,5 +1,6 @@
 //! Scaffolds engine SDK projects and builds their configured Wasm module.
 
+use ra2_map_i18n::tr;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -97,7 +98,7 @@ impl ExtensionConfig {
 pub fn project_type(project: &Path) -> Result<ProjectKind> {
     let project = project
         .canonicalize()
-        .context("Open the extension project directory")?;
+        .context(tr!(scripting.open_extension_project_directory))?;
     Ok(ExtensionConfig::read(&project)?.kind())
 }
 
@@ -130,10 +131,12 @@ fn build_project_using(
     let mut compile = Some(compile);
     ensure!(
         project_type(project)? != ProjectKind::Extension,
-        "Use build_modules for a combined extension project"
+        tr!(scripting.use_build_modules_combined_extension_project)
     );
     Ok(build_modules_using(project, |project, wasm| {
-        compile.take().context("Unexpected second module")?(project, wasm)
+        compile
+            .take()
+            .context(tr!(scripting.unexpected_second_module))?(project, wasm)
     })?
     .remove(0))
 }
@@ -153,7 +156,7 @@ fn build_modules_with(
     process::check()?;
     let project = project
         .canonicalize()
-        .context("Open the extension project directory")?;
+        .context(tr!(scripting.open_extension_project_directory))?;
     let config = ExtensionConfig::read(&project)?;
     let directory = project.join(match config.language {
         ProjectLanguage::CSharp => csharp::OUTPUT_DIRECTORY,
@@ -187,14 +190,16 @@ fn build_modules_with(
             Ok(metadata) => {
                 ensure!(
                     metadata.is_file(),
-                    "Extension output must be a regular file: {}",
-                    module.path.display()
+                    tr!(
+                        scripting.extension_output_regular_file_path,
+                        path = module.path.display()
+                    )
                 );
-                fs::copy(&module.path, &backup).context("Back up extension output")?;
+                fs::copy(&module.path, &backup).context(tr!(scripting.back_up_extension_output))?;
                 true
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Err(error) => return Err(error).context("Read previous extension output"),
+            Err(error) => return Err(error).context(tr!(scripting.read_previous_extension_output)),
         };
         previous.push(existed.then_some(backup));
     }
@@ -215,13 +220,13 @@ fn build_modules_with(
             }
             if !failures.is_empty() {
                 let recovery = workspace.keep();
-                return Err(error).context(format!(
-                    "Publish failed; rollback failed: {}. Backups retained in {}",
-                    failures.join("; "),
-                    recovery.display()
+                return Err(error).context(tr!(
+                    scripting.publish_failed_rollback_failed_errors,
+                    errors = failures.join("; "),
+                    path = recovery.display()
                 ));
             }
-            return Err(error).context("Publish extension output");
+            return Err(error).context(tr!(scripting.publish_extension_output));
         }
     }
     Ok(modules)

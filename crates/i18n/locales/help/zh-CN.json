@@ -1,0 +1,26 @@
+{
+  "help": {
+    "b_terrain_brush_g_ground_fill": "B  —  地形画笔；G  —  铺地；C  —  围合悬崖；H  —  矩形高台",
+    "ctrl_c_x_v_copy_cut": "Ctrl+C / X / V：复制 / 剪切 / 粘贴区域；Ctrl+D：克隆选中对象",
+    "ctrl_ctrl_shift_save": "Ctrl+S / Ctrl+Shift+S：保存 / 另存为；地形模式 F5/F6/F7：升高 / 降低 / 平整；其他模式 F5：试玩",
+    "ctrl_f_framework_view_simplifies_canvas": "Ctrl+F：框架模式，同步简化画布、地形素材栏和放置预览；与 2D 地形互斥",
+    "ctrl_n_o_new_open_map": "Ctrl+N / O：新建 / 打开地图",
+    "ctrl_z_undo_drawing_cancels_stroke": "Ctrl+Z：撤销；绘制中先取消本笔，保留上一笔；Ctrl+Y / Ctrl+Shift+Z：重做",
+    "decrease_increase_subtile_ore_overlay_brush": "[ / ]  —  缩小 / 放大子块、矿石和覆盖物画笔",
+    "delete_remove_selected_object_enabled_data": "Delete：删除选中对象或当前区域所选数据层",
+    "esc_right_click_cancel_drawing_placement": "Esc / 右键：取消当前绘制或放置；空闲时 Esc 返回选择工具",
+    "f2_toggle_flat_2d_terrain_heights": "F2：切换 2D 地形视图，铺平地形并显示高度与模板边界；对象与区域工具自动返回立体视图",
+    "f_locate_selected_object_cell_click": "F：定位当前对象或格子；小地图单击 / 拖动：快速定位",
+    "files_playtesting": "文件与试玩",
+    "losing_window_focus_cancels_unfinished": "窗口失去焦点时取消未完成的一笔，已完成的修改保留",
+    "map_tool_shortcuts_pause_editing_text": "编辑文字、下拉菜单和浮动设置窗口时，地图工具快捷键暂停",
+    "middle_right_drag_space_left_drag": "中键 / 右键拖动，或空格 + 左键拖动：平移地图",
+    "object_properties_mission_parameters": "对象属性、任务参数和光照结束输入后自动生效；撤销可恢复修改",
+    "right_click_action_menu_right_drag": "右键单击：常用操作菜单；右键拖动：平移地图",
+    "scroll_zoom_around_pointer_home_fit": "滚轮：围绕鼠标缩放；Home：适应地图；1：原始像素比例",
+    "selection_editing": "选择与编辑",
+    "shift_placement_objects_resources_constrain": "Shift + 放置 / 对象 / 资源画笔：锁轴；连续坡面工具 Shift 陡坡，A 顶点模式",
+    "shift_selection_add_alt_selection_subtract": "Shift + 框选：添加；Alt + 框选：减去；按下鼠标时确定本笔方式",
+    "tool_shortcuts": "工具切换"
+  }
+}

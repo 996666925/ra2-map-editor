@@ -8,6 +8,7 @@ use crate::{
 use anyhow::ensure;
 use anyhow::{Context, Result};
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -119,7 +120,10 @@ pub fn window_with_force(
     target: u8,
     force: bool,
 ) -> Result<BTreeSet<Cell>> {
-    scene.palette.tile_ids.context("当前环境缺少地形配置")?;
+    scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(terrain.theater_no_terrain_configuration))?;
     let mut allowed = BTreeSet::new();
     for dx in 0..size {
         for dy in 0..size {
@@ -592,14 +596,14 @@ fn plan_on_surface(
             base: target,
         });
     }
-    ensure!(
-        target <= 12,
-        "自动坡面支持 0～12 层；可关闭自动坡面编辑到 127 层"
-    );
-    let ids = scene.palette.tile_ids.context("当前环境缺少地形配置")?;
+    ensure!(target <= 12, tr!(terrain.auto_slopes_support_levels_0_12));
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(terrain.theater_no_terrain_configuration))?;
     ensure!(
         ids.clear >= 0 && ids.ramp_base >= 0,
-        "当前环境没有可用的坡面模板"
+        tr!(landscape.theater_no_usable_slope_templates)
     );
     let mut surface = surface(doc, scene, options)?;
     surface.blocked.extend(barriers);
@@ -659,7 +663,7 @@ fn plan_on_surface(
             let slope = RAMPS[..=4]
                 .iter()
                 .position(|pattern| *pattern == relative)
-                .context("公路需要整排同向的直线坡面，请调整抬高范围")?
+                .with_context(|| tr!(terrain.roads_need_full_row_straight_slopes))?
                 as u8;
             if level != g.value.level || slope != g.slope {
                 road_goals.insert(at, (level, slope));
@@ -694,13 +698,13 @@ fn plan_on_surface(
             };
             ensure!(
                 scene.palette.images.contains_key(&key),
-                "坡面资源缺失，未修改地图"
+                tr!(landscape.slope_assets_missing_map_left_intact)
             );
             next.tile = *scene
                 .catalog
                 .raw_tiles
                 .get(&tile)
-                .context("坡面编号无法保存")?;
+                .with_context(|| tr!(terrain.slope_id_cannot_saved))?;
             next.sub = 0;
         }
         if next != g.value {
@@ -742,14 +746,14 @@ fn plan_on_surface(
                     .get(&(tile, 0))
                     .and_then(|t| t.cells.get(usize::from(v.sub)))
                     .and_then(|c| *c)
-                    .context("相邻公路模板不完整")?;
+                    .with_context(|| tr!(terrain.adjacent_road_template_incomplete))?;
                 let pattern = RAMPS
                     .get(usize::from(geometry.slope))
-                    .context("相邻公路坡面无效")?;
+                    .with_context(|| tr!(common.invalid_slope_adjacent_road))?;
                 ensure!(
                     edge.map(|i| u16::from(level) + u16::from(RAMPS[usize::from(slope)][i]))
                         == opposite.map(|i| u16::from(v.level) + u16::from(pattern[i])),
-                    "相邻公路受保护，无法衔接坡面"
+                    tr!(terrain.adjacent_road_protected_cannot_connect_slope)
                 );
             }
         }

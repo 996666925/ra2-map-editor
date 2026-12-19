@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn material_selection_errors_keep_asset_ids_intact_in_both_languages() {
+    let scene = terrain_scene();
+    let (mut editor, _, root) = editor();
+    let missing = "测试{id}";
+    assert_eq!(
+        editor
+            .select_object_material(&scene, "Units", missing)
+            .unwrap_err()
+            .to_string(),
+        "未找到对象素材：测试{id}"
+    );
+    let _english = crate::i18n::enter(crate::i18n::Language::English);
+    assert_eq!(
+        editor
+            .select_object_material(&scene, "Units", missing)
+            .unwrap_err()
+            .to_string(),
+        "Object asset not found: 测试{id}"
+    );
+    assert_eq!(
+        editor
+            .select_overlay_material(&scene, missing)
+            .unwrap_err()
+            .to_string(),
+        "Overlay asset not found: 测试{id}"
+    );
+    assert_eq!(
+        editor
+            .select_prepared_terrain_material(&scene, usize::MAX, true)
+            .unwrap_err()
+            .to_string(),
+        "The selected terrain asset is missing."
+    );
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn library_thumbnails_include_building_layers_and_keep_standalone_and_overlay_frames() {
     let fixture = ra2_map_assets::test_support::Fixture::new();
     for name in ["bib.shp", "glow.shp"] {

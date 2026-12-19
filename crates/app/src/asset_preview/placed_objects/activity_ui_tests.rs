@@ -333,7 +333,7 @@ fn assert_revoked(h: &Harness<'_, UiState>, old_texture: egui::TextureId) {
             .iter()
             .any(|shape| shape_uses_texture(&shape.shape, old_texture))
     );
-    placed_button_enabled(h, tr!("导出 PNG…"), false);
+    placed_button_enabled(h, tr!(common.export_png), false);
     assert!(!h.state().browser.exporter.busy());
 }
 
@@ -421,7 +421,7 @@ fn manual_activity_requests_apply_published_inputs_and_keep_reference_camera() {
         assert_eq!(view.reference_bounds, Some(reference));
         bounds.push(shown.bounds);
         assert_eq!(placed_camera(&mut h, reference.size()), camera);
-        placed_button_enabled(&h, tr!("导出 PNG…"), true);
+        placed_button_enabled(&h, tr!(common.export_png), true);
     }
     assert_ne!(
         bounds[0], bounds[1],
@@ -488,13 +488,15 @@ fn delayed_failure_revokes_pixels_stops_playback_and_only_explicit_retry_recover
     control.started(9);
     assert_revoked(&h, old_texture);
     assert!(old_image.upgrade().is_none());
-    h.get_by_label(tr!("建筑动画（逻辑帧）")).scroll_to_me();
+    h.get_by_label(tr!(object_preview.building_animation_logic_frames))
+        .scroll_to_me();
     h.run();
-    h.get_by_label(tr!("建筑动画（逻辑帧）")).click();
+    h.get_by_label(tr!(object_preview.building_animation_logic_frames))
+        .click();
     h.run();
-    h.get_by_label(tr!("播放")).scroll_to_me();
+    h.get_by_label(tr!(common.play)).scroll_to_me();
     h.run();
-    h.get_by_label(tr!("播放")).click();
+    h.get_by_label(tr!(common.play)).click();
     h.step();
     assert!(
         h.state()
@@ -550,13 +552,13 @@ fn delayed_failure_revokes_pixels_stops_playback_and_only_explicit_retry_recover
     );
     assert!(control.resets.load(Ordering::SeqCst) > resets);
     assert_revoked(&h, old_texture);
-    placed_button_enabled(&h, tr!("重试所选资源"), true);
+    placed_button_enabled(&h, tr!(common.retry_selected_asset), true);
     // An error must not offer a transport action that can only change the
     // label to Pause without requesting or presenting a frame.
-    h.get_by_label(tr!("播放")).scroll_to_me();
+    h.get_by_label(tr!(common.play)).scroll_to_me();
     h.run();
-    placed_button_enabled(&h, tr!("播放"), false);
-    h.get_by_label(tr!("播放")).click();
+    placed_button_enabled(&h, tr!(common.play), false);
+    h.get_by_label(tr!(common.play)).click();
     h.run();
     assert!(
         !h.state()
@@ -605,11 +607,17 @@ fn delayed_failure_revokes_pixels_stops_playback_and_only_explicit_retry_recover
         control.started.try_recv(),
         Err(mpsc::TryRecvError::Empty)
     ));
-    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!("重试所选资源"))
-        .scroll_to_me();
+    h.get_by_role_and_label(
+        egui::accesskit::Role::Button,
+        tr!(common.retry_selected_asset),
+    )
+    .scroll_to_me();
     h.run();
-    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!("重试所选资源"))
-        .click();
+    h.get_by_role_and_label(
+        egui::accesskit::Role::Button,
+        tr!(common.retry_selected_asset),
+    )
+    .click();
     h.step();
     assert!(h.state().browser.error.is_none());
     assert!(
@@ -640,11 +648,11 @@ fn delayed_failure_revokes_pixels_stops_playback_and_only_explicit_retry_recover
     );
     assert_eq!(view.reference_bounds, reference);
     assert!(!view.timeline.playing());
-    placed_button_enabled(&h, tr!("导出 PNG…"), true);
-    placed_button_enabled(&h, tr!("重试所选资源"), false);
-    h.get_by_label(tr!("播放")).scroll_to_me();
+    placed_button_enabled(&h, tr!(common.export_png), true);
+    placed_button_enabled(&h, tr!(common.retry_selected_asset), false);
+    h.get_by_label(tr!(common.play)).scroll_to_me();
     h.run();
-    placed_button_enabled(&h, tr!("播放"), true);
+    placed_button_enabled(&h, tr!(common.play), true);
 }
 
 #[test]
@@ -725,7 +733,7 @@ fn republished_input_for_same_owner_cancels_old_source_and_discards_its_success(
     assert_eq!(view.request, Some(new_id));
     assert!(view.displayed.is_none());
     assert!(h.state().browser.error.is_none());
-    placed_button_enabled(&h, tr!("导出 PNG…"), false);
+    placed_button_enabled(&h, tr!(common.export_png), false);
     control.reply(SMALL);
     finish(&mut h);
     control.returned(99, false);
@@ -745,7 +753,7 @@ fn republished_input_for_same_owner_cancels_old_source_and_discards_its_success(
         h.state().browser.current_scene().unwrap().source,
         next_source
     );
-    placed_button_enabled(&h, tr!("导出 PNG…"), true);
+    placed_button_enabled(&h, tr!(common.export_png), true);
 }
 
 #[test]
@@ -788,10 +796,10 @@ fn fit_on_completed_empty_activity_keeps_published_reference_and_seek_scale() {
     assert_eq!(empty.bounds.size(), egui::vec2(1., 1.));
     assert!(empty.activity.as_ref().unwrap().finished());
     let expected = published.union(empty.bounds);
-    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!("适应视图"))
+    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!(common.fit_view))
         .scroll_to_me();
     h.run();
-    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!("适应视图"))
+    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!(common.fit_view))
         .click();
     h.run();
     assert_eq!(
@@ -819,7 +827,7 @@ fn fit_on_completed_empty_activity_keeps_published_reference_and_seek_scale() {
         Some(expected)
     );
     assert_eq!(placed_camera(&mut h, expected.size()), camera);
-    placed_button_enabled(&h, tr!("导出 PNG…"), true);
+    placed_button_enabled(&h, tr!(common.export_png), true);
 }
 
 #[test]
@@ -858,14 +866,10 @@ fn ui_texture_validation_failure_resets_activity_session_off_thread_and_can_retr
     });
     ctx.input_mut(|input| input.max_texture_side = max);
     h.run();
-    assert!(
-        h.state()
-            .browser
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("texture limit")
-    );
+    assert!(h.state().browser.error.as_deref().unwrap().contains(&tr!(
+        object_preview.object_preview_exceeds_max_pixel_texture,
+        max = 1
+    )));
     wait_until(|| control.resets.load(Ordering::SeqCst) > resets);
     assert_revoked(&h, old_texture);
     assert!(
@@ -882,7 +886,7 @@ fn ui_texture_validation_failure_resets_activity_session_off_thread_and_can_retr
     control.reply(SMALL);
     finish(&mut h);
     control.returned(7, false);
-    placed_button_enabled(&h, tr!("导出 PNG…"), true);
+    placed_button_enabled(&h, tr!(common.export_png), true);
 }
 
 #[test]
@@ -935,7 +939,7 @@ fn malformed_published_record_cancels_previous_idle_activity_session() {
             .error
             .as_deref()
             .unwrap()
-            .contains("health is unavailable")
+            .contains(tr!(object_preview.published_building_health_unavailable))
     );
     assert!(
         h.state()

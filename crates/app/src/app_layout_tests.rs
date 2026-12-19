@@ -109,19 +109,19 @@ fn compact_menu_with_recoveries_and_updates_keeps_each_action_accessible() {
         for width in [900., 1280.] {
             harness.set_size(egui::vec2(width, 600.));
             harness.run();
-            let recover = tr!("恢复 {arg0}", arg0 = 12);
-            let mut previous = harness.get_by_label(tr!("地图编辑")).rect();
+            let recover = tr!(map.recover, arg0 = 12);
+            let mut previous = harness.get_by_label(tr!(workspace.map_editor)).rect();
             for label in [
-                tr!("资源预览"),
-                tr!("文件"),
-                tr!("设置"),
-                tr!("任务制作"),
-                tr!("扩展系统"),
+                tr!(workspace.asset_preview),
+                tr!(common.file),
+                tr!(common.settings),
+                tr!(common.mission_editor),
+                tr!(common.extension_system),
                 &recover,
-                tr!("帮助"),
-                tr!("检查更新…"),
-                tr!("工作区"),
-                "Agent",
+                tr!(common.help),
+                tr!(settings.check_updates),
+                tr!(workspace.workspace),
+                tr!(workspace.agent),
             ] {
                 let rect = harness.get_by_label(label).rect();
                 assert!(
@@ -133,12 +133,12 @@ fn compact_menu_with_recoveries_and_updates_keeps_each_action_accessible() {
                 );
                 previous = rect;
             }
-            harness.get_by_label(tr!("资源预览")).click();
+            harness.get_by_label(tr!(workspace.asset_preview)).click();
             harness.run();
-            assert!(harness.query_by_label(tr!("文件")).is_none());
-            harness.get_by_label(tr!("地图编辑")).click();
+            assert!(harness.query_by_label(tr!(common.file)).is_none());
+            harness.get_by_label(tr!(workspace.map_editor)).click();
             harness.run();
-            harness.get_by_label(tr!("文件"));
+            harness.get_by_label(tr!(common.file));
         }
         drop(harness);
         drop(view);

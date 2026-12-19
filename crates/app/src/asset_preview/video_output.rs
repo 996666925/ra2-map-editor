@@ -1,5 +1,6 @@
 //! Bounded movie PCM queue. Device operations run outside the UI and callback.
 use super::audio_output::DeviceRateSource;
+use crate::i18n::tr;
 use anyhow::{Context, Result, ensure};
 use eframe::egui;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
@@ -117,7 +118,7 @@ impl VideoOutput {
     ) -> Result<Self> {
         ensure!(
             matches!(channels.get(), 1 | 2),
-            "Invalid movie audio channels"
+            tr!(media.invalid_movie_audio_channels)
         );
         let shared = Arc::new(Shared {
             stream: Arc::new(Stream {
@@ -155,10 +156,14 @@ impl VideoOutput {
             return Ok(Self { shared });
         }
         let worker = shared.clone();
+        let language = crate::i18n::selected_language();
         std::thread::Builder::new()
             .name("resource-video-output".into())
-            .spawn(move || output_loop(worker, ctx))
-            .context("Cannot start movie audio output")?;
+            .spawn(move || {
+                let _language = crate::i18n::enter(language);
+                output_loop(worker, ctx);
+            })
+            .context(tr!(media.cannot_start_movie_audio_output))?;
         Ok(Self { shared })
     }
 
@@ -176,20 +181,20 @@ impl VideoOutput {
         let stream = &self.shared.stream;
         ensure!(
             !stream.cancelled.load(Ordering::Acquire),
-            "Movie output was revoked"
+            tr!(media.movie_output_revoked)
         );
         ensure!(
             !stream.end.load(Ordering::Acquire),
-            "Movie audio already ended"
+            tr!(media.movie_audio_ended)
         );
         let channels = usize::from(stream.channels.get());
         ensure!(
             samples.len().is_multiple_of(channels),
-            "Incomplete movie PCM frame"
+            tr!(media.incomplete_movie_pcm_frame)
         );
         ensure!(
             samples.iter().all(|sample| sample.is_finite()),
-            "Nonfinite movie PCM"
+            tr!(media.nonfinite_movie_pcm)
         );
         if samples.is_empty() {
             return Ok(true);
@@ -197,7 +202,7 @@ impl VideoOutput {
         let bytes = samples.capacity().saturating_mul(size_of::<f32>());
         ensure!(
             bytes <= MAX_QUEUE_BYTES,
-            "Movie PCM packet exceeds queue budget"
+            tr!(media.movie_pcm_packet_exceeds_queue_budget)
         );
         let mut queue = stream
             .queue
@@ -207,11 +212,11 @@ impl VideoOutput {
         // packet validation. A concurrent EOF cannot accept another packet.
         ensure!(
             !stream.cancelled.load(Ordering::Acquire),
-            "Movie output was revoked"
+            tr!(media.movie_output_revoked)
         );
         ensure!(
             !stream.end.load(Ordering::Acquire),
-            "Movie audio already ended"
+            tr!(media.movie_audio_ended)
         );
         let chunks = queue.packets.len() + usize::from(queue.current.is_some());
         if chunks >= MAX_QUEUE_CHUNKS
@@ -222,7 +227,7 @@ impl VideoOutput {
         let start_frame = start_frame.unwrap_or(queue.append_frame);
         ensure!(
             start_frame >= queue.append_frame,
-            "Overlapping movie PCM packets"
+            tr!(media.overlapping_movie_pcm_packets)
         );
         let frames = (samples.len() / channels) as u64;
         queue.append_frame = start_frame.saturating_add(frames);
@@ -770,7 +775,7 @@ impl Drop for ActorExit {
             .unwrap_or_else(|error| error.into_inner());
         state.ready = false;
         if !state.stopped && state.error.is_none() {
-            state.error = Some("Movie audio output worker exited".into());
+            state.error = Some(tr!(media.movie_audio_output_worker_exited).into());
         }
         state.stopped = true;
         self.ctx.request_repaint();

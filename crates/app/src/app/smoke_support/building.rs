@@ -147,7 +147,10 @@ impl EditorApp {
             if Browser::smoke_building_input_pending(ctx) {
                 return Ok(false);
             }
-            if Browser::smoke_building_has_target(ctx, tr!("启用建筑动画")) {
+            if Browser::smoke_building_has_target(
+                ctx,
+                tr!(object_preview.enable_building_animation),
+            ) {
                 if state.report.get("ui_section_already_open").is_none() {
                     state.report["ui_section_already_open"] = true.into();
                 }
@@ -155,7 +158,7 @@ impl EditorApp {
             } else if !state.requested
                 && self
                     .browser
-                    .smoke_building_click(ctx, tr!("建筑动画（逻辑帧）"))
+                    .smoke_building_click(ctx, tr!(object_preview.building_animation_logic_frames))
             {
                 // A reused output root can restore an already-open section.
                 // Never blindly toggle it closed, and never click twice while animating.
@@ -165,7 +168,10 @@ impl EditorApp {
             return Ok(false);
         }
         if state.phase == 3 {
-            if self.browser.smoke_building_click(ctx, tr!("启用建筑动画")) {
+            if self
+                .browser
+                .smoke_building_click(ctx, tr!(object_preview.enable_building_animation))
+            {
                 state.report["ui_enable_click"] = true.into();
                 state.phase = 4;
                 state.requested = true;
@@ -195,7 +201,7 @@ impl EditorApp {
             let (playing, accepted) = self.browser.smoke_building_transport()?;
             if playing
                 && accepted.is_some_and(|tick| tick > 100)
-                && self.browser.smoke_building_click(ctx, tr!("暂停"))
+                && self.browser.smoke_building_click(ctx, tr!(common.pause))
             {
                 state.phase = 7;
             }
@@ -221,7 +227,7 @@ impl EditorApp {
             && state.stage == TICKS.len() - 1
             && state.report.get("ui_play_pause").is_none()
         {
-            if self.browser.smoke_building_click(ctx, tr!("播放")) {
+            if self.browser.smoke_building_click(ctx, tr!(common.play)) {
                 state.phase = 6;
             }
             return Ok(false);

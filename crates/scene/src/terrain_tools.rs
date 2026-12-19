@@ -4,6 +4,7 @@ use crate::map::MapScene;
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::catalog::{TerrainBrush, TerrainTemplate};
 use ra2_map_document::document::{Cell, MapDocument, Target, TerrainValue, Value};
+use ra2_map_i18n::{source, tr};
 use std::collections::{BTreeSet, HashMap};
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 use vera20k_core::map::{
@@ -100,31 +101,31 @@ impl TerrainMode {
     ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Subtile => "子块画笔",
-            Self::Template => "完整模板",
-            Self::Fill => "铺地",
-            Self::Raise => "升高",
-            Self::Lower => "降低",
-            Self::Flatten => "平整",
-            Self::HeightFill => "填高地（保留悬崖）",
-            Self::CliffHeightRepair => "修正悬崖高度（保留子块）",
-            Self::CliffRepair => "修复悬崖线（画笔）",
-            Self::Plateau => "矩形高台（自动悬崖）",
-            Self::CliffOutline => "围合高台（自动拐角）",
-            Self::CliffPolyline => "折线悬崖",
-            Self::PlateauCut => "切除高台",
-            Self::RampEntrance => "插入高台坡道",
-            Self::Bridge => "桥梁（拖动连接两端）",
-            Self::Water => "矩形水域（自动岸线）",
-            Self::WaterOutline => "围合水域（自动岸线）",
-            Self::WaterPolyline => "折线水域（自动岸线）",
-            Self::IceFill => "可破裂冰面",
-            Self::LandFill => "回填陆地（修补岸线）",
-            Self::ShoreRepair => "修复岸线（画笔）",
-            Self::Road => "道路（自动转角 / 路口）",
-            Self::RoadPolyline => "连续画路",
-            Self::RoadCut => "切除道路（修补端点）",
-            Self::CoastalCliff => "匹配临水悬崖（矩形）",
+            Self::Subtile => source!(terrain.subtile_brush),
+            Self::Template => source!(terrain.full_templates),
+            Self::Fill => source!(terrain.ground_fill),
+            Self::Raise => source!(terrain.raise),
+            Self::Lower => source!(terrain.lower),
+            Self::Flatten => source!(terrain.flatten),
+            Self::HeightFill => source!(terrain.fill_high_ground_preserve_cliffs),
+            Self::CliffHeightRepair => source!(terrain.repair_cliff_heights_preserve_subtiles),
+            Self::CliffRepair => source!(terrain.repair_cliff_line_brush),
+            Self::Plateau => source!(terrain.plateau_automatic_cliffs),
+            Self::CliffOutline => source!(terrain.plateau_outline_automatic_corners),
+            Self::CliffPolyline => source!(terrain.cliff_polyline),
+            Self::PlateauCut => source!(terrain.cut_plateau),
+            Self::RampEntrance => source!(terrain.insert_plateau_ramp),
+            Self::Bridge => source!(terrain.bridge_drag_between_ends),
+            Self::Water => source!(terrain.water_rectangle_automatic_shores),
+            Self::WaterOutline => source!(terrain.water_outline_automatic_shores),
+            Self::WaterPolyline => source!(terrain.water_polyline_automatic_shores),
+            Self::IceFill => source!(terrain.breakable_ice),
+            Self::LandFill => source!(terrain.reclaim_land_repair_shores),
+            Self::ShoreRepair => source!(terrain.repair_shores_brush),
+            Self::Road => source!(terrain.road_automatic_turns_junctions),
+            Self::RoadPolyline => source!(terrain.draw_road_route),
+            Self::RoadCut => source!(terrain.remove_road_repair_endpoints),
+            Self::CoastalCliff => source!(terrain.match_coastal_cliffs_rectangle),
         }
     }
     pub fn edits_height(self) -> bool {
@@ -280,11 +281,12 @@ fn template<'a>(scene: &'a MapScene, brush: &TerrainBrush) -> Result<&'a Terrain
         .palette
         .templates
         .get(&(brush.key.tile_id, brush.key.variant))
-        .context("模板几何不可用")
+        .with_context(|| tr!(terrain.template_geometry_unavailable))
 }
 
 pub fn footprint(scene: &MapScene, brush: &TerrainBrush, at: Cell) -> Result<Vec<(Cell, u8, u8)>> {
-    footprint_in_grid(scene, brush, at)?.context("完整模板越过地图边界")
+    footprint_in_grid(scene, brush, at)?
+        .with_context(|| tr!(terrain.full_template_extends_beyond_map))
 }
 
 /// Whole template placements that cross Size are skipped during a drag.
@@ -305,13 +307,13 @@ fn footprint_in_grid(
     at: Cell,
 ) -> Result<Option<Vec<(Cell, u8, u8)>>> {
     let template = template(scene, brush)?;
-    ensure!(template.width > 0, "模板宽度无效");
+    ensure!(template.width > 0, tr!(terrain.invalid_template_width));
     ensure!(
         template
             .cells
             .get(usize::from(brush.key.sub_tile))
             .is_some_and(Option::is_some),
-        "所选子块为空"
+        tr!(terrain.selected_subtile_empty)
     );
     let anchor = [
         i32::from(at[0]) - i32::from(brush.key.sub_tile) % i32::from(template.width),
@@ -359,7 +361,7 @@ pub fn template_placement(
         .cells
         .get(usize::from(brush.key.sub_tile))
         .and_then(|cell| *cell)
-        .context("所选子块为空")?
+        .with_context(|| tr!(terrain.selected_subtile_empty))?
         .height;
     let base = base_level.map_or_else(
         || i16::from(value(doc, scene, at).level) - i16::from(selected_height),
@@ -384,7 +386,7 @@ pub fn template_placement(
     if let Some((_, top)) = cliff {
         ensure!(
             base >= 0 && base + i16::from(top) <= 127,
-            "悬崖基准或崖顶高度越过 0～127，请调整放置高度"
+            tr!(terrain.cliff_base_top_falls_outside_levels)
         );
     }
     // Map format records no visual variant. Geometry must match the
@@ -398,7 +400,7 @@ pub fn template_placement(
                 .iter()
                 .zip(&t.cells)
                 .all(|(a, b)| a.is_some() == b.is_some())),
-        "此变体的几何与基础模板不同，不能保存为完整地形"
+        tr!(terrain.incompatible_variant_template)
     );
     let mut edits = Vec::new();
     for (cell, sub, height) in footprint(scene, brush, at)? {
@@ -409,7 +411,7 @@ pub fn template_placement(
         };
         ensure!(
             scene.palette.images.contains_key(&key),
-            "模板子块资源缺失，未修改地图"
+            tr!(terrain.template_subtile_assets_missing_map_left)
         );
         let pristine = pristine_template
             .and_then(|t| t.cells.get(usize::from(sub)))
@@ -418,12 +420,12 @@ pub fn template_placement(
             pristine.is_some_and(
                 |s| s.height == height && s.slope == t.cells[usize::from(sub)].unwrap().slope
             ),
-            "此变体的几何与基础模板不同，不能保存为完整地形"
+            tr!(terrain.incompatible_variant_template)
         );
         let level = base + i16::from(height);
         ensure!(
             (0..=127).contains(&level),
-            "模板高度越过 0～127，请调整基准高度或放置位置"
+            tr!(terrain.template_falls_outside_levels_0_127)
         );
         edits.push((
             cell,
@@ -482,10 +484,10 @@ pub fn subtile_placement_at_height(
         .cells
         .get(usize::from(brush.key.sub_tile))
         .and_then(|s| *s)
-        .context("所选子块为空")?;
+        .with_context(|| tr!(terrain.selected_subtile_empty))?;
     ensure!(
         scene.palette.images.contains_key(&brush.key),
-        "子块资源缺失，未修改地形"
+        tr!(terrain.subtile_assets_missing_terrain_left_intact)
     );
     let pristine = scene
         .palette
@@ -495,7 +497,7 @@ pub fn subtile_placement_at_height(
         .and_then(|s| *s);
     ensure!(
         pristine.is_some_and(|s| s.height == geometry.height && s.slope == geometry.slope),
-        "此变体的几何与基础模板不同，不能保存为地形子块"
+        tr!(terrain.variant_different_geometry_base_template)
     );
     let mut next = TerrainValue {
         tile: brush.raw,
@@ -508,23 +510,23 @@ pub fn subtile_placement_at_height(
         } else if let Some((height, _)) = crate::height_tools::cliff_geometry(scene, old)? {
             old.level
                 .checked_sub(height)
-                .context("原悬崖子块高度无效，请先修正悬崖高度")?
+                .with_context(|| tr!(terrain.invalid_height_existing_cliff_subtile))?
         } else {
             old.level
         };
         next.level = base
             .checked_add(relative)
             .filter(|&level| level <= 127)
-            .context("悬崖子块高度越过 0～127，未修改地形")?;
+            .with_context(|| tr!(terrain.cliff_subtile_falls_outside_levels_0))?;
         ensure!(
             u16::from(base) + u16::from(top) <= 127,
-            "悬崖崖顶高度越过 0～127，未修改地形"
+            tr!(terrain.cliff_top_falls_outside_levels_0)
         );
     } else if let Some(base) = base_level {
         next.level = base
             .checked_add(geometry.height)
             .filter(|&level| level <= 127)
-            .context("子块高度越过 0～127，未修改地形")?;
+            .with_context(|| tr!(terrain.subtile_falls_outside_levels_0_127))?;
     }
     Ok(next)
 }
@@ -561,7 +563,10 @@ pub fn recalculate(
     scene: &MapScene,
     touched: &BTreeSet<Cell>,
 ) -> Result<Vec<Cell>> {
-    let ids = scene.palette.tile_ids.context("当前环境缺少地形连接配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(terrain.theater_no_terrain_connection_settings))?;
     let mut write = touched.clone();
     for _ in 0..2 {
         write.extend(write.clone().into_iter().flat_map(neighbors));
@@ -672,13 +677,16 @@ pub fn height_with_change(
     smooth: bool,
     change: HeightChange,
 ) -> Result<Vec<Cell>> {
-    ensure!(mode.edits_height(), "不是高度工具");
+    ensure!(
+        mode.edits_height(),
+        tr!(terrain.selected_tool_cannot_edit_height)
+    );
     ensure!(
         match change {
             HeightChange::Step(amount) => (1..=127).contains(&amount),
             HeightChange::To(level) => level <= 127,
         },
-        "升降层数须为 1～127，目标高度须为 0～127"
+        tr!(terrain.raise_lower_1_127_levels_set)
     );
     if selected.is_empty() {
         return Ok(Vec::new());
@@ -693,10 +701,13 @@ pub fn height_with_change(
             .collect();
         return apply(doc, edits);
     }
-    let ids = scene.palette.tile_ids.context("当前环境没有坡面配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(terrain.theater_no_slope_settings))?;
     ensure!(
         ids.clear >= 0 && ids.ramp_base >= 0,
-        "当前环境没有可用的坡面模板；可关闭自动坡面直接编辑高度"
+        tr!(terrain.theater_no_usable_slope_templates_turn)
     );
     let (width, height) = (doc.base.header.width as i32, doc.base.header.height as i32);
     let span = width + height;
@@ -757,18 +768,17 @@ pub fn height_with_change(
     for &at in selected {
         doc.check_cell(at)?;
         let (x, y) = (i32::from(at[0]), i32::from(at[1]));
-        let &(_, level, _) = grid.get(&(x, y)).context("格子在 Size 之外")?;
+        let &(_, level, _) = grid
+            .get(&(x, y))
+            .with_context(|| tr!(common.cell_outside_size))?;
         let goal = target(level);
         if mode != TerrainMode::Flatten && goal == level {
             continue;
         }
-        ensure!(
-            goal <= 12,
-            "自动坡面支持 0～12 层；可关闭自动坡面编辑到 127 层"
-        );
+        ensure!(goal <= 12, tr!(terrain.auto_slopes_support_levels_0_12));
         ensure!(
             cells.editable(x, y),
-            "自动坡面不能修改水面、道路、建筑或覆盖物占用的格子"
+            tr!(terrain.auto_slopes_cannot_change_cells_occupied)
         );
         for _ in 0..28 {
             let current = corners.current_level(&cells, x, y);
@@ -781,12 +791,12 @@ pub fn height_with_change(
             let mask = corners.pick_mask(x, y, direction);
             ensure!(
                 mask != 0 && corners.apply(direction, x, y, mask),
-                "坡面扩展被边界或不可变地形阻挡"
+                tr!(terrain.slope_cannot_extend_past_boundary_protected)
             );
         }
         ensure!(
             corners.current_level(&cells, x, y) == i32::from(goal),
-            "无法构造连续坡面"
+            tr!(terrain.could_not_create_continuous_slope)
         );
     }
     let finals = corners.finalize(
@@ -818,12 +828,12 @@ pub fn height_with_change(
         };
         ensure!(
             scene.palette.images.contains_key(&key),
-            "坡面资源缺失，未修改地图"
+            tr!(landscape.slope_assets_missing_map_left_intact)
         );
         edits.push((
             at,
             TerrainValue {
-                tile: raw(scene, tile).context("坡面无法转换为地图编号")?,
+                tile: raw(scene, tile).with_context(|| tr!(terrain.slope_no_matching_map_id))?,
                 sub,
                 level,
                 ..old
@@ -842,10 +852,12 @@ pub fn height_with_change(
                 .unwrap_or_else(|| value(doc, scene, at).level);
             ensure!(
                 actual == expected,
-                "{},{} 的目标高度 {} 与邻接坡面冲突；请缩小范围或关闭自动坡面，未修改地形",
-                at[0],
-                at[1],
-                expected
+                tr!(
+                    terrain.target_level_height_x_y_conflicts,
+                    x = at[0],
+                    y = at[1],
+                    height = expected
+                )
             );
         }
     }

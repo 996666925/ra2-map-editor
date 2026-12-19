@@ -1,7 +1,8 @@
 //! Create a related definition and replace exactly one reference in one transaction.
-use super::{Kind, authoring, ids, next_id, put, same_id, schema};
+use super::{Kind, authoring, existing_id, ids, next_id, put, schema, validate_csv_text};
 use crate::document::MapDocument;
 use anyhow::{Context, Result, bail, ensure};
+use ra2_map_i18n::tr;
 use std::ops::Range;
 
 /// `index` is the CSV column within a row (including opcode and parameter type).
@@ -43,31 +44,6 @@ impl Binding {
     }
 }
 
-fn text(value: &str, label: &str) -> Result<()> {
-    ensure!(
-        !value.trim().is_empty()
-            && !value
-                .chars()
-                .any(|c| c.is_control() || matches!(c, ',' | ';')),
-        "{label}不能为空，也不能包含逗号、分号或控制字符"
-    );
-    Ok(())
-}
-
-fn existing(doc: &MapDocument, kind: Kind, id: &str) -> Result<String> {
-    text(id, kind.label())?;
-    let id = ids(doc, kind)
-        .into_iter()
-        .find(|candidate| same_id(kind, candidate, id))
-        .with_context(|| format!("{}不存在：{id}", kind.label()))?;
-    ensure!(
-        !kind.section_definition() || !doc.ini_entries(&id).is_empty(),
-        "{}定义缺失：{id}",
-        kind.label()
-    );
-    Ok(id)
-}
-
 // Offsets into the original byte buffer, never a lossy UTF-8 round trip.
 fn tokens(raw: &[u8]) -> Vec<Range<usize>> {
     let mut start = 0;
@@ -91,25 +67,33 @@ fn number<T: std::str::FromStr>(raw: &[u8], range: &Range<usize>) -> Result<T> {
     std::str::from_utf8(&raw[range.clone()])
         .ok()
         .and_then(|s| s.parse().ok())
-        .context("事件/动作数量、ID 或参数类型无效")
+        .context(tr!(mission.invalid_event_action_count_id_parameter))
 }
 
 fn binding(doc: &MapDocument, slot: &Slot, kind: Kind) -> Result<Binding> {
-    let source = existing(doc, slot.source_kind, &slot.source_id)?;
+    let source = existing_id(doc, slot.source_kind, &slot.source_id)?;
     let (section, key, column) = match slot.source_kind {
         Kind::Trigger if matches!(slot.field.as_str(), "Events" | "Actions") => {
-            let row = slot.row.context("事件/动作槽位缺少行号")?;
+            let row = slot
+                .row
+                .context(tr!(mission.event_action_slot_no_row_number))?;
             let raw = doc
                 .ini_value(&slot.field, &source)
-                .context("事件/动作列表不存在")?;
+                .context(tr!(mission.event_action_list_does_not_exist))?;
             let columns = tokens(&raw);
             let count: usize = number(&raw, &columns[0])?;
-            ensure!(count <= 40 && row < count, "事件/动作行已失效或数量超限");
+            ensure!(
+                count <= 40 && row < count,
+                tr!(mission.event_action_row_no_longer_valid)
+            );
             let event = slot.field == "Events";
             let mut cursor = 1;
             let mut selected = None;
             for current in 0..count {
-                ensure!(cursor + 1 < columns.len(), "事件/动作记录截断");
+                ensure!(
+                    cursor + 1 < columns.len(),
+                    tr!(mission.truncated_event_action_record)
+                );
                 let opcode: i32 = number(&raw, &columns[cursor])?;
                 let parameter_type: i32 = number(&raw, &columns[cursor + 1])?;
                 let length = if event {
@@ -117,19 +101,22 @@ fn binding(doc: &MapDocument, slot: &Slot, kind: Kind) -> Result<Binding> {
                 } else {
                     8
                 };
-                ensure!(cursor + length <= columns.len(), "事件/动作记录截断");
+                ensure!(
+                    cursor + length <= columns.len(),
+                    tr!(mission.truncated_event_action_record)
+                );
                 if current == row {
-                    let schema =
-                        schema::opcode(event, opcode).context("未知事件/动作不能原位新建")?;
+                    let schema = schema::opcode(event, opcode)
+                        .context(tr!(mission.cannot_create_definition_inline_unknown))?;
                     ensure!(
                         parameter_type == schema.parameter_type,
-                        "参数类型与 schema 不符"
+                        tr!(mission.parameter_type_does_not_match_schema)
                     );
                     ensure!(
                         slot.index < length
                             && schema.parameters.iter().any(|p| p.index == slot.index
                                 && p.kind == schema::ParameterKind::Reference(kind)),
-                        "槽位不是所选定义类型的引用"
+                        tr!(mission.slot_does_not_reference_selected_definition)
                     );
                     selected = Some(columns[cursor + slot.index].clone());
                 }
@@ -140,7 +127,7 @@ fn binding(doc: &MapDocument, slot: &Slot, kind: Kind) -> Result<Binding> {
                 section: slot.field.clone(),
                 key: source,
                 raw,
-                token: selected.context("事件/动作槽位已失效")?,
+                token: selected.context(tr!(mission.event_action_slot_no_longer_valid))?,
             });
         }
         Kind::Team if slot.row.is_none() && slot.index == 0 => {
@@ -148,12 +135,15 @@ fn binding(doc: &MapDocument, slot: &Slot, kind: Kind) -> Result<Binding> {
                 "Script" => Kind::Script,
                 "TaskForce" => Kind::TaskForce,
                 "Tag" => Kind::Tag,
-                _ => bail!("不支持的小队关联字段"),
+                _ => bail!(tr!(mission.unsupported_team_reference_field)),
             };
-            ensure!(kind == expected, "小队字段与新定义类型不符");
+            ensure!(kind == expected, tr!(mission.team_field_does_not_match_new));
             let raw = doc.ini_value(&source, &slot.field).unwrap_or_default();
             let token = tokens(&raw);
-            ensure!(token.len() == 1, "小队引用字段不是单个 ID");
+            ensure!(
+                token.len() == 1,
+                tr!(mission.team_reference_contain_single_id)
+            );
             return Ok(Binding {
                 section: source,
                 key: slot.field.clone(),
@@ -162,14 +152,22 @@ fn binding(doc: &MapDocument, slot: &Slot, kind: Kind) -> Result<Binding> {
             });
         }
         Kind::Tag if slot.field == "Trigger" && slot.row.is_none() && slot.index == 2 => {
-            ensure!(kind == Kind::Trigger, "Tag.Trigger 仅能新建触发器");
+            ensure!(
+                kind == Kind::Trigger,
+                tr!(mission.triggers_created_tag_trigger)
+            );
             ("Tags".to_owned(), source, 2)
         }
-        _ => bail!("不支持的原位新建槽位"),
+        _ => bail!(tr!(mission.slot_does_not_support_inline_creation)),
     };
-    let raw = doc.ini_value(&section, &key).context("关联字段不存在")?;
+    let raw = doc
+        .ini_value(&section, &key)
+        .context(tr!(mission.reference_field_does_not_exist))?;
     let columns = tokens(&raw);
-    let token = columns.get(column).context("关联字段已截断")?.clone();
+    let token = columns
+        .get(column)
+        .context(tr!(mission.reference_field_truncated))?
+        .clone();
     Ok(Binding {
         section,
         key,
@@ -184,13 +182,13 @@ fn waypoint(doc: &MapDocument, index: u32) -> Result<String> {
         doc.record_iter().any(|(_, r)| r.section == "Waypoints"
             && r.key.parse::<u32>().ok() == Some(index)
             && r.cell().is_some_and(|cell| doc.contains_cell(cell))),
-        "航点不存在或不在地图内"
+        tr!(mission.waypoint_does_not_exist_lies_outside)
     );
     Ok(token)
 }
 
 fn member(spec: &NewDefinition) -> Result<()> {
-    ensure!(spec.member_count > 0, "成员数量须为正数");
+    ensure!(spec.member_count > 0, tr!(mission.member_count_positive));
     ensure!(
         !spec.member_type.is_empty()
             && spec.member_type.len() <= 24
@@ -198,7 +196,7 @@ fn member(spec: &NewDefinition) -> Result<()> {
                 .member_type
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')),
-        "成员类型须为 1～24 位 ASCII 字母、数字、下划线或连字符"
+        tr!(mission.member_type_contain_1_24_ascii)
     );
     Ok(())
 }
@@ -228,12 +226,12 @@ fn task_force(doc: &mut MapDocument, spec: &NewDefinition) -> Result<String> {
 /// Validates the source before creating anything; never falls back to a first dependency.
 pub fn create_and_bind(doc: &mut MapDocument, slot: &Slot, spec: &NewDefinition) -> Result<String> {
     let binding = binding(doc, slot, spec.kind)?;
-    text(&spec.name, "名称")?;
-    text(&spec.owner, "所属方")?;
+    validate_csv_text(&spec.name, tr!(common.name))?;
+    validate_csv_text(&spec.owner, tr!(common.house))?;
     ensure!(
         matches!(spec.owner.as_str(), "Neutral" | "Special")
             || ids(doc, Kind::House).contains(&spec.owner),
-        "所属方不存在"
+        tr!(mission.house_does_not_exist)
     );
     let waypoint = if matches!(spec.kind, Kind::Team | Kind::Script) {
         Some(waypoint(doc, spec.waypoint)?)
@@ -245,12 +243,12 @@ pub fn create_and_bind(doc: &mut MapDocument, slot: &Slot, spec: &NewDefinition)
         selected_script = spec
             .script
             .as_deref()
-            .map(|s| existing(doc, Kind::Script, s))
+            .map(|s| existing_id(doc, Kind::Script, s))
             .transpose()?;
         selected_task = spec
             .task_force
             .as_deref()
-            .map(|s| existing(doc, Kind::TaskForce, s))
+            .map(|s| existing_id(doc, Kind::TaskForce, s))
             .transpose()?;
     }
     if spec.kind == Kind::TaskForce || (spec.kind == Kind::Team && selected_task.is_none()) {
@@ -261,8 +259,8 @@ pub fn create_and_bind(doc: &mut MapDocument, slot: &Slot, spec: &NewDefinition)
             .trigger
             .as_deref()
             .or_else(|| (slot.source_kind == Kind::Trigger).then_some(slot.source_id.as_str()))
-            .context("新 Tag 必须显式选择目标触发器")?;
-        Some(existing(doc, Kind::Trigger, target)?)
+            .context(tr!(mission.select_target_trigger_new_tag))?;
+        Some(existing_id(doc, Kind::Trigger, target)?)
     } else {
         None
     };
@@ -276,7 +274,7 @@ pub fn create_and_bind(doc: &mut MapDocument, slot: &Slot, spec: &NewDefinition)
                         .iter()
                         .any(|(_, key, _)| key.parse::<u32>().ok() == id.parse::<u32>().ok())
                 })
-                .context("局部变量 0～99 已全部占用")?,
+                .context(tr!(mission.all_local_variable_slots_0_99))?,
         )
     } else {
         None
@@ -305,12 +303,12 @@ pub fn create_and_bind(doc: &mut MapDocument, slot: &Slot, spec: &NewDefinition)
                     doc,
                     &id,
                     "Waypoint",
-                    waypoint.as_deref().context("缺少航点")?,
+                    waypoint.as_deref().context(tr!(mission.missing_waypoint))?,
                 )?;
                 id
             }
             Kind::Variable => {
-                let id = variable.context("缺少空闲变量")?;
+                let id = variable.context(tr!(mission.no_free_variable_slot))?;
                 put(doc, "VariableNames", &id, format!("{},0", spec.name))?;
                 id
             }
@@ -333,11 +331,15 @@ pub fn create_and_bind(doc: &mut MapDocument, slot: &Slot, spec: &NewDefinition)
                     doc,
                     "Tags",
                     &id,
-                    format!("0,{},{}", spec.name, trigger.context("缺少目标触发器")?),
+                    format!(
+                        "0,{},{}",
+                        spec.name,
+                        trigger.context(tr!(mission.missing_target_trigger))?
+                    ),
                 )?;
                 id
             }
-            _ => bail!("不支持的新定义类型"),
+            _ => bail!(tr!(mission.unsupported_definition_type)),
         };
         binding.apply(doc, &id)?;
         Ok(id)

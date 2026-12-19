@@ -4,6 +4,7 @@ use super::{
     schema,
 };
 use crate::document::MapDocument;
+use ra2_map_i18n::{source, tr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
@@ -14,9 +15,9 @@ pub enum Severity {
 impl Severity {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Error => "错误",
-            Self::Warning => "警告",
-            Self::Capability => "能力提示",
+            Self::Error => source!(common.error),
+            Self::Warning => source!(media.warning),
+            Self::Capability => source!(mission.capability_note),
         }
     }
 }
@@ -50,9 +51,10 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
             "Basic",
             "",
             Severity::Warning,
-            format!(
-                "{} 读取失败，固定 AI 引用尚未核实：{error}",
-                definitions.source
+            tr!(
+                mission.could_not_read_source_fixed_ai,
+                source = definitions.source,
+                error = error
             ),
             None,
         );
@@ -91,17 +93,21 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
             } else {
                 Severity::Error
             },
-            format!(
-                "{} → {} {} {}",
-                r.field,
-                r.to.0.label(),
-                r.to.1,
-                if uncertain {
-                    "未在地图定义，外部/生成定义尚未核实"
-                } else {
-                    "不存在于当前地图或已加载的固定定义"
-                }
-            ),
+            if uncertain {
+                tr!(
+                    mission.field_kind_id_undefined_map_external,
+                    field = r.field_label(),
+                    kind = ra2_map_i18n::text(r.to.0.label()),
+                    id = r.to.1
+                )
+            } else {
+                tr!(
+                    mission.field_kind_id_missing_map_loaded,
+                    field = r.field_label(),
+                    kind = ra2_map_i18n::text(r.to.0.label()),
+                    id = r.to.1
+                )
+            },
             r.cell,
         );
     }
@@ -118,16 +124,16 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                 &id,
                 "Triggers",
                 Severity::Warning,
-                "触发器头不足 8 个非空字段；原生跳过空项并为缺省开关写入默认值，请检查预期难度和启用状态".into(),
+                tr!(mission.trigger_header_fewer_than_8_nonempty).into(),
                 None,
             );
         }
         for (index, label) in [
-            (3, "禁用"),
-            (4, "简单"),
-            (5, "普通"),
-            (6, "困难"),
-            (7, "占领转移"),
+            (3, tr!(common.disabled)),
+            (4, tr!(common.easy)),
+            (5, tr!(common.normal)),
+            (6, tr!(common.hard)),
+            (7, tr!(mission.transfer_capture)),
         ] {
             if header
                 .get(index)
@@ -138,7 +144,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                     &id,
                     "Triggers",
                     Severity::Warning,
-                    format!("{label} 建议使用 0 或 1；当前值由原生整数读法解释"),
+                    tr!(mission.use_0_1_label_engine_reads, label = label),
                     None,
                 );
             }
@@ -152,7 +158,11 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                         &id,
                         section,
                         Severity::Warning,
-                        format!("{section}: {error}；原文保留，表单无法可靠解释"),
+                        tr!(
+                            mission.section_error_original_text_preserved,
+                            section = section,
+                            error = error
+                        ),
                         None,
                     );
                     continue;
@@ -166,9 +176,10 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                         &id,
                         section,
                         Severity::Capability,
-                        format!(
-                            "第 {} 项 ID {number} 未列入参数清单；保留原始参数",
-                            index + 1
+                        tr!(
+                            mission.item_index_unknown_id_number_original,
+                            index = index + 1,
+                            number = number
                         ),
                         None,
                     );
@@ -180,11 +191,11 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                         &id,
                         section,
                         Severity::Warning,
-                        format!(
-                            "第 {} 项参数类型 {} 与表单 {} 不同；使用原文字段核实",
-                            index + 1,
-                            row[1],
-                            spec.parameter_type
+                        tr!(
+                            mission.item_index_parameter_type_actual_but,
+                            index = index + 1,
+                            actual = row[1],
+                            expected = spec.parameter_type
                         ),
                         None,
                     );
@@ -200,7 +211,12 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                             &id,
                             section,
                             Severity::Error,
-                            format!("第 {} 项 {}：{error}", index + 1, p.label),
+                            tr!(
+                                mission.item_index_label_error,
+                                index = index + 1,
+                                label = ra2_map_i18n::text(p.label),
+                                error = error
+                            ),
                             None,
                         );
                     }
@@ -236,7 +252,9 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                                                     .is_some()
                                         })
                                         .is_none()
-                                        .then(|| "跳转目标行不存在（从 1 开始）".to_owned())
+                                        .then(|| {
+                                            tr!(mission.jump_target_row_does_not_exist).to_owned()
+                                        })
                                 } else {
                                     schema::parameter_error(doc, p.kind, &parts[p.index])
                                 };
@@ -246,7 +264,11 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                                         &id,
                                         &key,
                                         Severity::Error,
-                                        format!("{}：{error}", p.label),
+                                        tr!(
+                                            mission.label_error,
+                                            label = ra2_map_i18n::text(p.label),
+                                            error = error
+                                        ),
                                         None,
                                     );
                                 }
@@ -257,7 +279,10 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                                 &id,
                                 &key,
                                 Severity::Capability,
-                                format!("脚本动作 {} 未列入已核对参数清单；原文保留", parts[0]),
+                                tr!(
+                                    mission.script_action_opcode_no_verified_parameter,
+                                    opcode = parts[0]
+                                ),
                                 None,
                             );
                         }
@@ -268,7 +293,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                             &id,
                             &key,
                             Severity::Error,
-                            "超过原生列表容量或参数格式无效".into(),
+                            tr!(mission.record_exceeds_engine_list_capacity).into(),
                             None,
                         );
                     }
@@ -283,7 +308,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                 &id,
                 "CellTags",
                 Severity::Error,
-                "格子坐标无效或超出 Size".into(),
+                tr!(mission.invalid_cell_coordinates_cell_outside_size).into(),
                 None,
             );
         }
@@ -296,7 +321,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                 &id,
                 "Tags",
                 Severity::Warning,
-                "Tag 建议使用 重复方式(0～2),名称,Trigger ID；缺省或扩展值需核实运行语义".into(),
+                tr!(mission.use_repeat_mode_0_2_name).into(),
                 None,
             );
         }
@@ -309,7 +334,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                 &id,
                 "VariableNames",
                 Severity::Error,
-                "局部变量 ID 须为 0～99".into(),
+                tr!(mission.local_variable_id_between_0_99).into(),
                 None,
             );
         }
@@ -321,7 +346,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                 &id,
                 "VariableNames",
                 Severity::Warning,
-                "初值建议使用 0 或 1；原生以 atoi != 0 解释，省略则保留之前状态".into(),
+                tr!(mission.use_0_1_initial_value_engine).into(),
                 None,
             );
         }
@@ -375,7 +400,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                         &id,
                         &key,
                         Severity::Warning,
-                        "布尔值无法被 ReadBool 识别，将使用引擎默认值".into(),
+                        tr!(mission.read_bool_cannot_recognize_value_engine).into(),
                         None,
                     );
                 }
@@ -393,7 +418,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                         &id,
                         &key,
                         Severity::Warning,
-                        "不是完整的 32 位整数；引擎会按原生读法回退或截取".into(),
+                        tr!(mission.value_not_complete_32_bit_integer).into(),
                         None,
                     );
                 }
@@ -408,7 +433,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                         &id,
                         &key,
                         Severity::Warning,
-                        "Credits × 100 超过 32 位资金范围".into(),
+                        tr!(mission.credits_100_exceeds_32_bit_funds).into(),
                         None,
                     );
                 }
@@ -422,7 +447,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                         &id,
                         &key,
                         Severity::Error,
-                        format!("Waypoint {text} 不存在"),
+                        tr!(mission.waypoint_text_does_not_exist, text = text),
                         None,
                     );
                 }
@@ -438,7 +463,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                     &id,
                     "AITriggerTypesEnable",
                     Severity::Warning,
-                    "启用项未找到对应 AITriggerTypes；固定 AI 定义需在当前安装中核实".into(),
+                    tr!(mission.no_matching_aitrigger_types_entry_found).into(),
                     None,
                 );
             }
@@ -449,7 +474,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                     &id,
                     "AITriggerTypes",
                     Severity::Warning,
-                    format!("{e:#}；原文保留"),
+                    tr!(mission.e_original_text_preserved, e = format!("{e:#}")),
                     None,
                 ),
                 Ok(f) => {
@@ -487,7 +512,12 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                                     &id,
                                     "AITriggerTypes",
                                     Severity::Error,
-                                    format!("字段 {i}：{token} 未在当前 {registry} 注册"),
+                                    tr!(
+                                        mission.field_i_token_not_registered_current,
+                                        i = i,
+                                        token = token,
+                                        registry = registry
+                                    ),
                                     None,
                                 );
                             }
@@ -499,7 +529,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                             &id,
                             "AITriggerTypes",
                             Severity::Warning,
-                            format!("字段 {i}：{error}"),
+                            tr!(mission.field_i_error, i = i, error = error),
                             None,
                         );
                     }
@@ -509,7 +539,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                             &id,
                             "AITriggerTypes",
                             Severity::Error,
-                            "主小队未指定，AI 不会出队".into(),
+                            tr!(mission.ai_not_deploy_team_because_primary).into(),
                             None,
                         );
                     }
@@ -519,7 +549,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                             &id,
                             "AITriggerTypes",
                             Severity::Capability,
-                            "条件未列入已核对引擎范围，保留原文".into(),
+                            tr!(mission.condition_outside_verified_engine_range).into(),
                             None,
                         );
                     }
@@ -537,7 +567,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                 &id,
                 "AITriggerTypesEnable",
                 Severity::Warning,
-                "无法识别的启用值将回退为 false；多人模式存在该 key 即启用".into(),
+                tr!(mission.unrecognized_value_defaults_false).into(),
                 None,
             );
         }
@@ -549,7 +579,10 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                 &house,
                 "NodeCount",
                 Severity::Warning,
-                format!("基地计划无法安全编辑：{error:#}；原文保留"),
+                tr!(
+                    mission.base_plan_cannot_safely_edited_error,
+                    error = format!("{error:#}")
+                ),
                 None,
             ),
             Ok(nodes) => {
@@ -571,9 +604,9 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                             &house,
                             &format!("{i:03}"),
                             Severity::Error,
-                            format!(
-                                "基地节点建筑类型 {} 未在当前 BuildingTypes 注册",
-                                node.building
+                            tr!(
+                                mission.base_node_building_type_building_not,
+                                building = node.building
                             ),
                             Some(node.cell),
                         );
@@ -584,7 +617,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                             &house,
                             &format!("{i:03}"),
                             Severity::Error,
-                            "基地节点位于地图格网之外".into(),
+                            tr!(mission.base_node_outside_map_grid).into(),
                             Some(node.cell),
                         );
                     }
@@ -594,7 +627,10 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                             &house,
                             &format!("{i:03}"),
                             Severity::Capability,
-                            format!("控制节点 {} 不在已核对的 -1/-2/-3 范围", node.building),
+                            tr!(
+                                mission.control_node_building_outside_verified_set,
+                                building = node.building
+                            ),
                             Some(node.cell),
                         );
                     }
@@ -613,7 +649,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                             &house,
                             &key,
                             Severity::Warning,
-                            "孤立节点未计入 NodeCount，引擎不会读取；扩展计划前请先消歧".into(),
+                            tr!(mission.engine_ignores_orphan_nodes_outside_node).into(),
                             None,
                         );
                     }
@@ -628,7 +664,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
         }
         let error = match key.as_str() {
             "CarryOverCap" if value.parse::<i32>().is_err() => {
-                Some("须为 32 位整数；-1 表示无上限")
+                Some(tr!(mission.enter_32_bit_integer_use_1))
             }
             "CarryOverMoney"
                 if value
@@ -639,10 +675,10 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                         !n.is_finite() || n < 0. || n > if value.ends_with('%') { 100. } else { 1. }
                     }) =>
             {
-                Some("建议为 0～100%（或 0～1 小数）；接收关决定继承比例")
+                Some(tr!(mission.use_0_100_decimal_0_1))
             }
             "NextScenario" | "AltNextScenario" if value.len() > 259 => {
-                Some("目标文件名超过原生 259 字节容量")
+                Some(tr!(mission.target_filename_exceeds_engine_259))
             }
             _ => None,
         };
@@ -674,7 +710,7 @@ pub fn diagnostics(doc: &MapDocument, external: Option<&ExternalDefinitions>) ->
                     "Basic",
                     key,
                     Severity::Warning,
-                    "直接续关目标为空；MAPSELMD 初始化可能失败并重播当前关卡".into(),
+                    tr!(mission.no_next_mission_specified_direct).into(),
                     None,
                 );
             }

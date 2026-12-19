@@ -520,7 +520,7 @@ impl TransportSmoke {
                 self.save()?;
             }
             Phase::Play => {
-                if browser.smoke_video_click(ctx, tr!("播放")) {
+                if browser.smoke_video_click(ctx, tr!(common.play)) {
                     self.callback = Some(PlaybackProbe::new(&snapshot, Instant::now())?);
                     self.phase(Phase::Playing);
                 }
@@ -557,7 +557,7 @@ impl TransportSmoke {
                 }
             }
             Phase::Pause => {
-                if browser.smoke_video_click(ctx, tr!("暂停")) {
+                if browser.smoke_video_click(ctx, tr!(common.pause)) {
                     self.phase(Phase::Paused);
                 }
             }

@@ -52,23 +52,23 @@ struct Input {
 pub(super) fn job(browser: &Browser, key: Key) -> Result<super::super::context_worker::Render> {
     let scene = browser
         .current_scene()
-        .context("Published VXL map unavailable")?;
+        .context(tr!(model.published_vxl_map_unavailable))?;
     let input = Input {
         key,
         visual: scene.visual.clone(),
         terrain: scene
             .terrain
             .clone()
-            .context("Resolved VXL terrain unavailable")?,
+            .context(tr!(model.resolved_vxl_terrain_unavailable))?,
         baseline: scene.baseline.clone(),
         catalog: browser
             .current_objects()
-            .context("Published VXL Rules unavailable")?
+            .context(tr!(model.published_vxl_rules_unavailable))?
             .catalog
             .clone(),
         sample: browser
             .aircraft_placement_sample()
-            .context("VXL map placement unavailable")??,
+            .context(tr!(model.vxl_map_placement_unavailable))??,
     };
     Ok(Box::new(move |cancelled| render(input, cancelled)))
 }
@@ -80,11 +80,11 @@ fn anchored(page: &AircraftRasterPage3d, anchor: [f32; 2]) -> Result<Option<egui
     let [width, height] = page.canvas;
     ensure!(
         page.image.width == width && page.image.height == height,
-        "VXL native page canvas differs from its pixels"
+        tr!(model.vxl_native_page_canvas_differs_pixels)
     );
     ensure!(
         width > 0 && height > 0 && width <= 4096 && height <= 4096,
-        "VXL native page exceeds context dimensions"
+        tr!(model.vxl_native_page_exceeds_context_dimensions)
     );
     let min = [
         anchor[0] + page.metadata.offset[0] as f32,
@@ -92,7 +92,7 @@ fn anchored(page: &AircraftRasterPage3d, anchor: [f32; 2]) -> Result<Option<egui
     ];
     ensure!(
         min.iter().all(|v| v.is_finite() && v.abs() < 1.0e7),
-        "VXL native page has invalid map coordinates"
+        tr!(model.vxl_native_page_invalid_map_coordinates)
     );
     Ok(Some(egui::Rect::from_min_size(
         egui::pos2(min[0].round(), min[1].round()),
@@ -114,7 +114,7 @@ fn sprite(
         input
             .sample
             .shadow_z
-            .context("VXL shadow world Z unavailable")?
+            .context(tr!(model.vxl_shadow_world_z_unavailable))?
     } else {
         input.sample.xyz[2]
     };
@@ -149,7 +149,7 @@ fn sprite(
 }
 
 fn render(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered> {
-    ensure!(!cancelled(), "VXL map context cancelled");
+    ensure!(!cancelled(), tr!(model.vxl_map_context_cancelled));
     let pages = scene3d::load_aircraft_raster_pages(
         &input.key.source,
         &input.key.request,
@@ -167,7 +167,7 @@ fn render(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered> {
         let anchor = input
             .sample
             .shadow_anchor
-            .context("VXL shadow anchor unavailable")?;
+            .context(tr!(model.vxl_shadow_anchor_unavailable))?;
         if let Some(rect) = anchored(&pages.shadow, anchor)? {
             bounds = bounds.union(rect.expand(80.));
         }
@@ -177,7 +177,7 @@ fn render(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered> {
         bounds.width() <= 4096.
             && bounds.height() <= 4096.
             && bounds.width() * bounds.height() <= 4. * 1024. * 1024.,
-        "VXL map context exceeds 4096 pixels per side or four megapixels; reduce test height"
+        tr!(model.vxl_map_context_exceeds_4096_pixels)
     );
     let snapshot =
         input
@@ -199,15 +199,15 @@ fn render(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered> {
                 input
                     .sample
                     .shadow_anchor
-                    .context("VXL shadow anchor unavailable")?,
+                    .context(tr!(model.vxl_shadow_anchor_unavailable))?,
                 &input,
                 true,
                 cancelled,
             )?
-            .context("Nonempty VXL shadow page disappeared")?,
+            .context(tr!(model.nonempty_vxl_shadow_page_disappeared))?,
         )
     };
-    ensure!(!cancelled(), "VXL map context cancelled");
+    ensure!(!cancelled(), tr!(model.vxl_map_context_cancelled));
     let draw_count = snapshot.commands().len();
     let image = snapshot.raster_controlled(body, shadow, ViewOptions::default(), cancelled)?;
     Ok(Rendered {

@@ -1,5 +1,6 @@
 //! Authored campaign catalog. Paths are resolved by IO, never by the document.
 use anyhow::{Result, ensure};
+use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -50,19 +51,25 @@ pub fn filename(value: &str) -> Result<()> {
             && !value.starts_with('.')
             && !value.ends_with('.')
             && !value.contains(".."),
-        "文件名须为不含路径的 ASCII 名称：{value}"
+        tr!(
+            document.use_ascii_filename_without_path_invalid,
+            value = value
+        )
     );
     let stem = value.split('.').next().unwrap().to_ascii_uppercase();
     ensure!(
         !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
             && !(1..=9).any(|i| stem == format!("COM{i}") || stem == format!("LPT{i}")),
-        "文件名是 Windows 保留名称"
+        tr!(document.filename_reserved_windows)
     );
     Ok(())
 }
 impl Project {
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.version == 1, "不支持的战役项目版本");
+        ensure!(
+            self.version == 1,
+            tr!(document.unsupported_campaign_project_version)
+        );
         ensure!(
             !self.id.is_empty()
                 && self.id.len() <= 24
@@ -70,25 +77,31 @@ impl Project {
                     .id
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-            "战役 ID 须为 1～24 字节字母、数字或下划线"
+            tr!(document.campaign_id_contain_1_24_letters)
         );
         ensure!(
             !self.missions.is_empty() && self.missions.len() <= 100,
-            "战役须有 1～100 个关卡"
+            tr!(document.campaign_contain_1_100_missions)
         );
         let mut names = std::collections::BTreeSet::new();
         for m in &self.missions {
             filename(&m.file)?;
             ensure!(
                 m.file.to_ascii_lowercase().ends_with(".map"),
-                "关卡文件须为 .map"
+                tr!(document.mission_files_use_map_extension)
             );
-            ensure!(names.insert(m.file.to_ascii_uppercase()), "重复关卡文件名");
+            ensure!(
+                names.insert(m.file.to_ascii_uppercase()),
+                tr!(document.duplicate_mission_filename)
+            );
             ensure!(
                 matches!(m.side.as_str(), "GDI" | "Nod" | "ThirdSide"),
-                "关卡 Side 须为 GDI/Nod/ThirdSide"
+                tr!(document.mission_side_gdi_nod_third_side)
             );
-            ensure!(!m.source.is_empty(), "关卡缺少源文件");
+            ensure!(
+                !m.source.is_empty(),
+                tr!(document.mission_source_file_missing)
+            );
             for (s, max) in [
                 (&m.ui_name, 31),
                 (&m.briefing, 255),
@@ -97,25 +110,28 @@ impl Project {
             ] {
                 ensure!(
                     s.len() <= max && s.is_ascii() && !s.contains(['\r', '\n', ';', '=']),
-                    "关卡字符串标签超出容量或含 INI 控制字符"
+                    tr!(document.mission_string_label_too_long_contains)
                 );
             }
             for name in [&m.background_640, &m.background_800, &m.background_palette] {
                 if !name.is_empty() {
                     filename(name)?;
-                    ensure!(name.len() <= 63, "载入图文件名超过 63 字节");
+                    ensure!(
+                        name.len() <= 63,
+                        tr!(document.loading_screen_filename_exceeds_63_bytes)
+                    );
                 }
             }
         }
         ensure!(
             names.contains(&self.entry.to_ascii_uppercase()),
-            "战役起始关卡不存在"
+            tr!(document.campaign_starting_mission_does_not)
         );
         for a in &self.assets {
             filename(&a.name)?;
             ensure!(
                 !a.source.is_empty() && names.insert(a.name.to_ascii_uppercase()),
-                "资源路径为空或输出名冲突"
+                tr!(document.asset_path_empty_output_name_conflicts)
             );
             ensure!(
                 !matches!(
@@ -129,7 +145,7 @@ impl Project {
                         | "dependencies.json"
                         | "install.txt"
                 ),
-                "资源不能覆盖生成的战役文件"
+                tr!(document.assets_cannot_overwrite_generated_campaign)
             );
             ensure!(
                 !matches!(
@@ -141,18 +157,18 @@ impl Project {
                         .as_str(),
                     "exe" | "dll" | "mix" | "map"
                 ),
-                "发布资源仅接受独立数据文件"
+                tr!(document.standalone_data_files_published_assets)
             );
         }
         let mut labels = std::collections::BTreeSet::new();
         for (key, value) in &self.strings {
             ensure!(
                 !key.is_empty() && key.len() <= 31 && key.is_ascii() && !key.contains('\0'),
-                "CSF 标签须为 1～31 字节 ASCII"
+                tr!(document.csf_label_contain_1_31_ascii)
             );
             ensure!(
                 labels.insert(key.to_ascii_uppercase()) && !value.contains('\0'),
-                "CSF 标签冲突或文本含 NUL"
+                tr!(document.csf_label_conflicts_another_label_text)
             );
         }
         Ok(())

@@ -1,6 +1,7 @@
 //! Disposable editor-owned resource views. Check every payload's file stamp and
 //! rehash it when it changed or its digest is not warm in this process.
 use super::*;
+use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Mutex, OnceLock,
@@ -165,7 +166,7 @@ fn materialize_in(
                 view.base_revision.clone(),
                 cancelled,
             )? == view.revision,
-            "装配期间资源已变化，请刷新后重试"
+            tr!(assets.resources_changed_during_assembly_refresh)
         );
         fs::write(
             staging.join(".complete"),

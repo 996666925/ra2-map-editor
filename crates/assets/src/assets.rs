@@ -1,4 +1,5 @@
 //! Read-only P0 adapter. Format parsing and palette semantics belong to core.
+use ra2_map_i18n::tr;
 
 use crate::map_resources::MapResources;
 use std::path::{Path, PathBuf};
@@ -27,7 +28,7 @@ pub fn read_ini(
     let _dialect = vera20k_core::rules::ares_switch::read_ares_way(manager.ships_ares());
     let bytes = manager
         .get_ref(name)
-        .with_context(|| format!("缺少 {name}"))?;
+        .with_context(|| tr!(assets.missing_name, name = name))?;
     let ini = IniFile::from_bytes(bytes)?;
     if manager.ships_ares() {
         let expanded = process_directives(
@@ -130,7 +131,7 @@ pub(crate) fn merge_ini_patch(
     let _dialect = vera20k_core::rules::ares_switch::read_ares_way(manager.ships_ares());
     let bytes = manager
         .get_ref(source)
-        .with_context(|| format!("缺少 {source}"))?;
+        .with_context(|| tr!(assets.missing_name, name = source))?;
     let patch = IniFile::from_bytes(bytes)?;
     let patch = IniFile::from_sections(
         patch
@@ -252,10 +253,10 @@ pub struct Install {
 impl Install {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn from_probe_root(directory: &Path) -> Result<Self> {
-        let mut manager =
-            AssetManager::from_ini_probe_root(directory).context("无法打开合成资源目录")?;
-        let theater =
-            theater::load_theater(&mut manager, "TEMPERATE").context("合成目录缺少温带资源")?;
+        let mut manager = AssetManager::from_ini_probe_root(directory)
+            .context(tr!(assets.cannot_open_combined_asset_directory))?;
+        let theater = theater::load_theater(&mut manager, "TEMPERATE")
+            .context(tr!(assets.combined_directory_missing_temperate_assets))?;
         let revision = crate::profile::Revision::scan(directory)?;
         Ok(Self {
             revision: std::sync::Arc::new(revision.clone()),
@@ -311,8 +312,10 @@ impl Install {
         ensure!(!cancelled(), "resource load cancelled");
         ensure!(
             directory.is_dir(),
-            "游戏目录不存在：{}",
-            directory.display()
+            tr!(
+                assets.game_directory_does_not_exist_path,
+                path = directory.display()
+            )
         );
         let view = std::sync::Arc::new(if let Some(base_revision) = base_revision {
             crate::resource_view::ResourceView::with_base_revision(
@@ -325,9 +328,7 @@ impl Install {
             crate::resource_view::ResourceView::open(directory, resources.as_ref(), cancelled)?
         });
         let (manager, theater) = view.manager_and_theater("TEMPERATE").map_err(|error| {
-            error.context(
-                "无法加载 TEMPERATE；请检查 temperatmd.ini、isotem.pal、unittem.pal 和对应 MIX",
-            )
+            error.context(tr!(assets.cannot_load_temperate_check_temperatmd_ini))
         })?;
         ensure!(!cancelled(), "resource load cancelled");
         let reusable =
@@ -439,7 +440,7 @@ impl Install {
             let mut manager = open_manager(&self.directory, self.resources.as_ref())?;
             let theater =
                 theater::load_theater_with_bundled_ice(&mut manager, name, bundled_ice, false)?
-                    .with_context(|| format!("无法加载 {name} 环境资源"))?;
+                    .with_context(|| tr!(assets.cannot_load_theater, theater = name))?;
             (manager, theater)
         };
         self.catalog = crate::catalog::Catalog::load_with_art(&manager, &theater, None)?;
@@ -596,37 +597,39 @@ impl Install {
         let shp_name = selection.shp_name.trim();
         ensure!(
             !tmp_name.is_empty() && !shp_name.is_empty(),
-            "请输入 TMP 和 SHP 文件名"
+            tr!(assets.enter_tmp_shp_filenames)
         );
         let (tmp_bytes, tmp_source) = self
             .manager
             .get_with_source_ref(tmp_name)
-            .with_context(|| format!("找不到地块：{tmp_name}"))?;
-        let tmp =
-            TmpFile::from_bytes(tmp_bytes).with_context(|| format!("解析 {tmp_name} 失败"))?;
+            .with_context(|| tr!(assets.tile_not_found_tmp_name, tmp_name = tmp_name))?;
+        let tmp = TmpFile::from_bytes(tmp_bytes)
+            .with_context(|| tr!(assets.parse_failed, name = tmp_name))?;
         let tile = tmp
             .tiles
             .get(selection.sub_tile)
             .and_then(Option::as_ref)
             .with_context(|| {
-                format!(
-                    "{tmp_name} 子块 {} 不存在或为空（共 {} 个槽位）",
-                    selection.sub_tile,
-                    tmp.tiles.len()
+                tr!(
+                    assets.subtile_index_tmp_name_missing_empty,
+                    tmp_name = tmp_name,
+                    index = selection.sub_tile,
+                    count = tmp.tiles.len()
                 )
             })?;
         let tile_rgba = tmp.tile_to_rgba(selection.sub_tile, &self.theater.iso_palette)?;
         let (shp_bytes, shp_source) = self
             .manager
             .get_with_source_ref(shp_name)
-            .with_context(|| format!("找不到精灵：{shp_name}"))?;
-        let shp =
-            ShpFile::from_bytes(shp_bytes).with_context(|| format!("解析 {shp_name} 失败"))?;
+            .with_context(|| tr!(assets.sprite_not_found_shp_name, shp_name = shp_name))?;
+        let shp = ShpFile::from_bytes(shp_bytes)
+            .with_context(|| tr!(assets.parse_failed, name = shp_name))?;
         let frame = shp.frames.get(selection.frame).with_context(|| {
-            format!(
-                "{shp_name} 帧 {} 越界（共 {} 帧）",
-                selection.frame,
-                shp.frames.len()
+            tr!(
+                assets.frame_index_shp_name_out_range,
+                shp_name = shp_name,
+                index = selection.frame,
+                count = shp.frames.len()
             )
         })?;
         let sprite_rgba = shp.frame_to_rgba(selection.frame, &self.theater.unit_palette)?;
@@ -634,7 +637,7 @@ impl Install {
             self.manager
                 .resolve_ref(name)
                 .map(|r| r.source_archive.to_owned())
-                .with_context(|| format!("找不到调色板：{name}"))
+                .with_context(|| tr!(common.palette_not_found_name, name = name))
         };
         Ok(PreviewAssets {
             tile: DecodedImage {
@@ -733,13 +736,14 @@ pub struct LoadResult {
 
 /// A single worker owns the archive mappings. Only decoded images cross into UI.
 pub struct AssetLoader {
-    requests: Sender<(u64, AssetSelection, bool)>,
+    requests: Sender<(u64, AssetSelection, bool, ra2_map_i18n::Language)>,
     pub results: Receiver<LoadResult>,
 }
 
 impl AssetLoader {
     pub fn new(ctx: egui::Context) -> Result<Self> {
-        let (requests, incoming) = mpsc::channel::<(u64, AssetSelection, bool)>();
+        let (requests, incoming) =
+            mpsc::channel::<(u64, AssetSelection, bool, ra2_map_i18n::Language)>();
         let (outgoing, results) = mpsc::channel();
         std::thread::Builder::new()
             .name("asset-loader".into())
@@ -750,7 +754,8 @@ impl AssetLoader {
                     for newer in incoming.try_iter() {
                         request = newer;
                     }
-                    let (generation, selection, refresh) = request;
+                    let (generation, selection, refresh, language) = request;
+                    let _language = ra2_map_i18n::enter(language);
                     let result = (|| {
                         if refresh
                             || install
@@ -763,7 +768,7 @@ impl AssetLoader {
                         }
                         install
                             .as_ref()
-                            .context("资源目录未加载")?
+                            .context(tr!(assets.asset_directory_not_loaded))?
                             .decode(&selection)
                     })();
                     if outgoing.send(LoadResult { generation, result }).is_err() {
@@ -772,17 +777,22 @@ impl AssetLoader {
                     ctx.request_repaint();
                 }
             })
-            .context("无法启动资源加载线程")?;
+            .context(tr!(assets.could_not_start_asset_loader))?;
         Ok(Self { requests, results })
     }
 
     pub fn request(&self, generation: u64, selection: AssetSelection, refresh: bool) -> Result<()> {
         if self
             .requests
-            .send((generation, selection, refresh))
+            .send((
+                generation,
+                selection,
+                refresh,
+                ra2_map_i18n::selected_language(),
+            ))
             .is_err()
         {
-            bail!("资源加载线程已退出");
+            bail!(tr!(assets.asset_loader_stopped));
         }
         Ok(())
     }

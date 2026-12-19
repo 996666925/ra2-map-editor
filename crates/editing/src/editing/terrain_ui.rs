@@ -89,7 +89,13 @@ fn matches_brush(
         && (filter.is_empty()
             || brush.label.to_ascii_lowercase().contains(filter)
             || crate::labels::terrain_brush(&brush.label).contains(filter)
-            || metadata.is_some_and(|g| g.category.name().contains(filter)))
+            || metadata.is_some_and(|g| {
+                let category = g.category.name();
+                category.contains(filter)
+                    || crate::i18n::text(category)
+                        .to_ascii_lowercase()
+                        .contains(filter)
+            }))
 }
 
 /// Anchor complete templates at their lowest available subtile so the low end
@@ -255,7 +261,7 @@ impl Editor {
         let level = (i16::from(self.template_level.unwrap_or(inferred)) + i16::from(delta))
             .clamp(0, i16::from(max)) as u8;
         self.template_level = Some(level);
-        self.status = tr!("放置基准高度 {arg0}；PageUp / PageDown 调整", arg0 = level);
+        self.status = tr!(terrain.placement_base_level_page_up_page, arg0 = level);
     }
 
     pub fn set_framework(&mut self, enabled: bool) {
@@ -282,7 +288,7 @@ impl Editor {
                     .flatten()
                     .any(|s| s.height > 0)
             })
-            .context(tr!("缺少多层悬崖预览"))?;
+            .context(tr!(terrain.missing_multi_level_cliff_preview))?;
         self.tool = Tool::Terrain;
         self.terrain_mode = TerrainMode::Template;
         self.template_level = Some(2);
@@ -320,7 +326,7 @@ impl Editor {
                 }
                 ui.add(
                     egui::Label::new(
-                        RichText::new(tr!("此工具自动选用当前环境的地形，无需挑选素材。")).small(),
+                        RichText::new(tr!(editing.tool_selects_terrain_current_theater)).small(),
                     )
                     .truncate(),
                 );
@@ -352,9 +358,9 @@ impl Editor {
                     || self.ui_state.terrain_category.is_some()
                     || self.ui_state.terrain_group.is_some();
                 let filter_label = if filtered {
-                    tr!("筛选中")
+                    tr!(terrain.filtered)
                 } else {
-                    tr!("筛选")
+                    tr!(common.filter)
                 };
                 // Reserve the filter button before sizing the search field.
                 // Optional count/selection text yields first on narrow panes.
@@ -374,7 +380,7 @@ impl Editor {
                 let can_clear_inline = search_width >= 90.;
                 let mut input = egui::TextEdit::singleline(&mut self.ui_state.filters[0])
                     .align(egui::Align2::LEFT_CENTER)
-                    .hint_text(tr!("筛选名称或编号…"))
+                    .hint_text(tr!(common.filter_name_id))
                     .desired_width(search_width)
                     .min_size(egui::vec2(0., ui.spacing().interact_size.y));
                 if can_clear_inline {
@@ -387,8 +393,8 @@ impl Editor {
                 }
                 let search = ui
                     .add(input)
-                    .accessible_name(tr!("搜索地形素材"))
-                    .on_hover_text(tr!("筛选名称或编号…"));
+                    .accessible_name(tr!(terrain.search_terrain_tiles))
+                    .on_hover_text(tr!(common.filter_name_id));
                 if can_clear_inline && !self.ui_state.filters[0].is_empty() {
                     let clear_rect = egui::Rect::from_min_max(
                         egui::pos2(search.rect.right() - 28., search.rect.top()),
@@ -396,8 +402,8 @@ impl Editor {
                     );
                     if ui
                         .put(clear_rect, egui::Button::new("×").frame(false))
-                        .on_hover_text(tr!("清除搜索"))
-                        .accessible_name(tr!("清除搜索"))
+                        .on_hover_text(tr!(common.clear_search))
+                        .accessible_name(tr!(common.clear_search))
                         .clicked()
                     {
                         self.ui_state.filters[0].clear();
@@ -414,7 +420,10 @@ impl Editor {
                     |ui| {
                         ui.set_min_width(220.);
                         if ui
-                            .add_enabled(filtered, egui::Button::new(tr!("重置地形筛选")))
+                            .add_enabled(
+                                filtered,
+                                egui::Button::new(tr!(terrain.reset_terrain_filters)),
+                            )
                             .clicked()
                         {
                             self.reset_terrain_filters();
@@ -425,14 +434,16 @@ impl Editor {
                             .selected_text(
                                 self.ui_state
                                     .terrain_category
-                                    .map_or(tr!("全部地形"), TerrainCategory::name),
+                                    .map_or(tr!(terrain.all_terrain), |category| {
+                                        crate::i18n::text(category.name())
+                                    }),
                             )
                             .show_ui(ui, |ui| {
                                 let old = self.ui_state.terrain_category;
                                 ui.selectable_value(
                                     &mut self.ui_state.terrain_category,
                                     None,
-                                    tr!("全部地形"),
+                                    tr!(terrain.all_terrain),
                                 );
                                 for category in TerrainCategory::ALL {
                                     if scene.palette.groups.values().any(|g| {
@@ -470,13 +481,13 @@ impl Editor {
                                     .and_then(|id| groups.get(&id))
                                     .copied()
                                     .map(crate::labels::terrain)
-                                    .unwrap_or_else(|| tr!("全部地形组").into()),
+                                    .unwrap_or_else(|| tr!(terrain.all_terrain_groups).into()),
                             )
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(
                                     &mut self.ui_state.terrain_group,
                                     None,
-                                    tr!("全部地形组"),
+                                    tr!(terrain.all_terrain_groups),
                                 );
                                 for (id, name) in &groups {
                                     ui.selectable_value(
@@ -492,21 +503,24 @@ impl Editor {
                                 ui.selectable_value(
                                     &mut self.ui_state.terrain_subtiles,
                                     false,
-                                    tr!("完整地形"),
+                                    tr!(terrain.full_terrain),
                                 );
                                 ui.selectable_value(
                                     &mut self.ui_state.terrain_subtiles,
                                     true,
-                                    tr!("子块"),
+                                    tr!(common.subtile),
                                 );
-                                ui.checkbox(&mut self.ui_state.terrain_variants, tr!("变体"));
+                                ui.checkbox(
+                                    &mut self.ui_state.terrain_variants,
+                                    tr!(terrain.variants),
+                                );
                             });
                         });
                     },
                 )
                 .response
-                .on_hover_text(tr!("分类与模板选项"))
-                .accessible_name(tr!("分类与模板选项"));
+                .on_hover_text(tr!(terrain.categories_template_options))
+                .accessible_name(tr!(terrain.categories_template_options));
                 let filter = self.ui_state.filters[0].trim().to_ascii_lowercase();
                 let subtiles = self.ui_state.terrain_subtiles && !filling;
                 let category = self.ui_state.terrain_category;
@@ -530,14 +544,14 @@ impl Editor {
                     ui.add(
                         egui::Label::new(
                             RichText::new(tr!(
-                                "{arg0} 个{arg1}",
+                                terrain.item_count,
                                 arg0 = matching.len(),
                                 arg1 = if filling {
-                                    tr!("可平铺地表")
+                                    tr!(terrain.tileable_surfaces)
                                 } else if subtiles {
-                                    tr!("子块")
+                                    tr!(common.subtile)
                                 } else {
-                                    tr!("完整模板")
+                                    tr!(terrain.full_templates)
                                 }
                             ))
                             .small(),
@@ -574,8 +588,8 @@ impl Editor {
         let reset_scroll = self.ui_state.terrain_query.replace(query) != Some(query);
         ui.add_enabled_ui(enabled, |ui| {
             if matching.is_empty() {
-                ui.label(tr!("没有匹配的地形；可清空搜索或切换地形组。"));
-                if ui.button(tr!("重置地形筛选")).clicked() {
+                ui.label(tr!(terrain.no_matching_terrain_clear_search_select));
+                if ui.button(tr!(terrain.reset_terrain_filters)).clicked() {
                     self.reset_terrain_filters();
                 }
             }
@@ -639,7 +653,7 @@ impl Editor {
                             let response =
                                 ui.add_sized([width, 94.], egui::Button::selectable(selected, ""));
                             let response = response.accessible_name(tr!(
-                                "地形素材 {id}：{name}",
+                                terrain.terrain_tile_id_name,
                                 id = format!("{}:{}:v{}", key.tile_id, key.sub_tile, key.variant),
                                 name = crate::labels::terrain_brush(&brush.label)
                             ));
@@ -707,18 +721,18 @@ impl Editor {
                                 "{}\n{}\n{}",
                                 crate::labels::terrain_brush(&brush.label),
                                 t.map(|t| tr!(
-                                    "{arg0}×{arg1} · {arg2} 个有效子块",
+                                    terrain.valid_subtiles,
                                     arg0 = t.width,
                                     arg1 = t.height,
                                     arg2 = t.cells.iter().flatten().count()
                                 ))
                                 .unwrap_or_default(),
                                 if filling {
-                                    tr!("点击选择填充素材，保持填充工具")
+                                    tr!(terrain.click_select_fill_material_keep_fill)
                                 } else if subtiles {
-                                    tr!("点击使用子块画笔")
+                                    tr!(terrain.click_use_subtile_brush)
                                 } else {
-                                    tr!("点击放置完整地形；左侧可调整同组模板、锚点与基准高度")
+                                    tr!(terrain.click_place_full_terrain_adjust_templates)
                                 }
                             );
                             if response.on_hover_text(hint).clicked()
@@ -754,14 +768,17 @@ impl Editor {
             {
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(pos > 0, egui::Button::new(tr!("◀ 上一块")))
+                        .add_enabled(pos > 0, egui::Button::new(tr!(terrain.previous)))
                         .clicked()
                     {
                         self.brush = siblings[pos - 1];
                     }
                     ui.small(format!("{}/{}", pos + 1, siblings.len()));
                     if ui
-                        .add_enabled(pos + 1 < siblings.len(), egui::Button::new(tr!("下一块 ▶")))
+                        .add_enabled(
+                            pos + 1 < siblings.len(),
+                            egui::Button::new(tr!(terrain.next)),
+                        )
                         .clicked()
                     {
                         self.brush = siblings[pos + 1];
@@ -775,9 +792,9 @@ impl Editor {
         };
         theme::field(
             ui,
-            tr!("模板尺寸"),
+            tr!(terrain.template_size),
             tr!(
-                "{arg0}×{arg1} · {arg2} 子块",
+                terrain.subtiles,
                 arg0 = t.width,
                 arg1 = t.height,
                 arg2 = t.cells.iter().flatten().count()
@@ -786,25 +803,26 @@ impl Editor {
         let heights: Vec<_> = t.cells.iter().flatten().map(|s| s.height).collect();
         theme::field(
             ui,
-            tr!("相对高度"),
+            tr!(terrain.relative_height),
             tr!(
-                "{min}～{max}",
+                terrain.min_max,
                 min = heights.iter().min().unwrap_or(&0),
                 max = heights.iter().max().unwrap_or(&0)
             ),
         );
         let mut fixed = self.template_level.is_some();
-        ui.small(tr!(
-            "PageUp / PageDown 调整放置基准高度；取消指定高度可恢复跟随地面。"
-        ));
-        if ui.checkbox(&mut fixed, tr!("指定模板基准高度")).changed() {
+        ui.small(tr!(editing.page_up_page_down_adjusts_placement));
+        if ui
+            .checkbox(&mut fixed, tr!(common.set_template_base_height))
+            .changed()
+        {
             self.template_level = fixed.then_some(0);
         }
         if let Some(level) = &mut self.template_level {
-            ui.add(egui::Slider::new(level, 0..=127).text(tr!("基准高度")));
-            ui.small(tr!("各子块高度 = 基准高度 + 模板相对高度。"));
+            ui.add(egui::Slider::new(level, 0..=127).text(tr!(common.base_height)));
+            ui.small(tr!(terrain.subtile_height_base_height_template_relative));
         } else {
-            ui.small(tr!("高度跟随鼠标下的格子；所选锚点与该格等高。"));
+            ui.small(tr!(terrain.height_follows_cell_under_pointer_anchor));
         }
         if let Some(texture) = template_texture(&mut self.ui_state, ui.ctx(), scene, key) {
             let size = texture.resolution_vec2();
@@ -813,11 +831,9 @@ impl Editor {
                 .min(2.);
             ui.add(egui::Image::new(&texture).fit_to_exact_size(size * scale));
         }
-        ui.small(tr!("点击下方菱形选择对齐鼠标的子块："));
+        ui.small(tr!(terrain.click_diamond_below_select_subtile_aligned));
         if group.is_some_and(|g| g.category == TerrainCategory::Cliff) {
-            ui.small(tr!(
-                "悬崖模板默认以最低子块对齐；也可点击高侧子块接续已有高台。"
-            ));
+            ui.small(tr!(terrain.cliff_templates_align_their_lowest_subtile));
         }
         let scale = ((ui.available_width() - 8.) / (f32::from(t.width + t.height) * 30.)).min(0.75);
         let size = egui::vec2(
@@ -876,18 +892,12 @@ impl Editor {
                 self.brush = index;
             }
         }
-        ui.small(tr!(
-            "数字为相对高度，亮色为锚点。绿色轮廓可放置，红色提示原因。"
-        ));
+        ui.small(tr!(terrain.numbers_show_relative_heights_highlight));
         if key.variant != 0 {
-            ui.small(tr!(
-                "变体仅供预览；地图保存基础地形编号，实际外观由游戏选择。"
-            ));
+            ui.small(tr!(terrain.variants_previews_maps_save_base_terrain));
         }
         if group.is_some_and(|g| g.category == TerrainCategory::Bridge) {
-            ui.small(tr!(
-                "此处仅放置地形模板；请用“桥梁工具”联动生成桥头和桥面覆盖物。"
-            ));
+            ui.small(tr!(terrain.places_terrain_templates_use_bridge_tool));
         }
     }
 }

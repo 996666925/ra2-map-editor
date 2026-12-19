@@ -2,13 +2,13 @@ use crate::i18n::tr;
 use eframe::egui;
 
 const ROOM_GAME_SPEEDS: [(i32, &str); 7] = [
-    (0, "极快"),
-    (1, "很快"),
-    (2, "快"),
-    (3, "中等"),
-    (4, "慢"),
-    (5, "很慢"),
-    (6, "最慢"),
+    (0, crate::i18n::source!(settings.extreme)),
+    (1, crate::i18n::source!(settings.faster)),
+    (2, crate::i18n::source!(settings.fast)),
+    (3, crate::i18n::source!(settings.moderate)),
+    (4, crate::i18n::source!(settings.slow)),
+    (5, crate::i18n::source!(settings.slower)),
+    (6, crate::i18n::source!(settings.slowest)),
 ];
 
 pub(super) use ra2_map_document::room_options::Draft;
@@ -28,7 +28,7 @@ fn boolean_buttons(ui: &mut egui::Ui, value: &mut i32, label: &str) -> bool {
     let previous = *value != 0;
     let mut on = previous;
     ui.horizontal(|ui| {
-        for (state, text) in [(false, tr!("关")), (true, tr!("开"))] {
+        for (state, text) in [(false, tr!(settings.off)), (true, tr!(settings.on))] {
             ui.selectable_value(&mut on, state, text)
                 .accessible_name(format!("{label} · {text}"));
         }
@@ -85,8 +85,8 @@ fn field_card(
                     if forced {
                         let mut locked = slot.is_some();
                         if ui
-                            .checkbox(&mut locked, tr!("锁定"))
-                            .accessible_name(format!("{label} · {}", tr!("锁定")))
+                            .checkbox(&mut locked, tr!(settings.lock))
+                            .accessible_name(format!("{label} · {}", tr!(settings.lock)))
                             .changed()
                         {
                             *slot = locked.then_some(slot.unwrap_or(default));
@@ -94,8 +94,8 @@ fn field_card(
                         }
                     } else if slot.is_some()
                         && ui
-                            .small_button(tr!("恢复"))
-                            .accessible_name(format!("{label} · {}", tr!("恢复")))
+                            .small_button(tr!(common.reset))
+                            .accessible_name(format!("{label} · {}", tr!(common.reset)))
                             .clicked()
                     {
                         *slot = None;
@@ -105,7 +105,10 @@ fn field_card(
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     if forced && slot.is_none() {
-                        ui.label(egui::RichText::new(tr!("不锁定")).color(crate::ui_theme::MUTED));
+                        ui.label(
+                            egui::RichText::new(tr!(settings.unlocked))
+                                .color(crate::ui_theme::MUTED),
+                        );
                     } else {
                         let mut value = slot.unwrap_or(default);
                         let value_changed = if boolean {
@@ -144,19 +147,27 @@ fn field_card(
                         }
                     }
                     let default_text = if boolean {
-                        if default != 0 { tr!("开") } else { tr!("关") }.to_owned()
+                        if default != 0 {
+                            tr!(settings.on)
+                        } else {
+                            tr!(settings.off)
+                        }
+                        .to_owned()
                     } else if key == "GameSpeed" {
                         room_game_speed_label(default)
                     } else {
                         default.to_string()
                     };
                     ui.small(
-                        egui::RichText::new(tr!("引擎默认：{default}", default = default_text))
-                            .color(crate::ui_theme::MUTED),
+                        egui::RichText::new(tr!(
+                            settings.engine_default_default,
+                            default = default_text
+                        ))
+                        .color(crate::ui_theme::MUTED),
                     );
                     if !boolean && key != "GameSpeed" {
                         ui.small(
-                            egui::RichText::new(tr!("范围 {min}–{max}", min = min, max = max))
+                            egui::RichText::new(tr!(settings.range_min_max, min = min, max = max))
                                 .color(crate::ui_theme::MUTED),
                         );
                     }
@@ -176,7 +187,7 @@ fn field_section(
     let mut changed = false;
     crate::ui_theme::section_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
-        crate::ui_theme::section(ui, title, &tr!("{count} 项", count = fields.len()));
+        crate::ui_theme::section(ui, title, &tr!(settings.count_items, count = fields.len()));
         ui.add_space(8.0);
         let gap = 10.0;
         let columns = if ui.available_width() >= 520.0 { 2 } else { 1 };
@@ -208,11 +219,11 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft, forced: bool) -> bool {
             .filter(|value| value.is_some())
             .count();
         (
-            tr!("房间锁定值"),
-            tr!("这些设置由地图锁定，房主不能调整。"),
+            tr!(settings.locked_room_options),
+            tr!(settings.these_settings_locked_map_cannot_changed),
             crate::ui_theme::BLUE,
             tr!(
-                "已锁定 {count} / {total} 项",
+                settings.count_total_locked,
                 count = count,
                 total = FIELDS.len()
             ),
@@ -224,11 +235,11 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft, forced: bool) -> bool {
             .filter(|value| value.is_some())
             .count();
         (
-            tr!("房间初始值"),
-            tr!("房间开局默认设置，房主可以调整。"),
+            tr!(settings.room_defaults),
+            tr!(settings.room_start_defaults_host_adjust),
             crate::ui_theme::ACCENT,
             tr!(
-                "已自定义 {count} / {total} 项",
+                settings.count_total_customized,
                 count = count,
                 total = FIELDS.len()
             ),
@@ -236,9 +247,15 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft, forced: bool) -> bool {
     };
     crate::ui_theme::page_header(ui, title, description, Some((&summary, color)));
     ui.add_space(10.0);
-    let mut changed = field_section(ui, draft, tr!("数值设置"), &FIELDS[..4], forced);
+    let mut changed = field_section(
+        ui,
+        draft,
+        tr!(settings.numeric_settings),
+        &FIELDS[..4],
+        forced,
+    );
     ui.add_space(10.0);
-    changed |= field_section(ui, draft, tr!("游戏规则"), &FIELDS[4..], forced);
+    changed |= field_section(ui, draft, tr!(settings.game_rules), &FIELDS[4..], forced);
     changed
 }
 #[cfg(test)]

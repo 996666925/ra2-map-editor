@@ -15,6 +15,7 @@ use crate::{
     preview::PreviewSource,
 };
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
@@ -158,6 +159,8 @@ pub enum WorkerResponse {
 #[serde(deny_unknown_fields)]
 struct RequestEnvelope {
     version: u32,
+    #[serde(default)]
+    language: Language,
     request: RequestMetadata,
 }
 
@@ -264,6 +267,7 @@ pub fn encode_request(request: &WorkerRequest) -> Result<Vec<u8>> {
     #[derive(Serialize)]
     struct Envelope<'a> {
         version: u32,
+        language: Language,
         request: RequestMetadataRef<'a>,
     }
     let (header, map) = match request {
@@ -302,6 +306,7 @@ pub fn encode_request(request: &WorkerRequest) -> Result<Vec<u8>> {
     let json = json_bytes(
         &Envelope {
             version: PROTOCOL_VERSION,
+            language: ra2_map_i18n::selected_language(),
             request: header,
         },
         MAX_REQUEST_METADATA_BYTES,
@@ -320,6 +325,9 @@ pub fn encode_request(request: &WorkerRequest) -> Result<Vec<u8>> {
     Ok(out)
 }
 pub fn decode_request(payload: &[u8]) -> Result<WorkerRequest> {
+    decode_localized_request(payload).map(|(_, request)| request)
+}
+fn decode_localized_request(payload: &[u8]) -> Result<(Language, WorkerRequest)> {
     ensure!(
         payload.len() >= 4 && payload.len() <= MAX_REQUEST_BYTES,
         "Invalid request size"
@@ -389,7 +397,7 @@ pub fn decode_request(payload: &[u8]) -> Result<WorkerRequest> {
             .context("Reserve decoded map")?;
         map.extend_from_slice(bytes);
     }
-    Ok(request)
+    Ok((envelope.language, request))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -906,8 +914,13 @@ pub fn serve(reader: &mut impl Read, writer: &mut impl Write) -> Result<()> {
             "Worker sequences must strictly increase"
         );
         previous = frame.sequence;
-        let result = match decode_request(&frame.payload) {
-            Ok(request) => state.handle(request),
+        let parsed = decode_localized_request(&frame.payload);
+        let language = parsed
+            .as_ref()
+            .map_or(Language::default(), |(lang, _)| *lang);
+        let _language = ra2_map_i18n::enter(language);
+        let result = match parsed {
+            Ok((_, request)) => state.handle(request),
             Err(error) => {
                 state.session = None;
                 Err(error)

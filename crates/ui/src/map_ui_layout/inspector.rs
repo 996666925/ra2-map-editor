@@ -3,13 +3,13 @@ use super::*;
 
 fn kind_label(kind: &str) -> &str {
     match kind.to_ascii_lowercase().as_str() {
-        "button" => tr!("按钮"),
-        "text" => tr!("文本"),
-        "image" => tr!("图片"),
-        "bar" => tr!("状态条"),
-        "list" => tr!("列表"),
-        "row" => tr!("行容器"),
-        "column" => tr!("列容器"),
+        "button" => tr!(layout.button),
+        "text" => tr!(layout.text),
+        "image" => tr!(layout.image),
+        "bar" => tr!(layout.bar),
+        "list" => tr!(layout.list),
+        "row" => tr!(layout.row_container),
+        "column" => tr!(layout.column),
         _ => kind,
     }
 }
@@ -86,7 +86,7 @@ fn number(
             if ui
                 .add_enabled(
                     field(part, key).is_some(),
-                    egui::Button::new(tr!("恢复默认值")),
+                    egui::Button::new(tr!(layout.restore_default_value)),
                 )
                 .clicked()
             {
@@ -122,9 +122,9 @@ fn dimension(
         let mut fixed = explicit;
         ui.horizontal(|ui| {
             caption(ui, label);
-            ui.checkbox(&mut fixed, tr!("固定"))
-                .accessible_name(format!("{}{}", tr!("固定"), label))
-                .on_hover_text(tr!("取消固定会删除尺寸覆盖，恢复默认或随内容计算。"));
+            ui.checkbox(&mut fixed, tr!(layout.fixed))
+                .accessible_name(format!("{}{}", tr!(layout.fixed), label))
+                .on_hover_text(tr!(layout.uncheck_remove_size_override_use_default));
         });
         if fixed != explicit {
             if fixed {
@@ -160,9 +160,9 @@ fn dimension(
             let display = format!(
                 "{} · {} px",
                 if automatic {
-                    tr!("自动（内容）")
+                    tr!(layout.auto_content)
                 } else {
-                    tr!("默认")
+                    tr!(common.default_value)
                 },
                 natural
             );
@@ -179,26 +179,30 @@ pub(super) fn show(
     draft: &mut Draft,
     resources: Option<&ra2_map_assets::mission_resources::MissionResources>,
 ) -> bool {
-    ui.label(egui::RichText::new(tr!("属性")).strong().size(15.0));
+    ui.label(
+        egui::RichText::new(tr!(layout.properties))
+            .strong()
+            .size(15.0),
+    );
     let Some(index) = selected_part(ui.ctx()).filter(|&index| index < draft.parts.len()) else {
         ui.add_space(8.0);
-        ui.add(egui::Label::new(tr!("选择左侧组件或画布中的组件。")).wrap());
+        ui.add(egui::Label::new(tr!(layout.select_component_hierarchy_artboard)).wrap());
         return false;
     };
     let mut changed = false;
-    section(ui, tr!("组件标识"));
+    section(ui, tr!(layout.component_identity));
     {
         let part = &mut draft.parts[index];
-        caption(ui, tr!("名称"));
+        caption(ui, tr!(common.name));
         changed |= entry(
             ui,
             &mut part.name,
-            tr!("组件名称"),
-            tr!("英文、数字或下划线"),
+            tr!(layout.component_name),
+            tr!(layout.letters_numbers_underscores),
         )
-        .on_hover_text(tr!("INI 组件标识；名称必须唯一且不含空格。"))
+        .on_hover_text(tr!(layout.ini_component_identifier_use_unique_name))
         .changed();
-        caption(ui, tr!("类型"));
+        caption(ui, tr!(common.type_label));
         let kind = field(part, "Type").unwrap_or("Text").to_owned();
         let mut next_kind = kind.clone();
         egui::ComboBox::from_id_salt(("map-interface-inspector-type", index))
@@ -219,9 +223,9 @@ pub(super) fn show(
                         response.on_hover_text(candidate.name())
                     } else {
                         response.on_hover_text(if part.children.is_empty() {
-                            tr!("组内支持按钮、文本、图片、状态条和列表；容器不能嵌套。")
+                            tr!(layout.containers_support_buttons_text_images_bars)
                         } else {
-                            tr!("该容器有子组件，只能切换为行容器或列容器。")
+                            tr!(layout.container_children_switch_between_row_column)
                         })
                     };
                     if response.clicked() {
@@ -231,7 +235,7 @@ pub(super) fn show(
                 }
             })
             .response
-            .accessible_name(tr!("组件类型"));
+            .accessible_name(tr!(layout.component_type));
         if next_kind != kind {
             *field_mut_or_insert(part, "Type", "Text") = next_kind;
             changed = true;
@@ -246,11 +250,11 @@ pub(super) fn show(
     let kind = field(part, "Type").unwrap_or("Text").to_ascii_lowercase();
     let group = matches!(kind.as_str(), "row" | "column");
     let child = part.parent.is_some();
-    section(ui, tr!("位置与尺寸"));
+    section(ui, tr!(layout.position_size));
     if child {
         ui.add(
             egui::Label::new(
-                egui::RichText::new(tr!("位置由父容器排列，屏幕锚点与偏移不生效。"))
+                egui::RichText::new(tr!(layout.position_follows_parent_layout_screen))
                     .small()
                     .color(crate::ui_theme::MUTED),
             )
@@ -264,7 +268,7 @@ pub(super) fn show(
                 &mut columns[0],
                 part,
                 "X",
-                tr!("X 偏移"),
+                tr!(layout.x_offset),
                 0,
                 -GEOMETRY_LIMIT..=GEOMETRY_LIMIT,
             );
@@ -272,7 +276,7 @@ pub(super) fn show(
                 &mut columns[1],
                 part,
                 "Y",
-                tr!("Y 偏移"),
+                tr!(layout.y_offset),
                 0,
                 -GEOMETRY_LIMIT..=GEOMETRY_LIMIT,
             );
@@ -284,7 +288,7 @@ pub(super) fn show(
                 &mut columns[0],
                 part,
                 "Width",
-                tr!("宽度"),
+                tr!(layout.field_width),
                 natural.x.round() as i32,
                 group,
             );
@@ -292,7 +296,7 @@ pub(super) fn show(
                 &mut columns[1],
                 part,
                 "Height",
-                tr!("高度"),
+                tr!(common.height),
                 natural.y.round() as i32,
                 group,
             );
@@ -302,7 +306,7 @@ pub(super) fn show(
             ui,
             part,
             "Width",
-            tr!("宽度"),
+            tr!(layout.field_width),
             natural.x.round() as i32,
             group,
         );
@@ -310,7 +314,7 @@ pub(super) fn show(
             ui,
             part,
             "Height",
-            tr!("高度"),
+            tr!(common.height),
             natural.y.round() as i32,
             group,
         );
@@ -318,40 +322,65 @@ pub(super) fn show(
 
     match kind.as_str() {
         "button" => {
-            section(ui, tr!("内容"));
-            changed |= text_field(ui, part, "Label", tr!("按钮文字"), tr!("输入按钮文字"));
+            section(ui, tr!(layout.content));
+            changed |= text_field(
+                ui,
+                part,
+                "Label",
+                tr!(layout.button_label),
+                tr!(layout.enter_button_text),
+            );
             changed |= art_picker::show(ui, part, resources);
-            section(ui, tr!("交互"));
-            changed |= text_field(ui, part, "Command", tr!("命令"), tr!("输入游戏支持的命令"));
+            section(ui, tr!(layout.interaction));
+            changed |= text_field(
+                ui,
+                part,
+                "Command",
+                tr!(layout.command),
+                tr!(layout.enter_command_supported_game),
+            );
         }
         "text" => {
-            section(ui, tr!("内容"));
-            changed |= text_field(ui, part, "Label", tr!("显示文字"), tr!("输入显示文字"));
+            section(ui, tr!(layout.content));
+            changed |= text_field(
+                ui,
+                part,
+                "Label",
+                tr!(layout.display_text),
+                tr!(layout.enter_display_text),
+            );
             changed |= dynamic_value(ui, part, index);
         }
         "image" => {
-            section(ui, tr!("内容"));
+            section(ui, tr!(layout.content));
             changed |= art_picker::show(ui, part, resources);
         }
         "bar" => {
-            section(ui, tr!("内容"));
-            ui.add(egui::Label::new(tr!("状态条由脚本 Fill（0–100）更新。")).wrap());
+            section(ui, tr!(layout.content));
+            ui.add(egui::Label::new(tr!(layout.updated_script_through_fill_0_100)).wrap());
         }
         "list" => {
-            section(ui, tr!("内容"));
-            ui.add(egui::Label::new(tr!("列表由脚本 Items 更新。")).wrap());
+            section(ui, tr!(layout.content));
+            ui.add(egui::Label::new(tr!(layout.updated_script_through_items)).wrap());
         }
         "row" | "column" => {
-            section(ui, tr!("容器布局"));
+            section(ui, tr!(layout.container_layout));
             ui.add(
                 egui::Label::new(if kind == "row" {
-                    tr!("横向排列；固定宽度时自动换行。")
+                    tr!(layout.flows_horizontally_fixed_width_wraps_another)
                 } else {
-                    tr!("纵向排列；固定高度时自动换列。")
+                    tr!(layout.flows_vertically_fixed_height_wraps_another)
                 })
                 .wrap(),
             );
-            changed |= number(ui, part, "Gap", tr!("组件间距"), 0, 0..=GEOMETRY_LIMIT);
+            changed |= number(
+                ui,
+                part,
+                "Gap",
+                tr!(layout.component_gap),
+                0,
+                0..=GEOMETRY_LIMIT,
+            );
         }
         _ => {}
     }
@@ -383,20 +412,20 @@ pub(super) fn show(
 
 fn anchors(ui: &mut egui::Ui, part: &mut Part, size: egui::Vec2) -> bool {
     let anchors = [
-        ("TopLeft", "↖", tr!("左上锚点")),
-        ("Top", "↑", tr!("上方锚点")),
-        ("TopRight", "↗", tr!("右上锚点")),
-        ("Left", "←", tr!("左侧锚点")),
-        ("Middle", "•", tr!("中心锚点")),
-        ("Right", "→", tr!("右侧锚点")),
-        ("BottomLeft", "↙", tr!("左下锚点")),
-        ("Bottom", "↓", tr!("下方锚点")),
-        ("BottomRight", "↘", tr!("右下锚点")),
+        ("TopLeft", "↖", tr!(layout.top_left_anchor)),
+        ("Top", "↑", tr!(layout.top_center_anchor)),
+        ("TopRight", "↗", tr!(layout.top_right_anchor)),
+        ("Left", "←", tr!(layout.middle_left_anchor)),
+        ("Middle", "•", tr!(layout.center_anchor)),
+        ("Right", "→", tr!(layout.middle_right_anchor)),
+        ("BottomLeft", "↙", tr!(layout.bottom_left_anchor)),
+        ("Bottom", "↓", tr!(layout.bottom_center_anchor)),
+        ("BottomRight", "↘", tr!(layout.bottom_right_anchor)),
     ];
     let current = field(part, "Hold").unwrap_or("TopLeft").to_owned();
     let mut hold = current.clone();
     let mut center = false;
-    caption(ui, tr!("屏幕锚点"));
+    caption(ui, tr!(layout.screen_anchor));
     ui.horizontal(|ui| {
         egui::Grid::new("map-interface-inspector-anchors")
             .spacing(egui::vec2(2.0, 2.0))
@@ -426,9 +455,9 @@ fn anchors(ui: &mut egui::Ui, part: &mut Part, size: egui::Vec2) -> bool {
             ui.add(egui::Label::new(label).truncate())
                 .on_hover_text(label);
             if ui
-                .button(tr!("居中"))
-                .accessible_name(tr!("组件屏幕居中"))
-                .on_hover_text(tr!("锚定屏幕中心，并将 X、Y 偏移归零。"))
+                .button(tr!(common.center))
+                .accessible_name(tr!(layout.center_component_screen))
+                .on_hover_text(tr!(layout.anchor_screen_center_reset_x_y))
                 .clicked()
             {
                 center = true;
@@ -450,17 +479,17 @@ fn anchors(ui: &mut egui::Ui, part: &mut Part, size: egui::Vec2) -> bool {
 }
 
 fn dynamic_value(ui: &mut egui::Ui, part: &mut Part, index: usize) -> bool {
-    caption(ui, tr!("动态值"));
+    caption(ui, tr!(layout.dynamic_value));
     let current = field(part, "Value").unwrap_or("").to_owned();
     let options = [
-        ("", tr!("无")),
-        ("Credits", tr!("资金")),
-        ("Power", tr!("电力")),
-        ("Drain", tr!("耗电")),
-        ("Name", tr!("玩家名称")),
-        ("Time", tr!("时间")),
-        ("Kills", tr!("击杀数")),
-        ("Losses", tr!("损失数")),
+        ("", tr!(common.none)),
+        ("Credits", tr!(layout.credits)),
+        ("Power", tr!(layout.power)),
+        ("Drain", tr!(layout.drain)),
+        ("Name", tr!(layout.player_name)),
+        ("Time", tr!(common.time)),
+        ("Kills", tr!(layout.kills)),
+        ("Losses", tr!(layout.losses)),
     ];
     let display = options
         .iter()
@@ -478,7 +507,7 @@ fn dynamic_value(ui: &mut egui::Ui, part: &mut Part, index: usize) -> bool {
             }
         })
         .response
-        .accessible_name(tr!("动态值"));
+        .accessible_name(tr!(layout.dynamic_value));
     if value == current {
         return false;
     }
@@ -492,13 +521,13 @@ fn dynamic_value(ui: &mut egui::Ui, part: &mut Part, index: usize) -> bool {
 }
 
 fn parent_picker(ui: &mut egui::Ui, draft: &Draft, index: usize) -> Option<Option<usize>> {
-    caption(ui, tr!("父容器"));
+    caption(ui, tr!(layout.parent_container));
     let current = draft.parts[index]
         .parent
         .as_deref()
         .and_then(|name| find_part_index(draft, name));
     let mut picked = current;
-    let display = current.map_or(tr!("界面（顶层）"), |index| {
+    let display = current.map_or(tr!(layout.interface_root), |index| {
         draft.parts[index].name.as_str()
     });
     egui::ComboBox::from_id_salt(("map-interface-inspector-parent", index))
@@ -506,7 +535,7 @@ fn parent_picker(ui: &mut egui::Ui, draft: &Draft, index: usize) -> Option<Optio
         .wrap_mode(egui::TextWrapMode::Truncate)
         .selected_text(display)
         .show_ui(ui, |ui| {
-            ui.selectable_value(&mut picked, None, tr!("界面（顶层）"));
+            ui.selectable_value(&mut picked, None, tr!(layout.interface_root));
             for (parent, part) in draft.parts.iter().enumerate() {
                 if can_move_to_parent(draft, index, Some(parent))
                     && ui
@@ -528,7 +557,7 @@ fn parent_picker(ui: &mut egui::Ui, draft: &Draft, index: usize) -> Option<Optio
             }
         })
         .response
-        .accessible_name(tr!("父容器"));
+        .accessible_name(tr!(layout.parent_container));
     (picked != current).then_some(picked)
 }
 
@@ -630,7 +659,7 @@ fn reserved_key(key: &str) -> bool {
 
 fn advanced(ui: &mut egui::Ui, part: &mut Part, kind: &str, index: usize) -> bool {
     let mut changed = false;
-    egui::CollapsingHeader::new(tr!("高级 INI 字段"))
+    egui::CollapsingHeader::new(tr!(layout.advanced_ini_fields))
         .id_salt(("map-interface-inspector-advanced", index))
         .default_open(false)
         .show(ui, |ui| {
@@ -659,11 +688,11 @@ fn advanced(ui: &mut egui::Ui, part: &mut Part, kind: &str, index: usize) -> boo
                                 [width, 25.0],
                                 egui::TextEdit::singleline(&mut key)
                                     .desired_width(0.0)
-                                    .hint_text(tr!("字段名")),
+                                    .hint_text(tr!(layout.field_name)),
                             )
                             .accessible_name(format!(
                                 "{} {}",
-                                tr!("INI 字段名"),
+                                tr!(layout.ini_field_name),
                                 field_index + 1
                             )),
                         );
@@ -671,10 +700,10 @@ fn advanced(ui: &mut egui::Ui, part: &mut Part, kind: &str, index: usize) -> boo
                             .add_sized([26.0, 25.0], egui::Button::new("×"))
                             .accessible_name(format!(
                                 "{} {}",
-                                tr!("删除 INI 字段"),
+                                tr!(layout.delete_ini_field),
                                 field_index + 1
                             ))
-                            .on_hover_text(tr!("删除此 INI 字段"))
+                            .on_hover_text(tr!(layout.delete_this_ini_field))
                             .clicked()
                         {
                             remove = Some(field_index);
@@ -701,9 +730,11 @@ fn advanced(ui: &mut egui::Ui, part: &mut Part, kind: &str, index: usize) -> boo
                     if !key_valid && !key.is_empty() {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(tr!("字段名无效、重复，或由上方表单管理。"))
-                                    .small()
-                                    .color(egui::Color32::from_rgb(235, 119, 119)),
+                                egui::RichText::new(tr!(
+                                    layout.field_name_invalid_duplicated_managed_form
+                                ))
+                                .small()
+                                .color(egui::Color32::from_rgb(235, 119, 119)),
                             )
                             .wrap(),
                         );
@@ -711,8 +742,8 @@ fn advanced(ui: &mut egui::Ui, part: &mut Part, kind: &str, index: usize) -> boo
                     changed |= entry(
                         ui,
                         &mut part.fields[field_index].1,
-                        &format!("{} {}", tr!("INI 字段值"), field_index + 1),
-                        tr!("值"),
+                        &format!("{} {}", tr!(layout.ini_field_value), field_index + 1),
+                        tr!(layout.value),
                     )
                     .changed();
                     ui.add_space(4.0);
@@ -723,8 +754,8 @@ fn advanced(ui: &mut egui::Ui, part: &mut Part, kind: &str, index: usize) -> boo
                 changed = true;
             }
             if ui
-                .button(tr!("添加字段"))
-                .accessible_name(tr!("添加 INI 字段"))
+                .button(tr!(common.add_field))
+                .accessible_name(tr!(layout.add_ini_field))
                 .clicked()
             {
                 part.fields.push((String::new(), String::new()));

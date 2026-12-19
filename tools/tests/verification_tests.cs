@@ -647,36 +647,113 @@ static class Tests
         Directory.CreateDirectory(Path.Combine(root, "tools"));
         var script = Path.Combine(root, "tools", "check_i18n.cs");
         File.Copy(source, script);
-        foreach (var name in new[]
+        var locales = Path.Combine(root, "crates", "i18n", "locales");
+        var demo = Directory.CreateDirectory(Path.Combine(locales, "demo")).FullName;
+        var mapTools = Directory.CreateDirectory(Path.Combine(locales, "map_tools")).FullName;
+        var src = Directory.CreateDirectory(Path.Combine(root, "crates", "scene", "src")).FullName;
+        var sourceFile = Path.Combine(src, "tool.rs");
+        const string chinese = """{"demo":{"hello":"你好 %{name} %{name} %{名前} 30% { }"}}""";
+        const string english = """{"demo":{"hello":"Hi %{名前} %{name} %{name} 30% { }"}}""";
+        File.WriteAllText(Path.Combine(demo, "zh-CN.json"), chinese);
+        File.WriteAllText(Path.Combine(mapTools, "zh-CN.json"), """{"map_tools":{"hint_2":"地图"}}""");
+        File.WriteAllText(Path.Combine(mapTools, "en.json"), """{"map_tools":{"hint_2":"Map"}}""");
+        File.WriteAllText(Path.Combine(src, "lib.rs"), """
+            // tr!("ignored")
+            /* outer /* nested */ tr!(ignored.comment); */
+            let s = "tr!(ignored.example) ui.label(\"示例\")";
+            let raw = r##"ui.label("示例") tr!("ignored") #"##;
+            let quote = '"';
+            macro_rules! pass { ($domain:ident.$name:ident) => { $crate::key!( $domain.$name ) }; }
+            ra2_map_i18n::tr!(demo.hello, name = user, 名前 = name);
+            #[cfg(test)] mod tests { fn f() { ui.button("测试"); tr!(ignored.fixture); } }
+            #[test] fn fixture() { tr!("ignored"); }
+            ui.label(crate::i18n::deferred!(
+                map_tools.hint_2,
+            ));
+            key!(map_tools.hint_2);
+            source!(map_tools.hint_2);
+            """);
+        void Case(string label, string? error = null, string rust = "", string translation = english)
         {
-            "app",
-            "editing",
-            "ui"
-        }
-
-        )
-            Directory.CreateDirectory(Path.Combine(root, "crates", name, "src"));
-        Directory.CreateDirectory(Path.Combine(root, "crates", "ui", "locales"));
-        var locale = Path.Combine(root, "crates", "ui", "locales", "en.json");
-        File.WriteAllText(Path.Combine(root, "crates", "ui", "src", "lib.rs"), "// tr!(\"ignored\")\n/* tr!(\"comment\") */\ntr!(\"Hello {name} {name} {{literal}}\");\n#[cfg(test)] mod tests { tr!(\"fixture\"); }");
-        void Case(string json, bool expected, string label)
-        {
-            File.WriteAllText(locale, json);
+            File.WriteAllText(sourceFile, rust);
+            File.WriteAllText(Path.Combine(demo, "en.json"), translation);
             var r = V.Run("dotnet", new[] { "run", script }, root, 120);
-            Check((r.Code == 0) == expected, "i18n " + label + " " + System.Text.Encoding.UTF8.GetString(r.Err));
+            var stderr = System.Text.Encoding.UTF8.GetString(r.Err);
+            Check(error == null ? r.Code == 0 : r.Code != 0 && stderr.Contains(error), $"i18n {label} {stderr}");
         }
 
-        Case("{\"Hello {name} {name} {{literal}}\":\"Hi {name} {name} {{brace}}\"}", true, "comments, tests, repeated and escaped placeholders");
-        Case("{\"Hello {name} {name} {{literal}}\":\"Hi {name}\"}", false, "placeholder multiplicity");
-        Case("{}", false, "missing literal source key");
-        Case("{\"x\":\"a\",\"x\":\"b\"}", false, "duplicate message");
-        Case("{\"x\":\"  \"}", false, "empty translation");
-        Case("{\"x\":42}", false, "non-string translation");
-        Case("{\"{name!r}\":\"{name!r}\"}", false, "conversion rejected");
-        Case("{\"{name:03}\":\"{name:03}\"}", false, "format specifier rejected");
-        Case("{\"Hello {name} {name} {{literal}}\":\"Hi {name} {name}\",\"{名前}\":\"{名前}\"}", true, "Unicode named placeholders");
-        Case("{\"Hello {name} {name} {{literal}}\":\"Hi {name} {name}\",\"{name:}\":\"{name}\"}", true, "empty format specifier");
-        Case("{\"Hello {name} {name} {{literal}}\":\"Hi {name} {name}\",\"{Ⓐ}\":\"{Ⓐ}\"}", false, "compatibility symbol is not an identifier");
-        Case("{\"Hello {name} {name} {{literal}}\":\"\\u001c\"}", false, "Control-only translation is rejected");
+        Case("domains, macros, comments, tests, Unicode placeholders, literal percent and braces");
+        Case("placeholder multiplicity", "placeholders differ", translation: english.Replace(" %{name} 30%", " 30%"));
+        Case("placeholder name", "placeholders differ", translation: english.Replace("名前", "other"));
+        Case("old placeholder", "legacy placeholder", translation: english.Replace("%{name}", "{name}"));
+        Case("double braces cannot escape old placeholders", "legacy placeholder", translation: english.Replace("%{name}", "{{name}}"));
+        Case("wrong root", "exactly one object named demo", translation: english.Replace("demo", "other"));
+        Case("extra root", "exactly one object named demo", translation: english.Insert(1, "\"other\":{},"));
+        Case("duplicate root", "exactly one object named demo", translation: english.Insert(1, "\"demo\":{},"));
+        Case("flat catalog", "exactly one object named demo", translation: """{"hello":"Hi"}""");
+        Case("missing ID", "missing [hello]", translation: """{"demo":{}}""");
+        Case("extra ID", "unexpected [extra]", translation: """{"demo":{"hello":"Hi","extra":"text"}}""");
+        Case("duplicate ID", "duplicate message", translation: """{"demo":{"hello":"a","hello":"b"}}""");
+        Case("empty translation", "empty or invalid", translation: """{"demo":{"hello":"  "}}""");
+        Case("control-only translation", "empty or invalid", translation: """{"demo":{"hello":"\u001c"}}""");
+        Case("non-string translation", "empty or invalid", translation: """{"demo":{"hello":42}}""");
+        Case("nested translation", "empty or invalid", translation: """{"demo":{"hello":{"child":"text"}}}""");
+        Case("invalid key", "snake_case message ID", translation: """{"demo":{"helloWorld":"bad"}}""");
+        Case("format specifier", "plain named placeholders", translation: english.Replace("%{name}", "%{name:03}"));
+        Case("empty format specifier", "plain named placeholders", translation: english.Replace("%{name}", "%{name:}"));
+        Case("conversion", "plain named placeholders", translation: english.Replace("%{name}", "%{name!r}"));
+        Case("compatibility symbol", "plain named placeholders", translation: english.Replace("%{name}", "%{Ⓐ}"));
+        File.WriteAllText(Path.Combine(demo, "zh-CN.json"), """{"demo":{"hello":"%{name"}}""");
+        Case("reference catalog syntax", "expected '}'");
+        File.WriteAllText(Path.Combine(demo, "zh-CN.json"), chinese);
+        var stray = Path.Combine(locales, "en.json");
+        File.WriteAllText(stray, english);
+        Case("catalog outside domain", "expected <domain>/<locale>.json");
+        File.Delete(stray);
+        foreach (var file in new[] { "en.yml", "en.yaml", "en.toml", "extra.en.json" })
+        {
+            var shadow = Path.Combine(demo, file);
+            File.WriteAllText(shadow, english);
+            Case($"catalog shadowing English via {file}", "expected <domain>/<locale>.json");
+            File.Delete(shadow);
+        }
+        var invalid = Directory.CreateDirectory(Path.Combine(locales, "bad-name"));
+        Case("invalid domain", "snake_case domain");
+        invalid.Delete();
+        File.Delete(Path.Combine(mapTools, "en.json"));
+        Case("missing English translations", "missing [en]");
+        File.WriteAllText(Path.Combine(mapTools, "en.json"), """{"map_tools":{"hint_2":"Map"}}""");
+        File.WriteAllText(Path.Combine(demo, "ja.json"), english);
+        Case("third locale missing domain", "missing [ja]");
+        File.WriteAllText(Path.Combine(mapTools, "ja.json"), """{"map_tools":{"hint_2":"地図"}}""");
+        foreach (var macro in new[] { "tr", "deferred", "key", "source" })
+            Case($"unknown {macro}! ID", "unknown message: demo.hint_2", $"ra2_map_i18n::{macro}!(demo.hint_2);");
+        Case("legacy literal key", "expected tr!(domain.key_name)", "tr!(\"提示\");");
+        Case("invalid key syntax", "expected tr!(domain.key_name)", "tr!(map_tools.Hint);");
+        Case("production code after tests", "unknown message", "#[cfg(test)] mod tests {} tr!(map_tools.missing);");
+        Case("untranslated hover text", "use tr!", "ui.button(\"SHP\").on_hover_text(format!(\"高度 {height}\"));");
+        Case("untranslated checkbox", "use tr!", "ui.checkbox(&mut self.visible, \"显示预览\");");
+        Case("untranslated selection label", "use tr!", "ui.selectable_value(&mut mode, Mode::Terrain,\n    \"地形\");");
+        Case("indexed checkbox", "use tr!", "ui.checkbox(&mut flags[0], \"选项\");");
+        Case("method call in color", "use tr!", "ui.colored_label(ui.visuals().error_fg_color, \"失败\");");
+        Case("nested commas in color", "use tr!", "ui.colored_label(Color32::from_rgb(0, 10, 20), format_args!(\"失败 {n}\"));");
+        Case("expression in selection", "use tr!", "ui.selectable_value(&mut mode, \"map\".to_owned(), \"地图\");");
+        Case("macro in an earlier argument", "unknown message", "ui.selectable_value(&mut mode, tr!(demo.missing), \"SHP\");");
+        Case("untranslated raw literal", "use tr!", "ui.label(r#\"高度\"#);");
+        Case("legacy literal lookup", "use tr!", "ui.on_hover_text(i18n::text(\"提示\"));");
+        var entryPoint = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "src")).FullName, "main.rs");
+        File.WriteAllText(entryPoint, "viewport.with_title(\"地图编辑器\");");
+        Case("untranslated application title", "src/main.rs:1: use tr!");
+        File.WriteAllText(entryPoint, "viewport.with_title(tr!(demo.missing));");
+        Case("unknown application title", "src/main.rs:1: unknown message");
+        File.WriteAllText(entryPoint, "viewport.with_title(tr!(map_tools.hint_2));");
+        Case("identifiers, comments, schema labels and user text", rust: """
+            ui.label("SHP"); // ui.label("示例")
+            ui.label(user_text);
+            ui.selectable_value(&mut mode, "地图".to_owned(), "SHP");
+            ui.colored_label(Color32::from_rgb(0, 10, 20), tr!(map_tools.hint_2));
+            ui.on_hover_text(i18n::text(schema.hint));
+            ui.label(ra2_map_i18n::text(schema.label));
+            """);
     }
 }

@@ -8,6 +8,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use ra2_map_assets::catalog::{TerrainSubtile, TerrainTemplate};
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, HashMap};
 use vera20k_core::map::theater::TileKey;
 
@@ -272,7 +273,7 @@ pub(crate) fn split_remainder(
         for (_, at, meta) in cells {
             ensure!(
                 meta.height.checked_add(half.base) == Some(value(doc, scene, at).level),
-                "原有悬崖模板高度不完整"
+                tr!(landscape.height_data_existing_cliff_template)
             );
         }
         remainder = Some(half);

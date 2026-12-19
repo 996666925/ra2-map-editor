@@ -82,7 +82,7 @@ pub(super) fn show(
     let mut result = None;
     crate::ui_theme::window(
         ctx,
-        tr!("增援向导"),
+        tr!(triggers.reinforcement_wizard),
         "reinforcement-wizard",
         egui::vec2(620., 650.),
     )
@@ -93,10 +93,10 @@ pub(super) fn show(
             .id_salt("reinforcement-wizard-scroll")
             .max_height((ui.available_height() - 48.).max(100.))
             .show(ui, |ui| {
-                ui.label(tr!("名称"));
+                ui.label(tr!(common.name));
                 ui.text_edit_singleline(&mut state.name)
-                    .accessible_name(tr!("增援名称"));
-                ui.label(tr!("所属方"));
+                    .accessible_name(tr!(triggers.reinforcement_name));
+                ui.label(tr!(common.house));
                 let mut owners =
                     choices::references(ctx, Kind::House, doc, &scene.mission_definitions)
                         .as_ref()
@@ -106,25 +106,29 @@ pub(super) fn show(
                         owners.push((owner.into(), owner.into()));
                     }
                 }
-                picker(ui, "owner", tr!("所属方"), &mut state.owner, &owners);
+                picker(ui, "owner", tr!(common.house), &mut state.owner, &owners);
                 ui.horizontal(|ui| {
-                    ui.label(tr!("时间"));
+                    ui.label(tr!(common.time));
                     let (min, max) = time_range();
                     ui.add(egui::DragValue::new(&mut state.seconds).range(min..=max))
-                        .accessible_name(tr!("增援时间"));
-                    ui.label(tr!("秒"));
+                        .accessible_name(tr!(triggers.reinforcement_time));
+                    ui.label(tr!(common.seconds));
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut state.mode, Mode::New, tr!("新建小队"));
-                    ui.selectable_value(&mut state.mode, Mode::Existing, tr!("复用已有小队"));
+                    ui.selectable_value(&mut state.mode, Mode::New, tr!(triggers.create_new_team));
+                    ui.selectable_value(
+                        &mut state.mode,
+                        Mode::Existing,
+                        tr!(triggers.reuse_existing_team),
+                    );
                 });
                 ui.separator();
-                ui.small(tr!("复用仅支持当前地图中已有完整定义的小队与脚本。"));
+                ui.small(tr!(triggers.complete_local_team_script_definitions));
                 if state.mode == Mode::Existing {
                     let teams = local_choices(ctx, doc, scene, Kind::Team);
-                    picker(ui, "team", tr!("小队"), &mut state.team, &teams);
+                    picker(ui, "team", tr!(triggers.teams), &mut state.team, &teams);
                     if teams.is_empty() {
-                        ui.label(tr!("没有可复用的小队，请切换到新建小队。"));
+                        ui.label(tr!(triggers.no_teams_reused_switch_creating_new));
                     }
                     if let Some(team) = local_definition(doc, Kind::Team, &state.team) {
                         team_preview(ui, ctx, doc, scene, &team);
@@ -133,28 +137,26 @@ pub(super) fn show(
                     new_team_form(ui, ctx, doc, scene, cell, state);
                 }
                 ui.separator();
-                ui.strong(tr!("创建预览"));
-                ui.label(tr!("将创建触发器、事件、动作及单次触发标签。"));
+                ui.strong(tr!(triggers.creation_preview));
+                ui.label(tr!(triggers.trigger_event_action_one_time_tag));
                 if state.mode == Mode::New {
-                    ui.label(tr!("将创建小队与特遣部队。"));
+                    ui.label(tr!(triggers.team_task_force_created));
                     if state.reuse_script {
                         let scripts =
                             choices::references(ctx, Kind::Script, doc, &scene.mission_definitions);
                         ui.label(format!(
                             "{}: {}",
-                            tr!("复用已有脚本"),
+                            tr!(triggers.reuse_existing_script),
                             selected_label(&state.script, &scripts)
                         ));
                     } else {
-                        ui.label(tr!(
-                            "将创建默认脚本：移动到航点 0（A），全体成员抵达后推进。"
-                        ));
+                        ui.label(tr!(triggers.default_script_moves_waypoint_0_advances));
                     }
                     if state.create_waypoint
                         && let (Some(index), Some(at)) = (unused_waypoint(doc), state.waypoint_cell)
                     {
                         ui.label(tr!(
-                            "新建入口航点 {index}，格子 ({x}, {y})",
+                            triggers.create_entry_waypoint_index_cell_x,
                             index = index,
                             x = at[0],
                             y = at[1]
@@ -165,10 +167,10 @@ pub(super) fn show(
                         choices::references(ctx, Kind::Team, doc, &scene.mission_definitions);
                     ui.label(format!(
                         "{}: {}",
-                        tr!("复用已有小队"),
+                        tr!(triggers.reuse_existing_team),
                         selected_label(&state.team, &teams)
                     ));
-                    ui.label(tr!("保留所选小队的脚本、成员、所属方与起始航点。"));
+                    ui.label(tr!(triggers.keep_selected_team_script_members));
                 }
             });
         ui.separator();
@@ -178,12 +180,15 @@ pub(super) fn show(
         }
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(plan.is_ok(), egui::Button::new(tr!("创建增援")))
+                .add_enabled(
+                    plan.is_ok(),
+                    egui::Button::new(tr!(triggers.create_reinforcement)),
+                )
                 .clicked()
             {
                 result = plan.ok();
             }
-            cancel = ui.button(tr!("取消")).clicked();
+            cancel = ui.button(tr!(common.cancel)).clicked();
         });
     });
     if !open || cancel || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -206,9 +211,12 @@ fn new_team_form(
     cell: Option<Cell>,
     state: &mut Wizard,
 ) {
-    ui.label(tr!("起始航点"));
+    ui.label(tr!(common.starting_waypoint));
     if ui
-        .checkbox(&mut state.create_waypoint, tr!("在当前格新建入口航点"))
+        .checkbox(
+            &mut state.create_waypoint,
+            tr!(triggers.create_entry_waypoint_selected_cell),
+        )
         .changed()
         && state.create_waypoint
     {
@@ -216,37 +224,48 @@ fn new_team_form(
     }
     if state.create_waypoint {
         if ui
-            .add_enabled(cell.is_some(), egui::Button::new(tr!("使用当前选中格")))
+            .add_enabled(
+                cell.is_some(),
+                egui::Button::new(tr!(triggers.use_selected_cell)),
+            )
             .clicked()
         {
             state.waypoint_cell = cell;
         }
         if state.waypoint_cell.is_none() {
-            ui.label(tr!(
-                "请先在地图选中一个格子，再使用当前选中格；也可取消勾选并选择已有航点。"
-            ));
+            ui.label(tr!(triggers.select_map_cell_before_using_selected));
         }
     } else {
         let waypoints = choices::get(ctx, ParameterKind::Waypoint { letters: false }, doc, scene);
-        picker(ui, "waypoint", tr!("航点"), &mut state.waypoint, &waypoints);
+        picker(
+            ui,
+            "waypoint",
+            tr!(common.waypoints),
+            &mut state.waypoint,
+            &waypoints,
+        );
         if waypoints.is_empty() {
-            ui.label(tr!(
-                "地图没有航点；请在地图选中格子并勾选在当前格新建入口航点。"
-            ));
+            ui.label(tr!(triggers.no_waypoints_exist_select_map_cell));
         }
     }
-    ui.label(tr!("成员类型"));
+    ui.label(tr!(common.member_type));
     let units = choices::get(ctx, ParameterKind::Type("Foot"), doc, scene);
     let mut remove = None;
     for (index, member) in state.members.iter_mut().enumerate() {
         ui.push_id(index, |ui| {
-            picker(ui, "unit", tr!("成员类型"), &mut member.unit, &units);
+            picker(
+                ui,
+                "unit",
+                tr!(common.member_type),
+                &mut member.unit,
+                &units,
+            );
             ui.horizontal(|ui| {
-                ui.label(tr!("数量"));
+                ui.label(tr!(common.count));
                 ui.add(egui::DragValue::new(&mut member.count).range(1..=i32::MAX as u32))
-                    .accessible_name(tr!("数量"));
+                    .accessible_name(tr!(common.count));
                 if ui
-                    .add_enabled(index > 0, egui::Button::new(tr!("删除")))
+                    .add_enabled(index > 0, egui::Button::new(tr!(common.delete)))
                     .clicked()
                 {
                     remove = Some(index);
@@ -258,7 +277,10 @@ fn new_team_form(
         state.members.remove(index);
     }
     if ui
-        .add_enabled(state.members.len() < 6, egui::Button::new(tr!("添加成员")))
+        .add_enabled(
+            state.members.len() < 6,
+            egui::Button::new(tr!(triggers.add_member)),
+        )
         .clicked()
     {
         state.members.push(Member {
@@ -267,16 +289,30 @@ fn new_team_form(
         });
     }
     ui.horizontal_wrapped(|ui| {
-        ui.selectable_value(&mut state.reuse_script, false, tr!("新建默认脚本"));
-        ui.selectable_value(&mut state.reuse_script, true, tr!("复用已有脚本"));
+        ui.selectable_value(
+            &mut state.reuse_script,
+            false,
+            tr!(triggers.create_default_script),
+        );
+        ui.selectable_value(
+            &mut state.reuse_script,
+            true,
+            tr!(triggers.reuse_existing_script),
+        );
     });
     if state.reuse_script {
         let scripts = local_choices(ctx, doc, scene, Kind::Script);
-        picker(ui, "script", tr!("脚本"), &mut state.script, &scripts);
+        picker(
+            ui,
+            "script",
+            tr!(triggers.script),
+            &mut state.script,
+            &scripts,
+        );
     } else if let Some(opcode) = schema::scripts::opcode(3) {
         ui.label(format!(
             "{}: {} · 0 (A)",
-            tr!("脚本"),
+            tr!(triggers.script),
             i18n::text(opcode.name)
         ));
         ui.small(i18n::text(opcode.hint));
@@ -298,8 +334,8 @@ fn picker(
             crate::mission_ui::picker_spacing(ui);
             let key = ui.scope_id().with("name-filter");
             let mut search = ui.data_mut(|d| d.get_temp::<String>(key).unwrap_or_default());
-            ui.add(egui::TextEdit::singleline(&mut search).hint_text(tr!("搜索名称或编号…")))
-                .accessible_name(tr!("搜索{arg0}", arg0 = label));
+            ui.add(egui::TextEdit::singleline(&mut search).hint_text(tr!(common.search_name_id)))
+                .accessible_name(tr!(common.search_field, arg0 = label));
             let lower = search.to_lowercase();
             for (id, label) in options
                 .iter()
@@ -319,7 +355,13 @@ fn selected_label<'a>(id: &'a str, choices: &'a [(String, String)]) -> &'a str {
         .iter()
         .find(|(value, _)| value == id)
         .map(|(_, label)| label.as_str())
-        .unwrap_or_else(|| if id.is_empty() { tr!("选择…") } else { id })
+        .unwrap_or_else(|| {
+            if id.is_empty() {
+                tr!(common.choose)
+            } else {
+                id
+            }
+        })
 }
 
 fn local_choices(
@@ -400,7 +442,7 @@ fn team_preview(
     let index = schema::waypoint_index(&token, true);
     ui.label(format!(
         "{}: {}",
-        tr!("起始航点"),
+        tr!(common.starting_waypoint),
         index.map_or(token.clone(), |i| format!("{i} ({token})"))
     ));
 }
@@ -442,17 +484,17 @@ fn unused_waypoint(doc: &MapDocument) -> Option<u32> {
 
 fn build_result(doc: &MapDocument, state: &Wizard) -> Result<WizardResult, &'static str> {
     if !valid_text(&state.name) {
-        return Err(tr!("名称不能为空，也不能包含逗号、分号或控制字符"));
+        return Err(tr!(triggers.name_cannot_empty_contain_commas_semicolons));
     }
     if !valid_text(&state.owner)
         || !(matches!(state.owner.as_str(), "Neutral" | "Special")
             || mission::ids(doc, Kind::House).contains(&state.owner))
     {
-        return Err(tr!("请选择有效的所属方。"));
+        return Err(tr!(triggers.choose_valid_owner));
     }
     let (min, max) = time_range();
     if !(min..=max).contains(&state.seconds) {
-        return Err(tr!("时间超出允许范围。"));
+        return Err(tr!(triggers.time_outside_allowed_range));
     }
     let mut spec = authoring::ReinforcementSpec {
         name: state.name.clone(),
@@ -465,9 +507,9 @@ fn build_result(doc: &MapDocument, state: &Wizard) -> Result<WizardResult, &'sta
     };
     if state.mode == Mode::Existing {
         let team = local_definition(doc, Kind::Team, &state.team)
-            .ok_or_else(|| tr!("请主动选择地图中已有完整定义的小队。"))?;
+            .ok_or_else(|| tr!(triggers.select_existing_complete_team_definition_map))?;
         spec.waypoint = schema::waypoint_index(&doc.ini_text(&team, "Waypoint"), true)
-            .ok_or_else(|| tr!("所选小队的起始航点无效；请先修正小队或新建小队。"))?;
+            .ok_or_else(|| tr!(triggers.selected_team_invalid_starting_waypoint_fix))?;
         if schema::parameter_error(
             doc,
             ParameterKind::Waypoint { letters: false },
@@ -475,7 +517,7 @@ fn build_result(doc: &MapDocument, state: &Wizard) -> Result<WizardResult, &'sta
         )
         .is_some()
         {
-            return Err(tr!("所选小队的起始航点不存在；请先创建该航点或新建小队。"));
+            return Err(tr!(triggers.selected_team_starting_waypoint_does));
         }
         spec.team = Some(team);
         return Ok(WizardResult {
@@ -484,21 +526,21 @@ fn build_result(doc: &MapDocument, state: &Wizard) -> Result<WizardResult, &'sta
         });
     }
     let new_waypoint = if state.create_waypoint {
-        let at = state.waypoint_cell.ok_or_else(|| {
-            tr!("请先在地图选中一个格子，再使用当前选中格；也可取消勾选并选择已有航点。")
-        })?;
+        let at = state
+            .waypoint_cell
+            .ok_or_else(|| tr!(triggers.select_map_cell_before_using_selected))?;
         if doc.check_cell(at).is_err() {
-            return Err(tr!("选中格不在地图范围内，请重新选择。"));
+            return Err(tr!(triggers.selected_cell_outside_map_select_another));
         }
         if at[0] >= 1000 {
-            return Err(tr!("航点横坐标须小于 1000"));
+            return Err(tr!(common.waypoint_x_less_than_1000));
         }
-        spec.waypoint =
-            unused_waypoint(doc).ok_or_else(|| tr!("没有可用的航点编号，请复用已有航点。"))?;
+        spec.waypoint = unused_waypoint(doc)
+            .ok_or_else(|| tr!(triggers.no_waypoint_ids_available_reuse_existing))?;
         Some(at)
     } else {
         spec.waypoint = schema::waypoint_index(&state.waypoint, false)
-            .ok_or_else(|| tr!("请选择已有入口航点，或在当前格新建入口航点。"))?;
+            .ok_or_else(|| tr!(triggers.choose_existing_entry_waypoint_create_one))?;
         if schema::parameter_error(
             doc,
             ParameterKind::Waypoint { letters: false },
@@ -506,7 +548,7 @@ fn build_result(doc: &MapDocument, state: &Wizard) -> Result<WizardResult, &'sta
         )
         .is_some()
         {
-            return Err(tr!("请选择已有入口航点，或在当前格新建入口航点。"));
+            return Err(tr!(triggers.choose_existing_entry_waypoint_create_one));
         }
         None
     };
@@ -521,7 +563,7 @@ fn build_result(doc: &MapDocument, state: &Wizard) -> Result<WizardResult, &'sta
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
         })
     {
-        return Err(tr!("请选择 1～6 种成员类型，数量须为 1～2147483647。"));
+        return Err(tr!(triggers.choose_1_6_member_types_counts));
     }
     spec.members = state
         .members
@@ -531,14 +573,12 @@ fn build_result(doc: &MapDocument, state: &Wizard) -> Result<WizardResult, &'sta
     if state.reuse_script {
         spec.script = Some(
             local_definition(doc, Kind::Script, &state.script)
-                .ok_or_else(|| tr!("请主动选择地图中已有完整定义的脚本。"))?,
+                .ok_or_else(|| tr!(triggers.select_existing_complete_script_definition))?,
         );
     } else if !(new_waypoint.is_some() && spec.waypoint == 0)
         && schema::parameter_error(doc, ParameterKind::Waypoint { letters: false }, "0").is_some()
     {
-        return Err(tr!(
-            "默认脚本需要航点 0（A）；请先创建该航点，或复用已有脚本。"
-        ));
+        return Err(tr!(triggers.default_script_requires_waypoint_0_create));
     }
     Ok(WizardResult { spec, new_waypoint })
 }

@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn map_loading_progress_follows_language_changes_without_restarting_the_job() {
+    use crate::i18n::{self, Language};
+    let (mut view, root) = view();
+    view.loading = true;
+    view.stage = "解析地图与地形图像…";
+    let mut harness = egui_kittest::Harness::<MapView>::builder()
+        .with_context_setup(setup)
+        .with_accessibility_check(false)
+        .with_size([1200., 600.])
+        .build_ui_state(|ui, view| view.start_screen(ui, "D:/YR"), view);
+    for (language, label) in [
+        (Language::English, "Parsing map and terrain images…"),
+        (Language::Chinese, "解析地图与地形图像…"),
+    ] {
+        let _language = i18n::enter(language);
+        harness.run_steps(2);
+        harness.get_by_label(label);
+    }
+    drop(harness);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn layer_visibility_rows_toggle_the_view_without_editing_the_map() {
     use crate::i18n::{self, Language, tr};
     for language in [Language::Chinese, Language::English] {
@@ -16,7 +39,7 @@ fn layer_visibility_rows_toggle_the_view_without_editing_the_map() {
             .build_ui_state(|ui, view| view.inspector(ui), view);
         harness.run();
         let role = egui::accesskit::Role::CheckBox;
-        let label = tr!("地图边界线");
+        let label = tr!(map.map_boundaries);
         let initial = harness.state().editor.map_boundaries;
         let row = harness.get_by_role_and_label(role, label);
         assert!(
@@ -54,8 +77,8 @@ fn cliff_palette_keeps_long_labels_aligned_in_a_compact_dock() {
             .with_pixels_per_point(1.75)
             .build_ui_state(|ui, view| view.toolbox(ui), view);
         harness.run();
-        let left = harness.get_by_label(tr!("填高地")).rect();
-        let right = harness.get_by_label(tr!("修正悬崖高度"));
+        let left = harness.get_by_label(tr!(terrain.fill_high_ground)).rect();
+        let right = harness.get_by_label(tr!(workspace.repair_cliff_heights));
         let rect = right.rect();
         assert!(
             left.right() <= rect.left() && rect.right() <= 248. && rect.height() <= 27.,
@@ -389,18 +412,21 @@ fn random_map_controls_follow_landscape_and_resource_availability_in_both_langua
             view.borrow_mut().workbench.random_options.terrain.map_type = landscape;
             harness.run();
             for (label, enabled) in [
-                ("水域规模", landscape != 0),
-                ("区域连通程度", matches!(landscape, 3 | 4)),
-                ("区域大小", matches!(landscape, 3 | 4)),
-                ("树林数量", true),
-                ("矿区分散程度", true),
+                (crate::i18n::tr!(map.water_amount), landscape != 0),
+                (
+                    crate::i18n::tr!(map.region_connectivity),
+                    matches!(landscape, 3 | 4),
+                ),
+                (
+                    crate::i18n::tr!(map.region_size),
+                    matches!(landscape, 3 | 4),
+                ),
+                (crate::i18n::tr!(map.tree_amount), true),
+                (crate::i18n::tr!(map.resource_field_spread), true),
             ] {
                 assert_eq!(
                     harness
-                        .get_by_role_and_label(
-                            egui::accesskit::Role::Slider,
-                            crate::i18n::text(label)
-                        )
+                        .get_by_role_and_label(egui::accesskit::Role::Slider, label)
                         .accesskit_node()
                         .is_disabled(),
                     !enabled,
@@ -409,29 +435,41 @@ fn random_map_controls_follow_landscape_and_resource_availability_in_both_langua
             }
         }
         harness
-            .get_by_label(crate::i18n::text("生成矿石资源"))
+            .get_by_label(crate::i18n::tr!(map.generate_ore_resources))
             .click_accesskit();
         harness.run();
         assert!(!view.borrow().workbench.random_options.ore);
         harness
-            .get_by_label(crate::i18n::text("生成中立城镇"))
+            .get_by_label(crate::i18n::tr!(map.generate_neutral_towns))
             .click_accesskit();
         harness.run();
         assert!(view.borrow().workbench.random_options.terrain.urban_enabled);
         assert!(
             !harness
-                .get_by_role_and_label(egui::accesskit::Role::Slider, crate::i18n::text("城镇规模"))
+                .get_by_role_and_label(
+                    egui::accesskit::Role::Slider,
+                    crate::i18n::tr!(map.town_size)
+                )
                 .accesskit_node()
                 .is_disabled()
         );
         for (label, role) in [
-            ("矿区分散程度", egui::accesskit::Role::Slider),
-            ("资源丰度", egui::accesskit::Role::Slider),
-            ("保留生成的宝石", egui::accesskit::Role::CheckBox),
+            (
+                crate::i18n::tr!(map.resource_field_spread),
+                egui::accesskit::Role::Slider,
+            ),
+            (
+                crate::i18n::tr!(map.resource_abundance),
+                egui::accesskit::Role::Slider,
+            ),
+            (
+                crate::i18n::tr!(map.keep_generated_gems),
+                egui::accesskit::Role::CheckBox,
+            ),
         ] {
             assert!(
                 harness
-                    .get_by_role_and_label(role, crate::i18n::text(label))
+                    .get_by_role_and_label(role, label)
                     .accesskit_node()
                     .is_disabled()
             );
@@ -485,19 +523,19 @@ fn start_screen_keeps_map_actions_centered_and_opens_creation_forms() {
                 .is_none()
         );
         for label in [
-            tr!("新建地图…"),
-            tr!("打开地图…"),
-            tr!("新建随机地图…"),
-            tr!("选择资源与地图…"),
+            tr!(workspace.new_map),
+            tr!(workspace.open_map),
+            tr!(common.new_random_map),
+            tr!(workspace.choose_assets_map),
         ] {
             let rect = harness.get_by_label(label).rect();
             assert!((rect.center().x - 450.).abs() < 1., "{label} {rect:?}");
         }
-        harness.get_by_label(tr!("新建随机地图…")).click();
+        harness.get_by_label(tr!(common.new_random_map)).click();
         harness.run();
         assert!(harness.state().workbench.random_map);
         harness.state_mut().workbench.random_map = false;
-        harness.get_by_label(tr!("新建地图…")).click();
+        harness.get_by_label(tr!(workspace.new_map)).click();
         harness.run();
         assert!(harness.state().workbench.new_map);
         drop(harness);
@@ -522,8 +560,8 @@ fn action_bar_keeps_tools_on_one_row_and_terrain_menu_activates_brush() {
         for width in [1280., 1230., 980., 900., 800.] {
             harness.set_size(egui::vec2(width, 600.));
             harness.run();
-            let play = harness.get_by_label(tr!("试玩")).rect();
-            let publish = harness.get_by_label(tr!("发布地图")).rect();
+            let play = harness.get_by_label(tr!(common.playtest)).rect();
+            let publish = harness.get_by_label(tr!(common.publish_map)).rect();
             assert!(
                 (0.0..=8.0).contains(&(publish.left() - play.right()))
                     && (0.0..=12.0).contains(&(width - publish.right()))
@@ -538,24 +576,24 @@ fn action_bar_keeps_tools_on_one_row_and_terrain_menu_activates_brush() {
             )));
             assert!(shapes.iter().any(|s| matches!(
                 &s.shape, egui::Shape::Text(t)
-                if t.galley.text() == tr!("发布地图")
+                if t.galley.text() == tr!(common.publish_map)
                     && publish.intersect(s.clip_rect)
                         .contains_rect(t.galley.rect.translate(t.pos.to_vec2()))
             )));
-            let mut previous = harness.get_by_label(tr!("重做")).rect();
+            let mut previous = harness.get_by_label(tr!(common.redo)).rect();
             for label in [
-                tr!("选择"),
-                tr!("框选"),
-                tr!("移动"),
-                tr!("地形"),
-                tr!("吸管"),
-                tr!("对象"),
-                tr!("矿石"),
-                tr!("宝石"),
-                tr!("航点"),
-                tr!("隧道"),
-                tr!("擦除"),
-                tr!("地形工具 ▾"),
+                tr!(common.select),
+                tr!(common.region),
+                tr!(common.move_label),
+                tr!(common.terrain),
+                tr!(common.picker),
+                tr!(common.objects),
+                tr!(common.ore),
+                tr!(common.gems),
+                tr!(common.waypoints),
+                tr!(common.tunnel),
+                tr!(common.erase),
+                tr!(terrain.terrain_tools),
             ] {
                 let rect = harness.get_by_label(label).rect();
                 assert!(
@@ -567,9 +605,9 @@ fn action_bar_keeps_tools_on_one_row_and_terrain_menu_activates_brush() {
                 previous = rect;
             }
         }
-        harness.get_by_label(tr!("地形工具 ▾")).click();
+        harness.get_by_label(tr!(terrain.terrain_tools)).click();
         harness.run();
-        harness.get_by_label(tr!("围合悬崖 C")).click();
+        harness.get_by_label(tr!(terrain.cliff_outline_c)).click();
         harness.run();
         assert_eq!(harness.state().editor.tool, crate::editing::Tool::Terrain);
         assert_eq!(
@@ -605,18 +643,18 @@ fn document_history_icons_match_toolbar_buttons_in_each_history_state() {
             );
         harness.run();
         for history_state in 0..3 {
-            let menu = harness.get_by_label(tr!("文件")).rect();
-            let help = harness.get_by_label(tr!("帮助")).rect();
+            let menu = harness.get_by_label(tr!(common.file)).rect();
+            let help = harness.get_by_label(tr!(common.help)).rect();
             assert!((menu.center().y - help.center().y).abs() < 1.);
-            let reference = harness.get_by_label(tr!("打开")).rect();
+            let reference = harness.get_by_label(tr!(common.open)).rect();
             assert!(reference.top() >= menu.bottom());
             for label in [
-                tr!("打开"),
-                tr!("保存"),
-                tr!("撤销"),
-                tr!("重做"),
-                tr!("发布地图"),
-                tr!("试玩"),
+                tr!(common.open),
+                tr!(common.save),
+                tr!(common.undo),
+                tr!(common.redo),
+                tr!(common.publish_map),
+                tr!(common.playtest),
             ] {
                 let rect = harness.get_by_label(label).rect();
                 assert!(
@@ -629,13 +667,13 @@ fn document_history_icons_match_toolbar_buttons_in_each_history_state() {
                 0 => {
                     assert!(
                         harness
-                            .get_by_label(tr!("撤销"))
+                            .get_by_label(tr!(common.undo))
                             .accesskit_node()
                             .is_disabled()
                     );
                     assert!(
                         harness
-                            .get_by_label(tr!("重做"))
+                            .get_by_label(tr!(common.redo))
                             .accesskit_node()
                             .is_disabled()
                     );
@@ -651,20 +689,20 @@ fn document_history_icons_match_toolbar_buttons_in_each_history_state() {
                 1 => {
                     assert!(
                         !harness
-                            .get_by_label(tr!("撤销"))
+                            .get_by_label(tr!(common.undo))
                             .accesskit_node()
                             .is_disabled()
                     );
-                    harness.get_by_label(tr!("撤销")).click();
+                    harness.get_by_label(tr!(common.undo)).click();
                 }
                 _ => {
                     assert!(
                         !harness
-                            .get_by_label(tr!("重做"))
+                            .get_by_label(tr!(common.redo))
                             .accesskit_node()
                             .is_disabled()
                     );
-                    harness.get_by_label(tr!("重做")).click();
+                    harness.get_by_label(tr!(common.redo)).click();
                 }
             }
             harness.run();
@@ -691,7 +729,7 @@ fn language_settings_switch_both_ways_without_changing_map_or_draft() {
             let _language = i18n::enter(i18n::selected(ui.ctx()));
             ui.horizontal(|ui| view.toolbar(ui, "D:/YR"));
             ui.add(egui::TextEdit::singleline(&mut draft).id_salt("language-draft"))
-                .accessible_name(i18n::tr!("地图名称"));
+                .accessible_name(i18n::tr!(common.map_name));
         });
     harness.get_by_label("文件");
     harness.get_by_label("设置").click();
@@ -819,7 +857,9 @@ fn map_settings_tabs_stay_inside_the_viewport_without_document_writes() {
                     (settled.width() - resized.width()).abs() <= 1.,
                     "resized settings keep growing: {resized:?} -> {settled:?}"
                 );
-                harness.get_by_label(crate::i18n::text("基本信息")).click();
+                harness
+                    .get_by_label(crate::i18n::tr!(settings.basic_information))
+                    .click();
                 harness.run();
                 for group in ra2_map_document::map_information::Group::ALL
                     .into_iter()
@@ -891,8 +931,12 @@ fn unsaved_map_actions_stay_visible_after_resizing() {
                 .unwrap();
             let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
             assert!(bounds.contains_rect(modal), "{modal:?} outside {bounds:?}");
-            let [discard, cancel, save] = [tr!("丢弃修改"), tr!("取消"), tr!("保存并继续")]
-                .map(|label| harness.get_by_label(label).rect());
+            let [discard, cancel, save] = [
+                tr!(workspace.discard_changes),
+                tr!(common.cancel),
+                tr!(workspace.save_continue),
+            ]
+            .map(|label| harness.get_by_label(label).rect());
             for action in [discard, cancel, save] {
                 assert!(modal.contains_rect(action), "{action:?} outside {modal:?}");
                 assert!(action.height() >= 34.);
@@ -904,7 +948,7 @@ fn unsaved_map_actions_stay_visible_after_resizing() {
                 assert!(discard.right() < cancel.left());
             }
         }
-        harness.get_by_label(tr!("取消")).click();
+        harness.get_by_label(tr!(common.cancel)).click();
         harness.run();
         drop(harness);
         assert!(view.pending.is_none());
@@ -1098,7 +1142,7 @@ fn resource_settings_controls_stay_inside_viewport_after_resize() {
             "remembered settings width is too small: {dialog:?}"
         );
         let add = harness
-            .get_by_label(crate::i18n::text("添加素材文件夹…"))
+            .get_by_label(crate::i18n::tr!(settings.add_asset_folder))
             .rect();
         assert!(
             dialog.contains_rect(add),

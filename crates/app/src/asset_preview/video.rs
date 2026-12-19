@@ -20,7 +20,7 @@ pub(super) struct VideoState {
     resolved_name: String,
     source: String,
     info: VideoInfo,
-    fallback_note: Option<String>,
+    fallback_note: Option<crate::i18n::LocalizedString>,
     worker: video_worker::Service,
     pending: Option<u64>,
     target: usize,
@@ -77,24 +77,24 @@ impl VideoState {
         match operation {
             VideoOp::Play => ensure!(
                 visible && self.has_picture() && !self.seek_clock_held && !self.failed,
-                "Video play requires a ready picture and visible resources page"
+                tr!(media.video_play_requires_ready_picture_visible)
             ),
             VideoOp::Seek { frame } => ensure!(
                 (*frame as usize) < self.info.frame_count,
-                "Video frame exceeds actual frame count"
+                tr!(media.video_frame_exceeds_actual_frame_count)
             ),
             VideoOp::Volume { volume } => ensure!(
                 volume.is_finite() && (0. ..=1.).contains(volume),
-                "Video volume must be finite and 0..1"
+                tr!(media.video_volume_finite_0_1)
             ),
             VideoOp::Track { index: Some(index) } => ensure!(
                 self.info
                     .audio_tracks
                     .iter()
                     .any(|t| t.track_index == *index as usize),
-                "Unknown video audio track index"
+                tr!(media.unknown_video_audio_track_index)
             ),
-            VideoOp::Retry => anyhow::bail!("Video file retry requires browser context"),
+            VideoOp::Retry => anyhow::bail!(tr!(media.video_file_retry_requires_browser_context)),
             _ => {}
         }
         match operation {
@@ -447,8 +447,9 @@ impl VideoState {
                 }
                 let output = match video_output::VideoOutput::new(
                     ctx.clone(),
-                    NonZero::new(chunk.sample_rate).context("Invalid movie sample rate")?,
-                    NonZero::new(chunk.channels).context("Invalid movie channel count")?,
+                    NonZero::new(chunk.sample_rate)
+                        .context(tr!(media.invalid_movie_sample_rate))?,
+                    NonZero::new(chunk.channels).context(tr!(media.invalid_movie_channel_count))?,
                     chunk.start_sample_frame,
                 ) {
                     Ok(output) => output,
@@ -581,7 +582,7 @@ impl VideoState {
             ensure!(
                 size.iter()
                     .all(|side| *side <= ctx.input(|input| input.max_texture_side)),
-                "Movie exceeds device texture dimensions"
+                tr!(media.movie_exceeds_device_texture_dimensions)
             );
             self.frame = picture.index;
             self.upload = Some(picture);
@@ -681,9 +682,9 @@ fn fit_video_slider(ui: &mut egui::Ui, label: &str, max_value: Option<&str>) {
 // Paths and codec errors often contain long tokens without spaces. Normal word
 // wrapping can still grow a ScrollArea; explicit hard wrapping keeps all text
 // readable inside the existing panel instead of creating a hidden horizontal tail.
-fn video_message(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+fn video_message(ui: &mut egui::Ui, text: impl ToString, color: egui::Color32) {
     let mut job = egui::text::LayoutJob::simple(
-        text.to_owned(),
+        text.to_string(),
         egui::TextStyle::Small.resolve(ui.style()),
         color,
         ui.available_width(),
@@ -698,16 +699,22 @@ impl Browser {
             self.selection
                 .as_ref()
                 .is_some_and(|s| s.kind == AssetKind::Video),
-            "Video command requires video file mode"
+            tr!(media.video_command_requires_video_file_mode)
         );
         if matches!(operation, VideoOp::Retry) {
-            ensure!(self.request_id.is_none(), "Video initialization is pending");
-            let selection = self.selection.clone().context("No video selection")?;
+            ensure!(
+                self.request_id.is_none(),
+                tr!(media.video_initialization_pending)
+            );
+            let selection = self
+                .selection
+                .clone()
+                .context(tr!(media.no_video_selection))?;
             self.submit_selection(selection, false);
         } else {
             self.video_view
                 .as_ref()
-                .context("Video not initialized")?
+                .context(tr!(media.video_not_initialized))?
                 .state_mut()
                 .command(operation, self.preview_visible)?;
         }
@@ -754,7 +761,7 @@ impl Browser {
                             .show(ui, |ui| {
                                 video_message(ui, error, egui::Color32::LIGHT_RED);
                             });
-                        ui.button(tr!("重试所选资源")).clicked()
+                        ui.button(tr!(common.retry_selected_asset)).clicked()
                     } else {
                         false
                     };
@@ -785,9 +792,9 @@ impl Browser {
             // Keep the placeholder in the canvas and in the accessibility tree.
             // Direct painter text would be invisible to screen readers.
             let message = if pending {
-                tr!("正在读取资源…")
+                tr!(common.reading_assets)
             } else {
-                tr!("视频尚未加载。")
+                tr!(media.no_video_loaded)
             };
             ui.put(
                 egui::Rect::from_center_size(
@@ -816,9 +823,9 @@ impl Browser {
                         // must not reshuffle the rows as playback changes state.
                         ui.columns(2, |columns| {
                             let label = if view.playing {
-                                tr!("暂停")
+                                tr!(common.pause)
                             } else {
-                                tr!("播放")
+                                tr!(common.play)
                             };
                             let size = egui::vec2(
                                 columns[0].available_width(),
@@ -843,15 +850,16 @@ impl Browser {
                                 columns[1].spacing().interact_size.y,
                             );
                             if columns[1]
-                                .add_sized(size, egui::Button::new(tr!("停止")).wrap())
+                                .add_sized(size, egui::Button::new(tr!(media.stop)).wrap())
                                 .clicked()
                                 && let Err(error) = view.command(&VideoOp::Stop, true)
                             {
                                 self.error = Some(format!("{error:#}"));
                             }
-                            for (column, label, direction) in
-                                [(0, tr!("上一帧"), -1isize), (1, tr!("下一帧"), 1)]
-                            {
+                            for (column, label, direction) in [
+                                (0, tr!(common.previous_frame), -1isize),
+                                (1, tr!(common.next_frame), 1),
+                            ] {
                                 let ui = &mut columns[column];
                                 if ui
                                     .add_sized(
@@ -877,20 +885,20 @@ impl Browser {
                             .width(ui.available_width())
                             .truncate()
                             .selected_text(view.track.map_or_else(
-                                || tr!("静音").to_string(),
-                                |track| tr!("音轨 {index}", index = track + 1),
+                                || tr!(media.muted).to_string(),
+                                |track| tr!(media.audio_track_index, index = track + 1),
                             ))
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut track_choice, None, tr!("静音"));
+                                ui.selectable_value(&mut track_choice, None, tr!(media.muted));
                                 for track in &view.info.audio_tracks {
                                     ui.selectable_value(
                                         &mut track_choice,
                                         Some(track.track_index),
-                                        format!(
-                                            "{} · {} Hz · {} ch",
-                                            track.track_index + 1,
-                                            track.sample_rate,
-                                            track.channels
+                                        tr!(
+                                            media.index_rate_hz_channels_ch,
+                                            index = track.track_index + 1,
+                                            rate = track.sample_rate,
+                                            channels = track.channels
                                         ),
                                     );
                                 }
@@ -905,12 +913,12 @@ impl Browser {
                         {
                             self.error = Some(format!("{error:#}"));
                         }
-                        fit_video_slider(ui, tr!("音量"), None);
+                        fit_video_slider(ui, tr!(media.volume), None);
                         let mut volume = view.volume;
                         if ui
                             .add(
                                 egui::Slider::new(&mut volume, 0.0..=1.0)
-                                    .text(tr!("音量"))
+                                    .text(tr!(media.volume))
                                     .show_value(false),
                             )
                             .changed()
@@ -919,10 +927,10 @@ impl Browser {
                             self.error = Some(format!("{error:#}"));
                         }
                         let last = view.info.frame_count.saturating_sub(1);
-                        fit_video_slider(ui, tr!("帧"), Some(&last.to_string()));
+                        fit_video_slider(ui, tr!(common.frame), Some(&last.to_string()));
                         let mut frame = view.frame;
                         if ui
-                            .add(egui::Slider::new(&mut frame, 0..=last).text(tr!("帧")))
+                            .add(egui::Slider::new(&mut frame, 0..=last).text(tr!(common.frame)))
                             .changed()
                             && let Err(error) = view.command(
                                 &VideoOp::Seek {
@@ -945,10 +953,13 @@ impl Browser {
                     if let Some(error) = view.audio_error.clone() {
                         video_message(
                             ui,
-                            &tr!("音频设备错误，视频静音继续：{error}", error = error),
+                            tr!(
+                                media.audio_device_error_video_continues_muted,
+                                error = error
+                            ),
                             egui::Color32::YELLOW,
                         );
-                        if ui.button(tr!("重试音频设备")).clicked()
+                        if ui.button(tr!(media.retry_audio_device)).clicked()
                             && let Err(error) = view.command(&VideoOp::RetryAudio, true)
                         {
                             self.error = Some(format!("{error:#}"));
@@ -961,19 +972,21 @@ impl Browser {
                     ui.add(egui::Label::new(egui::RichText::new(&source).small()).truncate())
                         .on_hover_text(&source);
                     if view.fallback_note.is_some() || !view.info.warnings.is_empty() {
-                        ui.collapsing(tr!("警告"), |ui| {
-                            if let Some(note) = &view.fallback_note {
-                                video_message(ui, note, ui.visuals().weak_text_color());
-                            }
-                            for warning in &view.info.warnings {
-                                video_message(ui, warning, ui.visuals().weak_text_color());
-                            }
-                        });
+                        egui::CollapsingHeader::new(tr!(media.warning))
+                            .id_salt("video-warnings")
+                            .show(ui, |ui| {
+                                if let Some(note) = &view.fallback_note {
+                                    video_message(ui, note, ui.visuals().weak_text_color());
+                                }
+                                for warning in &view.info.warnings {
+                                    video_message(ui, warning, ui.visuals().weak_text_color());
+                                }
+                            });
                     }
                     if let Some(output) = &view.output {
                         let status = output.status();
                         ui.small(tr!(
-                            "音频缓冲 {seconds} s · 欠载 {count}",
+                            media.audio_buffer_seconds_underruns_count,
                             seconds = format!("{:.2}", status.pending_seconds),
                             count = status.underruns
                         ));
@@ -1013,7 +1026,7 @@ impl Browser {
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                tr!("正在加载真实游戏资源…"),
+                tr!(common.loading_game_assets),
                 egui::FontId::proportional(14.),
                 egui::Color32::LIGHT_GRAY,
             );

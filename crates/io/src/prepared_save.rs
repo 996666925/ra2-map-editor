@@ -3,6 +3,7 @@ use crate::{editor_io::*, publication::Publisher};
 use anyhow::{Result, ensure};
 use ra2_map_assets::{map_resources::MapResources, profile::Revision};
 use ra2_map_document::document::Snapshot;
+use ra2_map_i18n::tr;
 use std::path::{Path, PathBuf};
 
 pub struct PreparedSave {
@@ -40,7 +41,7 @@ impl PreparedSave {
         );
         ensure!(
             Stamp::file(&path)? == expected,
-            "Target changed since the document was loaded"
+            tr!(files.target_changed_since_document_loaded)
         );
         let bytes = snapshot.bytes()?;
         let resources = source
@@ -62,8 +63,10 @@ impl PreparedSave {
         if save_as && target_sidecar.is_some() {
             ensure!(
                 MapResources::read(&path)? == resources,
-                "Target map has different resource configuration: {}",
-                path.display()
+                tr!(
+                    files.target_map_different_resource_configuration,
+                    path = path.display()
+                )
             );
         }
         let revision = directory
@@ -102,12 +105,12 @@ impl PreparedSave {
         let _dialect = vera20k_core::rules::ares_switch::read_ares_way(self.reads_ares);
         ensure!(
             Stamp::file(&MapResources::sidecar(&self.path))? == self.target_sidecar,
-            "Target resource sidecar changed after preparation"
+            tr!(files.target_resource_sidecar_changed_after)
         );
         if let Some((path, stamp)) = &self.source_sidecar {
             ensure!(
                 Stamp::file(path)? == *stamp,
-                "Source resource configuration changed after preparation"
+                tr!(files.source_resource_configuration_changed_after)
             );
         }
         if let (Some(directory), Some(revision)) = (&self.directory, &self.revision) {
@@ -136,7 +139,7 @@ impl PreparedSave {
                 )
                 .err()
             })
-            .map(|e| format!("版本记录写入失败：{e:#}"));
+            .map(|e| tr!(files.failed_write_version_history_e, e = format!("{e:#}")));
         Ok(Saved { stamp, warning })
     }
     pub fn target(&self) -> &Path {

@@ -1,6 +1,7 @@
 //! Exact single-file exports share preparation and fingerprint-checked publication.
 use crate::editor_io::{Saved, Stamp};
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use std::{io::Write, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,24 +63,27 @@ impl PreparedExport {
     pub fn apply(self) -> Result<Saved> {
         ensure!(
             Stamp::file(&self.path)? == self.expected,
-            "Export target changed after preparation"
+            tr!(files.export_target_changed_after_preparation)
         );
-        let parent = self.path.parent().context("Export path has no parent")?;
+        let parent = self
+            .path
+            .parent()
+            .context(tr!(files.export_path_no_parent))?;
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
         temp.write_all(&self.bytes)?;
         temp.as_file().sync_all()?;
         ensure!(
             Stamp::file(&self.path)? == self.expected,
-            "Export target changed before publication"
+            tr!(files.export_target_changed_before_publication)
         );
         if self.expected.is_none() {
             temp.persist_noclobber(&self.path)
                 .map_err(|e| e.error)
-                .context("Publish export without replacing an existing file")?;
+                .context(tr!(files.publish_export_without_replacing_existing))?;
         } else {
             temp.persist(&self.path)
                 .map_err(|e| e.error)
-                .context("Publish prepared export")?;
+                .context(tr!(files.publish_prepared_export))?;
         }
         Ok(Saved {
             stamp: Stamp::bytes(&self.bytes),

@@ -342,7 +342,7 @@ pub(super) fn finish(
     let mut p = shape.geometry(doc, scene, base)?;
     ensure!(
         p.edits.contains_key(&start),
-        "请从悬崖边缘或已有坡道入口拖动"
+        tr!(landscape.drag_cliff_edge_existing_ramp_entrance)
     );
     let old = recover(doc, scene, p.edits.keys().copied(), base);
     let mut included = BTreeSet::new();
@@ -364,14 +364,14 @@ pub(super) fn finish(
             let Some(union) = shape.union(other) else {
                 ensure!(
                     !q.edits.keys().any(|at| p.edits.contains_key(at)),
-                    "坡向不兼容，不能切断已有坡道"
+                    tr!(landscape.incompatible_slope_direction_existing_ramp)
                 );
                 continue;
             };
             let next = union.geometry(doc, scene, base)?;
             ensure!(
                 q.edits.keys().all(|at| next.edits.contains_key(at)),
-                "坡道方向不兼容，无法完整衔接已有入口"
+                tr!(landscape.ramp_direction_incompatible_existing)
             );
             shape = union;
             p = next;
@@ -384,14 +384,17 @@ pub(super) fn finish(
     }
     let mut touched = !included.is_empty();
     for (&at, &v) in &p.edits {
-        let id = tile(scene, v.tile).context("坡道编号无效")?;
+        let id = tile(scene, v.tile).with_context(|| tr!(landscape.invalid_ramp_id))?;
         let s = scene.palette.templates[&(id, 0)].cells[usize::from(v.sub)].unwrap();
         if s.slope == 0 {
-            ensure!(value(doc, scene, at).level == v.level, "坡道两侧高度不匹配");
+            ensure!(
+                value(doc, scene, at).level == v.level,
+                tr!(landscape.heights_either_side_ramp_do_not)
+            );
         }
         touched |= cliff(scene, value(doc, scene, at), at).is_some();
     }
-    ensure!(touched, "请放置在悬崖边界或已有坡道入口");
+    ensure!(touched, tr!(landscape.place_ramp_cliff_edge_existing_ramp));
     // A ramp replaces the flat water under its footprint cell by cell.
     // Normalize those cells for preflight while retaining the real heights
     // and occupancy. Shoreline templates still require complete replacement.
@@ -423,7 +426,10 @@ pub(super) fn finish(
     // generic plateau authoring still protects existing entrances.
     for &at in p.edits.keys() {
         if let Some(e) = end_at(doc, scene, at) {
-            ensure!(e.base == base, "已有坡道基准高度不匹配");
+            ensure!(
+                e.base == base,
+                tr!(landscape.existing_ramp_different_base_height)
+            );
             let old = value(doc, scene, at);
             if old == p.edits[&at] {
                 continue;

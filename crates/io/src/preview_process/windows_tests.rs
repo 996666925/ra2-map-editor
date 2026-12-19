@@ -43,6 +43,7 @@ fn pipe_response_cap_is_checked_at_the_length_header() {
 
 #[test]
 fn pipe_rejects_invalid_response_caps_before_writing() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     for kind in [
         PreviewWorkerKind::BuildingActivity,
         PreviewWorkerKind::Picture,
@@ -174,6 +175,7 @@ fn assert_exited(handle: &OwnedHandle) {
 #[test]
 #[ignore = "requires compiled preview_process_fixture; actual Windows process and memory limits"]
 fn isolated_process_enforces_protocol_timeout_cancel_memory_and_cleanup() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let positive = tempfile::tempdir().unwrap();
     let marker = positive.path().join("descendant-positive");
     assert!(
@@ -360,6 +362,7 @@ fn isolated_process_enforces_protocol_timeout_cancel_memory_and_cleanup() {
 #[test]
 #[ignore = "requires compiled preview_process_fixture; actual Windows process and pipe limits"]
 fn isolated_process_enforces_per_request_caps_for_both_profiles() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     for kind in [
         PreviewWorkerKind::BuildingActivity,
         PreviewWorkerKind::Picture,

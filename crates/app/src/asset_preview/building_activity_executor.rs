@@ -23,17 +23,23 @@ pub(super) struct InputSnapshot {
 
 impl InputSnapshot {
     fn open_request(&self, id: &str, cancelled: &dyn Fn() -> bool) -> Result<WorkerRequest> {
-        ensure!(!cancelled(), "Building activity opening cancelled");
+        ensure!(
+            !cancelled(),
+            tr!(object_preview.building_activity_opening_cancelled)
+        );
         ensure!(
             self.map.len() <= ra2_map_assets::building_activity_worker::MAX_MAP_BYTES,
-            "Published map exceeds building activity input limit"
+            tr!(object_preview.published_map_exceeds_building_activity)
         );
         let _dialect = read_ares_way(self.reads_ares);
         let ini = IniFile::from_bytes(&self.map)?;
         let multiplayer = ini
             .section_or_empty("Basic")
             .read_bool("MultiplayerOnly", false);
-        ensure!(!cancelled(), "Building activity opening cancelled");
+        ensure!(
+            !cancelled(),
+            tr!(object_preview.building_activity_opening_cancelled)
+        );
         Ok(WorkerRequest::Open {
             source: Box::new(WorkerSource::from(&self.source)),
             map: self.map.to_vec(),
@@ -123,7 +129,8 @@ impl SessionFactory for ProcessFactory {
     fn open(&mut self, request: &Request, cancelled: &dyn Fn() -> bool) -> Result<Self::Session> {
         let open = request.input.open_request(&request.id, cancelled)?;
         BuildingActivityProcess::start(
-            &std::env::current_exe().context("Locate editor for isolated building preview")?,
+            &std::env::current_exe()
+                .context(tr!(object_preview.locate_editor_isolated_building_preview))?,
             PreviewProcessLimits::default(),
             &open,
             cancelled,
@@ -169,9 +176,12 @@ impl<F: SessionFactory> CachedExecutor<F> {
     ) -> Result<BuildingActivitySample> {
         ensure!(
             request.tick <= ra2_map_assets::building_animation_clock::MAX_BUILDING_ANIMATION_TICKS,
-            "Building activity tick exceeds request limit"
+            tr!(object_preview.building_activity_tick_exceeds_request_limit)
         );
-        ensure!(!cancelled(), "Building activity sampling cancelled");
+        ensure!(
+            !cancelled(),
+            tr!(object_preview.building_activity_sampling_cancelled)
+        );
         if !self.cached.as_ref().is_some_and(|cached| {
             Arc::ptr_eq(&cached.input, &request.input)
                 && cached.id.eq_ignore_ascii_case(&request.id)
@@ -186,7 +196,7 @@ impl<F: SessionFactory> CachedExecutor<F> {
         }
         self.cached
             .as_mut()
-            .context("Building activity session missing")?
+            .context(tr!(object_preview.building_activity_session_missing))?
             .session
             .sample(request, cancelled)
     }
@@ -264,7 +274,7 @@ mod tests {
                 .open_request("GAPOWR", &|| true)
                 .unwrap_err()
                 .to_string()
-                .contains("cancelled")
+                .contains(tr!(object_preview.building_activity_opening_cancelled))
         );
     }
     #[derive(Default)]

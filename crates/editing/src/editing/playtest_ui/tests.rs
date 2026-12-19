@@ -283,7 +283,7 @@ fn compact_playtest_keeps_the_last_recovery_action_reachable() {
             .with_size([360., 400.])
             .build_ui(|ui| editor.playtest_controls(ui));
         harness.run();
-        let resolve = tr!("标记为已处理");
+        let resolve = tr!(playtest.mark_resolved);
         assert_eq!(harness.get_all_by_label(resolve).count(), 12);
         harness
             .get_all_by_label(resolve)
@@ -292,7 +292,7 @@ fn compact_playtest_keeps_the_last_recovery_action_reachable() {
             .scroll_to_me();
         harness.run();
         let rect = harness.get_all_by_label(resolve).last().unwrap().rect();
-        let start = harness.get_by_label(tr!("启动试玩")).rect();
+        let start = harness.get_by_label(tr!(playtest.launch_playtest)).rect();
         assert!(
             rect.left() >= 0.
                 && rect.top() >= 0.

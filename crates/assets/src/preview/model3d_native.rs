@@ -672,7 +672,10 @@ fn charge(used: &mut usize, amount: usize, limit: usize, label: &str) -> Result<
     Ok(())
 }
 fn check(cancelled: &dyn Fn() -> bool) -> Result<()> {
-    ensure!(!cancelled(), "Native capture cancelled / 已取消");
+    ensure!(
+        !cancelled(),
+        ra2_map_i18n::tr!(model.native_capture_cancelled)
+    );
     Ok(())
 }
 

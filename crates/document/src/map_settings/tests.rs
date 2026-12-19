@@ -488,12 +488,23 @@ fn crop_cannot_erase_waypoints_bridges_or_unrepresentable_script_destinations() 
     .unwrap();
     doc.commit("edge rectangle");
     let p = plan(&doc, opts, &Footprints::new()).unwrap();
-    assert!(
-        p.summary
-            .affected
-            .iter()
-            .any(|a| a.blocking && a.source.starts_with("Actions/RECT"))
-    );
+    let affected = p
+        .summary
+        .affected
+        .iter()
+        .find(|a| a.blocking && a.source.starts_with("Actions/RECT"))
+        .unwrap();
+    let original = serde_json::to_string(affected).unwrap();
+    assert_eq!(affected.display_source(), affected.source);
+    {
+        let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
+        assert!(
+            affected
+                .display_source()
+                .starts_with("Actions/RECT: Action 40")
+        );
+        assert_eq!(serde_json::to_string(affected).unwrap(), original);
+    }
     assert!(!p.can_apply());
 }
 

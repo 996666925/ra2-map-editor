@@ -2,6 +2,7 @@
 use super::*;
 use crate::editor_io::{same_destination, validate};
 use ra2_map_document::document::Snapshot;
+use ra2_map_i18n::tr;
 use std::{
     fs,
     io::{self, Write},
@@ -19,11 +20,11 @@ impl Publisher {
         ensure!(
             path.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("zip")),
-            "发布文件需要使用 .zip 扩展名"
+            tr!(files.published_file_use_zip_extension)
         );
         ensure!(
             !source.is_some_and(|p| same_destination(p, path)),
-            "发布路径不能覆盖原地图"
+            tr!(files.publication_path_cannot_overwrite_original)
         );
         let expected = fingerprint(path)?;
         let parent = path
@@ -48,10 +49,13 @@ impl Publisher {
         drop(scene);
         let map = validate(&bytes)?;
         crate::wasm_mission::verify_map(&map.ini)?;
-        let (_, install) = self.cached.as_ref().context("地图资源尚未加载")?;
+        let (_, install) = self
+            .cached
+            .as_ref()
+            .context(tr!(common.map_resources_not_loaded))?;
         ensure!(
             *install.revision == revision,
-            "资源已变化，请刷新地图后重试"
+            tr!(files.resources_changed_refresh_map_try_again)
         );
         let scratch = tempfile::tempdir()?;
         let files = install.package_files(&map, scratch.path())?;
@@ -59,10 +63,10 @@ impl Publisher {
             .unwrap_or(path)
             .file_stem()
             .and_then(|s| s.to_str())
-            .context("无效的地图文件名")?
+            .context(tr!(files.invalid_map_filename))?
             .trim_start_matches('.');
         // The launcher skips hidden entries, including a hidden map.
-        ensure!(!stem.is_empty(), "无效的地图文件名");
+        ensure!(!stem.is_empty(), tr!(files.invalid_map_filename));
         let map_name = format!("{stem}.yrm");
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
         let mut zip = ZipWriter::new(temp.as_file_mut());
@@ -72,23 +76,24 @@ impl Publisher {
         zip.write_all(&bytes)?;
         for (name, input) in &files {
             safe_name(name)?;
-            let mut file = fs::File::open(input).with_context(|| format!("读取发布素材 {name}"))?;
+            let mut file = fs::File::open(input)
+                .with_context(|| tr!(files.reading_asset_publication_name, name = name))?;
             let len = file.metadata()?.len();
             zip.start_file(name, options.large_file(len >= u64::from(u32::MAX)))?;
             ensure!(
                 io::copy(&mut file, &mut zip)? == len,
-                "打包期间素材已变化：{name}"
+                tr!(files.asset_changed_during_packaging_name, name = name)
             );
         }
         zip.finish()?.sync_all()?;
         ensure!(
             read_config()? == resources,
-            "地图资源配置已变化，请刷新后重新发布"
+            tr!(files.map_resource_configuration_changed_refresh)
         );
         self.check_profile_with_resources(directory, resources.as_ref(), Some(&revision.id()))?;
         ensure!(
             fingerprint(path)? == expected,
-            "发布期间目标文件已变化，已保留现有文件"
+            tr!(files.destination_changed_during_publication)
         );
         if expected.is_some() {
             temp.persist(path)
@@ -96,7 +101,7 @@ impl Publisher {
             temp.persist_noclobber(path)
         }
         .map_err(|e| e.error)
-        .context("写入地图压缩包失败")?;
+        .context(tr!(files.failed_write_map_archive))?;
         Ok(files.len())
     }
 }
@@ -114,7 +119,7 @@ fn safe_name(name: &str) -> Result<()> {
             && !part.contains(['\\', ':', '\0'])
             && !part.ends_with(['.', ' '])
             && !part.eq_ignore_ascii_case("mod.ini")),
-        "无法发布此文件名：{name}"
+        tr!(files.cannot_publish_filename_name, name = name)
     );
     Ok(())
 }

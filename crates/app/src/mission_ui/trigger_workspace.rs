@@ -218,9 +218,11 @@ impl MissionUi {
         match inline::show(ctx, doc, scene, &mut dialog) {
             Some(inline::Response::Cancel) => {}
             Some(inline::Response::Create) => {
-                match editor.edit_document(scene, "新建关联定义并回填", |doc| {
-                    mission::inline::create_and_bind(doc, &dialog.slot, &dialog.spec)
-                }) {
+                match editor.edit_document(
+                    scene,
+                    crate::i18n::source!(triggers.create_link_related_definition),
+                    |doc| mission::inline::create_and_bind(doc, &dialog.slot, &dialog.spec),
+                ) {
                     Ok(id) => {
                         self.kind = dialog.slot.source_kind;
                         self.selected = dialog.slot.source_id.clone();
@@ -234,7 +236,8 @@ impl MissionUi {
                             self.trigger.logic.selected
                                 [usize::from(dialog.slot.field != "Events")] = row;
                         }
-                        self.message = tr!("关联定义已创建并回填，可整笔撤销。").into();
+                        self.message =
+                            tr!(triggers.related_definition_created_assigned_undo).into();
                         if dialog.edit_after {
                             self.navigate(editor, dialog.spec.kind, id);
                         }
@@ -290,13 +293,13 @@ impl MissionUi {
         } else {
             self.message = if scene.mission_definitions.contains(kind, &id) {
                 tr!(
-                    "{arg0} {arg1} 来自 {source}，固定定义只读，可在地图新建同 ID 覆盖。",
+                    mission.source_fixed_definitions_read_add_same,
                     arg0 = crate::i18n::text(kind.label()),
                     arg1 = id,
                     source = scene.mission_definitions.source
                 )
             } else {
-                tr!("找不到关联定义：{id}", id = id)
+                tr!(triggers.referenced_definition_not_found_id, id = id)
             };
         }
     }
@@ -363,7 +366,7 @@ impl MissionUi {
         &mut self,
         editor: &mut Editor,
         scene: &MapScene,
-        label: &str,
+        history_label: &str,
         command: impl FnOnce(&mut MapDocument) -> anyhow::Result<String>,
     ) {
         if editor.gesture_active() || !self.settle_trigger(editor, scene) {
@@ -382,7 +385,8 @@ impl MissionUi {
                     .cloned()
                     .map(|record| (id, record))
             });
-        match editor.edit_document(scene, label, command) {
+        // Keep the source key in undo history so it follows later language changes.
+        match editor.edit_document(scene, history_label, command) {
             Ok(id) => {
                 if let Some((object, before)) = selected_object
                     && editor
@@ -393,7 +397,7 @@ impl MissionUi {
                     editor.select(Some(object));
                 }
                 self.selected = id;
-                self.message = label.into();
+                self.message = crate::i18n::text(history_label).into();
                 self.load(editor);
             }
             Err(error) => self.message = format!("{error:#}"),
@@ -415,14 +419,19 @@ impl MissionUi {
             &mut self.trigger.wizard,
         ) {
             let previous = self.selected.clone();
-            self.trigger_command(editor, scene, tr!("创建增援任务"), |doc| {
-                doc.atomic(|doc| {
-                    if let Some(at) = result.new_waypoint {
-                        doc.waypoint(result.spec.waypoint, at)?;
-                    }
-                    authoring::create_reinforcement(doc, &result.spec)
-                })
-            });
+            self.trigger_command(
+                editor,
+                scene,
+                crate::i18n::source!(triggers.create_reinforcement_mission),
+                |doc| {
+                    doc.atomic(|doc| {
+                        if let Some(at) = result.new_waypoint {
+                            doc.waypoint(result.spec.waypoint, at)?;
+                        }
+                        authoring::create_reinforcement(doc, &result.spec)
+                    })
+                },
+            );
             if self.selected != previous {
                 self.trigger.section = Some("Actions");
             } else {
@@ -437,7 +446,7 @@ impl MissionUi {
                 && !matches!(self.trigger.section, Some("Reuse" | "Graph"));
             let was_open = self.trigger.browser_open || needs_creation;
             let before = self.selected.clone();
-            let response = egui::CollapsingHeader::new(tr!("触发器列表与新建"))
+            let response = egui::CollapsingHeader::new(tr!(triggers.triggers_templates))
                 .id_salt("trigger-sidebar-narrow")
                 .open(Some(was_open))
                 .show(ui, |ui| {
@@ -479,8 +488,8 @@ impl MissionUi {
                     ui.allocate_exact_size(egui::vec2(6.0, height), egui::Sense::drag());
                 let response = response
                     .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
-                    .on_hover_text(tr!("拖动调整列表宽度，双击恢复默认"))
-                    .accessible_name(tr!("调整触发器列表宽度"));
+                    .on_hover_text(tr!(triggers.drag_resize_list_double_click_reset))
+                    .accessible_name(tr!(triggers.resize_trigger_list));
                 let color = if response.hovered() || response.dragged() {
                     ui.visuals().selection.stroke.color
                 } else {
@@ -515,13 +524,13 @@ impl MissionUi {
     fn trigger_jump_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for (key, label) in [
-                ("Events", tr!("触发条件")),
-                ("Actions", tr!("执行动作")),
-                ("Bindings", tr!("地图绑定")),
-                ("Settings", tr!("设置与诊断")),
-                ("Copy", tr!("复制与难度")),
-                ("Graph", tr!("引用关系图")),
-                ("Reuse", tr!("复用与模板")),
+                ("Events", tr!(triggers.events)),
+                ("Actions", tr!(triggers.actions)),
+                ("Bindings", tr!(triggers.map_bindings)),
+                ("Settings", tr!(triggers.settings_diagnostics)),
+                ("Copy", tr!(triggers.copy_difficulties)),
+                ("Graph", tr!(triggers.reference_graph)),
+                ("Reuse", tr!(triggers.reuse_templates)),
             ] {
                 if ui
                     .selectable_label(self.trigger.section.unwrap_or("Events") == key, label)
@@ -544,13 +553,13 @@ impl MissionUi {
         let top = ui.cursor().top();
         let total = mission::ids(editor.document().unwrap(), Kind::Trigger).len();
         ui.horizontal(|ui| {
-            ui.strong(tr!("触发器"));
+            ui.strong(tr!(triggers.trigger));
             ui.weak(total.to_string());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add_enabled(
                         !self.selected.is_empty(),
-                        egui::Button::new(tr!("定位当前")),
+                        egui::Button::new(tr!(triggers.reveal_current)),
                     )
                     .clicked()
                 {
@@ -565,21 +574,21 @@ impl MissionUi {
             let width = (ui.available_width() - 70.0).max(80.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.trigger.search)
-                    .hint_text(tr!("搜索名称、ID、事件或动作…"))
+                    .hint_text(tr!(triggers.search_name_id_event_action))
                     .desired_width(width),
             )
-            .accessible_name(tr!("搜索触发器"));
+            .accessible_name(tr!(triggers.search_triggers));
             let filter_label = if self.trigger.owner.is_empty() && !self.trigger.issues_only {
-                tr!("筛选").to_owned()
+                tr!(common.filter).to_owned()
             } else {
-                format!("{} •", tr!("筛选"))
+                format!("{} •", tr!(common.filter))
             };
             ui.menu_button(filter_label, |ui| {
                 control_spacing(ui);
                 let owners = mission::ids(editor.document().unwrap(), Kind::House);
                 egui::ComboBox::from_id_salt("trigger-owner-filter")
                     .selected_text(if self.trigger.owner.is_empty() {
-                        tr!("全部所属方")
+                        tr!(triggers.all_houses)
                     } else {
                         &self.trigger.owner
                     })
@@ -589,15 +598,15 @@ impl MissionUi {
                         ui.selectable_value(
                             &mut self.trigger.owner,
                             String::new(),
-                            tr!("全部所属方"),
+                            tr!(triggers.all_houses),
                         );
                         for owner in owners {
                             ui.selectable_value(&mut self.trigger.owner, owner.clone(), &owner);
                         }
                         ui.selectable_value(&mut self.trigger.owner, "Neutral".into(), "Neutral");
                     });
-                ui.checkbox(&mut self.trigger.issues_only, tr!("只看错误与警告"));
-                if ui.button(tr!("清除筛选")).clicked() {
+                ui.checkbox(&mut self.trigger.issues_only, tr!(triggers.errors_warnings));
+                if ui.button(tr!(triggers.clear_filter)).clicked() {
                     self.trigger.search.clear();
                     self.trigger.owner.clear();
                     self.trigger.issues_only = false;
@@ -608,7 +617,7 @@ impl MissionUi {
         let create_width = ui
             .painter()
             .layout_no_wrap(
-                tr!("＋ 新建触发器").into(),
+                tr!(triggers.add_trigger_button).into(),
                 egui::TextStyle::Button.resolve(ui.style()),
                 ui.visuals().text_color(),
             )
@@ -633,7 +642,7 @@ impl MissionUi {
                     });
                 ui.add_enabled(
                     !editor.gesture_active(),
-                    egui::Button::new(tr!("＋ 新建触发器"))
+                    egui::Button::new(tr!(triggers.add_trigger_button))
                         .min_size(egui::vec2(create_width, CONTROL_HEIGHT)),
                 )
                 .on_hover_text(crate::i18n::text(self.trigger.template.hint()))
@@ -657,22 +666,27 @@ impl MissionUi {
                 .and_then(|name| name.strip_prefix('['))
                 .and_then(|name| name.split_once(']'))
                 .map(|(path, _)| path.to_owned());
-                self.trigger_command(editor, scene, tr!("新建触发器"), |doc| {
-                    doc.atomic(|doc| {
-                        let id = authoring::create(doc, template)?;
-                        if let Some(group) = group {
-                            authoring::batch_edit(
-                                doc,
-                                std::slice::from_ref(&id),
-                                &authoring::BatchEdit {
-                                    group: Some(group),
-                                    ..Default::default()
-                                },
-                            )?;
-                        }
-                        Ok(id)
-                    })
-                });
+                self.trigger_command(
+                    editor,
+                    scene,
+                    crate::i18n::source!(triggers.create_trigger),
+                    |doc| {
+                        doc.atomic(|doc| {
+                            let id = authoring::create(doc, template)?;
+                            if let Some(group) = group {
+                                authoring::batch_edit(
+                                    doc,
+                                    std::slice::from_ref(&id),
+                                    &authoring::BatchEdit {
+                                        group: Some(group),
+                                        ..Default::default()
+                                    },
+                                )?;
+                            }
+                            Ok(id)
+                        })
+                    },
+                );
             }
             self.trigger.search.clear();
             self.trigger.owner.clear();
@@ -692,7 +706,7 @@ impl MissionUi {
             .map(|entry| (entry.id.clone(), entry.label.clone()))
             .collect();
         ui.small(tr!(
-            "显示 {shown} / {total} 个",
+            triggers.showing_shown_total,
             shown = entries.len(),
             total = catalog.len()
         ));
@@ -751,22 +765,25 @@ impl MissionUi {
         if self.selected.is_empty()
             || !mission::ids(editor.document().unwrap(), Kind::Trigger).contains(&self.selected)
         {
-            ui.heading(tr!("制作一个触发器"));
-            ui.label(tr!("1. 在左侧选择模板并新建。"));
-            ui.label(tr!("2. 设置触发条件，按顺序添加动作。"));
-            ui.label(tr!("3. 需要格子或对象事件时，在下方直接绑定地图。"));
+            ui.heading(tr!(triggers.create_trigger_wizard));
+            ui.label(tr!(triggers.value_1_choose_template_left_create_trigger));
+            ui.label(tr!(triggers.value_2_set_events_add_actions_order));
+            ui.label(tr!(triggers.value_3_cell_object_events_bind_targets));
             return None;
         }
         let compact = ui.available_width() < 600.;
         if !compact {
             ui.horizontal_wrapped(|ui| {
-                ui.heading(tr!("触发器设置"));
+                ui.heading(tr!(triggers.trigger_settings));
                 ui.weak(&self.selected);
-                if ui.button(tr!("复制为新触发器")).clicked() {
+                if ui.button(tr!(triggers.duplicate_trigger)).clicked() {
                     let id = self.selected.clone();
-                    self.trigger_command(editor, scene, tr!("复制触发器"), |doc| {
-                        authoring::duplicate(doc, &id)
-                    });
+                    self.trigger_command(
+                        editor,
+                        scene,
+                        crate::i18n::source!(triggers.copy_trigger),
+                        |doc| authoring::duplicate(doc, &id),
+                    );
                 }
             });
         }
@@ -776,8 +793,8 @@ impl MissionUi {
         }
         if !compact {
             ui.horizontal_wrapped(|ui| {
-                ui.small(tr!("修改自动生效 · 支持撤销 / 重做"));
-                let cancel = ui.button(tr!("取消本次输入"));
+                ui.small(tr!(triggers.changes_apply_automatically_undo_redo));
+                let cancel = ui.button(tr!(common.cancel_current_input));
                 self.completion.cancel_button(&cancel);
                 if cancel.clicked() {
                     self.load(editor);
@@ -790,11 +807,11 @@ impl MissionUi {
             if fields.len() >= 8 {
                 let before = fields.clone();
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(tr!("名称")).on_hover_text(&self.selected);
+                    ui.label(tr!(common.name)).on_hover_text(&self.selected);
                     let cancel_width = if compact {
                         ui.painter()
                             .layout_no_wrap(
-                                tr!("取消本次输入").into(),
+                                tr!(common.cancel_current_input).into(),
                                 egui::TextStyle::Button.resolve(ui.style()),
                                 ui.visuals().text_color(),
                             )
@@ -816,7 +833,7 @@ impl MissionUi {
                                 (ui.available_width() - 50. - cancel_width).max(120.),
                             ),
                         )
-                        .accessible_name(tr!("触发器名称"))
+                        .accessible_name(tr!(triggers.trigger_name))
                         .changed()
                     {
                         if name.is_empty() || name.contains([',', ';', '\r', '\n', '\0']) {
@@ -827,14 +844,14 @@ impl MissionUi {
                         }
                     }
                     if compact {
-                        let cancel = ui.button(tr!("取消本次输入"));
+                        let cancel = ui.button(tr!(common.cancel_current_input));
                         self.completion.cancel_button(&cancel);
                         cancel_compact = cancel.clicked();
                     }
                 });
                 if !compact || self.trigger.section == Some("Settings") {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(tr!("所属方"));
+                        ui.label(tr!(common.house));
                         let choices = choices::references(
                             ui.ctx(),
                             Kind::House,
@@ -852,9 +869,9 @@ impl MissionUi {
                             ui.make_persistent_id("owner"),
                             &mut fields[0],
                             &owners,
-                            tr!("触发器所属方"),
+                            tr!(triggers.trigger_house),
                         );
-                        binary_flag(ui, &mut fields[3], tr!("启用"), true);
+                        binary_flag(ui, &mut fields[3], tr!(common.enable), true);
                     });
                 }
                 if fields != before {
@@ -863,16 +880,16 @@ impl MissionUi {
                 if self.trigger.invalid_name.is_some() {
                     ui.colored_label(
                         egui::Color32::LIGHT_RED,
-                        tr!("名称不能为空，且不能含逗号、分号或换行。"),
+                        tr!(triggers.name_required_cannot_contain_commas),
                     );
                 }
             } else {
                 ui.colored_label(
                     egui::Color32::YELLOW,
-                    tr!("触发器头格式不完整，请在高级设置中编辑原文。"),
+                    tr!(triggers.incomplete_trigger_header_edit_raw_data),
                 );
                 if compact {
-                    let cancel = ui.button(tr!("取消本次输入"));
+                    let cancel = ui.button(tr!(common.cancel_current_input));
                     self.completion.cancel_button(&cancel);
                     cancel_compact = cancel.clicked();
                 }
@@ -890,7 +907,7 @@ impl MissionUi {
                 .max_height(ui.available_height())
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    egui::CollapsingHeader::new(tr!("批量颜色标记"))
+                    egui::CollapsingHeader::new(tr!(triggers.batch_color_markers))
                         .id_salt("batch-trigger-colors")
                         .show(ui, |ui| {
                             let selected = self.trigger.organizer.selected.clone();
@@ -906,10 +923,15 @@ impl MissionUi {
                         &mut self.trigger.organizer,
                     ) {
                         let current = self.selected.clone();
-                        self.trigger_command(editor, scene, tr!("批量修改触发器"), |doc| {
-                            authoring::batch_edit(doc, &ids, &patch)?;
-                            Ok(current)
-                        });
+                        self.trigger_command(
+                            editor,
+                            scene,
+                            crate::i18n::source!(triggers.batch_edit_triggers),
+                            |doc| {
+                                authoring::batch_edit(doc, &ids, &patch)?;
+                                Ok(current)
+                            },
+                        );
                     }
                 });
         } else if page == "Copy" {
@@ -926,8 +948,11 @@ impl MissionUi {
                         &mut self.trigger.copy_options,
                     ) {
                         let id = self.selected.clone();
-                        self.trigger_command(editor, scene, tr!("复制触发器"), |doc| {
-                            match request {
+                        self.trigger_command(
+                            editor,
+                            scene,
+                            crate::i18n::source!(triggers.copy_trigger),
+                            |doc| match request {
                                 organizer::CopyRequest::MigratedVariant(preview) => {
                                     mission::difficulty::apply(doc, &preview)
                                 }
@@ -940,8 +965,8 @@ impl MissionUi {
                                 } => {
                                     authoring::duplicate_variant(doc, &id, difficulty, dependencies)
                                 }
-                            }
-                        });
+                            },
+                        );
                     }
                 });
         } else if page == "Bindings" {
@@ -958,7 +983,7 @@ impl MissionUi {
                 .max_height(ui.available_height())
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    egui::CollapsingHeader::new(tr!("颜色标记"))
+                    egui::CollapsingHeader::new(tr!(triggers.color_markers))
                         .id_salt("single-trigger-colors")
                         .show(ui, |ui| {
                             let selected = [self.selected.clone()].into_iter().collect();
@@ -973,7 +998,10 @@ impl MissionUi {
                     for key in ["Events", "Actions"] {
                         egui::CollapsingHeader::new(key).show(ui, |ui| {
                             ui.text_edit_multiline(self.draft.entry(key.into()).or_default())
-                                .accessible_name(format!("{key} {}", tr!("原文（含数量字段）")));
+                                .accessible_name(format!(
+                                    "{key} {}",
+                                    tr!(common.raw_text_including_count)
+                                ));
                         });
                     }
                 });
@@ -1030,8 +1058,7 @@ impl MissionUi {
         command: markers::Command,
     ) {
         let current = self.selected.clone();
-        let label = crate::i18n::text(command.history_label());
-        self.trigger_command(editor, scene, label, |doc| {
+        self.trigger_command(editor, scene, command.history_label(), |doc| {
             command.apply(doc)?;
             Ok(current)
         });
@@ -1072,13 +1099,15 @@ impl MissionUi {
         let result = (|| -> anyhow::Result<()> {
             match action {
                 reuse::Action::Import(package, options) => {
-                    let id = editor.edit_document(scene, "导入触发器逻辑包", |doc| {
-                        package.import(doc, &options)
-                    })?;
+                    let id = editor.edit_document(
+                        scene,
+                        crate::i18n::source!(triggers.import_trigger_logic_package),
+                        |doc| package.import(doc, &options),
+                    )?;
                     self.selected = id;
                     self.load(editor);
                     self.trigger.section = Some("Events");
-                    self.message = tr!("逻辑包已导入，可整笔撤销。").into();
+                    self.message = tr!(triggers.logic_package_imported_undo_restores_entire).into();
                 }
                 reuse::Action::SaveTemplate(name) => {
                     let package = mission::portable::Package::export(
@@ -1093,12 +1122,12 @@ impl MissionUi {
                         &self.selected,
                     )?;
                     if let Some(path) = rfd::FileDialog::new()
-                        .add_filter(tr!("触发器逻辑包"), &["r2logic"])
+                        .add_filter(tr!(triggers.trigger_logic_package), &["r2logic"])
                         .set_file_name("trigger.r2logic")
                         .save_file()
                     {
                         library::export_file(&path, &package.to_bytes()?)?;
-                        self.trigger.reuse.message = tr!("逻辑包已导出。").into();
+                        self.trigger.reuse.message = tr!(triggers.logic_package_exported).into();
                     }
                 }
             }
@@ -1110,7 +1139,7 @@ impl MissionUi {
     }
 
     fn trigger_advanced(&mut self, ui: &mut egui::Ui, editor: &mut Editor, scene: &MapScene) {
-        egui::CollapsingHeader::new(tr!("高级设置与原文"))
+        egui::CollapsingHeader::new(tr!(triggers.advanced_settings_raw_data))
             .id_salt(("trigger-advanced", &self.selected))
             .show(ui, |ui| {
                 let raw = self.draft.entry("Triggers".into()).or_default();
@@ -1118,15 +1147,18 @@ impl MissionUi {
                 if fields.len() >= 8 {
                     let before = fields.clone();
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(tr!("适用难度"));
-                        for (index, label) in [(4, tr!("简单")), (5, tr!("普通")), (6, tr!("困难"))]
-                        {
+                        ui.label(tr!(triggers.difficulty));
+                        for (index, label) in [
+                            (4, tr!(common.easy)),
+                            (5, tr!(common.normal)),
+                            (6, tr!(common.hard)),
+                        ] {
                             binary_flag(ui, &mut fields[index], label, false);
                         }
-                        binary_flag(ui, &mut fields[7], tr!("占领时转移"), false);
+                        binary_flag(ui, &mut fields[7], tr!(triggers.transfer_capture), false);
                     });
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(tr!("链接触发器"));
+                        ui.label(tr!(common.linked_trigger));
                         let choices = choices::references(
                             ui.ctx(),
                             Kind::Trigger,
@@ -1138,7 +1170,7 @@ impl MissionUi {
                             ui.make_persistent_id("linked-trigger"),
                             &mut fields[1],
                             &choices,
-                            tr!("链接触发器"),
+                            tr!(common.linked_trigger),
                             180.,
                         );
                     });
@@ -1146,41 +1178,51 @@ impl MissionUi {
                         *raw = fields.join(",");
                     }
                 }
-                ui.label(tr!("触发器原文"));
+                ui.label(tr!(triggers.raw_trigger_data));
                 ui.text_edit_singleline(raw)
-                    .accessible_name(tr!("触发器原文"));
+                    .accessible_name(tr!(triggers.raw_trigger_data));
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(tr!("目标 ID"));
+                    ui.label(tr!(common.target_id));
                     ui.text_edit_singleline(&mut self.rename_id)
-                        .accessible_name(tr!("触发器目标 ID"));
-                    if ui.button(tr!("重命名并迁移引用")).clicked() {
+                        .accessible_name(tr!(triggers.target_trigger_id));
+                    if ui.button(tr!(common.rename_migrate_references)).clicked() {
                         let (old, new) = (self.selected.clone(), self.rename_id.clone());
-                        self.trigger_command(editor, scene, tr!("重命名触发器"), |doc| {
-                            mission::graph::rename(doc, Kind::Trigger, &old, &new)?;
-                            Ok(new)
-                        });
+                        self.trigger_command(
+                            editor,
+                            scene,
+                            crate::i18n::source!(triggers.rename_trigger),
+                            |doc| {
+                                mission::graph::rename(doc, Kind::Trigger, &old, &new)?;
+                                Ok(new)
+                            },
+                        );
                     }
                 });
-                if ui.button(tr!("删除触发器…")).clicked() {
+                if ui.button(tr!(triggers.delete_trigger_menu)).clicked() {
                     self.trigger.deleting = true;
                 }
                 if self.trigger.deleting {
                     ui.colored_label(
                         egui::Color32::YELLOW,
-                        tr!("删除触发器及其未使用的标签？已有地图绑定或其他引用时会阻止删除。"),
+                        tr!(triggers.delete_trigger_unused_tags_existing_map),
                     );
                     ui.horizontal(|ui| {
-                        if ui.button(tr!("确认删除触发器")).clicked() {
+                        if ui.button(tr!(triggers.confirm_trigger_deletion)).clicked() {
                             let id = self.selected.clone();
-                            self.trigger_command(editor, scene, tr!("删除触发器"), |doc| {
-                                authoring::delete(doc, &id)?;
-                                Ok(mission::ids(doc, Kind::Trigger)
-                                    .first()
-                                    .cloned()
-                                    .unwrap_or_default())
-                            });
+                            self.trigger_command(
+                                editor,
+                                scene,
+                                crate::i18n::source!(triggers.delete_trigger),
+                                |doc| {
+                                    authoring::delete(doc, &id)?;
+                                    Ok(mission::ids(doc, Kind::Trigger)
+                                        .first()
+                                        .cloned()
+                                        .unwrap_or_default())
+                                },
+                            );
                         }
-                        if ui.button(tr!("保留触发器")).clicked() {
+                        if ui.button(tr!(triggers.keep_trigger)).clicked() {
                             self.trigger.deleting = false;
                         }
                     });
@@ -1195,25 +1237,30 @@ impl MissionUi {
         scene: &MapScene,
         cell: Option<Cell>,
     ) -> Option<Cell> {
-        ui.strong(tr!("③ 重复方式与地图绑定"));
-        ui.small(tr!("格子和对象通过标签关联触发器；定时事件无需绑定地图。"));
+        ui.strong(tr!(triggers.value_3_repetition_map_bindings));
+        ui.small(tr!(triggers.cells_objects_link_triggers_through_tags));
         let tags = authoring::tags(editor.document().unwrap(), &self.selected);
         if !tags.contains(&self.trigger.tag) {
             self.trigger.tag = tags.first().cloned().unwrap_or_default();
         }
         if tags.is_empty() {
-            if ui.button(tr!("创建关联标签")).clicked() {
+            if ui.button(tr!(triggers.create_linked_tag)).clicked() {
                 let id = self.selected.clone();
-                self.trigger_command(editor, scene, tr!("创建触发器标签"), |doc| {
-                    authoring::ensure_tag(doc, &id)?;
-                    Ok(id)
-                });
+                self.trigger_command(
+                    editor,
+                    scene,
+                    crate::i18n::source!(triggers.create_trigger_tag),
+                    |doc| {
+                        authoring::ensure_tag(doc, &id)?;
+                        Ok(id)
+                    },
+                );
             }
             return None;
         }
         let mut jump = None;
         ui.horizontal_wrapped(|ui| {
-            ui.label(tr!("关联标签"));
+            ui.label(tr!(triggers.attached_tag));
             egui::ComboBox::from_id_salt("trigger-active-tag")
                 .selected_text(&self.trigger.tag)
                 .show_ui(ui, |ui| {
@@ -1233,9 +1280,9 @@ impl MissionUi {
                         .show_ui(ui, |ui| {
                             crate::mission_ui::picker_spacing(ui);
                             for (token, label) in [
-                                ("0", tr!("执行一次")),
-                                ("1", tr!("等待全部关联对象")),
-                                ("2", tr!("重复执行")),
+                                ("0", tr!(triggers.once)),
+                                ("1", tr!(triggers.wait_all_attached_objects)),
+                                ("2", tr!(triggers.repeating)),
                             ] {
                                 ui.selectable_value(&mut fields[0], token.into(), label);
                             }
@@ -1246,9 +1293,13 @@ impl MissionUi {
                 }
             }
         });
-        ui.checkbox(&mut self.trigger.replace, tr!("替换目标已有的绑定"));
+        ui.checkbox(
+            &mut self.trigger.replace,
+            tr!(triggers.replace_existing_bindings),
+        );
         ui.horizontal_wrapped(|ui| {
-            if ui.button(tr!("从地图绑定格子")).clicked() && self.settle_trigger(editor, scene)
+            if ui.button(tr!(triggers.pick_cell_bind)).clicked()
+                && self.settle_trigger(editor, scene)
             {
                 self.trigger.binding = Some(BindingPick {
                     tag: self.trigger.tag.clone(),
@@ -1256,7 +1307,8 @@ impl MissionUi {
                     replace: self.trigger.replace,
                 });
             }
-            if ui.button(tr!("从地图绑定对象")).clicked() && self.settle_trigger(editor, scene)
+            if ui.button(tr!(triggers.pick_object_bind)).clicked()
+                && self.settle_trigger(editor, scene)
             {
                 self.trigger.binding = Some(BindingPick {
                     tag: self.trigger.tag.clone(),
@@ -1265,7 +1317,10 @@ impl MissionUi {
                 });
             }
             if ui
-                .add_enabled(cell.is_some(), egui::Button::new(tr!("绑定当前格")))
+                .add_enabled(
+                    cell.is_some(),
+                    egui::Button::new(tr!(triggers.bind_current_cell)),
+                )
                 .clicked()
             {
                 let (id, tag, replace) = (
@@ -1273,16 +1328,21 @@ impl MissionUi {
                     self.trigger.tag.clone(),
                     self.trigger.replace,
                 );
-                self.trigger_command(editor, scene, tr!("绑定触发器格子"), |doc| {
-                    authoring::bind(doc, &tag, cell.unwrap(), None, replace)?;
-                    Ok(id)
-                });
+                self.trigger_command(
+                    editor,
+                    scene,
+                    crate::i18n::source!(triggers.bind_trigger_cell),
+                    |doc| {
+                        authoring::bind(doc, &tag, cell.unwrap(), None, replace)?;
+                        Ok(id)
+                    },
+                );
             }
             if let Some(object) = editor.selected
                 && ui
                     .add_enabled(
                         !editor.object_properties_dirty(),
-                        egui::Button::new(tr!("绑定选中对象")),
+                        egui::Button::new(tr!(triggers.bind_selected_object)),
                     )
                     .clicked()
             {
@@ -1291,15 +1351,20 @@ impl MissionUi {
                     self.trigger.tag.clone(),
                     self.trigger.replace,
                 );
-                self.trigger_command(editor, scene, tr!("绑定触发器对象"), |doc| {
-                    authoring::bind(doc, &tag, cell.unwrap_or([0, 0]), Some(object), replace)?;
-                    Ok(id)
-                });
+                self.trigger_command(
+                    editor,
+                    scene,
+                    crate::i18n::source!(triggers.bind_trigger_object),
+                    |doc| {
+                        authoring::bind(doc, &tag, cell.unwrap_or([0, 0]), Some(object), replace)?;
+                        Ok(id)
+                    },
+                );
             }
         });
         if self.trigger.binding.is_some() && editor.object_properties_dirty() {
             self.trigger.binding = None;
-            self.message = tr!("请先完成或取消对象属性输入，再绑定地图。").into();
+            self.message = tr!(triggers.finish_cancel_object_property_edit_before).into();
         }
         let report = self
             .audit
@@ -1315,8 +1380,8 @@ impl MissionUi {
                         .any(|tag| mission::same_id(Kind::Tag, tag, &r.to.1))
             })
             .collect();
-        ui.small(tr!("已绑定 {count} 处", count = bindings.len()));
-        egui::CollapsingHeader::new(tr!("查看绑定与定位"))
+        ui.small(tr!(triggers.count_bindings, count = bindings.len()));
+        egui::CollapsingHeader::new(tr!(triggers.view_bindings_locate_targets))
             .id_salt(("trigger-bindings", &self.selected))
             .show(ui, |ui| {
                 for reference in bindings {
@@ -1332,9 +1397,9 @@ impl MissionUi {
                                 .map(|r| {
                                     format!("{} {}", crate::labels::field(&r.section), r.type_id())
                                 })
-                                .unwrap_or_else(|| tr!("对象").into())
+                                .unwrap_or_else(|| tr!(common.objects).into())
                         } else {
-                            tr!("格子").into()
+                            tr!(triggers.cell).into()
                         };
                         let coordinates = reference
                             .cell
@@ -1354,9 +1419,9 @@ impl MissionUi {
                             editor.selected != Some(id) || !editor.object_properties_dirty()
                         });
                         if ui
-                            .add_enabled(can_unbind, egui::Button::new(tr!("解除绑定")))
+                            .add_enabled(can_unbind, egui::Button::new(tr!(triggers.unbind)))
                             .on_disabled_hover_text(tr!(
-                                "请先完成或取消当前任务和属性输入，并完成当前一笔。"
+                                mission.finish_cancel_mission_property_input_finish
                             ))
                             .clicked()
                         {
@@ -1365,18 +1430,24 @@ impl MissionUi {
                             self.trigger_command(
                                 editor,
                                 scene,
-                                tr!("解除触发器绑定"),
+                                crate::i18n::source!(triggers.remove_trigger_binding),
                                 |doc| {
                                     if !reference.from.1.starts_with('@') {
                                         doc.set_ini("CellTags", &reference.from.1, None)?;
                                     } else {
-                                        let object = object.context("对象引用格式不正确")?;
-                                        let record = doc.record(object).context("对象不存在")?;
+                                        let object = object.context(tr!(
+                                            triggers.invalid_object_reference_format
+                                        ))?;
+                                        let record = doc
+                                            .record(object)
+                                            .context(tr!(common.object_does_not_exist))?;
                                         let column = match record.section.as_str() {
                                             "Structures" => 6,
                                             "Infantry" => 8,
                                             "Units" | "Aircraft" => 7,
-                                            _ => anyhow::bail!("对象不支持标签"),
+                                            _ => anyhow::bail!(tr!(
+                                                triggers.object_does_not_support_tags
+                                            )),
                                         };
                                         let record = record.patched(&[(column, "None".into())])?;
                                         doc.set(
@@ -1409,9 +1480,10 @@ impl MissionUi {
             })
             .collect();
         egui::CollapsingHeader::new(tr!(
-            "当前触发器诊断 · {count} 项",
+            triggers.trigger_diagnostics_count_items,
             count = diagnostics.len()
         ))
+        .id_salt(("trigger-diagnostics", &self.selected))
         .default_open(
             diagnostics
                 .iter()
@@ -1445,34 +1517,36 @@ impl MissionUi {
                 }
             }
         });
-        egui::CollapsingHeader::new(tr!("引用导航")).show(ui, |ui| {
-            let current = (Kind::Trigger, self.selected.clone());
-            for reference in report
-                .references
-                .iter()
-                .filter(|r| r.from == current || r.to == current)
-            {
-                let target =
-                    if reference.from.0 == Kind::Trigger && reference.from.1 == self.selected {
-                        &reference.to
-                    } else {
-                        &reference.from
-                    };
-                if ui
-                    .link(format!(
-                        "{} {} · {}",
-                        crate::i18n::text(target.0.label()),
-                        target.1,
-                        reference.field
-                    ))
-                    .clicked()
-                    && self.settle_trigger(editor, scene)
+        egui::CollapsingHeader::new(tr!(triggers.reference_navigation))
+            .id_salt(("trigger-references", &self.selected))
+            .show(ui, |ui| {
+                let current = (Kind::Trigger, self.selected.clone());
+                for reference in report
+                    .references
+                    .iter()
+                    .filter(|r| r.from == current || r.to == current)
                 {
-                    self.navigate(editor, target.0, target.1.clone());
-                    break;
+                    let target =
+                        if reference.from.0 == Kind::Trigger && reference.from.1 == self.selected {
+                            &reference.to
+                        } else {
+                            &reference.from
+                        };
+                    if ui
+                        .link(format!(
+                            "{} {} · {}",
+                            crate::i18n::text(target.0.label()),
+                            target.1,
+                            reference.field_label()
+                        ))
+                        .clicked()
+                        && self.settle_trigger(editor, scene)
+                    {
+                        self.navigate(editor, target.0, target.1.clone());
+                        break;
+                    }
                 }
-            }
-        });
+            });
     }
 
     pub(crate) fn binding_pick(&self) -> bool {
@@ -1482,7 +1556,7 @@ impl MissionUi {
     pub(super) fn show_binding_pick(&mut self, ctx: &egui::Context) {
         crate::ui_theme::window(
             ctx,
-            tr!("绑定触发器到地图"),
+            tr!(triggers.bind_trigger_map),
             "trigger-binding-pick",
             egui::vec2(440., 170.),
         )
@@ -1490,17 +1564,20 @@ impl MissionUi {
             control_spacing(ui);
             if let Some(pick) = &self.trigger.binding {
                 ui.label(if pick.object {
-                    tr!("点击建筑、步兵、车辆或飞机，完成后自动返回触发器。")
+                    tr!(triggers.click_building_infantry_vehicle_aircraft)
                 } else {
-                    tr!("点击要绑定的格子，完成后自动返回触发器。")
+                    tr!(triggers.click_cell_bind_return_trigger)
                 });
                 ui.small(format!("{} → {}", pick.tag, self.selected));
             }
-            ui.checkbox(&mut self.trigger.continuous, tr!("连续绑定（Esc 结束）"));
+            ui.checkbox(
+                &mut self.trigger.continuous,
+                tr!(triggers.bind_multiple_targets_esc_finish),
+            );
             if !self.message.is_empty() {
                 ui.label(&self.message);
             }
-            if ui.button(tr!("取消绑定")).clicked()
+            if ui.button(tr!(triggers.cancel_binding)).clicked()
                 || ctx.input(|i| i.key_pressed(egui::Key::Escape))
             {
                 self.trigger.binding = None;
@@ -1522,28 +1599,32 @@ impl MissionUi {
             return;
         };
         if (document, state) != (self.document, self.state) {
-            self.message = tr!("文档已变化，请返回触发器重新开始绑定。").into();
+            self.message = tr!(triggers.document_changed_return_trigger_start).into();
             self.trigger.binding = None;
             return;
         }
         if pick.object && marker.is_none() {
-            self.message = tr!("请点击支持标签的对象标记。").into();
+            self.message = tr!(triggers.click_object_marker_supports_tags).into();
             return;
         }
         if editor.object_properties_dirty() {
-            self.message = tr!("请先完成对象属性输入。").into();
+            self.message = tr!(triggers.finish_object_property_edit_first).into();
             return;
         }
         let tag = pick.tag.clone();
-        let result = editor.edit_document(scene, "绑定触发器到地图", |doc| {
-            authoring::bind(
-                doc,
-                &tag,
-                at,
-                if pick.object { marker } else { None },
-                pick.replace,
-            )
-        });
+        let result = editor.edit_document(
+            scene,
+            crate::i18n::source!(triggers.bind_trigger_map),
+            |doc| {
+                authoring::bind(
+                    doc,
+                    &tag,
+                    at,
+                    if pick.object { marker } else { None },
+                    pick.replace,
+                )
+            },
+        );
         match result {
             Ok(()) => {
                 if pick.object && marker == editor.selected {
@@ -1553,9 +1634,9 @@ impl MissionUi {
                 self.load(editor);
                 if self.trigger.continuous {
                     self.trigger.binding = Some(pick);
-                    self.message = tr!("已绑定，继续点击地图；Esc 完成。").into();
+                    self.message = tr!(triggers.target_bound_click_another_target_press).into();
                 } else {
-                    self.message = tr!("已绑定到地图，可撤销。").into();
+                    self.message = tr!(triggers.bound_map_undo_change).into();
                 }
             }
             Err(error) => self.message = format!("{error:#}"),
@@ -1571,9 +1652,9 @@ fn binary_flag(ui: &mut egui::Ui, token: &mut String, label: &str, invert: bool)
 }
 fn repeat_label(token: &str) -> &str {
     match token {
-        "0" => tr!("执行一次"),
-        "1" => tr!("等待全部关联对象"),
-        "2" => tr!("重复执行"),
+        "0" => tr!(triggers.once),
+        "1" => tr!(triggers.wait_all_attached_objects),
+        "2" => tr!(triggers.repeating),
         _ => token,
     }
 }
@@ -1606,13 +1687,13 @@ pub(super) fn opcode_picker(
             ui.add(
                 egui::TextEdit::singleline(&mut filter)
                     .id(input_id)
-                    .hint_text(tr!("搜索名称、编号、参数或说明…"))
+                    .hint_text(tr!(triggers.search_name_id_parameter_description))
                     .desired_width(f32::INFINITY),
             )
             .accessible_name(if event {
-                tr!("搜索事件")
+                tr!(triggers.search_events)
             } else {
-                tr!("搜索动作")
+                tr!(triggers.search_actions)
             });
             let common: &[i32] = if event {
                 &[13, 1, 7, 36, 37, 8, 14]
@@ -1631,9 +1712,9 @@ pub(super) fn opcode_picker(
                 let group = common.contains(&spec.id);
                 if last_group != Some(group) {
                     ui.weak(if group {
-                        tr!("常用")
+                        tr!(triggers.common)
                     } else {
-                        tr!("全部指令")
+                        tr!(triggers.all_instructions)
                     });
                     last_group = Some(group);
                 }
@@ -1653,7 +1734,7 @@ pub(super) fn opcode_picker(
                 }
             }
             if matches == 0 {
-                ui.weak(tr!("没有匹配的指令。"));
+                ui.weak(tr!(triggers.no_matching_instructions));
             }
             ui.data_mut(|data| data.insert_temp(filter_id, filter));
         });
@@ -1672,11 +1753,12 @@ fn opcode_matches(spec: &mission::schema::Opcode, query: &str) -> bool {
         return true;
     }
     format!(
-        "{} {} {} {} {}",
+        "{} {} {} {} {} {}",
         spec.id,
         spec.name,
         crate::i18n::text(spec.name),
         spec.hint,
+        crate::i18n::text(spec.hint),
         spec.parameters
             .iter()
             .map(|p| crate::i18n::text(p.label))

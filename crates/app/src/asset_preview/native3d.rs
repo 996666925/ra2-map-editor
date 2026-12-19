@@ -73,7 +73,7 @@ impl Browser {
     fn publish_native_voxel(&mut self, settings: &Settings) -> Result<()> {
         ensure!(
             !self.native3d.aircraft && self.native3d.enabled,
-            "Raw fixed voxel configuration requires enabled raw mode"
+            tr!(model.raw_fixed_voxel_configuration_requires)
         );
         // The GUI also supports native-only diagnostics after a failed free
         // decode. Its last raster metadata still supplies the real frame range.
@@ -84,7 +84,7 @@ impl Browser {
             .unwrap_or(self.native3d.frame_count);
         ensure!(
             (settings.frame as usize) < count,
-            "Frame exceeds actual primary body HVA frame count"
+            tr!(model.frame_exceeds_actual_primary_body_hva)
         );
         self.native3d.frame = settings.frame as usize;
         self.native3d.facing = settings.facing;
@@ -147,7 +147,7 @@ impl Browser {
             self.request_id = None;
             self.displayed = None;
             self.native3d.aircraft_key = None;
-            self.error = Some(tr!("VXL 依赖已失效，请重新选择资源。").into());
+            self.error = Some(tr!(model.vxl_dependencies_no_longer_valid_select).into());
             return;
         };
         // Native projection uses the committed dependency snapshot, never draft text.
@@ -189,7 +189,7 @@ impl Browser {
         self.request_id = None;
         self.displayed = None;
         self.native3d.aircraft_key = None;
-        self.error = Some(tr!("已取消固定栅格请求；点击更新对照重试。").into());
+        self.error = Some(tr!(model.fixed_raster_request_cancelled_click_update).into());
     }
 
     pub(super) fn native3d(&mut self, ui: &mut egui::Ui) {
@@ -199,109 +199,124 @@ impl Browser {
         let mut cancel = false;
         let mut panes = layout::preview_panes(ui, "native-voxel");
         if let Some(settings) = panes.settings.as_mut() {
-            egui::ScrollArea::vertical().id_salt("native-voxel-inspector")
+            egui::ScrollArea::vertical()
+                .id_salt("native-voxel-inspector")
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-                .auto_shrink([false, false]).show(settings, |ui| {
-                update |= self.native_aircraft_inspector(ui);
-                let Some(selection) = &self.selection3d else {
-                    return;
-                };
-                ui.heading(&selection.name);
-                let view = &mut self.native3d;
-                if !view.aircraft {
-                    ui.small(tr!(
-                        "锁定引擎的固定游戏栅格；仅主 VXL 原点，不含 ART 挂点和同名炮塔。"
-                    ));
-                }
-                if view.aircraft {
-                    ui.small(tr!("Fly 使用 Secondary Facing，Rocket 使用 Primary Facing；阴影固定 HVA 第 0 帧，坡面 17–20 无 VXL 阴影。"));
-                } else {
-                    ui.small(tr!(
-                        "固定比例与游戏投影，朝向使用 0–255；自由三维的相机、灯光和部件开关不影响此图。"
-                    ));
-                }
-                ui.horizontal_wrapped(|ui| {
+                .auto_shrink([false, false])
+                .show(settings, |ui| {
+                    update |= self.native_aircraft_inspector(ui);
+                    let Some(selection) = &self.selection3d else {
+                        return;
+                    };
+                    ui.heading(&selection.name);
+                    let view = &mut self.native3d;
                     if !view.aircraft {
-                        ui.label(tr!("朝向"));
-                        update |= ui.add(egui::Slider::new(&mut view.facing, 0..=255)).changed();
+                        ui.small(tr!(model.fixed_raster_pinned_engine_primary_vxl));
                     }
-                    let label = ui.label(tr!("HVA 帧"));
-                    let last = view.frame_count.saturating_sub(1);
-                    update |= ui
-                        .add(egui::DragValue::new(&mut view.frame).range(0..=last))
-                        .labelled_by(label.id)
-                        .changed();
-                    if !view.aircraft {
-                        update |= ui.checkbox(&mut view.buffered, tr!("引擎缓冲路径")).changed();
+                    if view.aircraft {
+                        ui.small(tr!(model.fly_uses_secondary_facing_rocket_uses));
+                    } else {
+                        ui.small(tr!(model.fixed_scale_game_projection_facing_0));
                     }
-                    update |= ui.button(tr!("更新对照")).clicked();
-                });
-                ui.horizontal_wrapped(|ui| {
-                    update |= ui
-                        .checkbox(&mut view.remap_enabled, tr!("阵营换色"))
-                        .changed();
-                });
-                // Keep one stable row for HSV, including when remapping is off.
-                // Adding/removing it makes all following controls jump in narrow inspectors.
-                ui.add_enabled_ui(view.remap_enabled, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        for (name, value) in ["H", "S", "V"].into_iter().zip(&mut view.remap) {
-                            ui.label(name);
-                            update |= ui.add(egui::DragValue::new(value).range(0..=255)).changed();
+                        if !view.aircraft {
+                            ui.label(tr!(common.facing));
+                            update |= ui
+                                .add(egui::Slider::new(&mut view.facing, 0..=255))
+                                .changed();
                         }
+                        let label = ui.label(tr!(model.hva_frame));
+                        let last = view.frame_count.saturating_sub(1);
+                        update |= ui
+                            .add(egui::DragValue::new(&mut view.frame).range(0..=last))
+                            .labelled_by(label.id)
+                            .changed();
+                        if !view.aircraft {
+                            update |= ui
+                                .checkbox(&mut view.buffered, tr!(model.engine_buffered_path))
+                                .changed();
+                        }
+                        update |= ui.button(tr!(model.update_comparison)).clicked();
                     });
-                });
-                if let Some(error) = &self.error {
-                    ui.colored_label(egui::Color32::LIGHT_RED, error);
-                }
-                // Preserve only the last committed diagnostics during a parameter
-                // request. Pixels are still revoked immediately by request_native3d.
-                ui.collapsing(tr!("模型来源与诊断"), |ui| {
-                    if let Some(metadata) = &view.metadata {
-                        ui.label(&metadata.view_note);
-                        ui.small(format!(
-                            "{} · {} · {} × {}",
-                            metadata.source, metadata.palette,
-                            metadata.canvas_size[0], metadata.canvas_size[1]
-                        ));
+                    ui.horizontal_wrapped(|ui| {
+                        update |= ui
+                            .checkbox(&mut view.remap_enabled, tr!(model.house_remap))
+                            .changed();
+                    });
+                    // Keep one stable row for HSV, including when remapping is off.
+                    // Adding/removing it makes all following controls jump in narrow inspectors.
+                    ui.add_enabled_ui(view.remap_enabled, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for (name, value) in ["H", "S", "V"].into_iter().zip(&mut view.remap) {
+                                ui.label(name);
+                                update |=
+                                    ui.add(egui::DragValue::new(value).range(0..=255)).changed();
+                            }
+                        });
+                    });
+                    if let Some(error) = &self.error {
+                        ui.colored_label(egui::Color32::LIGHT_RED, error);
                     }
+                    // Preserve only the last committed diagnostics during a parameter
+                    // request. Pixels are still revoked immediately by request_native3d.
+                    egui::CollapsingHeader::new(tr!(model.model_sources_diagnostics))
+                        .id_salt("native-model-diagnostics")
+                        .show(ui, |ui| {
+                            if let Some(metadata) = &view.metadata {
+                                ui.label(metadata.view_note.as_str());
+                                ui.small(format!(
+                                    "{} · {} · {} × {}",
+                                    metadata.source,
+                                    metadata.palette,
+                                    metadata.canvas_size[0],
+                                    metadata.canvas_size[1]
+                                ));
+                            }
+                        });
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(tr!(common.fit_view)).clicked() {
+                            self.camera.reset_fit();
+                        }
+                        if ui.button("1:1").clicked() {
+                            self.camera.one_to_one(ui.ctx().pixels_per_point());
+                        }
+                        ui.checkbox(
+                            &mut self.preferences.checkerboard,
+                            tr!(model.checkerboard_background),
+                        );
+                        export = ui
+                            .add_enabled(
+                                self.displayed.is_some()
+                                    && !update
+                                    && self.request_id.is_none()
+                                    && !self.exporter.busy()
+                                    && self.error.is_none(),
+                                egui::Button::new(tr!(common.export_png)),
+                            )
+                            .clicked();
+                        cancel = ui
+                            .add_enabled(
+                                self.request_id.is_some(),
+                                egui::Button::new(tr!(model.cancel_loading)),
+                            )
+                            .clicked();
+                    });
+                    let status = if self.request_id.is_some() {
+                        tr!(model.generating_fixed_game_raster).into()
+                    } else if self.exporter.busy() {
+                        tr!(common.exporting).into()
+                    } else if view
+                        .metadata
+                        .as_ref()
+                        .is_some_and(|metadata| metadata.empty)
+                    {
+                        tr!(model.current_fixed_facing_produces_empty_image).into()
+                    } else {
+                        self.export_status.clone().unwrap_or_default()
+                    };
+                    layout::status_line(ui, &status);
+                    ui.small(tr!(model.drag_pan_wheel_zoom_double_click));
                 });
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(tr!("适应视图")).clicked() {
-                        self.camera.reset_fit();
-                    }
-                    if ui.button("1:1").clicked() {
-                        self.camera.one_to_one(ui.ctx().pixels_per_point());
-                    }
-                    ui.checkbox(&mut self.preferences.checkerboard, tr!("棋盘背景"));
-                    export = ui
-                        .add_enabled(
-                            self.displayed.is_some()
-                                && !update
-                                && self.request_id.is_none()
-                                && !self.exporter.busy()
-                                && self.error.is_none(),
-                            egui::Button::new(tr!("导出 PNG…")),
-                        )
-                        .clicked();
-                    cancel = ui.add_enabled(
-                        self.request_id.is_some(), egui::Button::new(tr!("取消加载"))
-                    ).clicked();
-                });
-                let status = if self.request_id.is_some() {
-                    tr!("正在生成固定游戏栅格…").into()
-                } else if self.exporter.busy() {
-                    tr!("正在导出…").into()
-                } else if view.metadata.as_ref().is_some_and(|metadata| metadata.empty) {
-                    tr!("当前固定朝向为空白结果。").into()
-                } else {
-                    self.export_status.clone().unwrap_or_default()
-                };
-                layout::status_line(ui, &status);
-                ui.small(tr!(
-                    "拖动平移 · 滚轮缩放 · 双击适应视图；导出保留透明背景。"
-                ));
-            });
         }
         let ui = &mut panes.canvas;
         if cancel {
@@ -338,7 +353,7 @@ impl Browser {
                 [0, 0],
                 path,
             ) {
-                self.export_status = Some(tr!("导出失败：{error}", error = format!("{error:#}")));
+                self.export_status = Some(tr!(common.export_failed, error = format!("{error:#}")));
             }
         }
         if self.displayed.is_some() {
@@ -347,9 +362,9 @@ impl Browser {
             self.canvas_rect = None;
             ui.centered_and_justified(|ui| {
                 ui.label(if self.request_id.is_some() {
-                    tr!("正在生成固定游戏栅格…")
+                    tr!(model.generating_fixed_game_raster)
                 } else {
-                    tr!("固定游戏栅格暂不可用，请检查上方诊断。")
+                    tr!(model.fixed_game_raster_unavailable_check)
                 });
             });
         }

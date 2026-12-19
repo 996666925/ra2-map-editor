@@ -1,6 +1,7 @@
 //! Mission authoring over physical INI transactions. Runtime readers remain in core.
 use crate::document::{Cell, MapDocument};
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::{source, tr};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,17 +35,17 @@ impl Kind {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Basic => "任务设置",
-            Self::House => "所属方",
-            Self::Trigger => "触发器",
-            Self::Tag => "触发标签",
-            Self::CellTag => "格子标签",
-            Self::TaskForce => "特遣部队",
-            Self::Script => "脚本",
-            Self::Team => "小队",
-            Self::Variable => "局部变量",
-            Self::AiTrigger => "AI 触发器",
-            Self::Global => "全局变量",
+            Self::Basic => source!(mission.mission_settings),
+            Self::House => source!(common.house),
+            Self::Trigger => source!(triggers.trigger),
+            Self::Tag => source!(mission.trigger_tags),
+            Self::CellTag => source!(mission.cell_tags),
+            Self::TaskForce => source!(mission.task_force),
+            Self::Script => source!(triggers.script),
+            Self::Team => source!(triggers.teams),
+            Self::Variable => source!(mission.local_variables),
+            Self::AiTrigger => source!(mission.ai_triggers),
+            Self::Global => source!(mission.global_variables),
         }
     }
     pub fn registry(self) -> &'static str {
@@ -69,6 +70,34 @@ impl Kind {
         )
     }
 }
+fn validate_csv_text(value: &str, label: &str) -> Result<()> {
+    ensure!(
+        !value.trim().is_empty()
+            && !value
+                .chars()
+                .any(|c| c.is_control() || matches!(c, ',' | ';')),
+        tr!(
+            mission.label_cannot_empty_contain_commas_semicolons,
+            label = label
+        )
+    );
+    Ok(())
+}
+
+fn existing_id(doc: &MapDocument, kind: Kind, id: &str) -> Result<String> {
+    let label = ra2_map_i18n::text(kind.label());
+    validate_csv_text(id, label)?;
+    let canonical = ids(doc, kind)
+        .into_iter()
+        .find(|candidate| same_id(kind, candidate, id))
+        .with_context(|| tr!(mission.kind_does_not_exist_id, kind = label, id = id))?;
+    ensure!(
+        !kind.section_definition() || !doc.ini_entries(&canonical).is_empty(),
+        tr!(mission.missing_kind_definition_id, kind = label, id = id)
+    );
+    Ok(canonical)
+}
+
 pub fn ids(doc: &MapDocument, kind: Kind) -> Vec<String> {
     if kind == Kind::Global {
         return (0..crate::campaign::GLOBAL_COUNT)
@@ -155,7 +184,7 @@ pub fn write_fields(
         ensure!(
             id.parse::<usize>()
                 .is_ok_and(|n| n < crate::campaign::GLOBAL_COUNT),
-            "全局变量须为 0～49"
+            tr!(common.global_variable_0_49)
         );
     }
     doc.atomic(|doc| {
@@ -183,7 +212,7 @@ pub fn identifier(id: &str) -> Result<()> {
         !id.is_empty()
             && id.len() <= 23
             && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-        "ID 须为 1～23 位 ASCII 字母、数字或下划线"
+        tr!(mission.use_1_23_ascii_letters_digits)
     );
     ensure!(
         ![
@@ -220,7 +249,7 @@ pub fn identifier(id: &str) -> Result<()> {
         ]
         .iter()
         .any(|reserved| reserved.eq_ignore_ascii_case(id)),
-        "ID 与保留 section 冲突"
+        tr!(mission.id_conflicts_reserved_section)
     );
     Ok(())
 }
@@ -235,7 +264,7 @@ fn register(doc: &mut MapDocument, kind: Kind, id: &str) -> Result<()> {
         .collect();
     let n = (0u32..)
         .find(|n| !keys.contains(&n.to_string()))
-        .context("注册表已满")?;
+        .context(tr!(mission.registry_full))?;
     put(doc, kind.registry(), &n.to_string(), id)
 }
 pub fn next_id(doc: &MapDocument, kind: Kind) -> String {
@@ -271,7 +300,10 @@ pub fn create(
     cell: Option<Cell>,
 ) -> Result<()> {
     let cell_id = if kind == Kind::CellTag {
-        Some(cell_key(doc, cell.context("先在地图选择格子")?)?)
+        Some(cell_key(
+            doc,
+            cell.context(tr!(mission.select_map_cell_first))?,
+        )?)
     } else {
         None
     };
@@ -279,16 +311,19 @@ pub fn create(
     identifier(id)?;
     ensure!(
         !ids(doc, kind).iter().any(|old| same_id(kind, old, id)),
-        "ID 已存在"
+        tr!(mission.id_exists)
     );
     doc.atomic(|doc| {
         if kind.section_definition() {
-            ensure!(doc.ini_entries(id).is_empty(), "section 已存在，不能覆盖");
+            ensure!(
+                doc.ini_entries(id).is_empty(),
+                tr!(mission.section_exists_cannot_overwritten)
+            );
             register(doc, kind, id)?;
             put(doc, id, "Name", id)?;
         }
         match kind {
-            Kind::Basic => anyhow::bail!("任务设置无需新建"),
+            Kind::Basic => anyhow::bail!(tr!(mission.mission_settings_exist)),
             Kind::House => {
                 for (key, value) in [
                     ("Country", "Americans"),
@@ -318,12 +353,15 @@ pub fn create(
                 let trigger = ids(doc, Kind::Trigger)
                     .first()
                     .cloned()
-                    .context("先创建触发器")?;
+                    .context(tr!(mission.create_trigger_first))?;
                 put(doc, "Tags", id, format!("0,{id},{trigger}"))?;
             }
             Kind::CellTag => {
-                let at = cell.context("先在地图选择格子")?;
-                let tag = ids(doc, Kind::Tag).first().cloned().context("先创建 Tag")?;
+                let at = cell.context(tr!(mission.select_map_cell_first))?;
+                let tag = ids(doc, Kind::Tag)
+                    .first()
+                    .cloned()
+                    .context(tr!(mission.create_tag_first))?;
                 bind_cell(doc, at, &tag)?;
             }
             Kind::TaskForce => {
@@ -337,11 +375,11 @@ pub fn create(
                 let script = ids(doc, Kind::Script)
                     .first()
                     .cloned()
-                    .context("先创建脚本")?;
+                    .context(tr!(mission.create_script_first))?;
                 let task = ids(doc, Kind::TaskForce)
                     .first()
                     .cloned()
-                    .context("先创建特遣部队")?;
+                    .context(tr!(mission.create_task_force_first))?;
                 for (k, v) in [
                     ("House", owner.to_owned()),
                     ("Script", script),
@@ -363,15 +401,15 @@ pub fn create(
                 }
             }
             Kind::Variable => {
-                let n: u32 = id.parse().context("变量 ID 须为 0～99")?;
-                ensure!(n < 100, "变量 ID 须为 0～99");
+                let n: u32 = id.parse().context(tr!(mission.variable_id_between_0_99))?;
+                ensure!(n < 100, tr!(mission.variable_id_between_0_99));
                 put(doc, "VariableNames", id, format!("Flag{n},0"))?;
             }
             Kind::AiTrigger => {
                 let team = ids(doc, Kind::Team)
                     .first()
                     .cloned()
-                    .context("先创建小队")?;
+                    .context(tr!(mission.create_team_first))?;
                 put(
                     doc,
                     "AITriggerTypes",
@@ -380,9 +418,7 @@ pub fn create(
                 )?;
                 put(doc, "AITriggerTypesEnable", id, "yes")?;
             }
-            Kind::Global => anyhow::bail!(
-                "全局变量固定为 0～49，无需创建；只能编辑注释，初值由场景/跨关状态决定"
-            ),
+            Kind::Global => anyhow::bail!(tr!(mission.global_variables_fixed_ids_0_49)),
         }
         Ok(())
     })
@@ -402,7 +438,7 @@ pub(crate) fn cell_stride(doc: &MapDocument) -> u32 {
 pub fn cell_key(doc: &MapDocument, at: Cell) -> Result<String> {
     ensure!(
         u32::from(at[0]) < cell_stride(doc) && doc.terrain(at).is_some(),
-        "格子超出地图或旧格式坐标范围"
+        tr!(mission.cell_outside_map_exceeds_legacy_coordinate)
     );
     Ok((u32::from(at[1]) * cell_stride(doc) + u32::from(at[0])).to_string())
 }
@@ -415,7 +451,10 @@ pub fn cell_at(doc: &MapDocument, key: &str) -> Option<Cell> {
     doc.terrain(at).map(|_| at)
 }
 pub fn bind_cell(doc: &mut MapDocument, at: Cell, tag: &str) -> Result<()> {
-    ensure!(ids(doc, Kind::Tag).iter().any(|id| id == tag), "Tag 不存在");
+    ensure!(
+        ids(doc, Kind::Tag).iter().any(|id| id == tag),
+        tr!(mission.tag_does_not_exist)
+    );
     let key = cell_key(doc, at)?;
     put(doc, "CellTags", &key, tag)
 }
@@ -495,6 +534,28 @@ pub struct Reference {
     pub to: (Kind, String),
     pub cell: Option<Cell>,
 }
+
+impl Reference {
+    /// Keep field IDs stable for graph traversal, aliases, and automation.
+    pub fn field_label(&self) -> &str {
+        match self.field.as_str() {
+            "主小队" => tr!(mission.primary_team),
+            "次小队" => tr!(mission.secondary_team),
+            "对象 House" => tr!(mission.object_house),
+            "对象 Tag" => tr!(mission.object_tag),
+            "Event Team" => tr!(mission.event_team),
+            "Event Local" => tr!(mission.event_local_variable),
+            "Event Global" => tr!(mission.event_global_variable),
+            "Script Global" => tr!(mission.script_global_variable),
+            "Action" => tr!(common.actions),
+            "Linked" => tr!(common.linked_trigger),
+            "Local" => tr!(mission.local_variables),
+            "Global" => tr!(mission.global_variables),
+            _ => &self.field,
+        }
+    }
+}
+
 pub fn references(doc: &MapDocument) -> Vec<Reference> {
     let mut out = Vec::new();
     let mut add = |from: (Kind, String), field: &str, to: (Kind, String), cell| {
@@ -686,7 +747,7 @@ pub fn references(doc: &MapDocument) -> Vec<Reference> {
 pub fn delete(doc: &mut MapDocument, kind: Kind, id: &str) -> Result<()> {
     ensure!(
         kind != Kind::Global,
-        "全局变量编号固定，清空注释不会删除运行时变量"
+        tr!(mission.global_variable_ids_fixed_clearing_comment)
     );
     let incoming: Vec<_> = references(doc)
         .into_iter()
@@ -698,13 +759,20 @@ pub fn delete(doc: &mut MapDocument, kind: Kind, id: &str) -> Result<()> {
         .collect();
     ensure!(
         incoming.is_empty(),
-        "仍被 {} 项引用，请先迁移引用：{}",
-        incoming.len(),
-        incoming
-            .iter()
-            .map(|r| format!("{} {} / {}", r.from.0.label(), r.from.1, r.field))
-            .collect::<Vec<_>>()
-            .join("；")
+        tr!(
+            mission.update_count_remaining_references_first,
+            count = incoming.len(),
+            references = incoming
+                .iter()
+                .map(|r| format!(
+                    "{} {} / {}",
+                    ra2_map_i18n::text(r.from.0.label()),
+                    r.from.1,
+                    r.field_label()
+                ))
+                .collect::<Vec<_>>()
+                .join(tr!(common.separator))
+        )
     );
     doc.atomic(|doc| {
         if kind.section_definition() {
@@ -726,7 +794,10 @@ pub fn delete(doc: &mut MapDocument, kind: Kind, id: &str) -> Result<()> {
                 }
             }
         } else {
-            ensure!(kind != Kind::Basic, "不能删除任务设置");
+            ensure!(
+                kind != Kind::Basic,
+                tr!(mission.mission_settings_cannot_deleted)
+            );
             for section in if kind == Kind::Trigger {
                 vec!["Triggers", "Events", "Actions"]
             } else if kind == Kind::AiTrigger {
@@ -750,14 +821,14 @@ pub fn decode_list(text: &str, event: bool) -> Result<Vec<Vec<String>>> {
     let f = csv(text);
     ensure!(
         f.iter().all(|field| !field.is_empty()),
-        "空字段会被原生解析器跳过；请在原文中修正后再使用表单"
+        tr!(mission.engine_skips_empty_fields_correct_them)
     );
     let count: usize = f
         .first()
-        .context("缺少数量")?
+        .context(tr!(mission.missing_count))?
         .parse()
-        .context("列表数量无效")?;
-    ensure!(count <= 40, "事件/动作数量过多");
+        .context(tr!(mission.invalid_list_count))?;
+    ensure!(count <= 40, tr!(mission.too_many_events_actions));
     let mut cursor = 1;
     let mut rows = Vec::new();
     for _ in 0..count {
@@ -770,17 +841,20 @@ pub fn decode_list(text: &str, event: bool) -> Result<Vec<Vec<String>>> {
         } else {
             8
         };
-        ensure!(cursor + n <= f.len(), "事件/动作记录截断");
+        ensure!(
+            cursor + n <= f.len(),
+            tr!(mission.truncated_event_action_record)
+        );
         ensure!(
             f[cursor].parse::<i32>().is_ok() && f[cursor + 1].parse::<i32>().is_ok(),
-            "事件/动作 ID 或参数类型不是整数"
+            tr!(mission.event_action_id_parameter_type_not)
         );
         rows.push(f[cursor..cursor + n].to_vec());
         cursor += n;
     }
     ensure!(
         cursor == f.len(),
-        "存在未识别尾字段，使用原文编辑以保留它们"
+        tr!(mission.unrecognized_trailing_fields_present_edit)
     );
     Ok(rows)
 }
@@ -898,7 +972,7 @@ pub fn seed(doc: &mut MapDocument) -> Result<String> {
                 .values()
                 .find(|r| r.section == "Waypoints" && r.key == wp)
                 .and_then(|r| r.cell())
-                .context("示例任务需要航点 0 和 1")?;
+                .context(tr!(mission.example_mission_requires_waypoints_0_1))?;
             doc.add_record("Structures", at, owner, kind)?;
         }
         Ok(start)

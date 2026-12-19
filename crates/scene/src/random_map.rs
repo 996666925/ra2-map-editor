@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::assets::Install;
 use ra2_map_document::random_map::RandomMapOptions;
+use ra2_map_i18n::{source, tr};
 use vera20k_core::{
     map::rmg::{
         self, Stage,
@@ -18,20 +19,20 @@ pub fn generate(
     progress: &dyn Fn(&'static str),
 ) -> Result<Vec<u8>> {
     options.validate()?;
-    ensure!(!cancelled(), "随机地图生成已取消");
+    ensure!(!cancelled(), tr!(map.random_map_generation_canceled));
     let theater_name = rmg::emit::theater_name(options.terrain.theater);
     install.activate_theater(theater_name)?;
     let ares = install.manager.ships_ares();
     let _dialect = vera20k_core::rules::ares_switch::read_ares_way(ares);
-    progress("准备随机地图地形模板…");
+    progress(source!(map.preparing_random_map_terrain_templates));
     let mut owner = ra2_map_assets::mission_resources::rules_process_owner(&install.manager, None)
         .map_err(anyhow::Error::msg)
-        .context("随机地图规则准备失败")?;
+        .with_context(|| tr!(map.could_not_prepare_random_map_rules))?;
     // The editor generates a standalone map without a selected game mode.
     owner.prepare_random_map_preview(None, theater_name, true)?;
     let processed = owner
         .prepared_random_map_rules()
-        .context("缺少随机地图规则")?;
+        .with_context(|| tr!(map.missing_random_map_rules))?;
     let art = owner.fixed_art();
     let mut rules = RuleSet::from_processed_rules(processed)?;
     rules.install_art_data(vera20k_core::rules::art_data::ArtRegistry::from_ini(art));
@@ -56,7 +57,7 @@ pub fn generate(
     if let Some(missing) =
         blocks.missing_cliff_tile(&install.theater.lookup, resolved.ids.cliffs.cliff_set)
     {
-        return Err(missing).context("随机地图缺少悬崖地形模板");
+        return Err(missing).with_context(|| tr!(map.missing_cliff_terrain_templates_random_map));
     }
     let tech_types = rmg::tech_catalog::resolve(processed.neutral_tech_buildings(), art);
     let tech = if options.tech_buildings {
@@ -64,14 +65,14 @@ pub fn generate(
     } else {
         &[]
     };
-    ensure!(!cancelled(), "随机地图生成已取消");
+    ensure!(!cancelled(), tr!(map.random_map_generation_canceled));
     let mut recipe = options.clone();
     let mut accepted = None;
     // Rejection sampling keeps the requested configuration and determinism,
     // while skipping native candidates whose surviving regions lack starts.
     // The odd step visits distinct 16-bit seeds. Never return a partial map.
     for attempt in 0..16 {
-        ensure!(!cancelled(), "随机地图生成已取消");
+        ensure!(!cancelled(), tr!(map.random_map_generation_canceled));
         recipe.terrain.seed = (options.terrain.seed + attempt * 7919) & 0xffff;
         // The engine selects civilian style families from this candidate's
         // seed. Resolve again after a rejected candidate so the saved recipe
@@ -112,10 +113,16 @@ pub fn generate(
                     return;
                 }
                 progress(match stage {
-                    GenerationPoint::Initial => "生成随机地貌与水域…",
-                    GenerationPoint::After(Stage::Starts) => "布置玩家起点与资源…",
-                    GenerationPoint::After(Stage::Tiberium) => "生成山地与地表过渡…",
-                    GenerationPoint::After(Stage::Hills) => "生成树林与地表细节…",
+                    GenerationPoint::Initial => source!(map.generating_terrain_water),
+                    GenerationPoint::After(Stage::Starts) => {
+                        source!(map.placing_player_starts_resources)
+                    }
+                    GenerationPoint::After(Stage::Tiberium) => {
+                        source!(map.generating_hills_terrain_transitions)
+                    }
+                    GenerationPoint::After(Stage::Hills) => {
+                        source!(map.generating_forests_terrain_details)
+                    }
                     _ => return,
                 });
             },
@@ -124,10 +131,10 @@ pub fn generate(
             accepted = Some(candidate);
             break;
         }
-        progress("重新选择可容纳全部玩家的地形…");
+        progress(source!(map.trying_another_layout_fit_all_player));
     }
-    ensure!(!cancelled(), "随机地图生成已取消");
-    let mut generated = accepted.context("无法容纳全部玩家起点，请减少水量、玩家数或更换种子")?;
+    ensure!(!cancelled(), tr!(map.random_map_generation_canceled));
+    let mut generated = accepted.with_context(|| tr!(map.there_no_room_all_player_starts))?;
     normalize_water_levels(&mut generated.map_file, &resolved.ids, &blocks);
     if !options.ore {
         generated
@@ -145,13 +152,13 @@ pub fn generate(
             }
         }
     }
-    progress("编码随机地图…");
+    progress(source!(map.encoding_random_map));
     let bytes = recipe.map_bytes(&generated.map_file, ares, |tile| {
         let tile = if tile < 0 { resolved.ids.clear } else { tile };
         u16::try_from(tile)
             .ok()
             .and_then(|id| install.catalog.raw_tiles.get(&id).copied())
-            .with_context(|| format!("随机地形 {tile} 无法映射为可保存的地图索引"))
+            .with_context(|| tr!(map.random_terrain_tile_tile_no_matching, tile = tile))
     })?;
     Ok(vera20k_core::util::ini_writer::set_ini_values(
         &bytes,

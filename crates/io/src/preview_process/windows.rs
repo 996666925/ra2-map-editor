@@ -1,6 +1,7 @@
 use super::{PreviewProcessLimits, PreviewWorkerKind};
 use anyhow::{Context, Result, bail, ensure};
 use ra2_map_assets::building_activity_worker::{Frame, read_frame, write_frame};
+use ra2_map_i18n::tr;
 use std::path::Path;
 use std::{
     io,
@@ -33,8 +34,10 @@ impl Job {
         let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         ensure!(
             !raw.is_null(),
-            "Create preview job: {}",
-            io::Error::last_os_error()
+            tr!(
+                files.create_preview_job_error,
+                error = io::Error::last_os_error()
+            )
         );
         let job = Self(unsafe { OwnedHandle::from_raw_handle(raw) });
         // Win32 output/limit structure consists entirely of zero-valid integer fields.
@@ -56,8 +59,10 @@ impl Job {
         };
         ensure!(
             ok != 0,
-            "Set preview job limits: {}",
-            io::Error::last_os_error()
+            tr!(
+                files.set_preview_job_limits_error,
+                error = io::Error::last_os_error()
+            )
         );
         Ok(job)
     }
@@ -68,8 +73,10 @@ impl Job {
         let ok = unsafe { AssignProcessToJobObject(self.raw(), child.as_raw_handle()) };
         ensure!(
             ok != 0,
-            "Assign preview worker to job: {}",
-            io::Error::last_os_error()
+            tr!(
+                files.assign_preview_worker_job_error,
+                error = io::Error::last_os_error()
+            )
         );
         Ok(())
     }
@@ -188,7 +195,7 @@ impl PreviewProcess {
         let cache = tempfile::Builder::new()
             .prefix("ra2-preview-worker-")
             .tempdir()
-            .context("Create private preview worker cache")?;
+            .context(tr!(files.create_private_preview_worker_cache))?;
         let child = command
             .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
             .env("RA2_EDITOR_PREVIEW_WORKER_CACHE", cache.path())
@@ -199,7 +206,7 @@ impl PreviewProcess {
             // Never let a full logging pipe deadlock a protocol transaction.
             .stderr(Stdio::null())
             .spawn()
-            .context("Start isolated preview worker")?;
+            .context(tr!(files.start_isolated_preview_worker))?;
         let mut live = LiveChild { child, job };
         live.job.assign(&live.child)?;
         // Rust 1.100 retains the primary-thread handle, so no thread discovery
@@ -208,15 +215,28 @@ impl PreviewProcess {
         let previous = unsafe { ResumeThread(live.child.main_thread_handle().as_raw_handle()) };
         ensure!(
             previous != u32::MAX,
-            "Resume preview worker: {}",
-            io::Error::last_os_error()
+            tr!(
+                files.resume_preview_worker_error,
+                error = io::Error::last_os_error()
+            )
         );
         ensure!(
             previous == 1,
-            "Unexpected preview worker suspend count: {previous}"
+            tr!(
+                files.unexpected_preview_worker_suspend_count,
+                previous = previous
+            )
         );
-        let mut input = live.child.stdin.take().context("Worker stdin missing")?;
-        let mut output = live.child.stdout.take().context("Worker stdout missing")?;
+        let mut input = live
+            .child
+            .stdin
+            .take()
+            .context(tr!(files.worker_stdin_missing))?;
+        let mut output = live
+            .child
+            .stdout
+            .take()
+            .context(tr!(files.worker_stdout_missing))?;
         let (requests, commands) = mpsc::sync_channel::<PipeRequest>(1);
         let (results, replies) = mpsc::sync_channel(1);
         let io_thread = thread::Builder::new()
@@ -232,7 +252,7 @@ impl PreviewProcess {
                     }
                 }
             })
-            .context("Start preview pipe thread")?;
+            .context(tr!(files.start_preview_pipe_thread))?;
         Ok(Self {
             process: Some(ProcessResources {
                 live,
@@ -275,24 +295,24 @@ impl PreviewProcess {
         response_limit: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>> {
-        ensure!(!cancelled(), "Preview request cancelled");
+        ensure!(!cancelled(), tr!(files.preview_request_cancelled));
         self.kind.validate_response_limit(response_limit)?;
         ensure!(
             !payload.is_empty() && payload.len() <= self.kind.request_limit(),
-            "Invalid preview request size"
+            tr!(files.invalid_preview_request_size)
         );
         let process = self
             .process
             .as_mut()
-            .context("Preview worker has been closed")?;
+            .context(tr!(files.preview_worker_closed))?;
         self.sequence = self
             .sequence
             .checked_add(1)
-            .context("Preview sequence exhausted")?;
+            .context(tr!(files.preview_sequence_exhausted))?;
         process
             .requests
             .as_ref()
-            .context("Preview pipe closed")?
+            .context(tr!(files.preview_pipe_closed))?
             .try_send(PipeRequest {
                 frame: Frame {
                     sequence: self.sequence,
@@ -300,33 +320,41 @@ impl PreviewProcess {
                 },
                 response_limit,
             })
-            .context("Send preview request")?;
+            .context(tr!(files.send_preview_request))?;
         let started = Instant::now();
         loop {
-            ensure!(!cancelled(), "Preview request cancelled");
+            ensure!(!cancelled(), tr!(files.preview_request_cancelled));
             let remaining = self
                 .limits
                 .request_timeout
                 .saturating_sub(started.elapsed());
-            ensure!(!remaining.is_zero(), "Preview worker request timed out");
+            ensure!(
+                !remaining.is_zero(),
+                tr!(files.preview_worker_request_timed_out)
+            );
             match process
                 .replies
                 .recv_timeout(remaining.min(Duration::from_millis(10)))
             {
                 Ok(Ok(reply)) => {
-                    ensure!(!cancelled(), "Preview request cancelled");
+                    ensure!(!cancelled(), tr!(files.preview_request_cancelled));
                     ensure!(
                         started.elapsed() <= self.limits.request_timeout,
-                        "Preview worker request timed out"
+                        tr!(files.preview_worker_request_timed_out)
                     );
                     ensure!(
                         reply.sequence == self.sequence,
-                        "Preview response sequence mismatch"
+                        tr!(files.preview_response_sequence_mismatch)
                     );
                     return Ok(reply.payload);
                 }
-                Ok(Err(error)) => bail!("Preview worker protocol failed: {error}"),
-                Err(RecvTimeoutError::Disconnected) => bail!("Preview worker pipe disconnected"),
+                Ok(Err(error)) => bail!(tr!(
+                    files.preview_worker_protocol_failed_error,
+                    error = error
+                )),
+                Err(RecvTimeoutError::Disconnected) => {
+                    bail!(tr!(files.preview_worker_pipe_disconnected))
+                }
                 // Child exit does not imply that its last bytes have reached
                 // this channel. Let the pipe reader deliver a final frame/EOF,
                 // still bounded by the original deadline and cancellation.

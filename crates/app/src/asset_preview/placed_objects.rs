@@ -201,12 +201,12 @@ impl Browser {
         let id = self
             .vehicle_view
             .as_ref()
-            .context("Vehicle identity missing")?
+            .context(tr!(object_preview.vehicle_identity_missing))?
             .id
             .clone();
         let index = self
             .current_scene()
-            .context("Published scene missing")?
+            .context(tr!(object_preview.published_scene_missing))?
             .entries
             .iter()
             .position(|entry| {
@@ -214,9 +214,12 @@ impl Browser {
                     && entry.section == "Units"
                     && entry.kind.eq_ignore_ascii_case(&id)
             })
-            .context("Vehicle map record no longer matches Rules identity")?;
+            .context(tr!(object_preview.vehicle_map_record_no_longer_matches))?;
         self.enter_placed_mode(ctx)?;
-        let view = self.placed_view.as_mut().context("Placed mode missing")?;
+        let view = self
+            .placed_view
+            .as_mut()
+            .context(tr!(object_preview.placed_mode_missing))?;
         view.selected = Some(index);
         view.section = Some("Units".into());
         view.query = id.clone();
@@ -230,12 +233,12 @@ impl Browser {
             .placed_view
             .as_ref()
             .and_then(|view| view.vehicle_return.clone())
-            .context("No Vehicle Rules identity to restore")?;
+            .context(tr!(object_preview.no_vehicle_rules_identity_restore))?;
         ensure!(
             self.current_objects()
                 .and_then(|o| o.catalog.vehicle_appearance(&id))
                 .is_some(),
-            "Vehicle Rules binding is no longer published"
+            tr!(object_preview.vehicle_rules_binding_no_longer_published)
         );
         self.select_vehicle(&id);
         Ok(())
@@ -305,9 +308,9 @@ impl Browser {
         if !ui
             .add_enabled(
                 available,
-                egui::Button::new(tr!("地图对象")).selected(active),
+                egui::Button::new(tr!(object_preview.map_objects)).selected(active),
             )
-            .on_disabled_hover_text(tr!("打开地图并加载资源后可用。"))
+            .on_disabled_hover_text(tr!(object_preview.available_after_opening_map_loading))
             .clicked()
             || active
         {
@@ -483,16 +486,16 @@ impl Browser {
             return;
         };
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        ui.heading(tr!("地图对象"));
-        let label = ui.label(tr!("搜索类型或记录…"));
+        ui.heading(tr!(object_preview.map_objects));
+        let label = ui.label(tr!(object_preview.search_types_records));
         ui.add(egui::TextEdit::singleline(&mut view.query).desired_width(ui.available_width()))
             .labelled_by(label.id);
-        let label = ui.label(tr!("对象类别"));
+        let label = ui.label(tr!(object_preview.object_category));
         egui::ComboBox::from_id_salt("placed-object-section")
             .width(ui.available_width())
-            .selected_text(view.section.as_deref().unwrap_or(tr!("全部")))
+            .selected_text(view.section.as_deref().unwrap_or(tr!(common.all)))
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut view.section, None, tr!("全部"));
+                ui.selectable_value(&mut view.section, None, tr!(common.all));
                 for section in &scene.sections {
                     ui.selectable_value(&mut view.section, Some(section.clone()), section);
                 }
@@ -520,7 +523,7 @@ impl Browser {
             view.filter_key = Some(key);
         }
         if view.filtered.is_empty() {
-            ui.label(tr!("没有匹配的地图对象。"));
+            ui.label(tr!(object_preview.no_matching_map_objects));
         }
         ui.separator();
         let mut scroll = egui::ScrollArea::vertical()
@@ -616,7 +619,9 @@ impl Browser {
                 });
             match request {
                 Some(request) => service.request_activity(visual, entry.owner, options, request),
-                None => Err(anyhow::anyhow!("Published building health is unavailable")),
+                None => Err(anyhow::anyhow!(tr!(
+                    object_preview.published_building_health_unavailable
+                ))),
             }
         } else if view.house_blackout {
             service.request_house_blackout(visual, entry.owner, options)
@@ -652,7 +657,11 @@ impl Browser {
                 match super::placed_object_worker::Service::new(ctx.clone()) {
                     Ok(service) => self.placed_service = Some(service),
                     Err(restart) => {
-                        self.error = Some(format!("{error:#}; worker restart failed: {restart:#}"))
+                        self.error = Some(tr!(
+                            object_preview.error_failed_restart_worker_restart,
+                            error = format!("{error:#}"),
+                            restart = format!("{restart:#}")
+                        ))
                     }
                 }
                 return;
@@ -683,23 +692,26 @@ impl Browser {
         let result = response.result.and_then(|rendered| {
             ensure!(
                 rendered.activity.is_some() == view.timeline.enabled,
-                "Object preview response has a different activity mode"
+                tr!(object_preview.object_preview_response_different_activity)
             );
             if let Some(frame) = &rendered.activity {
                 ensure!(
                     frame.tick == view.timeline.tick,
-                    "Object preview response has a stale logic tick"
+                    tr!(object_preview.object_preview_response_stale_logic_tick)
                 );
             }
             let [width, height] = rendered.image.size;
             let max = ctx.input(|input| input.max_texture_side);
             ensure!(
                 width > 0 && height > 0 && width as usize <= max && height as usize <= max,
-                "Object preview exceeds the {max}-pixel texture limit"
+                tr!(
+                    object_preview.object_preview_exceeds_max_pixel_texture,
+                    max = max
+                )
             );
             ensure!(
                 rendered.image.rgba.len() as u64 == u64::from(width) * u64::from(height) * 4,
-                "Invalid object preview image"
+                tr!(object_preview.invalid_object_preview_image)
             );
             let color = egui::ColorImage::from_rgba_unmultiplied(
                 [width as usize, height as usize],
@@ -768,7 +780,9 @@ impl Browser {
             .placed_view
             .as_ref()
             .is_some_and(|view| view.vehicle_return.is_some())
-            && ui.button(tr!("返回车辆 Rules 模型")).clicked()
+            && ui
+                .button(tr!(object_preview.return_vehicle_rules_model))
+                .clicked()
         {
             if let Err(error) = self.return_vehicle_model() {
                 self.error = Some(format!("{error:#}"));
@@ -810,7 +824,7 @@ impl Browser {
                         ui.heading(&entry.kind);
                         ui.label(format!("{} [{}]", entry.section, entry.key));
                         if let Some([x, y]) = entry.cell {
-                            ui.label(tr!("地图坐标 {x}, {y}", x = x, y = y));
+                            ui.label(tr!(object_preview.map_cell_x_y, x = x, y = y));
                         }
                     }
                     if view.selected.is_some_and(|index| {
@@ -823,45 +837,79 @@ impl Browser {
                         changed |= ui
                             .checkbox(
                                 &mut view.house_blackout,
-                                tr!("假设所属阵营停电（Rules/ART）"),
+                                tr!(object_preview.simulate_house_blackout_rules_art),
                             )
                             .changed();
                     }
                     if view.selected.is_some_and(|index| {
-                        scene.is_some_and(|scene| scene.entries.get(index).is_some_and(|entry| {
-                            entry.activity_available && scene.visual.has_building_activity_pose(entry.owner)
-                        }))
+                        scene.is_some_and(|scene| {
+                            scene.entries.get(index).is_some_and(|entry| {
+                                entry.activity_available
+                                    && scene.visual.has_building_activity_pose(entry.owner)
+                            })
+                        })
                     }) {
-                        ui.collapsing(tr!("建筑动画（逻辑帧）"), |ui| {
-                        changed |= view.timeline.controls(ui, error_free);
-                        let frame_status = view.displayed.as_ref().and_then(|image| image.activity.as_ref())
-                            .map(|frame| tr!("已显示逻辑帧 {tick} · 主体帧 {body} · 活动槽 {count} · {state}",
-                                tick = frame.tick, body = frame.body_frame, count = frame.slots.len(),
-                                state = if frame.damaged { tr!("受损") } else { tr!("正常") }))
-                            .unwrap_or_else(|| if view.timeline.enabled {
-                                tr!("目标逻辑帧 {tick}", tick = view.timeline.tick)
-                            } else { String::new() });
-                        layout::status_line(ui, &frame_status);
+                        egui::CollapsingHeader::new(tr!(
+                            object_preview.building_animation_logic_frames
+                        ))
+                        .id_salt("building-animation-frames")
+                        .show(ui, |ui| {
+                            changed |= view.timeline.controls(ui, error_free);
+                            let frame_status = view
+                                .displayed
+                                .as_ref()
+                                .and_then(|image| image.activity.as_ref())
+                                .map(|frame| {
+                                    tr!(
+                                        object_preview.displayed_logic_frame_tick_body_frame,
+                                        tick = frame.tick,
+                                        body = frame.body_frame,
+                                        count = frame.slots.len(),
+                                        state = if frame.damaged {
+                                            tr!(object_preview.damaged)
+                                        } else {
+                                            tr!(object_preview.normal)
+                                        }
+                                    )
+                                })
+                                .unwrap_or_else(|| {
+                                    if view.timeline.enabled {
+                                        tr!(
+                                            object_preview.target_logic_frame_tick,
+                                            tick = view.timeline.tick
+                                        )
+                                    } else {
+                                        String::new()
+                                    }
+                                });
+                            layout::status_line(ui, &frame_status);
                         });
                     }
                     layout::status_line(
                         ui,
                         if view.timeline.enabled {
-                            tr!("已建成建筑的逻辑帧快照；不模拟建造、生产或驻军过程。")
+                            tr!(object_preview.logic_frame_snapshots_completed_building)
                         } else if view.house_blackout {
-                            tr!("按规则与 ART 显示停电时的附属动画；沿用地图设定的生命值与位置。")
+                            tr!(object_preview.shows_attached_animations_during_blackout)
                         } else {
-                            tr!("显示当前地图发布的静态外观，包含该对象的全部绘制层。")
+                            tr!(object_preview.shows_static_appearance_published_current)
                         },
                     );
-                    layout::status_line(ui, tr!("地面与相邻对象已隔离；阴影在游戏背景色上混合。"));
+                    layout::status_line(
+                        ui,
+                        tr!(object_preview.terrain_neighboring_objects_isolated_shadows),
+                    );
                     ui.horizontal_wrapped(|ui| {
-                        changed |= ui.checkbox(&mut view.lighting, tr!("地图光照")).changed();
-                        changed |= ui.checkbox(&mut view.remap, tr!("阵营色")).changed();
+                        changed |= ui
+                            .checkbox(&mut view.lighting, tr!(object_preview.map_lighting))
+                            .changed();
+                        changed |= ui
+                            .checkbox(&mut view.remap, tr!(object_preview.house_colors))
+                            .changed();
                     });
                     let status = self.error.as_deref().unwrap_or_else(|| {
                         if view.request.is_some() {
-                            tr!("正在读取资源…")
+                            tr!(common.reading_assets)
                         } else {
                             ""
                         }
@@ -877,13 +925,13 @@ impl Browser {
                         .map(|metadata| {
                             (
                                 tr!(
-                                    "图像 {width} × {height} · 绘制层 {count}",
+                                    object_preview.image_width_height_count_draw_passes,
                                     width = metadata.size[0],
                                     height = metadata.size[1],
                                     count = metadata.draw_count
                                 ),
                                 tr!(
-                                    "地图像素原点 {x}, {y}",
+                                    object_preview.map_pixel_origin_x_y,
                                     x = metadata.bounds.left(),
                                     y = metadata.bounds.top()
                                 ),
@@ -895,7 +943,7 @@ impl Browser {
                     let ready = view.displayed.is_some() && view.request.is_none();
                     ui.horizontal_wrapped(|ui| {
                         if ui
-                            .add_enabled(ready, egui::Button::new(tr!("适应视图")))
+                            .add_enabled(ready, egui::Button::new(tr!(common.fit_view)))
                             .clicked()
                         {
                             view.reference_bounds = view.displayed.as_ref().map(|image| {
@@ -916,23 +964,25 @@ impl Browser {
                         export = ui
                             .add_enabled(
                                 ready && !self.exporter.busy(),
-                                egui::Button::new(tr!("导出 PNG…")),
+                                egui::Button::new(tr!(common.export_png)),
                             )
-                            .on_hover_text(tr!("导出包含游戏背景色，保留当前光照和阵营色设置。"))
+                            .on_hover_text(
+                                tr!(object_preview.export_includes_game_background_color),
+                            )
                             .clicked();
                         retry = ui
                             .add_enabled(
                                 view.selected.is_some()
                                     && view.request.is_none()
                                     && self.error.is_some(),
-                                egui::Button::new(tr!("重试所选资源")),
+                                egui::Button::new(tr!(common.retry_selected_asset)),
                             )
                             .clicked();
                     });
                     layout::status_line(
                         ui,
                         if self.exporter.busy() {
-                            tr!("正在导出…")
+                            tr!(common.exporting)
                         } else {
                             self.export_status.as_deref().unwrap_or("")
                         },
@@ -962,7 +1012,7 @@ impl Browser {
                 self.exporter
                     .start(ui.ctx(), displayed.image.clone(), size, [0, 0], path)
             {
-                self.export_status = Some(tr!("导出失败：{error}", error = format!("{error:#}")));
+                self.export_status = Some(tr!(common.export_failed, error = format!("{error:#}")));
             }
         }
         if let Some(displayed) = self
@@ -993,15 +1043,15 @@ impl Browser {
             // Keep the pane geometry stable while its pixels are revoked.
             self.canvas_rect = Some(ui.available_rect_before_wrap());
             let message = if self.error.is_some() {
-                tr!("加载失败")
+                tr!(common.loading_failed)
             } else if self
                 .placed_view
                 .as_ref()
                 .is_some_and(|view| view.request.is_some())
             {
-                tr!("正在读取资源…")
+                tr!(common.reading_assets)
             } else {
-                tr!("从左侧选择地图对象。")
+                tr!(object_preview.select_map_object_list)
             };
             ui.centered_and_justified(|ui| {
                 ui.label(message);

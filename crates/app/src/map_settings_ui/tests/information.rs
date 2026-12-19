@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn movement_hint_fits_beside_offset_inputs() {
-    use crate::i18n::{Language, enter, text};
+    use crate::i18n::{Language, enter};
     use egui_kittest::kittest::Queryable as _;
     let (mut editor, _, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
@@ -32,11 +32,15 @@ fn movement_hint_fits_beside_offset_inputs() {
                 .ctx
                 .memory(|m| m.area_rect(egui::Id::unique("map-properties")))
                 .unwrap();
-            let right = harness.get_by_label(text("原图向右移动")).rect();
-            let down = harness.get_by_label(text("原图向下移动")).rect();
+            let right = harness
+                .get_by_label(crate::i18n::tr!(settings.move_original_map_right))
+                .rect();
+            let down = harness
+                .get_by_label(crate::i18n::tr!(settings.move_original_map_down))
+                .rect();
             let hint = harness
-                .get_by_label(text(
-                    "单位为格，负数向左或向上。如 (5, -3) 表示右移 5 格、上移 3 格。",
+                .get_by_label(crate::i18n::tr!(
+                    settings.offsets_cells_negative_values_move_left
                 ))
                 .rect();
             assert!(

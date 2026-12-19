@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::map_resources::MapResources;
 use ra2_map_document::document::{Baseline, Snapshot};
+use ra2_map_i18n::tr;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -168,7 +169,7 @@ pub enum Done {
     Discard(Result<()>),
 }
 pub struct EditorIo {
-    sender: mpsc::Sender<Job>,
+    sender: mpsc::Sender<(ra2_map_i18n::Language, Job)>,
     pub results: mpsc::Receiver<Done>,
     pub root: PathBuf,
     disconnected: bool,
@@ -178,9 +179,11 @@ impl EditorIo {
         let (sender, requests) = mpsc::channel();
         let (tx, results) = mpsc::channel();
         let work_root = root.clone();
+        let initial_language = ra2_map_i18n::selected_language();
         std::thread::Builder::new()
             .name("editor-io".into())
             .spawn(move || {
+                let _initial = ra2_map_i18n::enter(initial_language);
                 let _ = tx.send(Done::Scan(scan(&work_root)));
                 let _ = tx.send(Done::PlaytestScan(
                     crate::playtest_recovery::Store::new(work_root.join("playtest-records"))
@@ -188,7 +191,8 @@ impl EditorIo {
                 ));
                 ctx.request_repaint();
                 let mut publisher = crate::publication::Publisher::default();
-                while let Ok(job) = requests.recv() {
+                while let Ok((language, job)) = requests.recv() {
+                    let _language = ra2_map_i18n::enter(language);
                     let done = match job {
                         Job::PlaytestScan { retained } => Done::PlaytestScan(
                             crate::playtest_recovery::Store::new(
@@ -375,7 +379,7 @@ impl EditorIo {
             Err(mpsc::TryRecvError::Empty) => Ok(None),
             Err(error @ mpsc::TryRecvError::Disconnected) => {
                 self.disconnected = true;
-                Err(error).context("后台文件线程已退出")
+                Err(error).context(tr!(files.file_worker_stopped))
             }
         }
     }
@@ -386,8 +390,8 @@ impl EditorIo {
 
     pub fn send(&self, job: Job) -> Result<()> {
         self.sender
-            .send(job)
-            .map_err(|_| anyhow::anyhow!("后台保存线程已退出"))
+            .send((ra2_map_i18n::selected_language(), job))
+            .map_err(|_| anyhow::anyhow!(tr!(files.save_worker_stopped)))
     }
 }
 pub fn data_root() -> PathBuf {
@@ -412,8 +416,12 @@ pub fn recovery_path(root: &Path, document: u64) -> PathBuf {
         .join(format!("{}-{document}.yrrec", unique()))
 }
 pub fn validate(bytes: &[u8]) -> Result<vera20k_core::map::map_file::MapFile> {
-    ensure!(bytes.len() <= 32 * 1024 * 1024, "输出地图超过 32 MiB 上限");
-    vera20k_core::map::map_file::load_from_bytes(bytes.to_vec()).context("写入前重开校验失败")
+    ensure!(
+        bytes.len() <= 32 * 1024 * 1024,
+        tr!(files.output_map_exceeds_32_mib)
+    );
+    vera20k_core::map::map_file::load_from_bytes(bytes.to_vec())
+        .context(tr!(files.failed_reopen_validate_map_before_writing))
 }
 /// A failed replacement leaves the original and the complete temporary file intact.
 pub fn replace_map_with_resources(
@@ -446,7 +454,10 @@ pub fn replace_map_with_resource_bytes(
         MapResources::validate_stored(resources)?;
     }
     validate(bytes)?;
-    ensure!(Stamp::file(path)? == expected, "地图已被外部修改");
+    ensure!(
+        Stamp::file(path)? == expected,
+        tr!(files.map_modified_externally)
+    );
     let sidecar = MapResources::sidecar(path);
     let previous = match fs::read(&sidecar) {
         Ok(bytes) => Some(bytes),
@@ -473,7 +484,10 @@ pub fn replace_map_with_resource_bytes(
                     }
                 })
             };
-            rollback.context(format!("地图保存失败且素材配置回滚失败：{error:#}"))?;
+            rollback.context(tr!(
+                files.failed_save_map_roll_back_asset,
+                error = format!("{error:#}")
+            ))?;
             Err(error)
         }
     }
@@ -481,8 +495,10 @@ pub fn replace_map_with_resource_bytes(
 pub fn replace_map(path: &Path, bytes: &[u8], expected: Option<Stamp>) -> Result<Stamp> {
     ensure!(
         Stamp::file(path)? == expected,
-        "磁盘文件已被外部修改，请重载或另存为：{}",
-        path.display()
+        tr!(
+            files.file_modified_externally_reload_use_save,
+            path = path.display()
+        )
     );
     let parent = path
         .parent()
@@ -493,7 +509,7 @@ pub fn replace_map(path: &Path, bytes: &[u8], expected: Option<Stamp>) -> Result
         .write(true)
         .create_new(true)
         .open(&temp)
-        .context("无法创建同目录临时文件")?;
+        .context(tr!(files.failed_create_temporary_file_same_folder))?;
     let result = (|| -> Result<Stamp> {
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -501,13 +517,13 @@ pub fn replace_map(path: &Path, bytes: &[u8], expected: Option<Stamp>) -> Result
         validate(&fs::read(&temp)?)?;
         ensure!(
             Stamp::file(path)? == expected,
-            "写入期间磁盘文件发生变化，已保留临时文件"
+            tr!(files.file_changed_during_write_temporary_file)
         );
         if expected.is_some() {
             let old = fs::read(path)?;
             ensure!(
                 Some(Stamp::bytes(&old)) == expected,
-                "备份前磁盘文件发生变化"
+                tr!(files.file_changed_before_backup)
             );
             // Keep the latest three independent, exact original-byte backups.
             let backup = parent.join(format!(
@@ -522,16 +538,19 @@ pub fn replace_map(path: &Path, bytes: &[u8], expected: Option<Stamp>) -> Result
             backup_file.write_all(&old)?;
             backup_file.sync_all()?;
         }
-        ensure!(Stamp::file(path)? == expected, "替换前磁盘文件发生变化");
-        fs::rename(&temp, path).context("原子替换失败")?;
+        ensure!(
+            Stamp::file(path)? == expected,
+            tr!(files.file_changed_before_replacement)
+        );
+        fs::rename(&temp, path).context(tr!(files.atomic_replacement_failed))?;
         prune_backups(path);
         Ok(Stamp::bytes(bytes))
     })();
     result.with_context(|| {
-        format!(
-            "保存 {}；失败时可恢复临时文件：{}",
-            path.display(),
-            temp.display()
+        tr!(
+            files.saving_path_if_saving_fails_recover,
+            path = path.display(),
+            temp = temp.display()
         )
     })
 }
@@ -572,8 +591,11 @@ pub fn write_recovery(path: &Path, meta: &RecoveryMeta, bytes: &[u8]) -> Result<
     );
     validate(bytes)?;
     let header = serde_json::to_vec(meta)?;
-    ensure!(header.len() <= 65536, "恢复元数据过大");
-    fs::create_dir_all(path.parent().context("恢复文件目录无效")?)?;
+    ensure!(
+        header.len() <= 65536,
+        tr!(files.recovery_metadata_too_large)
+    );
+    fs::create_dir_all(path.parent().context(tr!(files.invalid_recovery_folder))?)?;
     let temp = path.with_extension(format!("{}.tmp", unique()));
     let mut file = OpenOptions::new()
         .write(true)
@@ -585,7 +607,7 @@ pub fn write_recovery(path: &Path, meta: &RecoveryMeta, bytes: &[u8]) -> Result<
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(temp, path).context("替换恢复快照失败")
+    fs::rename(temp, path).context(tr!(files.failed_replace_recovery_snapshot))
 }
 pub fn read_recovery(path: &Path) -> Result<(RecoveryMeta, Vec<u8>)> {
     let (meta, bytes, _) = read_recovery_stamped(path)?;
@@ -594,17 +616,26 @@ pub fn read_recovery(path: &Path) -> Result<(RecoveryMeta, Vec<u8>)> {
 /// Bind recovery metadata and map bytes to the exact file read by the worker.
 pub fn read_recovery_stamped(path: &Path) -> Result<(RecoveryMeta, Vec<u8>, Stamp)> {
     let file = fs::File::open(path)?;
-    ensure!(file.metadata()?.len() <= 33 * 1024 * 1024, "恢复文件过大");
+    ensure!(
+        file.metadata()?.len() <= 33 * 1024 * 1024,
+        tr!(files.recovery_file_too_large)
+    );
     let mut bytes = Vec::new();
     file.take(33 * 1024 * 1024).read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() >= 12 && &bytes[..8] == b"YRREC01\n",
-        "恢复文件头无效"
+        tr!(files.invalid_recovery_file_header)
     );
     let len = u32::from_le_bytes(bytes[8..12].try_into()?) as usize;
-    ensure!(len <= 65536 && 12 + len <= bytes.len(), "恢复文件截断");
+    ensure!(
+        len <= 65536 && 12 + len <= bytes.len(),
+        tr!(files.recovery_file_truncated)
+    );
     let meta: RecoveryMeta = serde_json::from_slice(&bytes[12..12 + len])?;
-    ensure!(meta.version == 1, "恢复版本不支持");
+    ensure!(
+        meta.version == 1,
+        tr!(files.unsupported_recovery_file_version)
+    );
     let stamp = Stamp::bytes(&bytes);
     Ok((meta, bytes[12 + len..].to_vec(), stamp))
 }
@@ -694,7 +725,8 @@ impl SessionResources {
         source: Option<&Path>,
         expected: Option<&str>,
     ) -> Result<Self> {
-        let directory = fs::canonicalize(directory).context("游戏资源目录不存在")?;
+        let directory =
+            fs::canonicalize(directory).context(tr!(files.game_resource_folder_does_not_exist))?;
         let map = source.map(MapResources::read).transpose()?.flatten();
         let base_revision =
             ra2_map_assets::profile::Revision::scan_controlled(&directory, &|| false)?;
@@ -832,7 +864,7 @@ impl SessionResources {
         }
         ensure!(
             candidates.len() <= 1,
-            "地图附加素材中有多个 mod.ini，试玩时无法确定要启用哪个 Mod"
+            tr!(files.map_additional_assets_contain_multiple)
         );
         Ok(candidates.pop())
     }
@@ -877,7 +909,8 @@ fn stage_playtest_mod(source: &Path, target: &Path) -> Result<()> {
         if is_archive {
             ra2_map_assets::resource_view::stage_file(&from, &to)?;
         } else {
-            fs::copy(&from, &to).with_context(|| format!("暂存 Mod 清单：{}", from.display()))?;
+            fs::copy(&from, &to)
+                .with_context(|| tr!(files.staging_mod_manifest_path, path = from.display()))?;
         }
     }
     Ok(())
@@ -971,7 +1004,7 @@ fn edit_playtest_config(contents: &str, updates: &[(&str, &str, Option<&str>)]) 
 
     let mut doc = contents
         .parse::<DocumentMut>()
-        .context("解析试玩 config.toml")?;
+        .context(tr!(files.parsing_playtest_config_toml))?;
     for &(section, key, value) in updates {
         let Some(value) = value else { continue };
         bare_key(doc.as_table_mut(), section);
@@ -979,7 +1012,7 @@ fn edit_playtest_config(contents: &str, updates: &[(&str, &str, Option<&str>)]) 
             .entry(section)
             .or_insert(Item::Table(Table::new()))
             .as_table_mut()
-            .with_context(|| format!("config.toml 中的 [{section}] 必须是表"))?;
+            .with_context(|| tr!(files.section_table_config_toml, section = section))?;
         table.set_dotted(false);
         bare_key(table, key);
         let mut string = TomlStringBuilder::new(value)
@@ -990,7 +1023,13 @@ fn edit_playtest_config(contents: &str, updates: &[(&str, &str, Option<&str>)]) 
             let old = existing
                 .as_value_mut()
                 .filter(|v| v.is_str())
-                .with_context(|| format!("config.toml 中的 {section}.{key} 必须是字符串"))?;
+                .with_context(|| {
+                    tr!(
+                        files.section_key_string_config_toml,
+                        section = section,
+                        key = key
+                    )
+                })?;
             *string.decor_mut() = old.decor().clone();
             *old = string;
         } else {

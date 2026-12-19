@@ -1,6 +1,7 @@
 //! Authored blank maps: full Size diamond, clear TMP, empty overlays and starts.
 use crate::raw_ini::{lcw_encode, pack_lines};
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::{source, tr};
 use vera20k_core::util::lzo;
 
 pub const MIN_MAP_DIMENSION: u16 = 20;
@@ -9,32 +10,35 @@ pub const MAX_MAP_SPAN: u16 = vera20k_core::map::cell_index::MAX_CELL_SIDE;
 pub const MAX_MAP_DIMENSION: u16 = MAX_MAP_SPAN - MIN_MAP_DIMENSION;
 pub const MAX_PLAYERS: u8 = vera20k_core::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as u8;
 pub const THEATERS: [(&str, &str); 6] = [
-    ("TEMPERATE", "温带"),
-    ("SNOW", "雪地"),
-    ("URBAN", "城市"),
-    ("NEWURBAN", "新城市"),
-    ("DESERT", "沙漠"),
-    ("LUNAR", "月球"),
+    ("TEMPERATE", source!(map.temperate)),
+    ("SNOW", source!(map.snow)),
+    ("URBAN", source!(map.urban)),
+    ("NEWURBAN", source!(map.new_urban)),
+    ("DESERT", source!(map.desert)),
+    ("LUNAR", source!(map.lunar)),
 ];
 
 pub fn validate_title(title: &str) -> Result<()> {
     let title = title.trim();
     ensure!(
         !title.is_empty() && title.len() <= 120,
-        "地图名称不能为空，最多 120 字节"
+        tr!(map.map_name_required_cannot_exceed_120)
     );
     ensure!(
         !title.chars().any(|c| c.is_control() || c == ';'),
-        "地图名称不能包含控制字符或分号"
+        tr!(map.map_name_cannot_contain_control_characters)
     );
     Ok(())
 }
 
 pub fn validate_author(author: &str) -> Result<()> {
-    ensure!(author.trim().len() < 128, "作者署名最多 127 字节");
+    ensure!(
+        author.trim().len() < 128,
+        tr!(map.author_name_cannot_exceed_127_bytes)
+    );
     ensure!(
         !author.chars().any(|c| c.is_control() || c == ';'),
-        "作者署名不能包含控制字符或分号"
+        tr!(map.author_name_cannot_contain_control)
     );
     Ok(())
 }
@@ -66,28 +70,32 @@ impl NewMapOptions {
     pub fn validate(&self) -> Result<()> {
         ensure!(
             THEATERS.iter().any(|(id, _)| *id == self.theater),
-            "未知地图环境"
+            tr!(map.unknown_map_theater)
         );
         validate_title(&self.title)?;
         validate_author(&self.author)?;
         ensure!(
             (MIN_MAP_DIMENSION..=MAX_MAP_DIMENSION).contains(&self.width)
                 && (MIN_MAP_DIMENSION..=MAX_MAP_DIMENSION).contains(&self.height),
-            "地图宽度和高度须在 {MIN_MAP_DIMENSION}～{MAX_MAP_DIMENSION} 之间（含边界）"
+            tr!(
+                map.map_width_height_each_between_min,
+                min = MIN_MAP_DIMENSION,
+                max = MAX_MAP_DIMENSION
+            )
         );
         ensure!(
             u32::from(self.width) + u32::from(self.height) <= u32::from(MAX_MAP_SPAN),
-            "VERA20k 要求地图宽度＋高度不超过 {MAX_MAP_SPAN}"
+            tr!(map.vera20k_limits_sum_map_width_height, max = MAX_MAP_SPAN)
         );
-        ensure!(self.level <= 127, "初始高度须在 0～127 之间");
+        ensure!(self.level <= 127, tr!(map.initial_elevation_between_0_127));
         let start_span = 2 * u32::from(self.height) - 18;
         ensure!(
             u32::from(self.level) + 1 < start_span,
-            "当前地图高度无法在该初始地面高度下容纳玩家起点，请降低地面高度或增大地图高度"
+            tr!(map.there_no_room_player_starts_elevation)
         );
         ensure!(
             (2..=MAX_PLAYERS).contains(&self.players),
-            "玩家起点数量须在 2～{MAX_PLAYERS} 之间"
+            tr!(map.choose_between_2_max_player_starts, max = MAX_PLAYERS)
         );
         Ok(())
     }
@@ -191,7 +199,7 @@ impl NewMapOptions {
                         .min()
                         .unwrap_or(0)
                 })
-                .context("可玩区域无法容纳所需的不同玩家起点")?;
+                .context(tr!(map.playable_area_cannot_fit_required_number))?;
             starts.push(*next);
         }
         for (index, (q, r)) in starts.into_iter().enumerate() {

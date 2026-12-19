@@ -4,6 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::map::theater::TileKey;
 use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
@@ -302,7 +303,7 @@ pub fn plan(
     let sets = scene
         .palette
         .bundled_ice_sets
-        .context("当前地图未加载 VERA 可破裂冰面素材")?;
+        .with_context(|| tr!(terrain.vera_breakable_ice_assets_not_loaded))?;
     let mut result = FillPlan {
         edits: BTreeMap::new(),
         cells: BTreeSet::new(),
@@ -404,7 +405,7 @@ pub fn plan(
                 .map_or(sets[0], |(base, _)| base);
             raw_ice_piece(scene, base + piece)
         }
-        .context("当前地图未加载 VERA 可破裂冰面素材")?;
+        .with_context(|| tr!(terrain.vera_breakable_ice_assets_not_loaded))?;
         let ice = if on_band {
             0
         } else if selected && options.mark_growth {
@@ -504,7 +505,7 @@ pub(crate) fn refresh_after_water(
         } else {
             continue;
         };
-        v.tile = raw.context("当前地图未加载 VERA 可破裂冰面素材")?;
+        v.tile = raw.with_context(|| tr!(terrain.vera_breakable_ice_assets_not_loaded))?;
         v.sub = 0;
         refreshed.insert(at, v);
     }

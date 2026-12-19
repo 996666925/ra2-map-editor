@@ -6,6 +6,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use ra2_map_assets::{catalog::TerrainBrush, terrain_library::TerrainCategory};
 use ra2_map_document::document::{Cell, MapDocument, Target, TerrainValue, Value};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Ctrl painting follows the source ground group, including its LAT edges.
@@ -50,7 +51,7 @@ pub fn connected(doc: &MapDocument, scene: &MapScene, seed: Cell) -> Result<BTre
             .map(|g| (false, i32::from(g.id)))
     };
     let source = group(seed)
-        .ok_or_else(|| anyhow::anyhow!("连通铺地请点击平坦地表；悬崖、坡道和水面使用专用工具"))?;
+        .ok_or_else(|| anyhow::anyhow!(tr!(terrain.click_flat_ground_connected_fill_use)))?;
     let mut seen = BTreeSet::new();
     let mut cells = BTreeSet::new();
     let mut queue = VecDeque::from([seed]);
@@ -74,21 +75,21 @@ pub fn material(scene: &MapScene, brush: &TerrainBrush) -> Result<()> {
             .templates
             .get(&(key.tile_id, key.variant))
             .is_some_and(|t| t.width == 1 && t.height == 1),
-        "填充请选择 1×1 平坦地表"
+        tr!(terrain.select_1_1_flat_ground_tile)
     );
     ensure!(
         key.variant == 0
             && key.sub_tile == 0
             && ground(scene, brush.key.tile_id, 0)
             && scene.palette.images.contains_key(&key),
-        "填充请选择平坦地表；坡道、悬崖和水岸请使用专用工具"
+        tr!(terrain.select_flat_ground_filling_use_dedicated)
     );
     if let Some(ids) = scene.palette.tile_ids {
         ensure!(
             ![ids.rough_lat, ids.sand_lat, ids.green_lat, ids.pave_lat]
                 .into_iter()
                 .any(|base| base >= 0 && (base..base + 16).contains(&i32::from(key.tile_id))),
-            "请选择基础地表，过渡边缘由自动 LAT 生成"
+            tr!(terrain.select_base_terrain_auto_lat_generates)
         );
     }
     Ok(())

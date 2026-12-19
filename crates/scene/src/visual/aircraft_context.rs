@@ -5,6 +5,7 @@
 //! must use native world Z, not the GLB rasterizer's private triangle depth.
 use super::{Draw, ObjectPreviewImage, Surface, ViewOptions, VisualScene};
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -146,37 +147,37 @@ impl VisualScene {
                 && extent.y > 0.
                 && extent.x <= MAX_SIDE
                 && extent.y <= MAX_SIDE,
-            "Invalid Aircraft context bounds (positive finite sides up to 8192 required)"
+            tr!(placement.invalid_aircraft_context_bounds_positive)
         );
         let size = [extent.x.ceil() as u32, extent.y.ceil() as u32];
         ensure!(
             u64::from(size[0]) * u64::from(size[1]) <= MAX_PIXELS,
-            "Aircraft context exceeds the 16-megapixel budget"
+            tr!(placement.aircraft_context_exceeds_16_megapixel_budget)
         );
         let identity = self
             .owners
             .get(&owner)
-            .context("Aircraft owner is missing")?;
+            .with_context(|| tr!(placement.aircraft_owner_missing))?;
         let record = self
             .records
             .get(&(owner, false))
-            .context("Aircraft record passes are missing")?;
+            .with_context(|| tr!(placement.aircraft_record_passes_missing))?;
         ensure!(
             identity.0 == "Aircraft"
                 && record.record.section == "Aircraft"
                 && identity.1 == record.record.key,
-            "Selected owner is not a matching published Aircraft record"
+            tr!(placement.selected_owner_not_matching_published)
         );
         let mut ranges = record.passes.to_vec();
         if let Some(turret) = self.records.get(&(owner, true)) {
             ensure!(
                 turret.record == record.record,
-                "Ambiguous Aircraft turret record identity"
+                tr!(placement.ambiguous_aircraft_turret_record_identity)
             );
             validate_ranges(&turret.passes, self.draws.len())?;
             ensure!(
                 turret.passes.iter().all(|range| range.is_empty()),
-                "Ambiguous Aircraft turret passes require independent replacement slots"
+                tr!(placement.ambiguous_aircraft_turret_passes_require)
             );
             ranges.extend(turret.passes.iter().cloned());
         }
@@ -205,7 +206,7 @@ impl VisualScene {
             if selected_range {
                 ensure!(
                     draw.owner.is_none() || draw.owner == Some(owner),
-                    "Aircraft pass range contains another owner's draw"
+                    tr!(placement.aircraft_pass_range_contains_another_owner)
                 );
             }
             if selected_range || draw.owner == Some(owner) {
@@ -213,12 +214,17 @@ impl VisualScene {
             }
             ensure!(
                 draw.position.iter().all(|v| v.is_finite()),
-                "Invalid Aircraft context draw position at {index}"
+                tr!(
+                    placement.invalid_aircraft_context_draw_position_index,
+                    index = index
+                )
             );
-            let surface = self
-                .surfaces
-                .get(draw.surface)
-                .with_context(|| format!("Invalid Aircraft context surface index at {index}"))?;
+            let surface = self.surfaces.get(draw.surface).with_context(|| {
+                tr!(
+                    placement.invalid_aircraft_context_surface_index_index,
+                    index = index
+                )
+            })?;
             let rect = egui::Rect::from_min_size(
                 draw.position.into(),
                 egui::vec2(surface.size[0] as f32, surface.size[1] as f32),
@@ -254,7 +260,7 @@ fn validate_ranges(ranges: &[std::ops::Range<usize>; 3], length: usize) -> Resul
     ensure!(
         ranges.iter().all(|r| r.start <= r.end && r.end <= length)
             && ranges.windows(2).all(|r| r[0].end <= r[1].start),
-        "Invalid Aircraft pass ranges"
+        tr!(placement.invalid_aircraft_pass_ranges)
     );
     Ok(())
 }
@@ -263,32 +269,32 @@ fn validate_surface(surface: &Surface) -> Result<()> {
     let pixels = usize::try_from(u64::from(surface.size[0]) * u64::from(surface.size[1]))?;
     let rgba = pixels
         .checked_mul(4)
-        .context("Aircraft context surface size overflow")?;
+        .with_context(|| tr!(placement.aircraft_context_surface_size_overflow))?;
     ensure!(
         pixels > 0
             && pixels as u64 <= MAX_PIXELS
             && surface.size.iter().all(|&side| side <= MAX_SIDE as u32),
-        "Invalid Aircraft context surface dimensions or budget"
+        tr!(placement.invalid_aircraft_context_surface_dimensions)
     );
     ensure!(
         surface.rgba.len() == rgba && surface.depth.len() == pixels,
-        "Invalid Aircraft context surface color/depth buffers"
+        tr!(placement.invalid_aircraft_context_surface_color_depth)
     );
     ensure!(
         surface.original.is_empty() || surface.original.len() == rgba,
-        "Invalid Aircraft context original buffer"
+        tr!(placement.invalid_aircraft_context_original_buffer)
     );
     ensure!(
         surface.framework.is_empty() || surface.framework.len() == rgba,
-        "Invalid Aircraft context framework buffer"
+        tr!(placement.invalid_aircraft_context_framework_buffer)
     );
     ensure!(
         surface.unlit.is_empty() || surface.unlit.len() == pixels,
-        "Invalid Aircraft context unlit buffer"
+        tr!(placement.invalid_aircraft_context_unlit_buffer)
     );
     ensure!(
         matches!(surface.blend, 0 | 1 | 2 | 4 | 6),
-        "Invalid Aircraft context packed blend selector"
+        tr!(placement.invalid_aircraft_context_packed_blend)
     );
     Ok(())
 }
@@ -296,16 +302,16 @@ fn validate_surface(surface: &Surface) -> Result<()> {
 fn validate_draw(draw: &Draw) -> Result<()> {
     ensure!(
         draw.position.iter().all(|v| v.is_finite()),
-        "Invalid Aircraft context draw position"
+        tr!(placement.invalid_aircraft_context_draw_position)
     );
     ensure!(
         draw.tint.iter().all(|v| v.is_finite()),
-        "Invalid Aircraft context draw tint"
+        tr!(placement.invalid_aircraft_context_draw_tint)
     );
     // Both the CPU raster and WGSL form base + a u16 pixel depth before clamp.
     ensure!(
         draw.base.checked_add(i32::from(u16::MAX)).is_some(),
-        "Aircraft context native depth addition would overflow"
+        tr!(placement.aircraft_context_native_depth_addition)
     );
     Ok(())
 }
@@ -315,15 +321,15 @@ fn validate_replacement(sprite: &ContextSprite, owner: u64, shadow: bool) -> Res
     validate_draw(&sprite.draw)?;
     ensure!(
         sprite.draw.layer == 2 && !sprite.draw.writes,
-        "Aircraft replacement must be a layer-2 read-only native draw"
+        tr!(placement.aircraft_replacement_layer_2_read_native)
     );
     ensure!(
         sprite.surface.blend == if shadow { 1 } else { 0 },
-        "Aircraft replacement requires body blend 0 or RGB565 shadow blend 1"
+        tr!(placement.aircraft_replacement_requires_body_blend_0)
     );
     ensure!(
         sprite.draw.owner == if shadow { None } else { Some(owner) },
-        "Aircraft replacement requires selected-owner body or ownerless shadow"
+        tr!(placement.aircraft_replacement_requires_selected_owner)
     );
     Ok(())
 }

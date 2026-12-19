@@ -26,7 +26,16 @@ const DIRECTIONS: [(i32, i32); 8] = [
     (-1, 0),
     (-1, -1),
 ];
-const DIRECTION_NAMES: [&str; 8] = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"];
+const DIRECTION_NAMES: [&str; 8] = [
+    crate::i18n::source!(terrain.north),
+    crate::i18n::source!(terrain.northeast),
+    crate::i18n::source!(terrain.east),
+    crate::i18n::source!(terrain.southeast),
+    crate::i18n::source!(terrain.south),
+    crate::i18n::source!(terrain.southwest),
+    crate::i18n::source!(terrain.west),
+    crate::i18n::source!(terrain.northwest),
+];
 
 #[derive(Clone, Debug)]
 struct TunnelRecord {
@@ -159,9 +168,16 @@ fn apply_route(
     let direction_only = encoded.is_some();
     let replacing = draft.replace.is_some();
     let steps = draft_steps(&draft.points)?;
-    let entry = *draft.points.first().context(tr!("请先绘制入口"))?;
-    let exit = *draft.points.last().context(tr!("请先绘制出口"))?;
-    ensure!(exit != [0, 0], "{}", tr!("隧道出口不能是地图坐标 0,0"));
+    let entry = *draft
+        .points
+        .first()
+        .context(tr!(terrain.draw_entrance_first))?;
+    let exit = *draft.points.last().context(tr!(terrain.draw_exit_first))?;
+    ensure!(
+        exit != [0, 0],
+        "{}",
+        tr!(terrain.tunnel_exit_cannot_map_coordinate_0)
+    );
     let source_doc = &*doc;
     let target = match draft.replace.clone() {
         Some(target) => target,
@@ -183,12 +199,12 @@ fn apply_route(
             .filter(foreign)
             .any(|row| row.entry == entry),
         "{}",
-        tr!("入口格已有另一条隧道")
+        tr!(terrain.another_tunnel_starts_cell)
     );
     ensure!(
         !replacing || replaced_tunnel.is_some(),
         "{}",
-        tr!("所选隧道已不存在，请重新选择")
+        tr!(terrain.selected_tunnel_no_longer_exists_select)
     );
     let mut placement_doc = source_doc.fork();
     if let Some(tunnel) = &replaced_tunnel {
@@ -234,7 +250,10 @@ fn apply_route(
     let (art_edits, art_warning) = match art_result {
         Some(Ok(edits)) => (edits, None),
         Some(Err(error)) => (Vec::new(), Some(error)),
-        None if auto_art => (Vec::new(), Some(tr!("当前环境没有隧道口素材").to_owned())),
+        None if auto_art => (
+            Vec::new(),
+            Some(tr!(terrain.theater_no_tunnel_entrance_terrain).to_owned()),
+        ),
         None => (Vec::new(), None),
     };
     if direction_only && let Some(warning) = &art_warning {
@@ -259,7 +278,11 @@ fn apply_route(
     let reverse = if direction_only {
         previous_reverse.cloned()
     } else {
-        ensure!(entry != exit, "{}", tr!("隧道入口和出口必须位于不同格子"));
+        ensure!(
+            entry != exit,
+            "{}",
+            tr!(terrain.tunnel_entrance_exit_different_cells)
+        );
         if let Some(exit_row) = physical
             .iter()
             .filter(foreign)
@@ -268,7 +291,11 @@ fn apply_route(
         {
             // Native direction-8 admission reads the exit Cell's [Tubes]
             // record (Unit 0x0073F218, Infantry 0x0051BFFD).
-            ensure!(admits_exit(exit_row), "{}", tr!("出口格已有无效的隧道记录"));
+            ensure!(
+                admits_exit(exit_row),
+                "{}",
+                tr!(terrain.exit_cell_invalid_tunnel_record)
+            );
             None
         } else if let Some(reverse) = previous_reverse {
             Some(reverse.clone())
@@ -284,7 +311,7 @@ fn apply_route(
         }
         for &cell in &draft.points {
             doc.check_cell(cell)
-                .map_err(|_| anyhow::anyhow!(tr!("路径格子超出可用地图范围")))?;
+                .map_err(|_| anyhow::anyhow!(tr!(terrain.path_cell_outside_available_map_area)))?;
         }
         doc.set(target.clone(), Some(Value::Ini(encoded)))?;
         if !direction_only {
@@ -348,14 +375,14 @@ fn update_facing(
     auto_art: bool,
     art_family: Option<u16>,
 ) -> Result<()> {
-    let value = doc.value(&target).context(tr!("请选择一条隧道"))?;
+    let value = doc.value(&target).context(tr!(terrain.select_tunnel))?;
     let Value::Ini(bytes) = value else {
-        anyhow::bail!("invalid tube target")
+        anyhow::bail!(tr!(terrain.invalid_tunnel_record_target))
     };
     let tunnel = rows(doc)
         .into_iter()
         .find(|row| row.target == target)
-        .context(tr!("请选择一条隧道"))?;
+        .context(tr!(terrain.select_tunnel))?;
     // The record is attached to the ENTRY cell. Its direction gates
     // ordinary entry, so changing exit artwork must not rotate it.
     let encoded = bytes;
@@ -688,7 +715,7 @@ fn portal_brush<'a>(scene: &'a MapScene, piece: &PortalPiece) -> Result<&'a Terr
                 && brush.key.sub_tile == piece.anchor_subtile
                 && brush.key.variant == 0
         })
-        .context("隧道口地形素材未完整加载")
+        .context(tr!(terrain.tunnel_entrance_terrain_did_not_load))
 }
 
 fn tunnel_portal_edits(
@@ -698,8 +725,8 @@ fn tunnel_portal_edits(
     points: &[Cell],
     exit_direction: u8,
 ) -> Result<Vec<(Cell, TerrainValue)>> {
-    let entry = *points.first().context(tr!("请先绘制入口"))?;
-    let exit = *points.last().context(tr!("请先绘制出口"))?;
+    let entry = *points.first().context(tr!(terrain.draw_entrance_first))?;
+    let exit = *points.last().context(tr!(terrain.draw_exit_first))?;
     let steps = draft_steps(points)?;
     let entry_facing = (steps[0] as u8).wrapping_add(4) & 7;
     let endpoints = [
@@ -727,15 +754,18 @@ fn tunnel_portal_edits(
         for (at, value) in
             ra2_map_scene::terrain_tools::template_placement(doc, scene, brush, cell, None)?
         {
-            ensure!(occupied.insert(at), "隧道两端距离太近，入口素材会重叠");
+            ensure!(
+                occupied.insert(at),
+                tr!(terrain.tunnel_ends_too_close_together_their)
+            );
             ensure!(
                 !other_portals.contains(&at),
                 "{}",
-                tr!("洞口与另一条隧道的洞口重叠")
+                tr!(terrain.portal_overlaps_another_tunnel_portal)
             );
             ensure!(
                 doc.overlay(at).0 == NO_OVERLAY_ID && !object_cells.contains(&at),
-                "隧道口素材覆盖到现有对象或覆盖物"
+                tr!(terrain.tunnel_entrance_terrain_cover_existing)
             );
             edits.insert(at, value);
         }
@@ -757,14 +787,20 @@ fn parse_portal_backup(target: Target, bytes: &[u8]) -> Result<PortalTerrainBack
     let fields: Vec<_> = std::str::from_utf8(bytes)?.split(',').collect();
     ensure!(
         matches!(fields.len(), 3 | 6 | 10),
-        "invalid tunnel portal backup"
+        tr!(terrain.invalid_tunnel_entrance_terrain_backup)
     );
     let cell = [fields[0].parse::<u16>()?, fields[1].parse::<u16>()?];
     let terrain = if fields.len() == 3 && fields[2] == "-1" {
-        ensure!(fields.len() == 3, "invalid absent-terrain backup");
+        ensure!(
+            fields.len() == 3,
+            tr!(terrain.invalid_backup_empty_tunnel_entrance_cell)
+        );
         None
     } else {
-        ensure!(matches!(fields.len(), 6 | 10), "incomplete terrain backup");
+        ensure!(
+            matches!(fields.len(), 6 | 10),
+            tr!(terrain.incomplete_tunnel_entrance_terrain_backup)
+        );
         Some(TerrainValue {
             tile: fields[2].parse()?,
             sub: fields[3].parse()?,
@@ -940,28 +976,34 @@ fn parse_record(target: Target, key: String, bytes: &[u8]) -> TunnelRecord {
         error: None,
     };
     let parsed = (|| -> Result<()> {
-        let text = std::str::from_utf8(bytes).context(tr!("隧道记录不是 UTF-8"))?;
+        let text = std::str::from_utf8(bytes).context(tr!(terrain.tunnel_record_not_utf_8))?;
         let fields: Vec<_> = text.split(',').map(str::trim).collect();
-        ensure!(fields.len() >= 6, "{}", tr!("隧道记录缺少路径结束标记"));
+        ensure!(
+            fields.len() >= 6,
+            "{}",
+            tr!(terrain.tunnel_record_missing_path_terminator)
+        );
         let number = |index: usize| -> Result<i32> {
             fields
                 .get(index)
-                .context(tr!("隧道记录字段不足"))?
+                .context(tr!(terrain.tunnel_record_too_few_fields))?
                 .parse::<i32>()
-                .context(tr!("隧道记录字段必须是整数"))
+                .context(tr!(terrain.tunnel_record_fields_integers))
         };
         row.entry = [
-            u16::try_from(number(0)?).context(tr!("入口 X 坐标超出范围"))?,
-            u16::try_from(number(1)?).context(tr!("入口 Y 坐标超出范围"))?,
+            u16::try_from(number(0)?).context(tr!(terrain.entrance_x_coordinate_out_range))?,
+            u16::try_from(number(1)?).context(tr!(terrain.entrance_y_coordinate_out_range))?,
         ];
         row.direction = number(2)?;
         row.exit = [
-            u16::try_from(number(3)?).context(tr!("出口 X 坐标超出范围"))?,
-            u16::try_from(number(4)?).context(tr!("出口 Y 坐标超出范围"))?,
+            u16::try_from(number(3)?).context(tr!(terrain.exit_x_coordinate_out_range))?,
+            u16::try_from(number(4)?).context(tr!(terrain.exit_y_coordinate_out_range))?,
         ];
         let mut terminated = false;
         for (slot, field) in fields.iter().skip(5).take(100).enumerate() {
-            let step = field.parse::<i32>().context(tr!("路径步骤必须是整数"))?;
+            let step = field
+                .parse::<i32>()
+                .context(tr!(terrain.path_steps_integers))?;
             if step == -1 {
                 terminated = true;
                 break;
@@ -973,11 +1015,15 @@ fn parse_record(target: Target, key: String, bytes: &[u8]) -> TunnelRecord {
             }
             row.steps.push(step);
         }
-        ensure!(terminated, "{}", tr!("隧道路径缺少 -1 结束标记"));
+        ensure!(
+            terminated,
+            "{}",
+            tr!(terrain.tunnel_path_missing_1_terminator)
+        );
         Ok(())
     })();
     if parsed.is_err() {
-        row.error = Some(tr!("隧道记录格式无效，入口、出口或路径步骤无法读取。").into());
+        row.error = Some(tr!(terrain.tunnel_record_invalid_entrance_exit_path).into());
     }
     row
 }
@@ -1086,7 +1132,7 @@ fn check_exit_dependencies(
             anyhow::bail!(
                 "{}",
                 tr!(
-                    "此操作会使隧道 {tunnel} 无法出洞，请先重绘或删除该隧道",
+                    terrain.block_exit_tunnel_tunnel_redraw_delete,
                     tunnel = dependent.key
                 )
             );
@@ -1160,7 +1206,11 @@ fn route(entry: Cell, steps: &[i32]) -> Vec<Cell> {
 }
 
 fn draft_steps(points: &[Cell]) -> Result<Vec<i32>> {
-    ensure!(points.len() >= 2, "{}", tr!("至少绘制入口和一个后续格"));
+    ensure!(
+        points.len() >= 2,
+        "{}",
+        tr!(terrain.draw_entrance_least_one_additional_cell)
+    );
     let steps: Vec<_> = points
         .windows(2)
         .map(|pair| {
@@ -1169,14 +1219,17 @@ fn draft_steps(points: &[Cell]) -> Result<Vec<i32>> {
             DIRECTIONS
                 .iter()
                 .position(|&delta| delta == (dx, dy))
-                .context(tr!("相邻路径格必须相隔一个八方向步长"))
+                .context(tr!(terrain.adjacent_path_cells_one_eight_way))
                 .map(|direction| direction as i32)
         })
         .collect::<Result<_>>()?;
     ensure!(
         steps.len() <= MAX_PATH_STEPS,
         "{}",
-        tr!("隧道最多支持 {arg0} 个路径步骤", arg0 = MAX_PATH_STEPS)
+        tr!(
+            terrain.tunnel_supports_most_path_steps,
+            arg0 = MAX_PATH_STEPS
+        )
     );
     Ok(steps)
 }
@@ -1267,7 +1320,8 @@ fn upsert_mirrored_tube(
     value: &[u8],
     excluded_keys: &[&str],
 ) -> Result<String> {
-    let endpoints = tube_endpoints(value).context("镜像隧道记录格式无效")?;
+    let endpoints =
+        tube_endpoints(value).context(tr!(terrain.invalid_mirrored_tunnel_record_format))?;
     let mut matches = doc
         .ini_entries("Tubes")
         .into_iter()
@@ -1321,8 +1375,8 @@ fn mirror_tube_value(
                 .and_then(|s| s.trim().parse().ok())
         })
         .collect::<Option<_>>()
-        .context("隧道记录格式无效")?;
-    ensure!(fields.len() >= 6, "隧道记录缺少路径");
+        .context(tr!(terrain.invalid_tunnel_record_format))?;
+    ensure!(fields.len() >= 6, tr!(terrain.tunnel_record_no_path));
     let entry = [u16::try_from(fields[0])?, u16::try_from(fields[1])?];
     let steps: Vec<i32> = fields[5..]
         .iter()
@@ -1356,7 +1410,9 @@ fn mirror_tube_value(
         return Ok(None);
     }
     let steps = draft_steps(&mirrored_points)?;
-    let direction = *steps.first().context("镜像隧道路径为空")? as u8;
+    let direction = *steps
+        .first()
+        .context(tr!(terrain.mirrored_tunnel_path_empty))? as u8;
     let mirrored = serialize(
         *mirrored_points.first().unwrap(),
         *mirrored_points.last().unwrap(),
@@ -1383,7 +1439,7 @@ fn next_key(doc: &MapDocument, reserved: Option<&str>) -> Result<String> {
     (0u32..=u32::MAX)
         .map(|n| n.to_string())
         .find(|key| Some(key.as_str()) != reserved && !used.contains(key))
-        .context(tr!("没有可用的隧道编号"))
+        .context(tr!(terrain.no_tunnel_id_available))
 }
 
 impl TunnelEdit {
@@ -1624,7 +1680,7 @@ impl TunnelEdit {
             return Ok(false);
         };
         doc.check_cell(at)
-            .map_err(|_| anyhow::anyhow!(tr!("路径格子超出可用地图范围")))?;
+            .map_err(|_| anyhow::anyhow!(tr!(terrain.path_cell_outside_available_map_area)))?;
         if draft.points.last() == Some(&at) {
             return Ok(false);
         }
@@ -1634,12 +1690,15 @@ impl TunnelEdit {
         );
         for &cell in &segment {
             doc.check_cell(cell)
-                .map_err(|_| anyhow::anyhow!(tr!("路径格子超出可用地图范围")))?;
+                .map_err(|_| anyhow::anyhow!(tr!(terrain.path_cell_outside_available_map_area)))?;
         }
         ensure!(
             draft.points.len() + segment.len() <= MAX_PATH_STEPS + 1,
             "{}",
-            tr!("隧道最多支持 {arg0} 个路径步骤", arg0 = MAX_PATH_STEPS)
+            tr!(
+                terrain.tunnel_supports_most_path_steps,
+                arg0 = MAX_PATH_STEPS
+            )
         );
         draft.points.extend(segment);
         self.change_id = ra2_map_mcp::identity("tunnel-change");
@@ -1654,23 +1713,17 @@ impl TunnelEdit {
             .as_ref()
             .map(rows)
             .unwrap_or_default();
-        ui.small(tr!(
-            "编辑显式 [Tubes] 隧道路径。点击或拖动逐格绘制；入口是路径起点，出口由最后一步确定。"
-        ));
-        ui.small(tr!(
-            "最多 99 步；八方向路径，支持点击后续格或拖动连续绘制。保存后可撤销。"
-        ));
+        ui.small(tr!(terrain.edit_explicit_tubes_routes_click_drag));
+        ui.small(tr!(terrain.up_99_steps_eight_directions_click));
         let art_families = tunnel_art_families(scene);
         let mut configuration = self.configuration();
         let mut family = self.art_family;
         if art_families.is_empty() {
-            ui.small(tr!(
-                "当前环境没有完整的隧道入口地形组；保存时只写入路径数据。"
-            ));
+            ui.small(tr!(terrain.theater_no_complete_tunnel_entrance_terrain));
         } else {
             ui.checkbox(
                 &mut configuration.auto_art,
-                tr!("保存时自动放置两端隧道口素材"),
+                tr!(terrain.place_tunnel_entrance_terrain_both_ends),
             );
             ui.add_enabled_ui(configuration.auto_art, |ui| {
                 egui::ComboBox::from_id_salt("tunnel-art-family")
@@ -1678,7 +1731,10 @@ impl TunnelEdit {
                         family
                             .and_then(|id| art_families.iter().find(|item| item.group_id == id))
                             .or_else(|| art_families.first())
-                            .map_or_else(|| tr!("隧道口素材"), |family| family.name.as_str()),
+                            .map_or_else(
+                                || tr!(terrain.tunnel_entrance_terrain).into(),
+                                |family| crate::labels::terrain(&family.name),
+                            ),
                     )
                     .show_ui(ui, |ui| {
                         for item in &art_families {
@@ -1690,11 +1746,9 @@ impl TunnelEdit {
                         }
                     })
                     .response
-                    .accessible_name(tr!("隧道口素材"));
+                    .accessible_name(tr!(terrain.tunnel_entrance_terrain));
             });
-            ui.small(tr!(
-                "重绘或删除会恢复编辑器备份的洞口底图；旧地图无底图备份时会恢复为清地形。"
-            ));
+            ui.small(tr!(terrain.redrawing_deleting_restores_terrain_saved));
         }
         configuration.art = family.map_or(ra2_map_mcp::contracts::TunnelArt::Auto, |id| {
             ra2_map_mcp::contracts::TunnelArt::Family { id }
@@ -1706,7 +1760,7 @@ impl TunnelEdit {
         let mut delete = None;
         let mut save = false;
         ui.horizontal_wrapped(|ui| {
-            if ui.button(tr!("新建隧道")).clicked() {
+            if ui.button(tr!(terrain.new_tunnel)).clicked() {
                 begin_new = true;
             }
             let selected = self
@@ -1716,7 +1770,7 @@ impl TunnelEdit {
             if ui
                 .add_enabled(
                     selected.is_some_and(|entry| entry.error.is_none()),
-                    egui::Button::new(tr!("重绘所选")),
+                    egui::Button::new(tr!(terrain.redraw_selected)),
                 )
                 .clicked()
             {
@@ -1724,9 +1778,9 @@ impl TunnelEdit {
             }
             let reciprocal = selected.and_then(|entry| reciprocal_tunnel(&entries, entry));
             let delete_label = if reciprocal.is_some() {
-                tr!("删除两条往返路径")
+                tr!(terrain.delete_both_directions)
             } else {
-                tr!("删除所选")
+                tr!(terrain.delete_selected)
             };
             if ui
                 .add_enabled(selected.is_some(), egui::Button::new(delete_label))
@@ -1737,7 +1791,7 @@ impl TunnelEdit {
         });
 
         if entries.is_empty() {
-            ui.label(tr!("此地图还没有显式隧道。"));
+            ui.label(tr!(terrain.map_no_explicit_tunnels));
         } else {
             egui::ScrollArea::vertical()
                 .id_salt("tunnel-list")
@@ -1745,14 +1799,10 @@ impl TunnelEdit {
                 .show(ui, |ui| {
                     for entry in &entries {
                         let label = if let Some(error) = &entry.error {
-                            tr!(
-                                "隧道 {arg0} · 无法编辑：{arg1}",
-                                arg0 = entry.key,
-                                arg1 = error
-                            )
+                            tr!(terrain.tunnel_cannot_edit, arg0 = entry.key, arg1 = error)
                         } else {
                             tr!(
-                                "隧道 {arg0} · ({arg1},{arg2}) → ({arg3},{arg4}) · {arg5} 步",
+                                terrain.tunnel_steps,
                                 arg0 = entry.key,
                                 arg1 = entry.entry[0],
                                 arg2 = entry.entry[1],
@@ -1783,7 +1833,7 @@ impl TunnelEdit {
             let mut direction = original_direction;
             egui::ComboBox::from_id_salt("selected-tunnel-direction")
                 .selected_text(tr!(
-                    "所选隧道出口朝向：{arg0}",
+                    terrain.selected_tunnel_exit_facing,
                     arg0 = crate::i18n::text(DIRECTION_NAMES[usize::from(direction)])
                 ))
                 .show_ui(ui, |ui| {
@@ -1793,7 +1843,7 @@ impl TunnelEdit {
                 })
                 .response
                 .accessible_name(tr!(
-                    "所选隧道出口朝向：{arg0}",
+                    terrain.selected_tunnel_exit_facing,
                     arg0 = crate::i18n::text(DIRECTION_NAMES[usize::from(direction)])
                 ));
             if direction != original_direction {
@@ -1818,9 +1868,9 @@ impl TunnelEdit {
                     .session
                     .document
                     .as_mut()
-                    .context(tr!("没有可编辑地图"))?;
+                    .context(tr!(common.no_editable_map))?;
                 delete_tunnel(doc, scene, tunnel, reciprocal)?;
-                editor.commit(scene, "删除隧道");
+                editor.commit(scene, crate::i18n::source!(terrain.delete_tunnel));
                 Ok(())
             })();
             if let Err(error) = result {
@@ -1828,7 +1878,7 @@ impl TunnelEdit {
             } else {
                 self.selected = None;
                 self.draft = None;
-                editor.status = tr!("已删除隧道；可撤销。").into();
+                editor.status = tr!(terrain.tunnel_deleted_undo).into();
             }
         }
 
@@ -1841,13 +1891,13 @@ impl TunnelEdit {
         if let Some(draft) = &mut self.draft {
             ui.separator();
             ui.label(if draft.replace.is_some() {
-                tr!("重绘路径：重新绘制选中隧道；保存后替换原路径。")
+                tr!(terrain.redraw_selected_tunnel_saving_replaces)
             } else {
-                tr!("新建路径：先点入口，再绘制路线。")
+                tr!(terrain.new_route_click_entrance_first_draw)
             });
             egui::ComboBox::from_id_salt("tunnel-direction")
                 .selected_text(tr!(
-                    "出口朝向：{arg0}",
+                    terrain.exit_facing,
                     arg0 = crate::i18n::text(DIRECTION_NAMES[usize::from(draft.direction)])
                 ))
                 .show_ui(ui, |ui| {
@@ -1861,22 +1911,20 @@ impl TunnelEdit {
                 })
                 .response
                 .accessible_name(tr!(
-                    "出口朝向：{arg0}",
+                    terrain.exit_facing,
                     arg0 = crate::i18n::text(DIRECTION_NAMES[usize::from(draft.direction)])
                 ));
-            ui.small(tr!(
-                "出口朝向选择门洞素材和箭头方向；入口通行方向由路径起步自动确定。"
-            ));
-            ui.label(tr!("当前路径格数：{arg0} / 100", arg0 = draft.points.len()));
+            ui.small(tr!(terrain.exit_facing_selects_portal_artwork_arrow));
+            ui.label(tr!(terrain.route_cells_100, arg0 = draft.points.len()));
             if let Ok(steps) = draft_steps(&draft.points) {
-                save = ui.button(tr!("保存隧道路径")).clicked();
+                save = ui.button(tr!(terrain.save_tunnel_route)).clicked();
                 if save {
                     let _ = steps;
                 }
             } else {
-                ui.add_enabled(false, egui::Button::new(tr!("保存隧道路径")));
+                ui.add_enabled(false, egui::Button::new(tr!(terrain.save_tunnel_route)));
             }
-            if ui.button(tr!("放弃当前路径")).clicked() {
+            if ui.button(tr!(terrain.discard_current_route)).clicked() {
                 self.draft = None;
             }
         }
@@ -1894,7 +1942,7 @@ impl TunnelEdit {
         let draft = self
             .draft
             .as_ref()
-            .context(tr!("没有待保存的隧道路径"))?
+            .context(tr!(terrain.there_no_tunnel_route_save))?
             .clone();
         self.apply_draft(editor, scene, draft, None)
     }
@@ -1911,15 +1959,18 @@ impl TunnelEdit {
                 .session
                 .document
                 .as_mut()
-                .context(tr!("没有可编辑地图"))?,
+                .context(tr!(common.no_editable_map))?,
             scene,
             target,
             direction,
             self.auto_art,
             self.art_family,
         )?;
-        editor.commit(scene, "修改隧道出口朝向");
-        editor.status = tr!("已更新隧道出口朝向；可撤销。").into();
+        editor.commit(
+            scene,
+            crate::i18n::source!(terrain.change_tunnel_exit_direction),
+        );
+        editor.status = tr!(terrain.tunnel_exit_facing_updated_undo).into();
         self.draft = None;
         Ok(())
     }
@@ -1936,7 +1987,7 @@ impl TunnelEdit {
             .session
             .document
             .as_mut()
-            .context(tr!("没有可编辑地图"))?;
+            .context(tr!(common.no_editable_map))?;
         let RouteResult {
             target,
             replacing,
@@ -1946,30 +1997,33 @@ impl TunnelEdit {
         editor.commit(
             scene,
             if direction_only {
-                "修改隧道出口朝向"
+                crate::i18n::source!(terrain.change_tunnel_exit_direction)
             } else {
-                "绘制隧道"
+                crate::i18n::source!(terrain.draw_tunnel)
             },
         );
         self.selected = Some(target);
         self.draft = None;
         editor.status = if let Some(error) = art_warning {
             if replacing {
-                tr!("已替换路径；未自动放置洞口素材：{arg0}", arg0 = error)
+                tr!(
+                    terrain.route_replaced_but_entrances_not_placed,
+                    arg0 = error
+                )
             } else {
-                tr!("已保存路径；未自动放置洞口素材：{arg0}", arg0 = error)
+                tr!(terrain.route_saved_but_entrances_not_placed, arg0 = error)
             }
         } else if !has_art {
             if replacing {
-                tr!("已替换所选隧道路径；可撤销。").into()
+                tr!(terrain.selected_tunnel_route_replaced_undo).into()
             } else {
-                tr!("已保存隧道；可撤销。").into()
+                tr!(terrain.tunnel_saved_undo).into()
             }
         } else {
             if replacing {
-                tr!("已替换隧道路径和两端入口素材；可整笔撤销。").into()
+                tr!(terrain.tunnel_route_both_entrance_pieces_replaced).into()
             } else {
-                tr!("已保存隧道路径和两端入口素材；可整笔撤销。").into()
+                tr!(terrain.tunnel_route_both_entrance_pieces_saved).into()
             }
         };
         Ok(())
@@ -2064,7 +2118,7 @@ impl TunnelEdit {
                 painter.text(
                     entry_pos + egui::vec2(6., -7.),
                     egui::Align2::LEFT_BOTTOM,
-                    format!("{} 入", entry.key),
+                    tr!(terrain.key, key = entry.key),
                     egui::FontId::proportional(10. * scale),
                     color,
                 );
@@ -2072,12 +2126,13 @@ impl TunnelEdit {
                     exit_pos + egui::vec2(6., 7.),
                     egui::Align2::LEFT_TOP,
                     exit_direction.map_or_else(
-                        || format!("{} 出", entry.key),
+                        || tr!(terrain.key_out, key = entry.key),
                         |direction| {
-                            format!(
-                                "{} 出 · {}",
-                                entry.key,
-                                crate::i18n::text(DIRECTION_NAMES[usize::from(direction)])
+                            tr!(
+                                terrain.key_out_direction,
+                                key = entry.key,
+                                direction =
+                                    crate::i18n::text(DIRECTION_NAMES[usize::from(direction)])
                             )
                         },
                     ),

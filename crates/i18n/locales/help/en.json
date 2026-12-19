@@ -1,0 +1,26 @@
+{
+  "help": {
+    "b_terrain_brush_g_ground_fill": "B — Terrain brush; G — Ground fill; C — Cliff outline; H — Plateau",
+    "ctrl_c_x_v_copy_cut": "Ctrl+C / X / V: copy / cut / paste region; Ctrl+D: clone selected object",
+    "ctrl_ctrl_shift_save": "Ctrl+S / Ctrl+Shift+S: save / save as; terrain F5/F6/F7: raise / lower / flatten; F5 in other modes: playtest",
+    "ctrl_f_framework_view_simplifies_canvas": "Ctrl+F: framework view simplifies canvas, terrain library, and placement previews; mutually exclusive with 2D",
+    "ctrl_n_o_new_open_map": "Ctrl+N / O: new / open map",
+    "ctrl_z_undo_drawing_cancels_stroke": "Ctrl+Z: undo; while drawing, cancels this stroke and keeps the previous one; Ctrl+Y / Ctrl+Shift+Z: redo",
+    "decrease_increase_subtile_ore_overlay_brush": "[ / ] — Decrease / increase subtile, ore, and overlay brush size",
+    "delete_remove_selected_object_enabled_data": "Delete: remove selected object or enabled data layers in the selected region",
+    "esc_right_click_cancel_drawing_placement": "Esc / right-click: cancel drawing or placement; Esc when idle returns to Select",
+    "f2_toggle_flat_2d_terrain_heights": "F2: toggle flat 2D terrain with heights and template boundaries; object and region tools return to 3D",
+    "f_locate_selected_object_cell_click": "F: locate selected object or cell; click / drag minimap: navigate",
+    "files_playtesting": "Files and playtesting",
+    "losing_window_focus_cancels_unfinished": "Losing window focus cancels unfinished strokes; completed changes are kept",
+    "map_tool_shortcuts_pause_editing_text": "Map tool shortcuts pause while editing text, opening menus, or using settings windows",
+    "middle_right_drag_space_left_drag": "Middle / right drag, or Space + left drag: pan map",
+    "object_properties_mission_parameters": "Object properties, mission parameters, and lighting apply after input; undo restores changes",
+    "right_click_action_menu_right_drag": "Right-click: action menu; right drag: pan map",
+    "scroll_zoom_around_pointer_home_fit": "Scroll: zoom around pointer; Home: fit map; 1: native pixel scale",
+    "selection_editing": "Selection and editing",
+    "shift_placement_objects_resources_constrain": "Shift with placement / objects / resources: constrain to an axis; with smooth terrain: steep slopes; A: vertex mode",
+    "shift_selection_add_alt_selection_subtract": "Shift + selection: add; Alt + selection: subtract; mode is fixed when the mouse is pressed",
+    "tool_shortcuts": "Tool shortcuts"
+  }
+}

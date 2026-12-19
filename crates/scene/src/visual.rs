@@ -9,6 +9,7 @@ use object_preview::{BuildingActivityDraws, HouseBlackoutDraws};
 pub use object_preview::{ObjectPreviewImage, ObjectPreviewScene};
 use ra2_map_assets::assets::{DecodedImage, Install};
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
+use ra2_map_i18n::tr;
 use ra2_map_voxel::native_z::{self, ZGradient};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -1125,7 +1126,7 @@ impl VisualScene {
             size[0] > 0
                 && size[1] > 0
                 && u64::from(size[0]) * u64::from(size[1]) <= 64 * 1024 * 1024,
-            "导出图像超过 6400 万像素预算，请降低尺寸"
+            tr!(placement.exported_image_exceeds_64_megapixels_reduce)
         );
         let mut pixels = [11, 15, 20, 255].repeat((size[0] * size[1]) as usize);
         let mut depth = vec![65535u16; (size[0] * size[1]) as usize];

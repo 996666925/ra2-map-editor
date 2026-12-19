@@ -160,7 +160,7 @@ fn model_mip_descriptor_cap_is_independent_of_small_payload() {
     }
     let limits = wgpu::Limits::default();
     let error = ModelPipeline::preflight(&source, &limits).unwrap_err();
-    assert!(error.contains("mip descriptor/pass"), "{error}");
+    assert!(error.to_string().contains("mip descriptor/pass"), "{error}");
     source.instances.pop(); // 819 resources * ten mip passes fits under 8192.
     let budget = ModelPipeline::preflight(&source, &limits).unwrap();
     assert_eq!(budget.mip_passes, 8190);

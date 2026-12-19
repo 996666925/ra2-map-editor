@@ -79,9 +79,9 @@ pub(super) fn show(
         Err(_) if value.trim().is_empty() => Vec::new(),
         Err(error) => {
             ui.colored_label(egui::Color32::YELLOW, error.to_string());
-            ui.label(tr!("存在扩展或无法识别的字段，保留原文。"));
+            ui.label(tr!(mission.extended_unrecognized_fields_found_raw_text));
             ui.text_edit_multiline(value)
-                .accessible_name(tr!("原文（含数量字段）"));
+                .accessible_name(tr!(common.raw_text_including_count));
             return None;
         }
     };
@@ -96,9 +96,9 @@ pub(super) fn show(
         // Use the saved width for normal-height actions rather than thin ones.
         if !compact {
             ui.strong(if event {
-                tr!("① 触发条件")
+                tr!(triggers.value_1_events)
             } else {
-                tr!("② 执行动作")
+                tr!(triggers.value_2_actions)
             });
         }
         if rows.len() < 40
@@ -106,9 +106,9 @@ pub(super) fn show(
                 ui,
                 event,
                 if event {
-                    tr!("＋ 添加事件")
+                    tr!(common.add_event)
                 } else {
-                    tr!("＋ 添加动作")
+                    tr!(common.add_action)
                 },
                 None,
             )
@@ -119,20 +119,26 @@ pub(super) fn show(
         }
         let has_selection = !rows.is_empty();
         if ui
-            .add_enabled(has_selection, egui::Button::new(tr!("复制选中")))
+            .add_enabled(
+                has_selection,
+                egui::Button::new(tr!(triggers.copy_selected)),
+            )
             .clicked()
         {
             apply_command(Command::Copy, event, &mut rows, &mut selected, doc, state);
         }
         let can_paste = can_paste(state, event, rows.len());
         if ui
-            .add_enabled(can_paste, egui::Button::new(tr!("粘贴到此处")))
+            .add_enabled(can_paste, egui::Button::new(tr!(triggers.paste_here)))
             .clicked()
         {
             apply_command(Command::Paste, event, &mut rows, &mut selected, doc, state);
         }
         if ui
-            .add_enabled(has_selection, egui::Button::new(tr!("删除选中")))
+            .add_enabled(
+                has_selection,
+                egui::Button::new(tr!(triggers.delete_selected)),
+            )
             .clicked()
         {
             apply_command(Command::Delete, event, &mut rows, &mut selected, doc, state);
@@ -143,9 +149,9 @@ pub(super) fn show(
     }
     if rows.is_empty() {
         ui.label(if event {
-            tr!("尚无触发条件，请添加事件。")
+            tr!(common.no_events_yet_add_event_below)
         } else {
-            tr!("尚无执行动作，请添加动作。")
+            tr!(mission.no_actions_yet_add_action_below)
         });
     }
     let mut target = None;
@@ -302,7 +308,7 @@ fn apply_command(
                     .map(<[u8]>::to_vec)
                     .collect(),
             });
-            state.notice = tr!("已复制，可切换触发器后粘贴。").into();
+            state.notice = tr!(triggers.copied_switch_another_trigger_paste).into();
             false
         }
         Command::Paste if can_paste(state, event, rows.len()) => {
@@ -442,9 +448,7 @@ fn list(
         scope,
     } = layout;
     let mut row_ids = Vec::with_capacity(rows.len() * 2);
-    let shortcut_hint = tr!(
-        "列表快捷键（聚焦条目后）：Ctrl/Cmd+C 复制选中，Ctrl/Cmd+V 粘贴，Ctrl/Cmd+D 克隆当前，Delete 删除选中，Alt+↑/↓ 移动当前。"
-    );
+    let shortcut_hint = tr!(triggers.list_shortcuts_focus_row_ctrl_cmd);
     // The notice and responsive inspector change auto IDs in the parent layout.
     // Give the list its own stable namespace so Copy cannot drop keyboard focus.
     ui.scope_builder(egui::UiBuilder::new().scope_id(scope), |ui| {
@@ -460,7 +464,7 @@ fn list(
                             let mut marked = checked.contains(&i);
                             let checkbox = ui
                                 .checkbox(&mut marked, "")
-                                .accessible_name(tr!("选择第 {index} 项", index = i + 1));
+                                .accessible_name(tr!(triggers.select_item_index, index = i + 1));
                             row_ids.push(checkbox.id);
                             if checkbox.changed() {
                                 // Multi-selection must not change the inspector's current row.
@@ -503,7 +507,7 @@ fn list(
                                     button,
                                 )
                                 .on_hover_text(format!("{label}\n\n{shortcut_hint}"))
-                                .accessible_name(tr!("编辑第 {index} 项", index = i + 1));
+                                .accessible_name(tr!(triggers.edit_item_index, index = i + 1));
                             row_ids.push(response.id);
                             if response.clicked() {
                                 *selected = i;
@@ -545,7 +549,7 @@ fn inspector(
         let current = row[0].parse().unwrap_or(-1);
         let spec = mission::schema::opcode(event, current);
         let title = spec.map_or_else(
-            || format!("{} {}", tr!("原始 ID"), row[0]),
+            || format!("{} {}", tr!(common.raw_id), row[0]),
             |s| format!("{} · {}", s.id, crate::i18n::text(s.name)),
         );
         if let Some(opcode) = opcode_picker(ui, event, &title, Some(current))
@@ -559,7 +563,7 @@ fn inspector(
                     index > 0,
                     egui::Button::new("↑").min_size(egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT)),
                 )
-                .on_hover_text(tr!("上移"))
+                .on_hover_text(tr!(common.move_up))
                 .clicked()
             {
                 movement = Some(Command::MoveUp);
@@ -569,15 +573,15 @@ fn inspector(
                     index + 1 < count,
                     egui::Button::new("↓").min_size(egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT)),
                 )
-                .on_hover_text(tr!("下移"))
+                .on_hover_text(tr!(common.move_down))
                 .clicked()
             {
                 movement = Some(Command::MoveDown);
             }
             duplicate = ui
-                .add_enabled(count < 40, egui::Button::new(tr!("复制")))
+                .add_enabled(count < 40, egui::Button::new(tr!(common.copy)))
                 .clicked();
-            remove = ui.button(tr!("删除此项")).clicked();
+            remove = ui.button(tr!(common.remove_item)).clicked();
         });
         if let Some(spec) = mission::schema::opcode(event, row[0].parse().unwrap_or(-1)) {
             ui.small(crate::i18n::text(spec.hint));
@@ -597,19 +601,23 @@ fn inspector(
                                 ui.horizontal_wrapped(|ui| {
                                     if !value.is_empty()
                                         && value != "<none>"
-                                        && ui.button(tr!("打开关联定义")).clicked()
+                                        && ui
+                                            .button(tr!(common.open_referenced_definition))
+                                            .clicked()
                                     {
                                         target = Some(Target::Definition(kind, value.clone()));
                                     }
                                     if inline::supported(kind)
-                                        && ui.button(tr!("新建关联定义")).clicked()
+                                        && ui
+                                            .button(tr!(triggers.create_related_definition))
+                                            .clicked()
                                     {
                                         target = Some(Target::Create(kind, index, parameter.index));
                                     }
                                 });
                             }
                             mission::schema::ParameterKind::Waypoint { letters } => {
-                                if ui.button(tr!("定位航点")).clicked()
+                                if ui.button(tr!(triggers.locate_waypoint)).clicked()
                                     && let Some(number) =
                                         mission::schema::waypoint_index(value, letters)
                                 {
@@ -623,24 +631,26 @@ fn inspector(
             } else {
                 ui.colored_label(
                     egui::Color32::YELLOW,
-                    tr!("参数类型与已核对 schema 不同，保留原文。"),
+                    tr!(mission.parameter_type_differs_verified_schema),
                 );
-                if ui.button(tr!("重建标准参数")).clicked() {
+                if ui.button(tr!(common.reset_standard_parameters)).clicked() {
                     *row = mission::schema::row(event, spec.id).unwrap();
                 }
             }
         } else {
-            ui.label(tr!("未知扩展指令，保留所有原始字段。"));
+            ui.label(tr!(mission.unknown_extension_instruction_all_original));
         }
-        egui::CollapsingHeader::new(tr!("全部原始字段")).show(ui, |ui| {
-            for (col, token) in row.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(tr!("字段 {col}", col = col));
-                    ui.text_edit_singleline(token)
-                        .accessible_name(tr!("字段 {col}", col = col));
-                });
-            }
-        });
+        egui::CollapsingHeader::new(tr!(common.all_raw_fields))
+            .id_salt("trigger-raw-fields")
+            .show(ui, |ui| {
+                for (col, token) in row.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(tr!(common.field_col, col = col));
+                        ui.text_edit_singleline(token)
+                            .accessible_name(tr!(common.field_col, col = col));
+                    });
+                }
+            });
     });
     if let Some(command) = movement {
         structural_change |= edit_rows(command, rows, selected, &[index]);

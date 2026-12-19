@@ -182,7 +182,7 @@ fn show_browser_row(
                         [ui.available_width(), ROW_HEIGHT],
                         egui::Button::new("").frame(false),
                     )
-                    .accessible_name(tr!("切换触发器分组 {path}", path = path))
+                    .accessible_name(tr!(triggers.toggle_trigger_group_path, path = path))
                     .on_hover_text(path);
                 let galley = egui::WidgetText::from(text).into_galley(
                     ui,
@@ -211,7 +211,10 @@ fn show_browser_row(
                     let mut checked = state.selected.contains(&entry.id);
                     if ui
                         .checkbox(&mut checked, "")
-                        .accessible_name(tr!("批量选择触发器 {id}", id = entry.id))
+                        .accessible_name(tr!(
+                            triggers.select_trigger_id_batch_editing,
+                            id = entry.id
+                        ))
                         .changed()
                     {
                         if checked {
@@ -243,7 +246,7 @@ fn show_browser_row(
                         [ui.available_width().max(0.0), ROW_HEIGHT],
                         egui::Button::new("").selected(selected),
                     )
-                    .accessible_name(format!("选择触发器 {}", entry.id))
+                    .accessible_name(tr!(triggers.select_trigger_id, id = entry.id))
                     .on_hover_text(&entry.label);
                 // Lay out each line separately: truncating a multiline Button
                 // would elide the ID/owner line altogether.
@@ -300,37 +303,37 @@ pub(super) fn choose(
         egui::ComboBox::from_id_salt("trigger-organizer-sort")
             .width(84.0)
             .selected_text(match state.sort {
-                Sort::Name => tr!("名称"),
+                Sort::Name => tr!(common.name),
                 Sort::Id => "ID",
             })
             .show_ui(ui, |ui| {
                 crate::mission_ui::picker_spacing(ui);
-                ui.selectable_value(&mut state.sort, Sort::Name, tr!("名称"));
+                ui.selectable_value(&mut state.sort, Sort::Name, tr!(common.name));
                 ui.selectable_value(&mut state.sort, Sort::Id, "ID");
             })
             .response
-            .on_hover_text(tr!("排序"));
-        ui.checkbox(&mut state.multiple, tr!("多选"));
-        ui.menu_button(tr!("分组"), |ui| {
+            .on_hover_text(tr!(triggers.sort));
+        ui.checkbox(&mut state.multiple, tr!(triggers.multi_select));
+        ui.menu_button(tr!(common.group), |ui| {
             crate::mission_ui::picker_spacing(ui);
             if ui
-                .selectable_value(&mut state.flat, false, tr!("按分组显示"))
+                .selectable_value(&mut state.flat, false, tr!(triggers.group_name_prefix))
                 .clicked()
             {
                 ui.close();
             }
             if ui
-                .selectable_value(&mut state.flat, true, tr!("平铺所有触发器"))
+                .selectable_value(&mut state.flat, true, tr!(triggers.flat_trigger_list))
                 .clicked()
             {
                 ui.close();
             }
             ui.separator();
-            if ui.button(tr!("展开全部分组")).clicked() {
+            if ui.button(tr!(triggers.expand_all_groups)).clicked() {
                 state.collapsed.clear();
                 ui.close();
             }
-            if ui.button(tr!("收起全部分组")).clicked() {
+            if ui.button(tr!(triggers.collapse_all_groups)).clicked() {
                 collapse_all = true;
                 ui.close();
             }
@@ -338,18 +341,18 @@ pub(super) fn choose(
     });
     if state.multiple {
         ui.horizontal_wrapped(|ui| {
-            if ui.button(tr!("全选当前筛选")).clicked() {
+            if ui.button(tr!(triggers.select_all_filtered)).clicked() {
                 state
                     .selected
                     .extend(entries.iter().map(|(id, _)| id.clone()));
             }
-            if ui.button(tr!("清除选择")).clicked() {
+            if ui.button(tr!(triggers.clear_selection)).clicked() {
                 state.selected.clear();
             }
             if ui
                 .add_enabled(
                     !state.selected.is_empty(),
-                    egui::Button::new(tr!("批量修改")),
+                    egui::Button::new(tr!(triggers.batch_edit)),
                 )
                 .clicked()
             {
@@ -359,7 +362,7 @@ pub(super) fn choose(
             }
         });
         ui.small(tr!(
-            "已选 {count} 个（包含筛选隐藏项）",
+            triggers.count_selected_including_hidden_items,
             count = state.selected.len()
         ));
     }
@@ -415,7 +418,7 @@ pub(super) fn choose(
         scroll = scroll.vertical_scroll_offset((index as f32 * (ROW_HEIGHT + 4.0) - height * 0.4).max(0.0));
     } else if changed || collapse_all { scroll = scroll.vertical_scroll_offset(0.0); }
     if rows.is_empty() {
-        ui.weak(tr!("当前筛选没有触发器"));
+        ui.weak(tr!(triggers.no_triggers_match_filter));
     }
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -457,9 +460,12 @@ pub(super) fn batch(
         .max_height((ui.available_height() - 44.0).max(0.0))
         .min_scrolled_height(0.0)
         .show(ui, |ui| {
-            ui.strong(tr!("批量修改触发器"));
-            ui.label(tr!("将影响 {count} 个触发器", count = state.selected.len()));
-            ui.small(tr!("以下列出全部已选项，包括被当前筛选隐藏的触发器。"));
+            ui.strong(tr!(triggers.batch_edit_triggers));
+            ui.label(tr!(
+                triggers.affects_count_triggers,
+                count = state.selected.len()
+            ));
+            ui.small(tr!(triggers.all_selected_triggers_listed_below_including));
             let known = mission::ids(doc, Kind::Trigger);
             // Keep the target preview inspectable even when fields need to scroll.
             // A zero-height nested list hides every selected ID on narrow windows.
@@ -482,15 +488,18 @@ pub(super) fn batch(
                             all_exist = false;
                             ui.colored_label(
                                 egui::Color32::YELLOW,
-                                tr!("触发器不存在：{id}", id = id),
+                                tr!(triggers.trigger_not_found_id, id = id),
                             );
                         }
                     }
                 });
-            ui.small(tr!("仅修改勾选的字段；未勾选的字段保持原样。"));
+            ui.small(tr!(triggers.checked_fields_change_other_fields_keep));
             let patch = &mut state.patch;
             let mut owner = patch.owner.is_some();
-            if ui.checkbox(&mut owner, tr!("修改所属方")).changed() {
+            if ui
+                .checkbox(&mut owner, tr!(triggers.change_owner))
+                .changed()
+            {
                 patch.owner = owner.then(|| "Neutral".into());
             }
             if let Some(owner) = &mut patch.owner {
@@ -506,40 +515,47 @@ pub(super) fn batch(
                     });
             }
             let mut enabled = patch.enabled.is_some();
-            if ui.checkbox(&mut enabled, tr!("修改启用状态")).changed() {
+            if ui
+                .checkbox(&mut enabled, tr!(triggers.change_enabled_state))
+                .changed()
+            {
                 patch.enabled = enabled.then_some(true);
             }
             if let Some(enabled) = &mut patch.enabled {
                 ui.horizontal_wrapped(|ui| {
-                    ui.radio_value(enabled, true, tr!("启用"));
-                    ui.radio_value(enabled, false, tr!("禁用"));
+                    ui.radio_value(enabled, true, tr!(common.enable));
+                    ui.radio_value(enabled, false, tr!(common.disabled));
                 });
             }
             let mut difficulties = patch.difficulties.is_some();
-            if ui.checkbox(&mut difficulties, tr!("修改难度")).changed() {
+            if ui
+                .checkbox(&mut difficulties, tr!(triggers.change_difficulties))
+                .changed()
+            {
                 patch.difficulties = difficulties.then_some([true; 3]);
             }
             if let Some(flags) = &mut patch.difficulties {
                 ui.horizontal_wrapped(|ui| {
-                    for (flag, label) in
-                        flags
-                            .iter_mut()
-                            .zip([tr!("简单"), tr!("普通"), tr!("困难")])
-                    {
+                    for (flag, label) in flags.iter_mut().zip([
+                        tr!(common.easy),
+                        tr!(common.normal),
+                        tr!(common.hard),
+                    ]) {
                         ui.checkbox(flag, label);
                     }
                 });
             }
             let mut group = patch.group.is_some();
-            if ui.checkbox(&mut group, tr!("修改分组")).changed() {
+            if ui
+                .checkbox(&mut group, tr!(triggers.change_group))
+                .changed()
+            {
                 patch.group = group.then(String::new);
             }
             if let Some(group) = &mut patch.group {
                 ui.text_edit_singleline(group)
-                    .accessible_name(tr!("批量分组路径"));
-                ui.small(tr!(
-                    "输入 A.B 设置名称前缀 [A.B]；留空移除分组，不新增地图配置节。"
-                ));
+                    .accessible_name(tr!(triggers.batch_group_path));
+                ui.small(tr!(triggers.enter_b_use_name_prefix_b));
             }
         });
     let patch = &state.patch;
@@ -548,14 +564,14 @@ pub(super) fn batch(
         if ui
             .add_enabled(
                 !state.selected.is_empty() && all_exist && changes(patch),
-                egui::Button::new(tr!("应用批量修改")),
+                egui::Button::new(tr!(triggers.apply_batch_changes)),
             )
             .clicked()
         {
             result = Some((state.selected.iter().cloned().collect(), patch.clone()));
             state.request_batch = false;
         }
-        if ui.button(tr!("取消")).clicked() {
+        if ui.button(tr!(common.cancel)).clicked() {
             state.request_batch = false;
             state.closed = true;
         }
@@ -709,20 +725,18 @@ pub(super) fn copy_options(
     ui.radio_value(
         &mut state.dependencies,
         false,
-        tr!("共享依赖（仅复制触发器与标签）"),
+        tr!(triggers.share_dependencies_copy_trigger_tags),
     );
     ui.radio_value(
         &mut state.dependencies,
         true,
-        tr!("独立依赖（复制本地图依赖）"),
+        tr!(triggers.independent_dependencies_copy_local),
     );
-    ui.small(tr!(
-        "两种模式都会创建独立标签并继承重复模式；现有地图绑定继续使用原触发器。"
-    ));
+    ui.small(tr!(triggers.both_modes_create_independent_tags_inherit));
     state.difficulty = state.difficulty.min(2);
     ui.horizontal_wrapped(|ui| {
-        ui.label(tr!("变体难度"));
-        for (index, label) in [tr!("简单"), tr!("普通"), tr!("困难")]
+        ui.label(tr!(triggers.variant_difficulty));
+        for (index, label) in [tr!(common.easy), tr!(common.normal), tr!(common.hard)]
             .into_iter()
             .enumerate()
         {
@@ -750,29 +764,43 @@ pub(super) fn copy_options(
         .max_height(height)
         .min_scrolled_height(0.0)
         .show(ui, |ui| {
-            preview_rows(ui, doc, tr!("会克隆的本地图定义"), &plan.cloned, true);
-            preview_rows(ui, doc, tr!("仍共享的本地图定义与设置"), &plan.shared, true);
             preview_rows(
                 ui,
                 doc,
-                tr!("仍共享的地图外定义（存在性待核实）"),
+                tr!(triggers.local_definitions_copy),
+                &plan.cloned,
+                true,
+            );
+            preview_rows(
+                ui,
+                doc,
+                tr!(triggers.shared_local_definitions_settings),
+                &plan.shared,
+                true,
+            );
+            preview_rows(
+                ui,
+                doc,
+                tr!(triggers.shared_external_definitions_existence_not),
                 &plan.external,
                 false,
             );
-            preview_rows(ui, doc, tr!("缺失的地图引用"), &plan.missing, false);
+            preview_rows(
+                ui,
+                doc,
+                tr!(triggers.missing_local_references),
+                &plan.missing,
+                false,
+            );
         });
     if !plan.external.is_empty() {
-        ui.small(tr!(
-            "地图外定义按原 ID 共享；此预览无法核实安装资源中的定义。"
-        ));
+        ui.small(tr!(triggers.external_definitions_keep_their_original_ids));
     }
-    ui.small(tr!(
-        "普通难度副本不改全局变量；需要迁移时请展开下方预览并显式确认。"
-    ));
+    ui.small(tr!(triggers.standard_difficulty_copies_keep_global));
     let mut request = None;
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(valid, egui::Button::new(tr!("复制逻辑")))
+            .add_enabled(valid, egui::Button::new(tr!(triggers.copy_logic)))
             .clicked()
         {
             request = Some(CopyRequest::Copy {
@@ -780,7 +808,10 @@ pub(super) fn copy_options(
             });
         }
         if ui
-            .add_enabled(valid, egui::Button::new(tr!("复制为难度变体")))
+            .add_enabled(
+                valid,
+                egui::Button::new(tr!(triggers.copy_difficulty_variant)),
+            )
             .clicked()
         {
             request = Some(CopyRequest::Variant {

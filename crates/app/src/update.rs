@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,8 +39,8 @@ enum UpdateLine {
 impl UpdateLine {
     fn label(self) -> &'static str {
         match self {
-            Self::New => tr!("新线路"),
-            Self::Old => tr!("旧线路"),
+            Self::New => tr!(settings.new_server),
+            Self::Old => tr!(settings.old_server),
         }
     }
 
@@ -76,17 +76,17 @@ fn asset_name(target: &str, legacy_version: Option<&Version>) -> String {
 }
 
 fn parse_url(value: &str) -> Result<Url> {
-    let url = Url::parse(value).context("Invalid update URL")?;
+    let url = Url::parse(value).context(tr!(settings.invalid_update_url))?;
     let allow_http = url.host_str() == Some("127.0.0.1");
     #[cfg(any(windows, test))]
     let allow_http = allow_http || url.as_str().starts_with(WINDOWS_UPDATE_BASE_URL);
     ensure!(
         url.scheme() == "https" || (url.scheme() == "http" && allow_http),
-        "HTTP is allowed only for the configured update server or 127.0.0.1"
+        tr!(settings.http_allowed_configured_update_server_127)
     );
     ensure!(
         url.username().is_empty() && url.password().is_none(),
-        "Update URLs cannot contain credentials"
+        tr!(settings.update_urls_cannot_contain_credentials)
     );
     Ok(url)
 }
@@ -122,10 +122,10 @@ fn check_static(url: &str) -> Result<Option<Release>> {
 fn check_github(api: &str, repo: &str) -> Result<Option<Release>> {
     let (owner, name) = repo
         .split_once('/')
-        .context("Expected a GitHub repository in owner/name format")?;
+        .context(tr!(settings.expected_git_hub_repository_owner_name))?;
     ensure!(
         !owner.is_empty() && !name.is_empty() && !name.contains('/'),
-        "Invalid GitHub repository"
+        tr!(settings.invalid_git_hub_repository)
     );
     let api = parse_url(api)?;
     let releases = github::ReleaseList::configure()
@@ -146,12 +146,12 @@ fn select_for_source(releases: Vec<Release>, url: &Url) -> Result<Option<Release
         if url.scheme() == "http" {
             ensure!(
                 url.origin() == asset_url.origin(),
-                "An HTTP update source must serve its executable from the same origin"
+                tr!(settings.http_update_source_serve_executable_same)
             );
         } else {
             ensure!(
                 asset_url.scheme() == "https",
-                "An HTTPS update source must serve its executable over HTTPS"
+                tr!(settings.https_update_source_serve_executable_over)
             );
         }
     }
@@ -189,8 +189,7 @@ fn select_release(
             .is_some_and(|hash| {
                 hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
             }),
-        "Missing or invalid SHA-256 for {}",
-        asset.name()
+        tr!(settings.missing_invalid_sha_256_name, name = asset.name())
     );
     Ok(Some(
         Release::builder()
@@ -245,7 +244,7 @@ fn install(
             Ok(())
         });
     let status = install_binary(update, destination)?;
-    ensure!(status.is_updated(), "No newer update to install");
+    ensure!(status.is_updated(), tr!(settings.no_newer_update_install));
     Ok(())
 }
 
@@ -265,13 +264,13 @@ fn install_binary(
         .share_mode(0)
         .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
         .open(destination.with_extension("exe.update-lock"))
-        .context("Cannot lock the editor executable for updating")?;
+        .context(tr!(settings.cannot_lock_editor_executable_updating))?;
     let backup_dir = tempfile::Builder::new()
         .prefix(".ra2-editor-update-")
         .tempdir_in(
             destination
                 .parent()
-                .context("Executable has no parent directory")?,
+                .context(tr!(settings.executable_no_parent_directory))?,
         )?;
     let backup = backup_dir.path().join("previous.exe");
     let snapshot = (destination.to_owned(), backup.clone());
@@ -290,7 +289,12 @@ fn install_binary(
         && let Err(error) = fs::rename(&backup, destination)
     {
         let saved = backup_dir.keep().join("previous.exe");
-        return Err(error).with_context(|| format!("Update failed and automatic recovery could not restore the executable. The previous executable is at {}", saved.display()));
+        return Err(error).with_context(|| {
+            tr!(
+                settings.update_failed_automatic_recovery_could_not,
+                path = saved.display()
+            )
+        });
     }
     Ok(result?)
 }
@@ -304,7 +308,7 @@ fn install_binary(
     let running_file = std::fs::File::open(destination)?;
     running_file
         .try_lock()
-        .context("Cannot lock the editor executable for updating")?;
+        .context(tr!(settings.cannot_lock_editor_executable_updating))?;
     Ok(update.build()?.update()?)
 }
 
@@ -362,26 +366,11 @@ impl Updater {
         eframe::set_value(storage, UPDATE_LINE_STORAGE_KEY, &self.line);
     }
 
-    fn worker(
-        ctx: &egui::Context,
-        run: impl FnOnce() -> Result<Status> + Send + 'static,
-    ) -> Result<Receiver<Result<Status>>> {
-        let (tx, rx) = mpsc::channel();
-        let ctx = ctx.clone();
-        std::thread::Builder::new()
-            .name("editor-update".into())
-            .spawn(move || {
-                let _ = tx.send(run());
-                ctx.request_repaint();
-            })?;
-        Ok(rx)
-    }
-
     fn start_check(&mut self, ctx: &egui::Context, show_result: bool) {
         self.show_check_result = show_result;
         #[cfg(windows)]
         let line = self.line;
-        self.status = match Self::worker(ctx, move || {
+        self.status = match ra2_map_ui::background::spawn(ctx, "editor-update", move || {
             #[cfg(windows)]
             let release = line.check()?;
             #[cfg(not(windows))]
@@ -407,7 +396,7 @@ impl Updater {
             total: None,
         }));
         let worker_progress = Arc::clone(&progress);
-        self.status = match Self::worker(ctx, move || {
+        self.status = match ra2_map_ui::background::spawn(ctx, "editor-update", move || {
             install(worker_release, &std::env::current_exe()?, move |latest| {
                 *worker_progress.lock().unwrap() = latest;
             })?;
@@ -432,7 +421,7 @@ impl Updater {
             Ok(Ok(status)) => status,
             Ok(Err(error)) => Self::failed(error),
             Err(TryRecvError::Disconnected) => {
-                Self::failed(anyhow::anyhow!("Update worker exited"))
+                Self::failed(anyhow::anyhow!(tr!(settings.update_worker_exited)))
             }
             Err(TryRecvError::Empty) => {
                 if matches!(self.status, Status::Installing { .. })
@@ -447,7 +436,7 @@ impl Updater {
     }
 
     pub(crate) fn button(&mut self, ui: &mut egui::Ui) {
-        if ui.button(tr!("检查更新…")).clicked() {
+        if ui.button(tr!(settings.check_updates)).clicked() {
             self.show_dialog = true;
             if matches!(
                 self.status,
@@ -495,22 +484,22 @@ impl Updater {
         };
         let (summary, color) = match &self.status {
             Status::Idle => ("", theme::ACCENT),
-            Status::Checking(_) => (tr!("正在检查更新…"), theme::BLUE),
-            Status::UpToDate => (tr!("已是最新版本。"), theme::GREEN),
-            Status::Available(_) => (tr!("发现新版本"), theme::ACCENT),
+            Status::Checking(_) => (tr!(settings.checking_updates), theme::BLUE),
+            Status::UpToDate => (tr!(settings.re_up_date), theme::GREEN),
+            Status::Available(_) => (tr!(settings.new_version_available), theme::ACCENT),
             Status::Installing { .. } => {
                 let summary = match progress.unwrap() {
-                    InstallProgress::Applying => tr!("正在安装更新…"),
+                    InstallProgress::Applying => tr!(settings.installing_update),
                     InstallProgress::Downloading {
                         bytes,
                         total: Some(total),
-                    } if total > 0 && bytes >= total => tr!("正在校验更新…"),
-                    InstallProgress::Downloading { .. } => tr!("正在下载更新…"),
+                    } if total > 0 && bytes >= total => tr!(settings.verifying_update),
+                    InstallProgress::Downloading { .. } => tr!(settings.downloading_update),
                 };
                 (summary, theme::BLUE)
             }
-            Status::Installed(_) => (tr!("更新已安装"), theme::GREEN),
-            Status::Failed(_) => (tr!("更新失败。"), ui.visuals().error_fg_color),
+            Status::Installed(_) => (tr!(settings.update_installed), theme::GREEN),
+            Status::Failed(_) => (tr!(settings.update_failed), ui.visuals().error_fg_color),
         };
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(44.), egui::Sense::hover());
@@ -541,15 +530,21 @@ impl Updater {
             }
             ui.add_space(4.);
             ui.vertical(|ui| {
-                ui.heading(RichText::new(tr!("软件更新")).size(20.).strong());
+                ui.heading(
+                    RichText::new(tr!(settings.software_update))
+                        .size(20.)
+                        .strong(),
+                );
                 ui.label(RichText::new(summary).color(color));
             });
         });
 
         let next = match &self.status {
-            Status::Available(release) => Some((tr!("新版本"), release.version())),
-            Status::Installing { version, .. } => Some((tr!("新版本"), version.as_str())),
-            Status::Installed(version) => Some((tr!("已安装版本"), version.as_str())),
+            Status::Available(release) => Some((tr!(settings.new_version), release.version())),
+            Status::Installing { version, .. } => {
+                Some((tr!(settings.new_version), version.as_str()))
+            }
+            Status::Installed(version) => Some((tr!(settings.installed_version), version.as_str())),
             _ => None,
         };
         ui.add_space(12.);
@@ -562,12 +557,17 @@ impl Updater {
                 let width = ui.available_width();
                 if let Some((label, version)) = next {
                     ui.columns(2, |columns| {
-                        Self::version_label(&mut columns[0], tr!("当前版本"), VERSION, theme::TEXT);
+                        Self::version_label(
+                            &mut columns[0],
+                            tr!(settings.current_version),
+                            VERSION,
+                            theme::TEXT,
+                        );
                         Self::version_label(&mut columns[1], label, version, color);
                     });
                 } else {
                     ui.set_min_width(width);
-                    Self::version_label(ui, tr!("当前版本"), VERSION, theme::TEXT);
+                    Self::version_label(ui, tr!(settings.current_version), VERSION, theme::TEXT);
                 }
             });
 
@@ -580,7 +580,7 @@ impl Updater {
             );
             ui.add_enabled_ui(can_switch, |ui| {
                 ui.horizontal(|ui| {
-                    let label = ui.label(tr!("更新线路"));
+                    let label = ui.label(tr!(settings.update_server));
                     egui::ComboBox::from_id_salt("editor-update-line")
                         .selected_text(self.line.label())
                         .show_ui(ui, |ui| {
@@ -598,24 +598,27 @@ impl Updater {
             Status::Available(_) => {
                 ui.add_space(6.);
                 ui.label(
-                    RichText::new(tr!("安装后重启编辑器即可使用新版本。")).color(theme::MUTED),
+                    RichText::new(tr!(settings.restart_editor_after_installation_use_new))
+                        .color(theme::MUTED),
                 );
             }
             Status::Installed(_) => {
                 ui.add_space(6.);
-                ui.label(RichText::new(tr!("请保存地图并重新打开编辑器。")).color(theme::MUTED));
+                ui.label(RichText::new(tr!(settings.save_map_reopen_editor)).color(theme::MUTED));
             }
             Status::Failed(error) => {
                 ui.add_space(6.);
-                egui::CollapsingHeader::new(tr!("错误详情")).show(ui, |ui| {
-                    egui::ScrollArea::vertical().max_height(94.).show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(error).small())
-                                .wrap()
-                                .selectable(true),
-                        );
+                egui::CollapsingHeader::new(tr!(settings.error_details))
+                    .id_salt("update-error-details")
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(94.).show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(error).small())
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                        });
                     });
-                });
             }
             _ => {}
         }
@@ -632,22 +635,24 @@ impl Updater {
             |ui| {
                 let action = match &self.status {
                     Status::Available(release)
-                        if ui.add(theme::primary(tr!("下载并安装"))).clicked() =>
+                        if ui
+                            .add(theme::primary(tr!(settings.download_install)))
+                            .clicked() =>
                     {
                         Some(DialogAction::Install(release.clone()))
                     }
-                    Status::Failed(_) if ui.add(theme::primary(tr!("重试"))).clicked() => {
+                    Status::Failed(_) if ui.add(theme::primary(tr!(common.retry))).clicked() => {
                         Some(DialogAction::Retry)
                     }
                     _ => None,
                 };
                 let secondary = if matches!(self.status, Status::Available(_)) {
-                    tr!("稍后")
+                    tr!(settings.later)
                 } else {
-                    tr!("关闭")
+                    tr!(common.close)
                 };
                 let close = ui.button(secondary).clicked();
-                if ui.button(tr!("手动下载")).clicked() {
+                if ui.button(tr!(settings.manual_download)).clicked() {
                     ui.ctx()
                         .open_url(egui::OpenUrl::new_tab("https://ra2.lanzout.com/b06hceih"));
                 }
@@ -674,7 +679,7 @@ impl Updater {
                     Some((fraction as f32, (fraction * 100.) as u32))
                 } else {
                     ui.label(
-                        RichText::new(tr!("已下载 {downloaded}", downloaded = downloaded))
+                        RichText::new(tr!(settings.downloaded_downloaded, downloaded = downloaded))
                             .color(theme::MUTED),
                     );
                     None

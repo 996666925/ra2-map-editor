@@ -152,7 +152,7 @@ fn playing_without_envelope_fit_is_once_and_does_not_chase_motion() {
         b.playing = true;
     }
     h.run();
-    h.get_by_label(tr!("适应视图")).click();
+    h.get_by_label(tr!(common.fit_view)).click();
     h.run();
     assert!(!h.state().browser.view3d.as_ref().unwrap().auto_fit);
     let camera = h.state().browser.view3d.as_ref().unwrap().camera.clone();
@@ -188,7 +188,7 @@ fn paused_glb_time_is_not_rounded_by_display_or_unrelated_controls() {
         );
         assert!(!h.state().browser.playing);
     }
-    h.get_by_label(tr!("正交")).click();
+    h.get_by_label(tr!(model.orthographic)).click();
     h.run();
     assert_eq!(
         h.state()
@@ -200,7 +200,7 @@ fn paused_glb_time_is_not_rounded_by_display_or_unrelated_controls() {
             .to_bits(),
         seconds.to_bits()
     );
-    h.get_by_label(tr!("下一帧")).click();
+    h.get_by_label(tr!(common.next_frame)).click();
     h.run();
     assert_eq!(h.state().browser.view3d.as_ref().unwrap().model_seconds, 2.);
 }
@@ -256,7 +256,7 @@ pub(super) fn isolated_clips_fixture() -> Fixture {
 }
 
 fn select_clip(harness: &mut Harness<'_, UiState>, label: &str) {
-    harness.get_by_label(tr!("动画")).click();
+    harness.get_by_label(tr!(common.animations)).click();
     harness.run();
     harness.get_by_label(label).click();
     harness.run();
@@ -292,7 +292,7 @@ fn glb_fit_tracks_selected_clip_and_visible_instances_without_chasing_frames() {
     h.run();
     select_clip(&mut h, "near-motion");
     let all_visible = h.state().browser.view3d.as_ref().unwrap().camera.clone();
-    h.get_by_label(tr!("部件与检查光照")).click();
+    h.get_by_label(tr!(model.parts_inspection_lighting)).click();
     h.run();
     let (far, label) = {
         let view = h.state().browser.view3d.as_ref().unwrap();
@@ -315,10 +315,10 @@ fn glb_fit_tracks_selected_clip_and_visible_instances_without_chasing_frames() {
     );
     let near_camera = h.state().browser.view3d.as_ref().unwrap().camera.clone();
     assert!(near_camera.distance < all_visible.distance / 10.);
-    for projection in [tr!("透视"), tr!("正交")] {
+    for projection in [tr!(model.perspective), tr!(model.orthographic)] {
         h.get_by_label(projection).click();
         h.run();
-        h.get_by_label(tr!("适应视图")).click();
+        h.get_by_label(tr!(common.fit_view)).click();
         h.run();
         let view = h.state().browser.view3d.as_ref().unwrap();
         let envelope = expected_raw_fit_bounds(view);
@@ -490,10 +490,10 @@ fn glb_all_empty_has_explicit_ui_state_rejects_export_and_recovers() {
             .browser
             .export_status
             .as_deref()
-            .is_some_and(|s| s.contains(tr!("没有可见几何，无法导出三维视图。")))
+            .is_some_and(|s| s.contains(tr!(model.no_visible_geometry_cannot_export_3d)))
     );
     assert!(!destination.exists());
-    h.get_by_label(tr!("没有可见的几何部件"));
+    h.get_by_label(tr!(model.no_visible_geometry_parts));
     let valid = glb_fixture();
     load_glb(&mut h.state_mut().browser, &ctx, &valid);
     h.run();

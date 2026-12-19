@@ -72,7 +72,7 @@ impl Browser {
                     && !name.chars().any(|c| c.is_control() || c == ':')
                     && !name.split(['/', '\\']).any(|p| matches!(p, "." | ".."))
                     && kind_for_name(name) == Some(AssetKind::Palette),
-                "Use a relative PAL resource name without traversal or control characters"
+                tr!(preview.use_relative_pal_resource_name_without)
             );
         }
         let before = self.image_settings();

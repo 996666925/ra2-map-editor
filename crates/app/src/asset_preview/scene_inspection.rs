@@ -17,12 +17,12 @@ impl view3d::View3d {
     pub(super) fn inspection_part(&mut self, index: usize, visible: bool) -> Result<()> {
         ensure!(
             self.active_game().is_none(),
-            "ART parts use the ART inspector, not raw scene indices"
+            tr!(preview.art_parts_use_art_inspector_not)
         );
         let target = self
             .visible
             .get_mut(index)
-            .context("Part index exceeds actual raw scene parts")?;
+            .context(tr!(preview.part_index_exceeds_actual_raw_scene))?;
         *target = visible;
         Ok(())
     }
@@ -38,18 +38,18 @@ impl view3d::View3d {
     ) -> Result<()> {
         ensure!(
             self.scene.model.is_none() && self.active_game().is_none(),
-            "Voxel pose requires a raw VXL scene"
+            tr!(preview.voxel_pose_requires_raw_vxl_scene)
         );
         ensure!(
             frame < self.scene.frame_count,
-            "Frame exceeds actual HVA frame count"
+            tr!(preview.frame_exceeds_actual_hva_frame_count)
         );
         ensure!(
             yaw.is_finite()
                 && (-180. ..=180.).contains(&yaw)
                 && pitch.is_finite()
                 && (-45. ..=75.).contains(&pitch),
-            "Voxel pose angles must be finite and within GUI ranges"
+            tr!(preview.voxel_pose_angles_finite_within_gui)
         );
         self.frame = frame;
         self.turret_yaw = yaw;
@@ -84,7 +84,7 @@ impl view3d::View3d {
                 && (0. ..=2.).contains(&settings.light_intensity)
                 && settings.ambient.is_finite()
                 && (0. ..=1.).contains(&settings.ambient),
-            "3D inspection settings must be finite and within GUI ranges"
+            tr!(preview.value_3d_inspection_settings_finite_within_gui)
         );
         ensure!(
             settings.style != Style::Game
@@ -93,7 +93,7 @@ impl view3d::View3d {
                 } else {
                     !self.scene.vpl.is_empty()
                 },
-            "Game style requires a loaded ART model or voxel VPL, as in the GUI"
+            tr!(preview.game_style_requires_loaded_art_model)
         );
         self.style = match settings.style {
             Style::Studio => Style3d::Studio,
@@ -179,19 +179,19 @@ impl Browser {
     ) -> Result<()> {
         ensure!(
             self.request_id.is_none() && !self.game_model_pending,
-            "Wait for the active resource request before reloading dependencies"
+            tr!(preview.wait_active_resource_request_before)
         );
         let selection = self
             .selection
             .clone()
-            .context("Open a raw VXL or GLB resource first")?;
+            .context(tr!(preview.open_raw_vxl_glb_resource_first))?;
         ensure!(
             matches!(selection.kind, AssetKind::Vxl | AssetKind::Model),
-            "Dependency reload requires a raw VXL or GLB file"
+            tr!(preview.dependency_reload_requires_raw_vxl_glb)
         );
         ensure!(
             self.source.is_some(),
-            "Mount resource source before dependency reload"
+            tr!(preview.mount_resource_source_before_dependency)
         );
         for (name, extension) in [(&configuration.hva, "hva"), (&configuration.vpl, "vpl")] {
             ensure!(
@@ -206,7 +206,10 @@ impl Browser {
                                 .extension()
                                 .and_then(|v| v.to_str())
                                 .is_some_and(|v| v.eq_ignore_ascii_case(extension)))),
-                "Use an empty auto binding or a bounded relative {extension} resource name without traversal"
+                tr!(
+                    preview.use_empty_auto_binding_bounded_relative,
+                    extension = extension
+                )
             );
         }
         self.options3d.companions = configuration.companions;

@@ -31,7 +31,7 @@ impl Dialog {
             slot,
             spec: NewDefinition {
                 kind,
-                name: format!("{} {}", tr!("新建"), crate::i18n::text(kind.label())),
+                name: tr!(triggers.new_kind, kind = crate::i18n::text(kind.label())),
                 owner,
                 script: None,
                 task_force: None,
@@ -66,7 +66,7 @@ pub(super) fn show(
     let mut response = None;
     crate::ui_theme::window(
         ctx,
-        tr!("新建关联定义"),
+        tr!(triggers.create_related_definition),
         "new-linked-definition",
         egui::vec2(530., 580.),
     )
@@ -79,16 +79,19 @@ pub(super) fn show(
             crate::i18n::text(state.spec.kind.label()),
             state.slot.source_id
         ));
-        ui.small(tr!("创建后自动回填原参数；取消不会修改地图。"));
+        ui.small(tr!(triggers.assigns_new_definition_original_parameter));
         if !current {
-            ui.colored_label(egui::Color32::YELLOW, tr!("地图已变化，请取消后重新打开。"));
+            ui.colored_label(
+                egui::Color32::YELLOW,
+                tr!(triggers.map_changed_cancel_reopen_dialog),
+            );
         }
         egui::ScrollArea::vertical()
             .max_height((ui.available_height() - 108.).max(110.))
             .show(ui, |ui| {
-                ui.label(tr!("名称"));
+                ui.label(tr!(common.name));
                 ui.text_edit_singleline(&mut state.spec.name)
-                    .accessible_name(tr!("关联定义名称"));
+                    .accessible_name(tr!(triggers.related_definition_name));
                 if matches!(state.spec.kind, Kind::Team | Kind::Trigger) {
                     let mut owners =
                         choices::references(ctx, Kind::House, doc, &scene.mission_definitions)
@@ -102,7 +105,7 @@ pub(super) fn show(
                     pick(
                         ui,
                         "linked-owner",
-                        tr!("所属方"),
+                        tr!(common.house),
                         &mut state.spec.owner,
                         &owners,
                     );
@@ -122,7 +125,7 @@ pub(super) fn show(
                     pick(
                         ui,
                         "linked-waypoint",
-                        tr!("起始航点"),
+                        tr!(common.starting_waypoint),
                         &mut value,
                         &waypoints,
                     );
@@ -130,7 +133,7 @@ pub(super) fn show(
                         state.spec.waypoint = n;
                     }
                     if state.spec.kind == Kind::Script || state.spec.script.is_none() {
-                        ui.small(tr!("新脚本先移动到所选航点；其他行为可创建后继续编辑。"));
+                        ui.small(tr!(triggers.new_script_moves_selected_waypoint_edit));
                     }
                 }
                 if state.spec.kind == Kind::TaskForce
@@ -145,35 +148,38 @@ pub(super) fn show(
                     pick(
                         ui,
                         "linked-unit",
-                        tr!("成员类型"),
+                        tr!(common.member_type),
                         &mut state.spec.member_type,
                         &types,
                     );
                     ui.horizontal(|ui| {
-                        ui.label(tr!("数量"));
+                        ui.label(tr!(common.count));
                         ui.add(egui::DragValue::new(&mut state.spec.member_count).range(1..=1000))
-                            .accessible_name(tr!("成员数量"));
+                            .accessible_name(tr!(triggers.member_count));
                     });
                 }
                 if state.spec.kind == Kind::Tag {
                     let options =
                         choices::references(ctx, Kind::Trigger, doc, &scene.mission_definitions);
                     let value = state.spec.trigger.get_or_insert_with(String::new);
-                    pick(ui, "linked-trigger", tr!("触发器"), value, &options);
+                    pick(ui, "linked-trigger", tr!(triggers.trigger), value, &options);
                 }
                 if state.spec.kind == Kind::Trigger {
-                    ui.small(tr!("创建空白触发器，不自动添加胜利动作。"));
+                    ui.small(tr!(triggers.creates_empty_trigger_without_adding_victory));
                 }
                 if !state.error.is_empty() {
                     ui.colored_label(egui::Color32::LIGHT_RED, &state.error);
                 }
             });
         ui.separator();
-        ui.checkbox(&mut state.edit_after, tr!("创建后进入详细编辑"));
-        ui.small(tr!("可用返回上一步回到原触发器及指令。"));
+        ui.checkbox(
+            &mut state.edit_after,
+            tr!(triggers.open_detailed_editor_after_creation),
+        );
+        ui.small(tr!(triggers.go_back_returns_original_trigger_instruction));
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(current, egui::Button::new(tr!("创建并回填")))
+                .add_enabled(current, egui::Button::new(tr!(triggers.create_and_assign)))
                 .clicked()
             {
                 let needs_member = state.spec.kind == Kind::TaskForce
@@ -188,10 +194,10 @@ pub(super) fn show(
                 if valid_member {
                     response = Some(Response::Create);
                 } else {
-                    state.error = tr!("请从当前规则目录选择成员类型。").into();
+                    state.error = tr!(triggers.choose_member_type_current_rules_catalog).into();
                 }
             }
-            if ui.button(tr!("取消")).clicked() {
+            if ui.button(tr!(common.cancel)).clicked() {
                 response = Some(Response::Cancel);
             }
         });
@@ -210,7 +216,10 @@ fn optional_reference(
 ) {
     ui.push_id(kind.label(), |ui| {
         let mut create = value.is_none();
-        let label = format!("{} {}", tr!("同时新建"), crate::i18n::text(kind.label()));
+        let label = tr!(
+            triggers.also_create_kind,
+            kind = crate::i18n::text(kind.label())
+        );
         if ui.checkbox(&mut create, label).changed() {
             *value = if create { None } else { Some(String::new()) };
         }
@@ -246,14 +255,14 @@ fn pick(
                 .iter()
                 .find(|(id, _)| id == value)
                 .map(|(_, label)| label.as_str())
-                .unwrap_or(tr!("选择…")),
+                .unwrap_or(tr!(common.choose)),
         )
         .show_ui(ui, |ui| {
             crate::mission_ui::picker_spacing(ui);
             let key = ui.scope_id().with("search");
             let mut search = ui.data_mut(|d| d.get_temp::<String>(key).unwrap_or_default());
             ui.text_edit_singleline(&mut search)
-                .accessible_name(format!("{}{}", tr!("搜索"), label));
+                .accessible_name(format!("{}{}", tr!(common.search), label));
             let query = search.to_lowercase();
             for (id, label) in options
                 .iter()

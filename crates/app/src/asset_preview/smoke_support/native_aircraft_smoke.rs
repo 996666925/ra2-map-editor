@@ -359,14 +359,8 @@ impl Browser {
         }
         if input.raw {
             ensure!(
-                displayed
-                    .metadata
-                    .view_note
-                    .contains("fixed native CPU rawprimary=")
-                    && !displayed
-                        .metadata
-                        .view_note
-                        .contains("aircraft static pose"),
+                displayed.metadata.view_note.contains("仅显示主部件")
+                    && !displayed.metadata.view_note.contains("飞机静态姿态"),
                 "Raw VXL stage still displays the Aircraft raster"
             );
         } else {
@@ -378,11 +372,11 @@ impl Browser {
             let facing = ra2_map_voxel::vxl_raster::voxel_facing_step_u16(owner) * 8;
             let note = &displayed.metadata.view_note;
             ensure!(
-                note.contains("aircraft static pose")
-                    && note.contains(&format!("canonical facing={facing} "))
-                    && note.contains("body slope=0")
+                note.contains("飞机静态姿态")
+                    && note.contains(&format!("标准朝向={facing}，"))
+                    && note.contains("机身坡度=0")
                     && note.contains(&format!(
-                        "requested body frame={} rendered frame={}",
+                        "请求机身帧={}，实际渲染帧={}",
                         input.frame,
                         if input.shadow { 0 } else { input.frame }
                     )),
@@ -390,13 +384,13 @@ impl Browser {
             );
             if stage == "fly-shadow-slope17" {
                 ensure!(
-                    note.contains("unsupported shadow slope"),
+                    note.contains("不支持该阴影坡度"),
                     "Slope 17 did not reject the shadow"
                 );
             }
             if input.shadow && pose.no_shadow {
                 ensure!(
-                    note.contains("shadow=none (NoShadow)"),
+                    note.contains("无阴影（NoShadow）"),
                     "NoShadow was not respected"
                 );
             }

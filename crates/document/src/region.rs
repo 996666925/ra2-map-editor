@@ -1,6 +1,7 @@
 //! Layer-aware region snapshots and atomic transforms, independent of rendering.
 use crate::document::{Cell, MapDocument, Record, Target, TerrainValue, Value};
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
@@ -147,7 +148,9 @@ impl Clipboard {
             .collect();
         for (_, record) in &mut clip.records {
             if record.section == "Terrain" {
-                let at = record.cell().context("地形对象坐标无效")?;
+                let at = record
+                    .cell()
+                    .context(tr!(document.invalid_terrain_object_coordinates))?;
                 record.coordinate_radix = if modern { 1000 } else { 128 };
                 *record = record.moved(at)?;
             }
@@ -177,7 +180,7 @@ impl Clipboard {
         cells: &BTreeSet<Cell>,
         layers: RegionLayers,
     ) -> Result<Self> {
-        ensure!(!cells.is_empty(), "请先框选区域");
+        ensure!(!cells.is_empty(), tr!(common.select_region_first));
         for &at in cells {
             doc.check_cell(at)?;
         }
@@ -202,7 +205,7 @@ impl Clipboard {
                 {
                     ensure!(
                         tags.insert(at, value).is_none(),
-                        "选区含重复格子标签，先消歧后操作"
+                        tr!(document.resolve_duplicate_cell_tags_selection_first)
                     );
                 }
             }
@@ -242,7 +245,7 @@ impl Clipboard {
     fn validate_vera_ice(&self, doc: &MapDocument) -> Result<()> {
         ensure!(
             !self.requires_vera_ice || doc.vera_ice_enabled(),
-            "目标地图未启用 VERA 可破裂冰面，无法导入冰面或雪岸地块"
+            tr!(document.enable_vera_breakable_ice_destination_map)
         );
         Ok(())
     }
@@ -250,11 +253,11 @@ impl Clipboard {
     pub fn validate_compatibility(&self, doc: &MapDocument) -> Result<()> {
         ensure!(
             self.theater.eq_ignore_ascii_case(&doc.base.header.theater),
-            "剪贴板来自不同地形环境，请重新复制"
+            tr!(document.clipboard_uses_different_theater_copy_region)
         );
         ensure!(
             self.resource_profile == doc.resource_profile,
-            "剪贴板资源版本不匹配或缺少来源；请在当前 Mod 中重新复制"
+            tr!(document.clipboard_assets_do_not_match_lack)
         );
         self.validate_vera_ice(doc)
     }
@@ -268,7 +271,7 @@ impl Clipboard {
             ensure!(
                 (0..i32::from(MAX_CELL_SIDE)).contains(&x)
                     && (0..i32::from(MAX_CELL_SIDE)).contains(&y),
-                "整个区域超出地图边界"
+                tr!(document.entire_region_outside_map)
             );
             let at = [x as u16, y as u16];
             doc.check_cell(at)?;
@@ -288,7 +291,14 @@ impl Clipboard {
         let records = self
             .records
             .iter()
-            .map(|(id, r)| Ok((*id, r.moved(translate(r.cell().context("对象坐标无效")?)?)?)))
+            .map(|(id, r)| {
+                Ok((
+                    *id,
+                    r.moved(translate(
+                        r.cell().context(tr!(common.invalid_object_coordinates))?,
+                    )?)?,
+                ))
+            })
             .collect::<Result<_>>()?;
         Ok(PastePlan {
             cells,
@@ -403,7 +413,7 @@ fn replace_cell_tags(doc: &mut MapDocument, cells: &[RegionCell]) -> Result<()> 
         {
             ensure!(
                 existing.insert(at, target).is_none(),
-                "目的区域含重复格子标签，先消歧后操作"
+                tr!(document.resolve_duplicate_cell_tags_destination)
             );
         }
     }

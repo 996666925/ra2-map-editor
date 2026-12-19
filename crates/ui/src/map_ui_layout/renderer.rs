@@ -837,11 +837,11 @@ fn tooltip(part: &Part, art: &PreviewArt) -> String {
     let mut text = format!("{} · {}", part.name, kind(part));
     if part.parent.is_some() {
         text.push('\n');
-        text.push_str(tr!("流式定位：X / Y / Hold 不参与布局"));
+        text.push_str(tr!(layout.flow_layout_x_y_hold_do));
     }
     if matches!(kind(part).to_ascii_lowercase().as_str(), "text" | "button") {
         text.push('\n');
-        text.push_str(tr!("字体 / CSF / 动态值为示意，自然尺寸为估算"));
+        text.push_str(tr!(layout.font_csf_dynamic_values_illustrative_natural));
     }
     if let Some(name) = field(part, "Art") {
         text.push('\n');
@@ -849,14 +849,14 @@ fn tooltip(part: &Part, art: &PreviewArt) -> String {
         if art.natural(part).is_none() {
             text.push_str(" · ");
             text.push_str(match art.picture(part).map(|picture| &picture.preview) {
-                Some(ArtPreview::Pending) => tr!("加载中…"),
-                _ => tr!("无法预览"),
+                Some(ArtPreview::Pending) => tr!(layout.loading),
+                _ => tr!(layout.preview_unavailable),
             });
         }
     }
     if field(part, "Color").is_some() || field(part, "LabelColor").is_some() {
         text.push('\n');
-        text.push_str(tr!("Color / LabelColor 已保留；地图静态部件不读取这些字段"));
+        text.push_str(tr!(layout.color_label_color_preserved_static_map));
     }
     text
 }
@@ -1010,11 +1010,11 @@ impl<'a> PreviewRenderer<'a> {
                         egui::Align2::LEFT_TOP,
                         if image {
                             match art.picture(part).map(|picture| &picture.preview) {
-                                Some(ArtPreview::Pending) => tr!("加载中…"),
-                                _ => tr!("图片 · 未加载"),
+                                Some(ArtPreview::Pending) => tr!(layout.loading),
+                                _ => tr!(layout.image_not_loaded),
                             }
                         } else {
-                            tr!("列表 · 空")
+                            tr!(layout.list_empty)
                         },
                         egui::FontId::proportional(9.0),
                         GUIDE,
@@ -1109,7 +1109,7 @@ impl<'a> PreviewRenderer<'a> {
             galley,
             INK,
         );
-        response.on_hover_text(tr!("拖动容器"));
+        response.on_hover_text(tr!(layout.drag_container));
     }
 
     /// Retained canvas entry point. `forced_rect` is the group's final child rect;
@@ -1325,7 +1325,7 @@ impl<'a> PreviewRenderer<'a> {
                     egui::StrokeKind::Inside,
                 );
                 if !root && !active {
-                    handle.on_hover_text(tr!("流式布局管理位置；使用右侧或底部手柄调整尺寸"));
+                    handle.on_hover_text(tr!(layout.flow_controls_position_use_right_bottom));
                 }
             }
         }

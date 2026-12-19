@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 # The root package is an implicit member; the engine is a pinned Git dependency.
-members = ["crates/document", "crates/assets", "crates/scene", "crates/render", "crates/io", "crates/app", "crates/editing", "crates/ui", "crates/voxel", "crates/release", "crates/mcp"]
+members = ["crates/i18n", "crates/document", "crates/assets", "crates/scene", "crates/render", "crates/io", "crates/app", "crates/editing", "crates/ui", "crates/voxel", "crates/release", "crates/mcp"]
 default-members = ["."]
 
 [workspace.package]
@@ -11,6 +11,7 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+ra2-map-i18n = { path = "crates/i18n" }
 ra2-map-document = { path = "crates/document" }
 ra2-map-assets = { path = "crates/assets" }
 ra2-map-scene = { path = "crates/scene" }
@@ -56,6 +57,7 @@ default-run = "ra2-map-editor"
 smoke-test = ["ra2-map-app/smoke-test"]
 
 [dependencies]
+ra2-map-i18n.workspace = true
 clap.workspace = true
 ra2-map-io.workspace = true
 ra2-map-assets.workspace = true

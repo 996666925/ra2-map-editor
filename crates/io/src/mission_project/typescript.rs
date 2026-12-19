@@ -2,6 +2,7 @@
 
 use super::{ExtensionConfig, ModuleKind, ProjectConfig, ProjectLanguage};
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use std::{fs, io::Write, path::Path};
 
 mod compiler;
@@ -45,7 +46,10 @@ pub(super) fn create_project(target: &Path) -> Result<()> {
     let result = (|| {
         for (name, bytes) in files {
             let path = target.join(name);
-            fs::create_dir_all(path.parent().context("Missing template directory")?)?;
+            fs::create_dir_all(
+                path.parent()
+                    .context(tr!(scripting.missing_template_directory))?,
+            )?;
             fs::File::create_new(path)?.write_all(bytes)?;
         }
         Ok(())
@@ -57,13 +61,14 @@ pub(super) fn create_project(target: &Path) -> Result<()> {
 }
 
 pub(super) fn read_module_config(project: &Path) -> Result<ProjectConfig> {
-    let config_bytes = fs::read(project.join("vera.json")).context("Missing vera.json")?;
+    let config_bytes =
+        fs::read(project.join("vera.json")).context(tr!(scripting.missing_vera_json))?;
     let config: serde_json::Value =
-        serde_json::from_slice(&config_bytes).context("Invalid vera.json")?;
+        serde_json::from_slice(&config_bytes).context(tr!(scripting.invalid_vera_json))?;
     let kind = match config["kind"].as_str() {
         Some("rules") => ModuleKind::Rules,
         Some("ui") => ModuleKind::Ui,
-        _ => anyhow::bail!("vera.json kind must be rules or ui"),
+        _ => anyhow::bail!(tr!(scripting.vera_json_kind_rules_ui)),
     };
     Ok(ProjectConfig { kind })
 }
@@ -73,12 +78,12 @@ pub(super) fn read_config(project: &Path) -> Result<ExtensionConfig> {
     let extension = match fs::read(&package_path) {
         Ok(bytes) => {
             let package: serde_json::Value =
-                serde_json::from_slice(&bytes).context("Invalid package.json")?;
-            ensure!(package.is_object(), "package.json must be a JSON object");
+                serde_json::from_slice(&bytes).context(tr!(scripting.invalid_package_json))?;
+            ensure!(package.is_object(), tr!(scripting.package_json_json_object));
             if let Some(config) = package.get("vera") {
                 ensure!(
                     config.is_object() && config["kind"] == "extension",
-                    "package.json vera must be an object with kind extension"
+                    tr!(scripting.package_json_vera_object_kind_extension)
                 );
                 true
             } else {
@@ -86,31 +91,31 @@ pub(super) fn read_config(project: &Path) -> Result<ExtensionConfig> {
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => return Err(error).context("Read package.json"),
+        Err(error) => return Err(error).context(tr!(scripting.read_package_json)),
     };
     let modules = if extension {
         ensure!(
             !project.join("vera.json").try_exists()?,
-            "An extension root must not contain vera.json"
+            tr!(scripting.extension_root_not_contain_vera_json)
         );
         let mut modules = Vec::new();
         for kind in [ModuleKind::Rules, ModuleKind::Ui] {
             let path = project.join(kind.as_str());
             let resolved = path
                 .canonicalize()
-                .context("Open extension module directory")?;
+                .context(tr!(scripting.open_extension_module_directory))?;
             ensure!(
                 resolved.starts_with(project),
-                "Extension module directory must stay inside the project"
+                tr!(scripting.extension_module_directory_stay_inside)
             );
             ensure!(
                 !resolved.join("package.json").try_exists()?,
-                "Extension modules must use the root package.json"
+                tr!(scripting.extension_modules_use_root_package_json)
             );
             let config = read_module_config(&resolved)?;
             ensure!(
                 config.kind == kind,
-                "Extension module kind does not match its directory"
+                tr!(scripting.extension_module_kind_does_not_match)
             );
             modules.push((resolved, config));
         }

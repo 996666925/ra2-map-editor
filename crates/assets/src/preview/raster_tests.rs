@@ -316,6 +316,7 @@ fn raster_formats_decode_from_mix_and_loose_files_keep_precedence() {
 
 #[test]
 fn tmp_depth_inspection_needs_no_external_palette_in_single_or_whole_mode() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = Fixture::with_startup_archives();
     fs::remove_file(fixture.0.join("isotem.pal")).unwrap();
     let mut backend = backend(&fixture);
@@ -326,6 +327,14 @@ fn tmp_depth_inspection_needs_no_external_palette_in_single_or_whole_mode() {
         selected.options.tmp_template = whole;
         let loaded = backend.decode(&selected, &|| false).unwrap();
         assert_eq!(loaded.metadata.palette, "Z bytes (no palette)");
+        let english_note = loaded.metadata.view_note.to_string();
+        {
+            let _chinese = ra2_map_i18n::enter(ra2_map_i18n::Language::Chinese);
+            assert_eq!(loaded.metadata.palette, "Z 深度值（无调色板）");
+            assert!(loaded.metadata.view_note.contains("TMP 深度图"));
+            assert_eq!(loaded.metadata.name, "clear01.tem");
+        }
+        assert_eq!(loaded.metadata.view_note.as_str(), english_note);
         assert!(
             loaded
                 .image

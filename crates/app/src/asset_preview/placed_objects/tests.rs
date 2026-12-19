@@ -145,7 +145,7 @@ fn placed_object_widgets_match_map_passes_and_revoke_source_snapshots() {
             .unwrap();
         let label = format!("GUN · Structures [{}]", record.key);
         let mut harness = harness(&scene, source.clone(), 2.);
-        click(&mut harness, tr!("地图对象"));
+        click(&mut harness, tr!(object_preview.map_objects));
         click(&mut harness, &label);
         finish(&mut harness);
         let expected = scene
@@ -162,7 +162,7 @@ fn placed_object_widgets_match_map_passes_and_revoke_source_snapshots() {
             "{canvas:?}"
         );
         assert!(harness.ctx.content_rect().contains_rect(canvas));
-        click(&mut harness, tr!("地图光照"));
+        click(&mut harness, tr!(object_preview.map_lighting));
         finish(&mut harness);
         assert!(
             !harness
@@ -173,7 +173,7 @@ fn placed_object_widgets_match_map_passes_and_revoke_source_snapshots() {
                 .unwrap()
                 .lighting
         );
-        click(&mut harness, tr!("阵营色"));
+        click(&mut harness, tr!(object_preview.house_colors));
         finish(&mut harness);
         let expected = scene
             .visual
@@ -230,7 +230,7 @@ fn placed_object_widgets_match_map_passes_and_revoke_source_snapshots() {
 fn placed_request_is_cancelled_when_opening_a_resource_or_changing_source_mode() {
     let (_fixture, scene, source) = map_fixture();
     let mut harness = harness(&scene, source, 1.);
-    click(&mut harness, tr!("地图对象"));
+    click(&mut harness, tr!(object_preview.map_objects));
     let browser = &mut harness.state_mut().browser;
     browser.placed_view.as_mut().unwrap().selected = Some(0);
     browser.request_placed();
@@ -249,9 +249,9 @@ fn placed_request_is_cancelled_when_opening_a_resource_or_changing_source_mode()
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     harness.run();
-    click(&mut harness, tr!("地图对象"));
-    click(&mut harness, tr!("资源来源"));
-    click(&mut harness, tr!("独立游戏目录"));
+    click(&mut harness, tr!(object_preview.map_objects));
+    click(&mut harness, tr!(preview.resource_source));
+    click(&mut harness, tr!(preview.separate_game_directory));
     assert!(harness.state().browser.placed_view.is_none());
     assert!(harness.state().browser.displayed.is_none());
 }
@@ -294,7 +294,7 @@ fn placed_house_blackout_toggle_preserves_published_raster_and_retries_current_r
         .unwrap();
     let record_label = format!("GUN · Structures [{}]", record.key);
     let tank_label = format!("TANK · Units [{}]", tank.key);
-    let toggle = tr!("假设所属阵营停电（Rules/ART）");
+    let toggle = tr!(object_preview.simulate_house_blackout_rules_art);
     assert!(scene.visual.has_house_blackout_pose(owner));
     assert!(!scene.visual.has_house_blackout_pose(tank_owner));
     let default = scene
@@ -328,7 +328,7 @@ fn placed_house_blackout_toggle_preserves_published_raster_and_retries_current_r
     );
 
     let mut harness = harness(&scene, source, 1.);
-    click(&mut harness, tr!("地图对象"));
+    click(&mut harness, tr!(object_preview.map_objects));
     click(&mut harness, &record_label);
     let displayed = |state: &UiState| {
         state
@@ -387,7 +387,7 @@ fn vehicle_single_layer_probe_does_not_weaken_multilayer_object_audit() {
         .unwrap();
     let label = format!("GUN · Structures [{}]", record.key);
     let mut h = harness(&scene, source, 1.);
-    click(&mut h, tr!("地图对象"));
+    click(&mut h, tr!(object_preview.map_objects));
     click(&mut h, &label);
     finish(&mut h);
     h.state_mut()
@@ -505,13 +505,16 @@ fn placed_layout_rects(h: &Harness<'_, UiState>) -> Vec<egui::Rect> {
         .expect("canvas survives without an image");
     let mut rects = vec![canvas];
     for (role, label) in [
-        (Role::CheckBox, tr!("假设所属阵营停电（Rules/ART）")),
-        (Role::CheckBox, tr!("地图光照")),
-        (Role::CheckBox, tr!("阵营色")),
-        (Role::Button, tr!("适应视图")),
+        (
+            Role::CheckBox,
+            tr!(object_preview.simulate_house_blackout_rules_art),
+        ),
+        (Role::CheckBox, tr!(object_preview.map_lighting)),
+        (Role::CheckBox, tr!(object_preview.house_colors)),
+        (Role::Button, tr!(common.fit_view)),
         (Role::Button, "1:1"),
-        (Role::Button, tr!("导出 PNG…")),
-        (Role::Button, tr!("重试所选资源")),
+        (Role::Button, tr!(common.export_png)),
+        (Role::Button, tr!(common.retry_selected_asset)),
     ] {
         let rect = h.get_by_role_and_label(role, label).rect();
         assert!(
@@ -606,7 +609,7 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
             let image_size = egui::vec2(image.info.width as f32, image.info.height as f32);
             let baseline = placed_layout_rects(&h);
             assert!(baseline[0].width() > 120.0 && baseline[0].height() > 100.0);
-            placed_button_enabled(&h, tr!("重试所选资源"), false);
+            placed_button_enabled(&h, tr!(common.retry_selected_asset), false);
 
             // Actual camera gestures, not private Camera fields. Start at a
             // known physical 1:1 scale, zoom, then drag off the fitted center.
@@ -635,9 +638,9 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
 
             for cycle in 0..3 {
                 for option in [
-                    tr!("地图光照"),
-                    tr!("阵营色"),
-                    tr!("假设所属阵营停电（Rules/ART）"),
+                    tr!(object_preview.map_lighting),
+                    tr!(object_preview.house_colors),
+                    tr!(object_preview.simulate_house_blackout_rules_art),
                 ] {
                     let view = h.state().browser.placed_view.as_ref().unwrap();
                     let old_texture = view.displayed.as_ref().unwrap().texture.id();
@@ -670,22 +673,22 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
                     assert_placed_layout(&h, &baseline);
                     assert_eq!(placed_camera(&mut h, image_size), camera);
                     for label in [
-                        tr!("适应视图"),
+                        tr!(common.fit_view),
                         "1:1",
-                        tr!("导出 PNG…"),
-                        tr!("重试所选资源"),
+                        tr!(common.export_png),
+                        tr!(common.retry_selected_asset),
                     ] {
                         placed_button_enabled(&h, label, false);
                     }
                     // Clicking a disabled export must not launch a dialog/job.
-                    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!("导出 PNG…"))
+                    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!(common.export_png))
                         .click();
                     h.run();
                     assert!(!h.state().browser.exporter.busy());
                     finish(&mut h);
                     assert_placed_layout(&h, &baseline);
                     assert_eq!(placed_camera(&mut h, image_size), camera);
-                    placed_button_enabled(&h, tr!("导出 PNG…"), true);
+                    placed_button_enabled(&h, tr!(common.export_png), true);
                 }
 
                 // Freeze a real same-owner request, then inject a worker error
@@ -711,10 +714,13 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
                         .displayed
                         .is_none()
                 );
-                placed_button_enabled(&h, tr!("重试所选资源"), true);
-                placed_button_enabled(&h, tr!("导出 PNG…"), false);
-                h.get_by_role_and_label(egui::accesskit::Role::Button, tr!("重试所选资源"))
-                    .click();
+                placed_button_enabled(&h, tr!(common.retry_selected_asset), true);
+                placed_button_enabled(&h, tr!(common.export_png), false);
+                h.get_by_role_and_label(
+                    egui::accesskit::Role::Button,
+                    tr!(common.retry_selected_asset),
+                )
+                .click();
                 h.step();
                 assert!(h.state().browser.error.is_none());
                 assert!(
@@ -730,8 +736,8 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
                 finish(&mut h);
                 assert_placed_layout(&h, &baseline);
                 assert_eq!(placed_camera(&mut h, image_size), camera);
-                placed_button_enabled(&h, tr!("重试所选资源"), false);
-                placed_button_enabled(&h, tr!("导出 PNG…"), true);
+                placed_button_enabled(&h, tr!(common.retry_selected_asset), false);
+                placed_button_enabled(&h, tr!(common.export_png), true);
 
                 // A real export stays busy until explicitly polled, even if
                 // this tiny fixture has already been encoded by the worker.
@@ -756,7 +762,7 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
                     .unwrap();
                 h.run();
                 assert!(h.state().browser.exporter.busy());
-                placed_button_enabled(&h, tr!("导出 PNG…"), false);
+                placed_button_enabled(&h, tr!(common.export_png), false);
                 assert_placed_layout(&h, &baseline);
                 assert_eq!(placed_camera(&mut h, image_size), camera);
                 let deadline = Instant::now() + Duration::from_secs(15);
@@ -769,13 +775,13 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
                 };
                 assert!(exported.exists());
                 h.state_mut().browser.export_status = Some(tr!(
-                    "已导出：{path}",
+                    preview.exported_path,
                     path = format!("H:/{}result-{cycle}.png", "a-long-directory/".repeat(40))
                 ));
                 h.run();
                 assert_placed_layout(&h, &baseline);
                 assert_eq!(placed_camera(&mut h, image_size), camera);
-                placed_button_enabled(&h, tr!("导出 PNG…"), true);
+                placed_button_enabled(&h, tr!(common.export_png), true);
             }
         }
     }

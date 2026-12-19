@@ -44,7 +44,10 @@ impl Timeline {
 
         ui.push_id("building-activity-timeline", |ui| {
             if ui
-                .checkbox(&mut self.enabled, tr!("启用建筑动画"))
+                .checkbox(
+                    &mut self.enabled,
+                    tr!(object_preview.enable_building_animation),
+                )
                 .changed()
             {
                 self.stop();
@@ -64,7 +67,7 @@ impl Timeline {
                             [36.0, height],
                             egui::Button::new("0").wrap_mode(egui::TextWrapMode::Extend),
                         )
-                        .accessible_name(tr!("回到第 0 帧"))
+                        .accessible_name(tr!(object_preview.go_frame_0))
                         .clicked()
                     {
                         seek = Some(0);
@@ -77,7 +80,7 @@ impl Timeline {
                             )
                         })
                         .inner
-                        .accessible_name(tr!("后退一帧"))
+                        .accessible_name(tr!(object_preview.previous_frame))
                         .clicked()
                     {
                         seek = Some(self.tick.saturating_sub(1));
@@ -90,15 +93,15 @@ impl Timeline {
                             )
                         })
                         .inner
-                        .accessible_name(tr!("前进一帧"))
+                        .accessible_name(tr!(object_preview.next_frame))
                         .clicked()
                     {
                         seek = Some(self.tick.saturating_add(1));
                     }
                     let label = if self.playing() {
-                        tr!("暂停")
+                        tr!(common.pause)
                     } else {
-                        tr!("播放")
+                        tr!(common.play)
                     };
                     // Full Play/Pause labels fit; the button never changes width.
                     toggle_playback = ui
@@ -117,7 +120,7 @@ impl Timeline {
                 });
                 ui.horizontal(|ui| {
                     let height = ui.spacing().interact_size.y;
-                    let label = ui.label(tr!("逻辑帧"));
+                    let label = ui.label(tr!(object_preview.logic_frames));
                     let mut tick = self.tick.min(MAX_BUILDING_ANIMATION_TICKS);
                     let input = ui
                         .add_sized(
@@ -132,7 +135,7 @@ impl Timeline {
                                 .clip_text(true),
                         )
                         .labelled_by(label.id)
-                        .accessible_name(tr!("逻辑帧"));
+                        .accessible_name(tr!(object_preview.logic_frames));
                     // Enter is an explicit seek even when the numeric value is
                     // unchanged: it pauses playback, but does not request again.
                     if input.changed()
@@ -144,7 +147,7 @@ impl Timeline {
                 });
                 ui.horizontal(|ui| {
                     let height = ui.spacing().interact_size.y;
-                    let label = ui.label(tr!("预览速率"));
+                    let label = ui.label(tr!(object_preview.preview_rate));
                     ui.add_sized(
                         [72.0, height],
                         egui::DragValue::new(&mut fps)
@@ -156,7 +159,7 @@ impl Timeline {
                             .suffix(" fps"),
                     )
                     .labelled_by(label.id)
-                    .accessible_name(tr!("预览速率"));
+                    .accessible_name(tr!(object_preview.preview_rate));
                 });
             });
         });
@@ -563,55 +566,67 @@ mod tests {
             let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
             let mut harness = harness(false);
             let spin = egui::accesskit::Role::SpinButton;
-            let tick_rect = harness.get_by_role_and_label(spin, tr!("逻辑帧")).rect();
-            let rate_rect = harness.get_by_role_and_label(spin, tr!("预览速率")).rect();
+            let tick_rect = harness
+                .get_by_role_and_label(spin, tr!(object_preview.logic_frames))
+                .rect();
+            let rate_rect = harness
+                .get_by_role_and_label(spin, tr!(object_preview.preview_rate))
+                .rect();
             assert!(
                 harness
-                    .get_by_role_and_label(spin, tr!("逻辑帧"))
+                    .get_by_role_and_label(spin, tr!(object_preview.logic_frames))
                     .accesskit_node()
                     .is_disabled()
             );
             assert!(
                 harness
-                    .get_by_role_and_label(spin, tr!("预览速率"))
+                    .get_by_role_and_label(spin, tr!(object_preview.preview_rate))
                     .accesskit_node()
                     .is_disabled()
             );
             assert!(
                 harness
-                    .get_by_label(tr!("播放"))
+                    .get_by_label(tr!(common.play))
                     .accesskit_node()
                     .is_disabled()
             );
             assert_eq!(harness.state().requests, 0);
 
-            click(&mut harness, tr!("启用建筑动画"));
+            click(&mut harness, tr!(object_preview.enable_building_animation));
             assert!(harness.state().timeline.enabled);
             assert_eq!(harness.state().requests, 1);
             assert!(
                 !harness
-                    .get_by_role_and_label(spin, tr!("逻辑帧"))
+                    .get_by_role_and_label(spin, tr!(object_preview.logic_frames))
                     .accesskit_node()
                     .is_disabled()
             );
             assert_eq!(
-                harness.get_by_role_and_label(spin, tr!("逻辑帧")).rect(),
+                harness
+                    .get_by_role_and_label(spin, tr!(object_preview.logic_frames))
+                    .rect(),
                 tick_rect
             );
             assert_eq!(
-                harness.get_by_role_and_label(spin, tr!("预览速率")).rect(),
+                harness
+                    .get_by_role_and_label(spin, tr!(object_preview.preview_rate))
+                    .rect(),
                 rate_rect
             );
 
-            click(&mut harness, tr!("启用建筑动画"));
+            click(&mut harness, tr!(object_preview.enable_building_animation));
             assert!(!harness.state().timeline.enabled);
             assert_eq!(harness.state().requests, 2);
             assert_eq!(
-                harness.get_by_role_and_label(spin, tr!("逻辑帧")).rect(),
+                harness
+                    .get_by_role_and_label(spin, tr!(object_preview.logic_frames))
+                    .rect(),
                 tick_rect
             );
             assert_eq!(
-                harness.get_by_role_and_label(spin, tr!("预览速率")).rect(),
+                harness
+                    .get_by_role_and_label(spin, tr!(object_preview.preview_rate))
+                    .rect(),
                 rate_rect
             );
         }
@@ -620,14 +635,14 @@ mod tests {
         fn play_pause_and_rate_controls_never_request_a_sample() {
             let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
             let mut harness = harness(true);
-            click(&mut harness, tr!("播放"));
+            click(&mut harness, tr!(common.play));
             assert!(harness.state().timeline.playing());
             assert_eq!(harness.state().requests, 0);
-            set_number(&mut harness, tr!("预览速率"), 60.0);
+            set_number(&mut harness, tr!(object_preview.preview_rate), 60.0);
             assert_eq!(harness.state().timeline.fps, 60);
             assert!(harness.state().timeline.playing());
             assert_eq!(harness.state().requests, 0);
-            click(&mut harness, tr!("暂停"));
+            click(&mut harness, tr!(common.pause));
             assert!(!harness.state().timeline.playing());
             assert_eq!(harness.state().timeline.tick, 0);
             assert_eq!(harness.state().requests, 0);
@@ -637,19 +652,19 @@ mod tests {
         fn step_and_reset_pause_and_repeated_zero_does_not_request() {
             let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
             let mut harness = harness(true);
-            click(&mut harness, tr!("播放"));
-            click(&mut harness, tr!("前进一帧"));
+            click(&mut harness, tr!(common.play));
+            click(&mut harness, tr!(object_preview.next_frame));
             assert_eq!(harness.state().timeline.tick, 1);
             assert!(!harness.state().timeline.playing());
             assert_eq!(harness.state().requests, 1);
-            click(&mut harness, tr!("回到第 0 帧"));
+            click(&mut harness, tr!(object_preview.go_frame_0));
             assert_eq!(harness.state().timeline.tick, 0);
             assert_eq!(harness.state().requests, 2);
-            click(&mut harness, tr!("回到第 0 帧"));
+            click(&mut harness, tr!(object_preview.go_frame_0));
             assert_eq!(harness.state().requests, 2);
             assert!(
                 harness
-                    .get_by_label(tr!("后退一帧"))
+                    .get_by_label(tr!(object_preview.previous_frame))
                     .accesskit_node()
                     .is_disabled()
             );
@@ -659,31 +674,31 @@ mod tests {
         fn numeric_seek_and_rate_clamp_without_duplicate_requests() {
             let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
             let mut harness = harness(true);
-            click(&mut harness, tr!("播放"));
-            set_number(&mut harness, tr!("逻辑帧"), 12.0);
+            click(&mut harness, tr!(common.play));
+            set_number(&mut harness, tr!(object_preview.logic_frames), 12.0);
             assert_eq!(harness.state().timeline.tick, 12);
             assert!(!harness.state().timeline.playing());
             assert_eq!(harness.state().requests, 1);
-            set_number(&mut harness, tr!("逻辑帧"), 12.0);
+            set_number(&mut harness, tr!(object_preview.logic_frames), 12.0);
             assert_eq!(harness.state().requests, 1);
-            set_number(&mut harness, tr!("逻辑帧"), 5000.0);
+            set_number(&mut harness, tr!(object_preview.logic_frames), 5000.0);
             assert_eq!(harness.state().timeline.tick, MAX_BUILDING_ANIMATION_TICKS);
             assert_eq!(harness.state().requests, 2);
             assert!(
                 harness
-                    .get_by_label(tr!("前进一帧"))
+                    .get_by_label(tr!(object_preview.next_frame))
                     .accesskit_node()
                     .is_disabled()
             );
             assert!(
                 harness
-                    .get_by_label(tr!("播放"))
+                    .get_by_label(tr!(common.play))
                     .accesskit_node()
                     .is_disabled()
             );
-            set_number(&mut harness, tr!("预览速率"), 0.0);
+            set_number(&mut harness, tr!(object_preview.preview_rate), 0.0);
             assert_eq!(harness.state().timeline.fps, 1);
-            set_number(&mut harness, tr!("预览速率"), 100.0);
+            set_number(&mut harness, tr!(object_preview.preview_rate), 100.0);
             assert_eq!(harness.state().timeline.fps, 60);
             assert_eq!(harness.state().requests, 2);
         }
@@ -693,9 +708,12 @@ mod tests {
             let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
             let mut harness = harness(true);
             harness.state_mut().timeline.tick = 17;
-            click(&mut harness, tr!("播放"));
+            click(&mut harness, tr!(common.play));
             harness
-                .get_by_role_and_label(egui::accesskit::Role::SpinButton, tr!("逻辑帧"))
+                .get_by_role_and_label(
+                    egui::accesskit::Role::SpinButton,
+                    tr!(object_preview.logic_frames),
+                )
                 .focus();
             harness.run();
             harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
@@ -784,7 +802,7 @@ mod tests {
                     let mut h = narrow_harness(true, ppp);
                     for playing in [false, true] {
                         if playing {
-                            click(&mut h, tr!("播放"));
+                            click(&mut h, tr!(common.play));
                         }
                         control_rects(&h);
                         for label in [
@@ -792,9 +810,9 @@ mod tests {
                             "-1",
                             "+1",
                             if playing {
-                                tr!("暂停")
+                                tr!(common.pause)
                             } else {
-                                tr!("播放")
+                                tr!(common.play)
                             },
                         ] {
                             let mut rows = Vec::new();
@@ -818,23 +836,28 @@ mod tests {
 
             let layout = harness.state().layout.expect("inspector was rendered");
             let playback = if harness.state().timeline.playing() {
-                tr!("暂停")
+                tr!(common.pause)
             } else {
-                tr!("播放")
+                tr!(common.play)
             };
-            let mut rects = vec![harness.get_by_label(tr!("启用建筑动画")).rect()];
+            let mut rects = vec![
+                harness
+                    .get_by_label(tr!(object_preview.enable_building_animation))
+                    .rect(),
+            ];
             for label in [
-                tr!("回到第 0 帧"),
-                tr!("后退一帧"),
-                tr!("前进一帧"),
+                tr!(object_preview.go_frame_0),
+                tr!(object_preview.previous_frame),
+                tr!(object_preview.next_frame),
                 playback,
             ] {
                 let node = harness.get_by_role_and_label(Role::Button, label);
                 assert_eq!(
                     node.accesskit_node().is_disabled(),
                     !harness.state().timeline.enabled
-                        || (label == tr!("后退一帧") && harness.state().timeline.tick == 0)
-                        || ((label == tr!("前进一帧") || label == playback)
+                        || (label == tr!(object_preview.previous_frame)
+                            && harness.state().timeline.tick == 0)
+                        || ((label == tr!(object_preview.next_frame) || label == playback)
                             && harness.state().timeline.tick == MAX_BUILDING_ANIMATION_TICKS)
                 );
                 rects.push(node.rect());
@@ -842,7 +865,7 @@ mod tests {
             // Both complete translated transport labels must fit the same
             // button. This does not accept ellipsis as a layout fix.
             let style = harness.ctx.global_style();
-            for label in [tr!("播放"), tr!("暂停")] {
+            for label in [tr!(common.play), tr!(common.pause)] {
                 let width = harness.ctx.fonts_mut(|fonts| {
                     fonts
                         .layout_no_wrap(
@@ -856,7 +879,10 @@ mod tests {
                 assert!(rects[4].width() + 0.5 >= width + 2.0 * style.spacing.button_padding.x);
             }
             assert!((rects[4].width() - 64.0).abs() <= 0.5);
-            for (label, width) in [(tr!("逻辑帧"), 82.0), (tr!("预览速率"), 72.0)] {
+            for (label, width) in [
+                (tr!(object_preview.logic_frames), 82.0),
+                (tr!(object_preview.preview_rate), 72.0),
+            ] {
                 let label_rect = harness.get(By::new().role(Role::Label).value(label)).rect();
                 assert!(
                     label_rect.height() <= style.text_styles[&egui::TextStyle::Body].size * 1.8,
@@ -961,15 +987,15 @@ mod tests {
                 for ppp in [1.0, 2.0] {
                     let mut harness = narrow_harness(false, ppp);
                     let baseline = control_rects(&harness);
-                    click(&mut harness, tr!("启用建筑动画"));
+                    click(&mut harness, tr!(object_preview.enable_building_animation));
                     assert_stable_layout(&harness, &baseline);
-                    click(&mut harness, tr!("播放"));
+                    click(&mut harness, tr!(common.play));
                     assert!(harness.state().timeline.playing());
                     assert_stable_layout(&harness, &baseline);
-                    click(&mut harness, tr!("暂停"));
+                    click(&mut harness, tr!(common.pause));
                     assert_stable_layout(&harness, &baseline);
                     assert_eq!(harness.state().requests, 1);
-                    click(&mut harness, tr!("启用建筑动画"));
+                    click(&mut harness, tr!(object_preview.enable_building_animation));
                     assert_stable_layout(&harness, &baseline);
                     assert_eq!(harness.state().requests, 2);
                 }
@@ -989,7 +1015,7 @@ mod tests {
                     for value in [1, 9, 10, 99, 100, 999, 1000, 4096, 4095, 0, 0] {
                         let old = harness.state().timeline.tick;
                         let requests = harness.state().requests;
-                        focus_number(&mut harness, tr!("逻辑帧"));
+                        focus_number(&mut harness, tr!(object_preview.logic_frames));
                         assert_stable_layout(&harness, &baseline);
                         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
                         harness.event(egui::Event::Text(value.to_string()));
@@ -1006,7 +1032,7 @@ mod tests {
                     }
                     let requests = harness.state().requests;
                     for value in [1, 9, 10, 59, 60, 15] {
-                        focus_number(&mut harness, tr!("预览速率"));
+                        focus_number(&mut harness, tr!(object_preview.preview_rate));
                         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
                         harness.event(egui::Event::Text(value.to_string()));
                         harness.run();
@@ -1032,8 +1058,16 @@ mod tests {
                     let mut harness = narrow_harness(true, ppp);
                     let baseline = control_rects(&harness);
                     for (label, long_text, replacement) in [
-                        (tr!("逻辑帧"), "00000000000000000000000000000017", "4095"),
-                        (tr!("预览速率"), "00000000000000000000000000000060", "15"),
+                        (
+                            tr!(object_preview.logic_frames),
+                            "00000000000000000000000000000017",
+                            "4095",
+                        ),
+                        (
+                            tr!(object_preview.preview_rate),
+                            "00000000000000000000000000000060",
+                            "15",
+                        ),
                     ] {
                         focus_number(&mut harness, label);
                         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
@@ -1050,7 +1084,7 @@ mod tests {
                     }
                     assert_eq!(harness.state().timeline.tick, 4095);
                     assert_eq!(harness.state().timeline.fps, 15);
-                    click(&mut harness, tr!("播放"));
+                    click(&mut harness, tr!(common.play));
                     assert!(harness.state().timeline.playing());
                     assert_stable_layout(&harness, &baseline);
                 }

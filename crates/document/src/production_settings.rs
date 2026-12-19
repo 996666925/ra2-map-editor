@@ -1,6 +1,7 @@
 //! Map-authored production restrictions and the original values needed to remove them.
 use crate::document::MapDocument;
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::{source, tr};
 use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::rules::{
     locomotor_type::LocomotorKind,
@@ -61,15 +62,15 @@ impl Restriction {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Air => "禁止生产空军",
-            Self::Naval => "禁止生产海军",
-            Self::Land => "禁止生产陆地载具",
-            Self::Infantry => "禁止生产步兵",
-            Self::Buildings => "禁止建造全部建筑",
-            Self::Defenses => "禁止建造防御设施",
-            Self::SuperweaponBuildings => "禁止建造超级武器设施",
-            Self::Spies => "禁止生产间谍",
-            Self::StolenTech => "禁止生产偷科技单位",
+            Self::Air => source!(settings.ban_air_unit_production),
+            Self::Naval => source!(settings.ban_naval_unit_production),
+            Self::Land => source!(settings.ban_land_vehicle_production),
+            Self::Infantry => source!(settings.ban_infantry_production),
+            Self::Buildings => source!(settings.ban_all_building_construction),
+            Self::Defenses => source!(settings.ban_defense_construction),
+            Self::SuperweaponBuildings => source!(settings.ban_superweapon_facility_construction),
+            Self::Spies => source!(settings.ban_spy_production),
+            Self::StolenTech => source!(settings.ban_stolen_tech_unit_production),
         }
     }
 }
@@ -221,8 +222,11 @@ pub fn apply(
     let (wanted, buildings) = if selected.is_empty() {
         (BTreeSet::new(), BTreeSet::new())
     } else {
-        let inventory = inventory.context("当前游戏资源的生产类型不可用")?;
-        ensure!(!inventory.is_empty(), "当前游戏资源的生产类型不可用");
+        let inventory = inventory.context(tr!(settings.current_game_resources_no_available))?;
+        ensure!(
+            !inventory.is_empty(),
+            tr!(settings.current_game_resources_no_available)
+        );
         targets(selected, inventory)
     };
     doc.atomic(|doc| {
@@ -235,11 +239,22 @@ pub fn apply(
             };
             let mut retained = BTreeSet::new();
             for (_, id, backup) in doc.physical_ini_entries(section) {
-                ensure!(retained.insert(id.clone()), "重复的生产限制备份 {id}/{key}");
+                ensure!(
+                    retained.insert(id.clone()),
+                    tr!(
+                        settings.duplicate_production_restriction_backup_id,
+                        id = id,
+                        key = key
+                    )
+                );
                 let original = match backup.as_slice() {
                     b"-" => None,
                     [b'+', bytes @ ..] => Some(bytes.to_vec()),
-                    _ => anyhow::bail!("无效的生产限制备份 {id}/{key}"),
+                    _ => anyhow::bail!(tr!(
+                        settings.invalid_production_restriction_backup_id_key,
+                        id = id,
+                        key = key
+                    )),
                 };
                 let current = physical_value(doc, &id, key)?;
                 let current = current.as_deref();
@@ -278,8 +293,12 @@ pub fn apply(
         let blocked = blocked_ai_buildings(doc);
         for house in crate::mission::ids(doc, crate::mission::Kind::House) {
             if crate::base_nodes::has_production_nodes(doc, &house, &blocked) {
-                let plan = crate::base_nodes::read(doc, &house)
-                    .with_context(|| format!("{house} 的基地计划无法应用生产限制"))?;
+                let plan = crate::base_nodes::read(doc, &house).with_context(|| {
+                    tr!(
+                        settings.cannot_apply_production_restrictions_base,
+                        house = house
+                    )
+                })?;
                 crate::base_nodes::write(doc, &house, &plan)?;
             }
         }
@@ -305,7 +324,11 @@ fn physical_value(doc: &MapDocument, id: &str, key: &str) -> Result<Option<Vec<u
     let value = entries.next().map(|(_, _, value)| value);
     ensure!(
         entries.next().is_none(),
-        "{id}/{key} 有重复字段，无法保存和恢复生产规则"
+        tr!(
+            settings.duplicate_fields_id_key_prevent_saving,
+            id = id,
+            key = key
+        )
     );
     Ok(value)
 }

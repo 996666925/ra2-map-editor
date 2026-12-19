@@ -20,7 +20,7 @@ struct ResidentLayer {
 }
 
 struct LayerCache {
-    requests: mpsc::Sender<Workspace>,
+    requests: mpsc::Sender<(Workspace, crate::i18n::Language)>,
     results: mpsc::Receiver<Result<Vec<Arc<ResidentLayer>>>>,
 }
 impl LayerCache {
@@ -29,7 +29,7 @@ impl LayerCache {
         directory: PathBuf,
         gpu: Option<egui_wgpu::RenderState>,
     ) -> Result<Self> {
-        let (requests, rx) = mpsc::channel::<Workspace>();
+        let (requests, rx) = mpsc::channel::<(Workspace, crate::i18n::Language)>();
         let (tx, results) = mpsc::channel();
         std::thread::Builder::new()
             .name("map-layers".into())
@@ -37,10 +37,12 @@ impl LayerCache {
                 let mut install = None;
                 let mut pipelines = None;
                 let mut cached: HashMap<usize, Arc<ResidentLayer>> = HashMap::new();
-                while let Ok(mut workspace) = rx.recv() {
+                while let Ok(mut request) = rx.recv() {
                     for newer in rx.try_iter() {
-                        workspace = newer;
+                        request = newer;
                     }
+                    let (workspace, language) = request;
+                    let _language = crate::i18n::enter(language);
                     let result = (|| -> Result<Vec<Arc<ResidentLayer>>> {
                         if install.is_none() {
                             install = Some(ra2_map_assets::assets::Install::open(&directory)?);
@@ -137,18 +139,18 @@ fn read_import(path: &Path, reads_ares: bool) -> Result<(String, MapDocument, So
     let file = std::fs::File::open(path)?;
     anyhow::ensure!(
         file.metadata()?.is_file(),
-        "Import source must be a regular file"
+        tr!(map.import_source_regular_file)
     );
     let mut bytes = Vec::new();
     file.take(ra2_map_document::source::MAX_SOURCE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     anyhow::ensure!(
         bytes.len() <= ra2_map_document::source::MAX_SOURCE_BYTES,
-        "Import source exceeds map source limit"
+        tr!(map.imported_map_exceeds_file_size_limit)
     );
     let name = path
         .file_name()
-        .context("Import source needs a filename")?
+        .context(tr!(map.imported_map_file_name))?
         .to_string_lossy()
         .into_owned();
     let provenance = SourceProvenance::new(path.display().to_string(), &bytes)?;
@@ -213,14 +215,14 @@ impl MapManagement {
         let prepared = self
             .ready
             .as_ref()
-            .context("Prepare the current composition first")?;
+            .context(tr!(map.prepare_current_map_composition_first))?;
         anyhow::ensure!(
             prepared.revision == self.revision
                 && self
                     .workspace
                     .as_ref()
                     .is_some_and(|w| w.matches(editor.document().unwrap())),
-            "Composition changed; prepare it again"
+            tr!(map.map_composition_changed_prepare_again)
         );
         let prepared = self.ready.take().unwrap();
         self.ready_client = None;
@@ -249,7 +251,7 @@ impl MapManagement {
         self.preserve_view = true;
         self.apply_requested = false;
         self.agent_entry = None;
-        self.message = tr!("地图图层已应用，可整笔撤销。").into();
+        self.message = tr!(map.map_layers_applied_undo_entire_change).into();
         Ok(changed)
     }
     pub(super) fn presenting_layers(&self) -> bool {
@@ -331,7 +333,7 @@ impl MapManagement {
     fn import_document(&mut self, name: String, source: &MapDocument) -> Result<()> {
         self.workspace
             .as_mut()
-            .context(tr!("没有可编辑地图"))?
+            .context(tr!(common.no_editable_map))?
             .import(name, source)?;
         self.selected = self.workspace.as_ref().unwrap().pieces.len() - 1;
         self.changed();
@@ -342,7 +344,7 @@ impl MapManagement {
         let (name, source, provenance) = read_import(path, reads_ares)?;
         self.workspace
             .as_mut()
-            .context(tr!("没有可编辑地图"))?
+            .context(tr!(common.no_editable_map))?
             .import_with_provenance(name, &source, provenance)?;
         self.selected = self.workspace.as_ref().unwrap().pieces.len() - 1;
         self.changed();
@@ -351,7 +353,7 @@ impl MapManagement {
 
     fn import(&mut self, scene: &MapScene) {
         let Some(paths) = rfd::FileDialog::new()
-            .add_filter(tr!("地图文件"), &["map", "mpr", "yrm"])
+            .add_filter(tr!(map.map_files), &["map", "mpr", "yrm"])
             .pick_files()
         else {
             return;
@@ -366,7 +368,11 @@ impl MapManagement {
         for path in paths {
             let result = self.import_source(&path, reads_ares);
             if let Err(error) = result {
-                errors.push(format!("{}: {error:#}", path.display()));
+                errors.push(tr!(
+                    map.could_not_import_map_path_error,
+                    path = path.display(),
+                    error = format!("{error:#}")
+                ));
             }
         }
         self.message = errors.join("\n");
@@ -412,7 +418,7 @@ impl MapManagement {
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.worker = None;
                     self.apply_requested = false;
-                    self.message = tr!("拼接处理未完成，请重试。").into();
+                    self.message = tr!(map.map_composition_did_not_complete_try).into();
                 }
                 Err(mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(16));
@@ -483,7 +489,7 @@ impl MapManagement {
                 Ok(receiver) => Some(receiver),
                 Err(error) => {
                     self.apply_requested = false;
-                    self.message = tr!("无法启动后台任务：{error}", error = format!("{error:#}"));
+                    self.message = format!("{error:#}");
                     None
                 }
             };
@@ -501,8 +507,7 @@ impl MapManagement {
                     Err(error) => {
                         self.layer_pending = false;
                         self.layer_failed = true;
-                        return Err(error)
-                            .context(tr!("地图图层线程不可用，请重新进入地图管理后重试。"));
+                        return Err(error).context(tr!(map.map_layer_worker_unavailable_re_enter));
                     }
                 },
             );
@@ -529,8 +534,7 @@ impl MapManagement {
                 Err(error @ mpsc::TryRecvError::Disconnected) => {
                     self.layer_pending = false;
                     self.layer_failed = true;
-                    return Err(error)
-                        .context(tr!("地图图层线程不可用，请重新进入地图管理后重试。"));
+                    return Err(error).context(tr!(map.map_layer_worker_unavailable_re_enter));
                 }
                 Err(mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(16));
@@ -549,9 +553,12 @@ impl MapManagement {
             .map(|p| Arc::as_ptr(&p.clip) as usize)
             .collect();
         if !self.layer_pending && keys != self.layer_keys {
-            if let Err(error) = cache.requests.send(self.workspace.as_ref().unwrap().fork()) {
+            if let Err(error) = cache.requests.send((
+                self.workspace.as_ref().unwrap().fork(),
+                crate::i18n::selected_language(),
+            )) {
                 self.layer_failed = true;
-                return Err(error).context(tr!("地图图层线程不可用，请重新进入地图管理后重试。"));
+                return Err(error).context(tr!(map.map_layer_worker_unavailable_re_enter));
             }
             self.layer_keys = keys;
             self.layer_pending = true;
@@ -631,14 +638,14 @@ impl MapManagement {
     }
 
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
-        theme::badge(ui, tr!("多地图模式"), theme::ACCENT);
-        if ui.button(tr!("导入地图…")).clicked() {
+        theme::badge(ui, tr!(common.multiple_maps), theme::ACCENT);
+        if ui.button(tr!(map.import_maps)).clicked() {
             self.import_requested = true;
         }
         if ui
             .add_enabled(
                 !self.apply_requested && self.drag.is_none(),
-                theme::primary(tr!("完成并返回编辑")),
+                theme::primary(tr!(map.finish_return_editing)),
             )
             .clicked()
         {
@@ -674,8 +681,8 @@ impl MapManagement {
     }
 
     pub(super) fn panel(&mut self, ui: &mut egui::Ui) {
-        theme::section(ui, tr!("地图图层"), "");
-        ui.small(tr!("在右侧大地图上按住左键，整体拖动所选地图。"));
+        theme::section(ui, tr!(map.map_layers), "");
+        ui.small(tr!(map.hold_left_mouse_button_main_map));
         ui.add_enabled_ui(!self.apply_requested && self.drag.is_none(), |ui| {
             let mut commands = Vec::new();
             let workspace = self.workspace.as_ref().unwrap();
@@ -683,9 +690,12 @@ impl MapManagement {
                 let hover = piece.provenance.as_ref().map_or_else(
                     || piece.name.clone(),
                     |p| {
-                        format!(
-                            "{}\n{}\nSHA256: {}\n{} bytes",
-                            piece.name, p.source, p.source_sha256, p.byte_length
+                        tr!(
+                            map.name_source_sha256_hash_size_bytes,
+                            name = piece.name,
+                            source = p.source,
+                            hash = p.source_sha256,
+                            size = p.byte_length
                         )
                     },
                 );
@@ -700,13 +710,17 @@ impl MapManagement {
                 {
                     commands.push(LayerCommand::Select(index));
                 }
-                ui.small(format!("{} · {}", piece.theater, piece.clip.cells.len()));
+                ui.small(tr!(
+                    map.theater_count_cells,
+                    theater = theater_label(&piece.theater),
+                    count = piece.clip.cells.len()
+                ));
             }
             ui.separator();
-            theme::section(ui, tr!("图层位置"), "");
+            theme::section(ui, tr!(map.layer_position), "");
             let mut offset = workspace.pieces[self.selected].offset;
             let mut position_changed = false;
-            for (axis, label) in [tr!("地图 X 偏移"), tr!("地图 Y 偏移")]
+            for (axis, label) in [tr!(map.map_x_offset), tr!(map.map_y_offset)]
                 .into_iter()
                 .enumerate()
             {
@@ -723,12 +737,15 @@ impl MapManagement {
                     value: offset,
                 });
             }
-            if self.selected > 0 && ui.button(tr!("移除所选地图")).clicked() {
+            if self.selected > 0 && ui.button(tr!(map.remove_selected_map)).clicked() {
                 commands.push(LayerCommand::Remove(self.selected));
             }
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(self.selected > 1, egui::Button::new(tr!("下移一层")))
+                    .add_enabled(
+                        self.selected > 1,
+                        egui::Button::new(tr!(map.move_down_one_layer)),
+                    )
                     .clicked()
                 {
                     commands.push(LayerCommand::Reorder {
@@ -739,7 +756,7 @@ impl MapManagement {
                 if ui
                     .add_enabled(
                         self.selected > 0 && self.selected + 1 < workspace.pieces.len(),
-                        egui::Button::new(tr!("上移一层")),
+                        egui::Button::new(tr!(map.move_up_one_layer)),
                     )
                     .clicked()
                 {
@@ -749,9 +766,7 @@ impl MapManagement {
                     });
                 }
             });
-            ui.small(tr!(
-                "列表靠后的地图覆盖前面的地图；移除图层会露出下方地图。"
-            ));
+            ui.small(tr!(map.maps_later_list_cover_earlier_maps));
             if !commands.is_empty()
                 && let Err(error) = self.layer_commands(&commands)
             {
@@ -917,7 +932,7 @@ impl MapManagement {
         painter.text(
             rect.left_bottom() + egui::vec2(12., -10.),
             egui::Align2::LEFT_BOTTOM,
-            tr!("拖动整张地图；Esc / 右键取消本次移动，空格或中键平移视图。"),
+            tr!(map.drag_whole_map_esc_right_click),
             egui::FontId::proportional(12.),
             theme::TEXT,
         );

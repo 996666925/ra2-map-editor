@@ -33,7 +33,9 @@ fn sidebar_control<'a>(
 }
 
 fn assert_search_text_centered(harness: &egui_kittest::Harness<MapView>, expected: &str) {
-    let search = harness.get_by_label(tr!("搜索地形素材")).rect();
+    let search = harness
+        .get_by_label(tr!(terrain.search_terrain_tiles))
+        .rect();
     let text = harness
         .output()
         .shapes
@@ -166,7 +168,7 @@ fn asset_library_docking_resize_and_compact_layout_preserve_document() {
                 assert!(canvas.bottom() <= library.top());
                 assert!(left.right() <= canvas.left() && canvas.right() <= right.left());
             }
-            assert_search_text_centered(&harness, tr!("筛选名称或编号…"));
+            assert_search_text_centered(&harness, tr!(common.filter_name_id));
             #[cfg(feature = "ui-test-video")]
             {
                 let output =
@@ -234,7 +236,7 @@ fn asset_library_other_categories_stay_left_and_return_canvas_space() {
                 .activate_terrain_mode(ra2_map_scene::terrain_tools::TerrainMode::Template);
             harness.run();
             let [left, right, library, canvas] = rects.get();
-            click_sidebar_tab(&mut harness, left, tr!("对象"));
+            click_sidebar_tab(&mut harness, left, tr!(common.objects));
             let [object_left, object_right, absent, object_canvas] = rects.get();
             assert_eq!(absent, egui::Rect::NOTHING);
             if size[0] < 1050. {
@@ -268,7 +270,7 @@ fn asset_library_other_categories_stay_left_and_return_canvas_space() {
                     .save(output.join(format!("objects-{language:?}-{}.png", size[0])))
                     .unwrap();
             }
-            click_sidebar_tab(&mut harness, left, tr!("覆盖物"));
+            click_sidebar_tab(&mut harness, left, tr!(editing.overlay));
             reveal_sidebar_item(&mut harness, object_left, "1: TEST-WALL");
             let ore = harness.get_by_label("0: TEST-ORE").rect();
             let wall = harness.get_by_label("1: TEST-WALL").rect();
@@ -293,19 +295,19 @@ fn asset_library_other_categories_stay_left_and_return_canvas_space() {
             harness.run();
             assert_eq!(harness.state().editor.tool, crate::editing::Tool::Overlay);
             assert_eq!(harness.state().editor.overlay_id, 1);
-            click_sidebar_tab(&mut harness, left, tr!("动画"));
+            click_sidebar_tab(&mut harness, left, tr!(common.animations));
             reveal_sidebar_item(&mut harness, object_left, "TEST-ANIMATION");
             harness.get_by_label("TEST-ANIMATION").click();
             harness.run();
             assert_eq!(harness.state().editor.type_id, "TEST-ANIMATION");
             assert_eq!(rects.get()[2], egui::Rect::NOTHING);
-            click_sidebar_tab(&mut harness, left, tr!("航点"));
+            click_sidebar_tab(&mut harness, left, tr!(common.waypoints));
             reveal_sidebar_item(&mut harness, object_left, "00");
             harness.get_by_label("00").click();
             harness.run();
             assert_eq!(harness.state().editor.tool, crate::editing::Tool::Waypoint);
             assert_eq!(rects.get()[2], egui::Rect::NOTHING);
-            click_sidebar_tab(&mut harness, left, tr!("地形"));
+            click_sidebar_tab(&mut harness, left, tr!(common.terrain));
             assert!(
                 (rects.get()[2].height() - library.height()).abs() < 1.,
                 "{language:?} {size:?}: previous={library:?}, returned={:?}",
@@ -317,13 +319,13 @@ fn asset_library_other_categories_stay_left_and_return_canvas_space() {
             harness.state_mut().workbench.help = true;
             harness.run();
             assert!(
-                sidebar_control(&harness, left, tr!("对象"))
+                sidebar_control(&harness, left, tr!(common.objects))
                     .accesskit_node()
                     .is_disabled()
             );
             assert!(
                 harness
-                    .get_by_label(tr!("分类与模板选项"))
+                    .get_by_label(tr!(terrain.categories_template_options))
                     .accesskit_node()
                     .is_disabled()
             );
@@ -378,7 +380,7 @@ fn asset_library_search_reset_and_tile_labels_preserve_selection_and_document() 
             .activate_terrain_mode(ra2_map_scene::terrain_tools::TerrainMode::Template);
         let first = &scene.brushes[0];
         let first_label = tr!(
-            "地形素材 {id}：{name}",
+            terrain.terrain_tile_id_name,
             id = format!(
                 "{}:{}:v{}",
                 first.key.tile_id, first.key.sub_tile, first.key.variant
@@ -440,9 +442,13 @@ fn asset_library_search_reset_and_tile_labels_preserve_selection_and_document() 
             harness.query_by_label(&first_label).is_none(),
             "fixture must scroll beyond the first tile"
         );
-        harness.get_by_label(tr!("搜索地形素材")).click();
+        harness
+            .get_by_label(tr!(terrain.search_terrain_tiles))
+            .click();
         harness.run();
-        harness.get_by_label(tr!("搜索地形素材")).type_text("v0");
+        harness
+            .get_by_label(tr!(terrain.search_terrain_tiles))
+            .type_text("v0");
         harness.run();
         let library = rects.get()[2];
         assert!(
@@ -450,14 +456,16 @@ fn asset_library_search_reset_and_tile_labels_preserve_selection_and_document() 
             "changed query must reveal its first result"
         );
         assert_search_text_centered(&harness, "v0");
-        let clear = harness.get_by_label(tr!("清除搜索")).rect();
+        let clear = harness.get_by_label(tr!(common.clear_search)).rect();
         assert!(
             harness
-                .get_by_label(tr!("搜索地形素材"))
+                .get_by_label(tr!(terrain.search_terrain_tiles))
                 .rect()
                 .contains_rect(clear),
             "search={:?}, clear={clear:?}",
-            harness.get_by_label(tr!("搜索地形素材")).rect()
+            harness
+                .get_by_label(tr!(terrain.search_terrain_tiles))
+                .rect()
         );
         #[cfg(feature = "ui-test-video")]
         {
@@ -470,42 +478,58 @@ fn asset_library_search_reset_and_tile_labels_preserve_selection_and_document() 
                 .save(output.join(format!("filtered-{language:?}.png")))
                 .unwrap();
         }
-        harness.get_by_label(tr!("清除搜索")).click();
+        harness.get_by_label(tr!(common.clear_search)).click();
         harness.run();
         assert_eq!(
-            harness.get_by_label(tr!("搜索地形素材")).value().as_deref(),
+            harness
+                .get_by_label(tr!(terrain.search_terrain_tiles))
+                .value()
+                .as_deref(),
             Some("")
         );
-        assert!(harness.query_by_label(tr!("清除搜索")).is_none());
+        assert!(harness.query_by_label(tr!(common.clear_search)).is_none());
         assert!(library.contains_rect(harness.get_by_label(&first_label).rect()));
         // Empty-result recovery must be available without opening a popup,
         // including at the narrowest supported test viewport.
         for size in [[1280., 800.], [800., 600.]] {
             harness.set_size(size.into());
             harness.run();
-            harness.get_by_label(tr!("搜索地形素材")).click();
+            harness
+                .get_by_label(tr!(terrain.search_terrain_tiles))
+                .click();
             harness.run();
             harness
-                .get_by_label(tr!("搜索地形素材"))
+                .get_by_label(tr!(terrain.search_terrain_tiles))
                 .type_text("NO_MATCHING_TERRAIN_12345");
             harness.run();
             let library = rects.get()[2];
-            let search = harness.get_by_label(tr!("搜索地形素材")).rect();
-            let filter = harness.get_by_label(tr!("分类与模板选项")).rect();
+            let search = harness
+                .get_by_label(tr!(terrain.search_terrain_tiles))
+                .rect();
+            let filter = harness
+                .get_by_label(tr!(terrain.categories_template_options))
+                .rect();
             assert!(library.contains_rect(search) && library.contains_rect(filter));
             assert!((search.center().y - filter.center().y).abs() < 1.);
-            harness.get_by_label(tr!("没有匹配的地形；可清空搜索或切换地形组。"));
-            let reset = harness.get_by_label(tr!("重置地形筛选")).rect();
+            harness.get_by_label(tr!(terrain.no_matching_terrain_clear_search_select));
+            let reset = harness
+                .get_by_label(tr!(terrain.reset_terrain_filters))
+                .rect();
             assert!(library.contains_rect(reset));
-            harness.get_by_label(tr!("重置地形筛选")).click();
+            harness
+                .get_by_label(tr!(terrain.reset_terrain_filters))
+                .click();
             harness.run();
             assert_eq!(
-                harness.get_by_label(tr!("搜索地形素材")).value().as_deref(),
+                harness
+                    .get_by_label(tr!(terrain.search_terrain_tiles))
+                    .value()
+                    .as_deref(),
                 Some("")
             );
             assert!(
                 harness
-                    .query_by_label(tr!("没有匹配的地形；可清空搜索或切换地形组。"))
+                    .query_by_label(tr!(terrain.no_matching_terrain_clear_search_select))
                     .is_none()
             );
             assert!(library.contains_rect(harness.get_by_label(&first_label).rect()));
@@ -532,7 +556,7 @@ fn docking_native_minimum_height_keeps_canvas_and_material_cards_usable() {
     let (mut view, scene, root) = flat_authoring_view();
     let first = &scene.brushes[0];
     let first_label = tr!(
-        "地形素材 {id}：{name}",
+        terrain.terrain_tile_id_name,
         id = format!(
             "{}:{}:v{}",
             first.key.tile_id, first.key.sub_tile, first.key.variant

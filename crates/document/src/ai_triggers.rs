@@ -1,32 +1,33 @@
 //! YR AITriggerTypeClass ReadINI41F580: eighteen fields, a 32-byte comparison.
 use crate::mission;
 use anyhow::{Result, ensure};
+use ra2_map_i18n::{source, tr};
 
 pub const CONDITIONS: &[(i32, &str)] = &[
-    (-1, "始终"),
-    (0, "敌方拥有对象数量"),
-    (1, "己方拥有对象数量"),
-    (2, "敌方电力余量小于 100"),
-    (3, "敌方电力不足"),
-    (4, "敌方资金"),
-    (5, "己方铁幕接近就绪"),
-    (6, "己方超时空接近就绪"),
-    (7, "平民拥有对象数量"),
+    (-1, source!(mission.always)),
+    (0, source!(mission.enemy_object_count)),
+    (1, source!(mission.own_object_count)),
+    (2, source!(mission.enemy_power_surplus_below_100)),
+    (3, source!(mission.enemy_low_power)),
+    (4, source!(mission.enemy_credits)),
+    (5, source!(mission.own_iron_curtain_nearly_ready)),
+    (6, source!(mission.own_chronosphere_nearly_ready)),
+    (7, source!(mission.civilian_object_count)),
 ];
 pub fn decode(raw: &str) -> Result<Vec<String>> {
     let f = mission::csv(raw);
     ensure!(
         f.len() == 18 && f.iter().all(|s| !s.is_empty()),
-        "AI 触发器须为 18 个非空字段；扩展原文保留"
+        tr!(mission.ai_trigger_needs_18_nonempty_fields)
     );
-    ensure!(raw.len() < 512, "AI 触发器超过原生 511 字节读取范围");
+    ensure!(raw.len() < 512, tr!(mission.ai_trigger_exceeds_engine_511));
     comparison(&f[6])?;
     Ok(f)
 }
 pub fn comparison(raw: &str) -> Result<[u8; 32]> {
     ensure!(
         raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit()),
-        "比较参数须为 64 位十六进制"
+        tr!(mission.comparison_parameter_contain_64_hexadecimal)
     );
     let mut out = [0; 32];
     for (i, byte) in out.iter_mut().enumerate() {
@@ -42,7 +43,10 @@ pub fn compare_words(raw: &str) -> Result<(i32, i32)> {
     ))
 }
 pub fn with_comparison(raw: &str, amount: i32, operation: i32) -> Result<String> {
-    ensure!((0..=5).contains(&operation), "比较运算须为 0～5");
+    ensure!(
+        (0..=5).contains(&operation),
+        tr!(mission.comparison_operator_between_0_5)
+    );
     let mut bytes = comparison(raw)?;
     bytes[..4].copy_from_slice(&amount.to_le_bytes());
     bytes[4..8].copy_from_slice(&operation.to_le_bytes());
@@ -58,21 +62,21 @@ pub fn errors(f: &[String]) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     for i in [4, 10, 12, 13, 15, 16, 17] {
         if f[i].parse::<i32>().is_err() {
-            out.push((i, "须为完整的 32 位整数".into()));
+            out.push((i, tr!(mission.enter_complete_32_bit_integer).into()));
         }
     }
     for i in [7, 8, 9] {
         if f[i].parse::<i32>().is_err() || f[i].parse::<i32>().is_ok_and(|n| n < 0) {
             out.push((
                 i,
-                "权重建议为 0～2147483647 的整数；原生小数会截断，负数会无符号回绕".into(),
+                tr!(mission.use_integer_weight_0_2147483647_engine).into(),
             ));
         }
     }
     if let (Ok(min), Ok(max)) = (f[8].parse::<i32>(), f[9].parse::<i32>())
         && min > max
     {
-        out.push((8, "最小权重大于最大权重".into()));
+        out.push((8, tr!(mission.minimum_weight_exceeds_maximum).into()));
     }
     out
 }

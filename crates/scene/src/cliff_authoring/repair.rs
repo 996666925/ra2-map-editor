@@ -110,24 +110,30 @@ fn add(
     for (&at, &v) in &cells {
         ensure!(
             plan.edits.get(&at).is_none_or(|&old| old == v),
-            "修补模板在 {},{} 冲突，请缩小画笔范围",
-            at[0],
-            at[1]
+            tr!(
+                landscape.repair_templates_conflict_x_y_reduce,
+                x = at[0],
+                y = at[1]
+            )
         );
         let old = value(doc, scene, at);
         ensure!(
             old == v || !protected(scene, old),
-            "{},{} 有坡道或桥头占用，未修改悬崖",
-            at[0],
-            at[1]
+            tr!(
+                landscape.ramp_bridgehead_occupies_x_y_cliff,
+                x = at[0],
+                y = at[1]
+            )
         );
         ensure!(
             cliff(scene, old, at).is_none_or(|(id, origin, base)| {
                 (id, origin, base) == (stamp.tile, stamp.origin, stamp.base)
             }),
-            "{},{} 有其他悬崖模板，请缩小画笔范围",
-            at[0],
-            at[1]
+            tr!(
+                landscape.another_cliff_template_occupies_x_y,
+                x = at[0],
+                y = at[1]
+            )
         );
     }
     cliff_tools::validate(doc, scene, &cells, stamp.base, true)?;
@@ -151,14 +157,20 @@ pub fn plan(
     scene: &MapScene,
     selection: &BTreeSet<Cell>,
 ) -> Result<PlateauPlan> {
-    ensure!(!selection.is_empty(), "请按住左键涂抹需要修复的悬崖缺口");
+    ensure!(
+        !selection.is_empty(),
+        tr!(landscape.hold_left_mouse_button_paint_over)
+    );
     for &at in selection {
         doc.check_cell(at)?;
     }
-    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?;
     ids.cliffs
         .cliff_set
-        .context("当前环境没有标准陆地悬崖 CliffSet，无法修补")?;
+        .with_context(|| tr!(landscape.theater_lacks_standard_land_cliff_set))?;
     let radius = scene
         .palette
         .templates

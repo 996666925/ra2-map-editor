@@ -10,6 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use ra2_map_document::document::{Cell, MapDocument, Target, TerrainValue, Value, cell_line};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
@@ -40,30 +41,32 @@ pub(crate) fn existing_shore(
         .palette
         .templates
         .get(&(tile, 0))
-        .context("已有海岸模板缺失")?;
+        .with_context(|| tr!(landscape.missing_template_existing_shore))?;
     let origin = offset(
         at,
         -(i32::from(v.sub) % i32::from(t.width)),
         -(i32::from(v.sub) / i32::from(t.width)),
     )
-    .context("已有海岸越界")?;
+    .with_context(|| tr!(landscape.existing_shore_out_bounds))?;
     let base = v
         .level
         .checked_sub(
             t.cells
                 .get(usize::from(v.sub))
                 .and_then(|s| *s)
-                .context("海岸子块无效")?
+                .with_context(|| tr!(landscape.invalid_shore_subtile))?
                 .height,
         )
-        .context("海岸高度无效")?;
+        .with_context(|| tr!(landscape.invalid_shore_height))?;
     let cells = cliff_authoring::stamp(doc, scene, tile, origin, base)?;
     for (&p, &expected) in &cells {
         ensure!(
             value(doc, scene, p) == expected,
-            "{},{} 的海岸模板不完整，请先恢复该模板",
-            p[0],
-            p[1]
+            tr!(
+                landscape.shore_template_x_y_incomplete_restore,
+                x = p[0],
+                y = p[1]
+            )
         );
     }
     Ok(cells)
@@ -140,9 +143,13 @@ pub(crate) fn protect(
 ) -> Result<()> {
     for (&at, &v) in edits {
         doc.check_cell(at)?;
-        ensure!(v.level <= 127, "地形高度超过 127 层");
+        ensure!(
+            v.level <= 127,
+            tr!(landscape.terrain_height_exceeds_level_127)
+        );
         if v != value(doc, scene, at) {
-            let tile = id(scene, v).context("自动地形无法映射到游戏素材")?;
+            let tile = id(scene, v)
+                .with_context(|| tr!(landscape.generated_terrain_no_matching_game_asset))?;
             ensure!(
                 scene
                     .palette
@@ -152,15 +159,19 @@ pub(crate) fn protect(
                         sub_tile: v.sub,
                         variant: 0
                     }),
-                "{},{} 缺少目标地形资源，未修改地图",
-                at[0],
-                at[1]
+                tr!(
+                    landscape.terrain_assets_missing_x_y_map,
+                    x = at[0],
+                    y = at[1]
+                )
             );
             ensure!(
                 doc.overlay(at).0 == NO_OVERLAY_ID,
-                "{},{} 有覆盖物或桥面，未修改地图",
-                at[0],
-                at[1]
+                tr!(
+                    landscape.overlay_bridge_deck_occupies_x_y,
+                    x = at[0],
+                    y = at[1]
+                )
             );
         }
     }
@@ -173,9 +184,11 @@ pub(crate) fn protect(
         for at in crate::placement::footprint(scene, record)? {
             ensure!(
                 edits.get(&at).is_none_or(|v| *v == value(doc, scene, at)),
-                "{},{} 有对象或建筑占地，未修改地图",
-                at[0],
-                at[1]
+                tr!(
+                    landscape.object_building_occupies_x_y_map,
+                    x = at[0],
+                    y = at[1]
+                )
             );
         }
     }
@@ -194,9 +207,9 @@ struct Candidate {
 #[derive(Debug)]
 struct ShoreGeometryError(&'static str);
 
-const NO_SHORE_FIT: ShoreGeometryError = ShoreGeometryError(
-    "岸线过窄、斜角相接或资源缺失，无法完整拼接；请让水道和陆地至少宽 2 格并加宽急转角",
-);
+fn no_shore_fit() -> ShoreGeometryError {
+    ShoreGeometryError(tr!(landscape.shoreline_cannot_joined_because_narrow))
+}
 impl std::fmt::Display for ShoreGeometryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.0)
@@ -219,9 +232,10 @@ fn solve(candidates: &[Candidate], by_edge: &[Vec<usize>]) -> Result<Vec<usize>>
     loop {
         steps += 1;
         if steps > 50_000 {
-            return Err(
-                ShoreGeometryError("岸线转角过密，无法构造完整模板；请加宽水道或分段绘制").into(),
-            );
+            return Err(ShoreGeometryError(tr!(
+                landscape.shoreline_turns_too_close_together_complete
+            ))
+            .into());
         }
         let mut best: Option<Vec<usize>> = None;
         for (_, choices) in by_edge.iter().enumerate().filter(|(e, _)| !covered[*e]) {
@@ -252,7 +266,7 @@ fn solve(candidates: &[Candidate], by_edge: &[Vec<usize>]) -> Result<Vec<usize>>
         });
         loop {
             let Some(f) = stack.last_mut() else {
-                return Err(NO_SHORE_FIT.into());
+                return Err(no_shore_fit().into());
             };
             if let Some(c) = f.active.take() {
                 for (at, _) in &candidates[c].cells {
@@ -291,13 +305,16 @@ pub fn polyline_selection(doc: &MapDocument, path: &[Cell]) -> Result<BTreeSet<C
     if path.len() > 1 && path.first() == path.last() {
         path.pop();
     }
-    ensure!(path.len() >= 3, "折线水域需要至少三个不同的折点");
+    ensure!(
+        path.len() >= 3,
+        tr!(landscape.water_polyline_needs_least_three_distinct)
+    );
     cliff_tools::validate_polyline_coords(doc, &path)?;
     path.push(path[0]);
     cliff_tools::validate_polyline_path(
         &path,
-        "水域折线不能回折重叠，请撤回或补画折点",
-        "水域轮廓不能自交或重复经过折点，请撤回或补画折点",
+        tr!(landscape.water_edges_cannot_overlap_undo_add),
+        tr!(landscape.water_outline_cannot_cross_touch_itself),
     )?;
     let mut selection = polygon_cells(&path)?;
     selection.retain(|&at| doc.contains_cell(at));
@@ -335,7 +352,10 @@ fn polygon_cells(path: &[Cell]) -> Result<BTreeSet<Cell>> {
             }
         }
     }
-    ensure!(has_interior, "轮廓没有围出内部区域，请扩大轮廓");
+    ensure!(
+        has_interior,
+        tr!(landscape.outline_no_interior_draw_larger_outline)
+    );
     Ok(cells)
 }
 
@@ -388,7 +408,10 @@ fn ground_transitions(
     zone: &BTreeSet<Cell>,
     plan: &mut PlateauPlan,
 ) -> Result<()> {
-    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?;
     let mut scratch = doc.fork();
     plan.apply(&mut scratch)?;
     let mut touched: BTreeSet<_> = plan.edits.keys().copied().collect();
@@ -424,7 +447,8 @@ fn ground_transitions(
                             for tile in std::iter::once(ids.green)
                                 .chain(ids.green_lat + 1..ids.green_lat + 16)
                             {
-                                let tile = u16::try_from(tile).context("岸边地表编号无效")?;
+                                let tile = u16::try_from(tile)
+                                    .with_context(|| tr!(landscape.invalid_shore_ground_id))?;
                                 ensure!(
                                     scene.palette.images.contains_key(
                                         &vera20k_core::map::theater::TileKey {
@@ -440,7 +464,7 @@ fn ground_transitions(
                                                 .and_then(|s| *s)
                                                 .is_some_and(|s| s.height == 0 && s.slope == 0)
                                     }) && scene.catalog.raw_tiles.contains_key(&tile),
-                                    "岸边地表过渡资源不完整，未修改地图"
+                                    tr!(landscape.shore_transition_assets_incomplete_map_left)
                                 );
                             }
                             let tile = scene.catalog.raw_tiles[&(ids.green as u16)];
@@ -540,7 +564,10 @@ fn repair_scope(
             break;
         }
     }
-    ensure!(invalid.iter().all(|at| !scope.contains(at)), "海岸子块无效");
+    ensure!(
+        invalid.iter().all(|at| !scope.contains(at)),
+        tr!(landscape.invalid_shore_subtile)
+    );
     Ok(scope)
 }
 
@@ -680,11 +707,17 @@ fn prepare_fit_area(
     selection: &BTreeSet<Cell>,
     paint: Option<bool>,
 ) -> Result<FitArea> {
-    ensure!(!selection.is_empty(), "请先选择水域范围");
-    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
+    ensure!(
+        !selection.is_empty(),
+        tr!(landscape.select_water_area_first)
+    );
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?;
     ensure!(
         ids.water_base >= 0 && ids.shore >= 0,
-        "当前环境没有水面与海岸模板"
+        tr!(landscape.theater_no_water_shore_templates)
     );
     // Expand the three-cell apron one axis at a time. Clip only after both
     // passes so a diagonal expansion can reenter the playable diamond.
@@ -725,7 +758,7 @@ fn prepare_fit_area(
         .catalog
         .raw_tiles
         .get(&water_id)
-        .context("缺少可保存的水面编号")?;
+        .with_context(|| tr!(landscape.no_water_tile_id_available_saving))?;
     cliff_authoring::stamp(doc, scene, water_id, *selection.first().unwrap(), 0)?;
     let scope = repair.as_ref().unwrap_or(&zone);
     let mut logical = HashMap::with_capacity(zone.len());
@@ -739,9 +772,11 @@ fn prepare_fit_area(
         if painted.is_some() {
             ensure!(
                 is_shore || old_wet || ground(scene, old),
-                "{},{} 不是可自动拼接的平地或水面，请避开道路、悬崖和坡道",
-                at[0],
-                at[1],
+                tr!(
+                    landscape.automatic_joining_requires_flat_ground_water,
+                    x = at[0],
+                    y = at[1]
+                ),
             );
         }
         let w = painted.unwrap_or(old_wet);
@@ -808,7 +843,10 @@ fn collect_edges(
         };
         let dry = if w { n } else { at };
         if w != nw && !crate::coastal_cliffs::barrier(scene, value(doc, scene, dry)) {
-            ensure!(level == nl, "水陆边界高度不同，请使用悬崖或先平整地形");
+            ensure!(
+                level == nl,
+                tr!(landscape.water_land_meet_different_heights_use)
+            );
             edges.insert(edge(at, n));
         }
     }
@@ -990,7 +1028,7 @@ fn fit_pieces(
     // as an edge cannot be covered by any complete template.
     for (i, &(a, b)) in edge_list.iter().enumerate() {
         let Some(&(wet_a, _)) = logical.get(&a) else {
-            return Err(NO_SHORE_FIT.into());
+            return Err(no_shore_fit().into());
         };
         let direction = join_direction(a[0] == b[0], wet_a);
         for pattern in &patterns {
@@ -1051,7 +1089,7 @@ fn fit_pieces(
             }
         }
         if !has_candidate[i] {
-            return Err(NO_SHORE_FIT.into());
+            return Err(no_shore_fit().into());
         }
     }
     candidates.sort_by_key(|c| {
@@ -1106,7 +1144,10 @@ fn shore_styles(scene: &MapScene, shore_base: i32) -> BTreeMap<u16, Vec<u16>> {
 }
 
 fn plain_water_tile(scene: &MapScene) -> Result<u16> {
-    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?;
     Ok((ids.water_base..ids.water_base + 14)
         .filter(|&tile| water_tile(scene, tile as u16))
         .find(|&id| {
@@ -1123,7 +1164,7 @@ fn plain_water_tile(scene: &MapScene) -> Result<u16> {
                             .is_some_and(|s| s.height == 0 && s.slope == 0 && s.terrain == 9)
                 })
         })
-        .context("缺少 1×1 纯水面模板")? as u16)
+        .with_context(|| tr!(landscape.missing_1_1_open_water_template))? as u16)
 }
 
 /// Match a complete, flat ShorePieces template with one dry subtile.
@@ -1585,7 +1626,7 @@ fn finish_ramp_coast(
             .catalog
             .raw_tiles
             .get(&tile)
-            .context("缺少可保存的水面编号")?;
+            .with_context(|| tr!(landscape.no_water_tile_id_available_saving))?;
         for at in obsolete {
             edits.insert(
                 at,

@@ -5,6 +5,7 @@
 //! until reached_target. Timed seeks must Emit and trim overlapping PCM;
 //! Discard is only suitable when no soundtrack will be resumed. This
 //! mailbox never accumulates a seek's soundtrack or a list of output pictures.
+use crate::i18n::tr;
 use anyhow::{Context, Result, bail, ensure};
 use eframe::egui;
 use ra2_map_assets::preview::video::{VideoAudioMode, VideoSession, VideoStep};
@@ -20,6 +21,7 @@ pub(super) struct Response {
 }
 
 struct Job {
+    language: crate::i18n::Language,
     id: u64,
     target_frame: usize,
     audio_mode: VideoAudioMode,
@@ -109,6 +111,7 @@ impl Service {
                         state.active = Some(job.id);
                         (job, std::mem::take(&mut state.rewind_pending))
                     };
+                    let _language = crate::i18n::enter(job.language);
                     let cancelled = || {
                         let state = worker.state.lock().unwrap_or_else(|e| e.into_inner());
                         state.stopped || state.current != Some(job.id)
@@ -138,7 +141,7 @@ impl Service {
                                 }
                             }
                             Err(_) => {
-                                let message = "Video preview worker panicked; recreate the service";
+                                let message = tr!(media.video_preview_worker_panicked_recreate);
                                 state.stopped = true;
                                 state.failure = Some(message);
                                 state.pending = None;
@@ -158,7 +161,7 @@ impl Service {
                     }
                 }
             })
-            .context("Unable to start video preview worker")?;
+            .context(tr!(media.unable_start_video_preview_worker))?;
         Ok(Self { shared })
     }
 
@@ -179,16 +182,19 @@ impl Service {
         ensure!(
             !state.stopped,
             "{}",
-            state.failure.unwrap_or("Video preview worker stopped")
+            state
+                .failure
+                .unwrap_or(tr!(media.video_preview_worker_stopped))
         );
         let id = state
             .last_id
             .checked_add(1)
-            .context("Video request ID exhausted")?;
+            .context(tr!(media.video_request_id_exhausted))?;
         state.rewind_pending |= rewind || state.active.is_some() || state.response.is_some();
         state.last_id = id;
         state.current = Some(id);
         state.pending = Some(Job {
+            language: crate::i18n::selected_language(),
             id,
             target_frame,
             audio_mode,
@@ -206,7 +212,11 @@ impl Service {
             return Ok(Some(response));
         }
         if state.stopped {
-            bail!(state.failure.unwrap_or("Video preview worker stopped"));
+            bail!(
+                state
+                    .failure
+                    .unwrap_or(tr!(media.video_preview_worker_stopped))
+            );
         }
         Ok(None)
     }
@@ -242,11 +252,14 @@ struct WorkerExit {
 
 impl Drop for WorkerExit {
     fn drop(&mut self) {
+        let _language = crate::i18n::enter(crate::i18n::selected(&self.ctx));
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
         state.stopped = true;
         state.active = None;
         state.pending = None;
-        state.failure.get_or_insert("Video preview worker exited");
+        state
+            .failure
+            .get_or_insert(tr!(media.video_preview_worker_exited));
         self.shared.wake.notify_all();
         drop(state);
         self.shared.notify_consumer();

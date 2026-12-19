@@ -287,6 +287,7 @@ fn old_device_errors_preserve_new_play_and_current_errors_allow_retry() {
 
 #[test]
 fn actor_exit_revokes_queued_audio_and_reports_stopped_instead_of_leaving_ready() {
+    let _english = crate::i18n::enter(crate::i18n::Language::English);
     let output = output(2, 2);
     enqueue(&output, &[1., 2., 3., 4.]);
     output.play(true);

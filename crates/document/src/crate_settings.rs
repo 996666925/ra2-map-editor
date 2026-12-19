@@ -1,6 +1,7 @@
 //! Map-local overrides for the engine's `[CrateRules]` reader.
 use crate::document::MapDocument;
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::{source, tr};
 use std::collections::BTreeMap;
 
 pub struct Field {
@@ -15,43 +16,43 @@ pub struct Field {
 pub const FIELDS: [Field; 5] = [
     Field {
         key: "CrateMinimum",
-        label: "最少箱子数",
+        label: source!(settings.minimum_crates),
         integer: true,
         min: 0.,
         max: 256.,
-        hint: "初始箱子数量下限；原版参考值 1。上下限相同可指定固定数量。",
+        hint: source!(settings.minimum_starting_crates_original_reference_1),
     },
     Field {
         key: "CrateMaximum",
-        label: "最多箱子数",
+        label: source!(settings.maximum_crates),
         integer: true,
         min: 0.,
         max: 256.,
-        hint: "初始箱子数量上限；原版参考值 255。设为 0 可禁止开局随机生成箱子。",
+        hint: source!(settings.maximum_starting_crates_original_reference),
     },
     Field {
         key: "CrateRegen",
-        label: "刷新间隔（游戏分钟）",
+        label: source!(settings.respawn_interval_game_minutes),
         integer: false,
         min: 0.002223,
         max: 1_000_000.,
-        hint: "数值越小，未拾取箱子换位置越频繁；原版参考值 3。实际在约 0.5～2 倍间隔内随机。",
+        hint: source!(settings.smaller_values_relocate_uncollected_crates),
     },
     Field {
         key: "CrateRadius",
-        label: "效果范围（格）",
+        label: source!(settings.effect_radius_cells),
         integer: false,
         min: 0.,
         max: 1024.,
-        hint: "影响范围型箱子奖励的作用半径；原版参考值 3。",
+        hint: source!(settings.radius_area_effect_crate_rewards_original),
     },
     Field {
         key: "SoloCrateMoney",
-        label: "单人金钱奖励",
+        label: source!(settings.single_player_cash_reward),
         integer: true,
         min: 0.,
         max: i32::MAX as f64,
-        hint: "单人任务中金钱箱子的固定金额；原版参考值 2000。设为 0 使用随机金额。遭遇战奖励由 Powerups 决定。",
+        hint: source!(settings.fixed_cash_crate_reward_single_player),
     },
 ];
 
@@ -75,28 +76,34 @@ impl Draft {
             let field = FIELDS
                 .iter()
                 .find(|f| f.key == key)
-                .context("未知箱子设置字段")?;
+                .context(tr!(settings.unknown_crate_setting))?;
             let value = value.trim();
             if value.is_empty() {
                 continue;
             }
             let n = if field.integer {
-                f64::from(
-                    value
-                        .parse::<i32>()
-                        .with_context(|| format!("{}须为整数", field.label))?,
-                )
+                f64::from(value.parse::<i32>().with_context(|| {
+                    tr!(
+                        settings.field_integer,
+                        field = ra2_map_i18n::text(field.label)
+                    )
+                })?)
             } else {
-                value
-                    .parse::<f64>()
-                    .with_context(|| format!("{}须为数值", field.label))?
+                value.parse::<f64>().with_context(|| {
+                    tr!(
+                        settings.field_number,
+                        field = ra2_map_i18n::text(field.label)
+                    )
+                })?
             };
             ensure!(
                 n.is_finite() && (field.min..=field.max).contains(&n),
-                "{}超出范围（{}～{}）",
-                field.label,
-                field.min,
-                field.max
+                tr!(
+                    settings.field_out_range_min_max,
+                    field = ra2_map_i18n::text(field.label),
+                    min = field.min,
+                    max = field.max
+                )
             );
         }
         let count = |key: &str| {
@@ -106,7 +113,10 @@ impl Draft {
         };
         if let (Some(min), Some(max)) = (count("CrateMinimum"), count("CrateMaximum")) {
             // Maximum zero is a useful explicit off switch, even with an inherited minimum.
-            ensure!(max == 0 || min <= max, "最少箱子数不能大于最多箱子数");
+            ensure!(
+                max == 0 || min <= max,
+                tr!(settings.minimum_crate_count_cannot_exceed_maximum)
+            );
         }
         Ok(())
     }

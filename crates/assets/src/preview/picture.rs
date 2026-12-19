@@ -3,6 +3,7 @@
 //! A picture keeps its source and one sequential compositor, never a vector of
 //! decoded frames. The backend must also budget the sum of `retained_bytes()`
 //! for concurrently retained pictures (for example the main art and its mask).
+use ra2_map_i18n::tr;
 
 use super::PreviewLimits;
 use crate::picture_input;
@@ -36,32 +37,46 @@ pub(super) fn decode_pcx(
 ) -> Result<RasterFrame> {
     check(cancelled)?;
     check_input(bytes, limits)?;
-    ensure!(index == 0, "PCX 帧 {index} 越界（共 1 帧）");
-    ensure!(limits.max_frames >= 1, "PCX 帧数超过限制");
-    let header = bytes.get(..128).context("PCX 头不完整")?;
+    ensure!(
+        index == 0,
+        tr!(preview.pcx_frame_index_out_range_1, index = index)
+    );
+    ensure!(
+        limits.max_frames >= 1,
+        tr!(preview.pcx_frame_count_exceeds_limit)
+    );
+    let header = bytes
+        .get(..128)
+        .context(tr!(preview.incomplete_pcx_header))?;
     ensure!(
         header[0] == 0x0a && header[2] == 1 && header[3] == 8,
-        "不支持的 PCX 头"
+        tr!(preview.unsupported_pcx_header)
     );
     let word = |offset: usize| u16::from_le_bytes([header[offset], header[offset + 1]]);
     let width = word(8)
         .checked_sub(word(4))
         .and_then(|value| value.checked_add(1))
-        .context("无效 PCX 宽度")?;
+        .context(tr!(preview.invalid_pcx_width))?;
     let height = word(10)
         .checked_sub(word(6))
         .and_then(|value| value.checked_add(1))
-        .context("无效 PCX 高度")?;
+        .context(tr!(preview.invalid_pcx_height))?;
     let size = [u32::from(width), u32::from(height)];
     let rgba_bytes = canvas_bytes(size, limits)?;
     let planes = usize::from(header[65]);
-    ensure!(planes == 1 || planes == 3, "仅支持单平面或三平面 PCX");
+    ensure!(
+        planes == 1 || planes == 3,
+        tr!(preview.single_plane_three_plane_pcx_images)
+    );
     let stride = usize::from(word(66));
-    ensure!(stride >= usize::from(width), "无效 PCX 行跨度");
+    ensure!(
+        stride >= usize::from(width),
+        tr!(preview.invalid_pcx_row_stride)
+    );
     let scan_bytes = stride
         .checked_mul(planes)
         .and_then(|value| value.checked_mul(usize::from(height)))
-        .context("PCX 扫描行大小溢出")?;
+        .context(tr!(preview.pcx_scanline_size_overflow))?;
     // Count padded scanlines, not just visible pixels. The engine tolerates a
     // final run crossing the end and truncates it, hence an extra 63 bytes.
     let peak_bytes = bytes
@@ -70,17 +85,20 @@ pub(super) fn decode_pcx(
         .and_then(|value| value.checked_add(63))
         .and_then(|value| value.checked_add(rgba_bytes / 4 * planes))
         .and_then(|value| value.checked_add(rgba_bytes))
-        .context("PCX 内存预算溢出")?;
+        .context(tr!(preview.pcx_memory_budget_overflow))?;
     ensure!(
         peak_bytes <= limits.max_cached_bytes,
-        "PCX 扫描行及像素超过缓存预算"
+        tr!(preview.pcx_scanlines_pixels_exceed_cache_limit)
     );
     check(cancelled)?;
     let pcx = PcxFile::from_bytes_bounded(bytes, scan_bytes)?;
     check(cancelled)?;
     let embedded_palette = pcx.is_indexed();
     let mut rgba = pcx.to_rgba(None);
-    ensure!(rgba.len() == rgba_bytes, "PCX 解码尺寸与头不一致");
+    ensure!(
+        rgba.len() == rgba_bytes,
+        tr!(preview.decoded_pcx_dimensions_do_not_match)
+    );
     // Index zero is not implicitly transparent. PCX uses its own full-range
     // palette, and the optional key applies equally to indexed and RGB files.
     for row in rgba.chunks_exact_mut(usize::from(width) * 4) {
@@ -163,11 +181,15 @@ impl PicturePlan {
             None => PictureHeader::read(bytes)?,
         };
         let canvas_bytes = canvas_bytes([header.width, header.height], limits)?;
-        let count = usize::try_from(header.frames).context("图片帧数溢出")?;
+        let count =
+            usize::try_from(header.frames).context(tr!(preview.image_frame_count_overflow))?;
         ensure!(
             count > 0 && count <= limits.max_frames,
-            "图片帧数 {count} 超过限制 {}",
-            limits.max_frames
+            tr!(
+                preview.image_frame_count_count_exceeds_limit,
+                count = count,
+                limit = limits.max_frames
+            )
         );
         // PNG 0.18.1's unfilter buffer retains rows and 32 KiB history;
         // it doubles Vec capacity and may reallocate with old/new storage live.
@@ -189,7 +211,7 @@ impl PicturePlan {
                         .checked_mul(4)
                         .and_then(|source| n.checked_add(source))
                 })
-                .context("PNG解码工作区预算溢出")?
+                .context(tr!(preview.png_decoder_workspace_size_overflow))?
         } else {
             0
         };
@@ -202,12 +224,12 @@ impl PicturePlan {
             .checked_mul(if png { 5 } else { 4 })
             .and_then(|n| n.checked_add(input.sanitized_len))
             .and_then(|n| n.checked_add(codec_bytes))
-            .context("图片工作画布预算溢出")?;
+            .context(tr!(preview.image_canvas_memory_budget_overflow))?;
         ensure!(
             retained_bytes
                 .checked_add(temporary_bytes)
                 .is_some_and(|n| n <= limits.max_cached_bytes),
-            "图片工作画布及解码工作区超过缓存预算"
+            tr!(preview.image_canvas_decoder_workspace_exceed_cache)
         );
         vera20k_core::assets::picture_file::check_picture_storage(
             u64::try_from(canvas_bytes)?.saturating_mul(3),
@@ -282,7 +304,7 @@ impl PictureDecoder {
     ) -> Result<Self> {
         ensure!(
             plan.input == picture_input::Plan::read(bytes, cancelled)?,
-            "图片预检后输入已改变"
+            tr!(preview.image_changed_after_preflight)
         );
         let owned = plan.input.copy(bytes, cancelled)?;
         check(cancelled)?;
@@ -291,7 +313,8 @@ impl PictureDecoder {
 
     fn from_sanitized(bytes: Box<[u8]>, plan: PicturePlan, limits: PreviewLimits) -> Result<Self> {
         let size = [plan.header.width, plan.header.height];
-        let count = usize::try_from(plan.header.frames).context("图片帧数溢出")?;
+        let count =
+            usize::try_from(plan.header.frames).context(tr!(preview.image_frame_count_overflow))?;
         let canvas_bytes = plan.canvas_bytes;
         let working_bytes = plan.retained_bytes - canvas_bytes;
         let embedded_palette = bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.get(25) == Some(&3);
@@ -301,10 +324,13 @@ impl PictureDecoder {
             })
         })?;
         stream.with_dependent(|_, state| -> Result<()> {
-            let stream = state.stream.as_ref().context("图片流不可用")?;
+            let stream = state
+                .stream
+                .as_ref()
+                .context(tr!(preview.image_stream_unavailable))?;
             ensure!(
                 stream.size() == size && stream.frame_count() == count,
-                "图片流与头信息不一致"
+                tr!(preview.image_stream_does_not_match_header)
             );
             Ok(())
         })?;
@@ -340,8 +366,11 @@ impl PictureDecoder {
         check(cancelled)?;
         ensure!(
             index < self.count,
-            "图片帧 {index} 越界（共 {} 帧）",
-            self.count
+            tr!(
+                preview.image_frame_index_out_range_count,
+                index = index,
+                count = self.count
+            )
         );
         if let Some(current) = &self.current
             && current.index == index
@@ -353,13 +382,13 @@ impl PictureDecoder {
         if index < self.next {
             self.restart()?;
         } else if self.failed {
-            bail!("图片流解码失败；请回跳到较早帧重试");
+            bail!(tr!(preview.cannot_decode_image_stream_return_earlier));
         }
         ensure!(
             self.working_bytes
                 .checked_add(self.canvas_bytes)
                 .is_some_and(|value| value <= self.limits.max_cached_bytes),
-            "图片当前帧超过缓存预算"
+            tr!(preview.current_image_frame_exceeds_cache_limit)
         );
         // Only the requested frame is cloned out of the reused engine canvas;
         // all skipped frames are composed in-place and immediately discarded.
@@ -368,9 +397,17 @@ impl PictureDecoder {
             check(cancelled)?;
             let requested = self.next == index;
             let decoded = self.stream.with_dependent_mut(|_, state| -> Result<_> {
-                let stream = state.stream.as_mut().context("图片流不可用")?;
-                let rgba = stream.next_frame().context("图片流提前结束")??;
-                ensure!(rgba.len() == self.canvas_bytes, "图片解码尺寸与头不一致");
+                let stream = state
+                    .stream
+                    .as_mut()
+                    .context(tr!(preview.image_stream_unavailable))?;
+                let rgba = stream
+                    .next_frame()
+                    .context(tr!(preview.image_stream_ended_early))??;
+                ensure!(
+                    rgba.len() == self.canvas_bytes,
+                    tr!(preview.decoded_image_dimensions_do_not_match)
+                );
                 let rgba = requested.then(|| rgba.to_vec());
                 let delay_ms = stream.delay_ms();
                 Ok((rgba, delay_ms))
@@ -398,7 +435,10 @@ impl PictureDecoder {
             // decoding a frame, so a subsequent request can resume safely.
             check(cancelled)?;
         }
-        self.current.as_ref().cloned().context("图片当前帧不可用")
+        self.current
+            .as_ref()
+            .cloned()
+            .context(tr!(preview.current_image_frame_unavailable))
     }
 
     fn restart(&mut self) -> Result<()> {
@@ -420,7 +460,7 @@ impl PictureDecoder {
 }
 
 fn check(cancelled: &dyn Fn() -> bool) -> Result<()> {
-    ensure!(!cancelled(), "预览已取消");
+    ensure!(!cancelled(), tr!(preview.preview_canceled));
     Ok(())
 }
 
@@ -428,31 +468,42 @@ fn check_input(bytes: &[u8], limits: PreviewLimits) -> Result<()> {
     let cap = limits.max_file_bytes.min(INPUT_BYTES_MAX);
     ensure!(
         bytes.len() <= cap,
-        "图片文件 {} 字节超过限制 {cap}",
-        bytes.len()
+        tr!(
+            preview.image_size_size_bytes_exceeds_limit,
+            size = bytes.len(),
+            cap = cap
+        )
     );
     Ok(())
 }
 
 fn canvas_bytes(size: [u32; 2], limits: PreviewLimits) -> Result<usize> {
-    ensure!(size[0] > 0 && size[1] > 0, "图片画布尺寸必须大于零");
+    ensure!(
+        size[0] > 0 && size[1] > 0,
+        tr!(preview.image_canvas_dimensions_positive)
+    );
     ensure!(
         size[0] <= limits.max_dimension && size[1] <= limits.max_dimension,
-        "图片尺寸 {}×{} 超过边长限制 {}",
-        size[0],
-        size[1],
-        limits.max_dimension
+        tr!(
+            preview.image_size_width_height_exceeds_maximum,
+            width = size[0],
+            height = size[1],
+            limit = limits.max_dimension
+        )
     );
     let pixels = u64::from(size[0]) * u64::from(size[1]);
     ensure!(
         pixels <= limits.max_pixels as u64,
-        "图片像素数量 {pixels} 超过限制 {}",
-        limits.max_pixels
+        tr!(
+            preview.image_pixel_count_pixels_exceeds_limit,
+            pixels = pixels,
+            limit = limits.max_pixels
+        )
     );
     usize::try_from(pixels)
         .ok()
         .and_then(|value| value.checked_mul(4))
-        .context("图片画布字节数溢出")
+        .context(tr!(preview.image_canvas_byte_count_overflow))
 }
 
 #[cfg(test)]

@@ -38,38 +38,38 @@ impl Browser {
         let aircraft = self
             .aircraft_view
             .as_ref()
-            .context("No Aircraft Rules identity")?;
+            .context(tr!(model.no_aircraft_rules_identity))?;
         let objects = self
             .current_objects()
-            .context("Published Aircraft Catalog unavailable")?;
+            .context(tr!(model.published_aircraft_catalog_unavailable))?;
         let appearance = objects
             .catalog
             .aircraft_appearance(&aircraft.id)
-            .context("Aircraft Rules identity disappeared")?;
+            .context(tr!(model.aircraft_rules_identity_disappeared))?;
         ensure!(
             appearance.model_source == AircraftModelSource::Voxel,
-            "Aircraft is not VXL"
+            tr!(model.aircraft_not_vxl)
         );
         let kind = match appearance.locomotor {
             LocomotorKind::Fly => AircraftRasterKind3d::Fly,
             LocomotorKind::Rocket => AircraftRasterKind3d::Rocket,
-            _ => anyhow::bail!("Static VXL Aircraft pose requires Fly or Rocket"),
+            _ => anyhow::bail!(tr!(model.static_vxl_aircraft_pose_requires_fly)),
         };
         let selection = self
             .selection3d
             .as_ref()
-            .context("VXL dependencies are not loaded")?;
+            .context(tr!(model.vxl_dependencies_not_loaded))?;
         ensure!(
             selection.bound_voxels.as_ref() == appearance.bound_voxels.as_ref()
                 && selection.bound_voxels.is_some(),
-            "VXL dependencies do not match Aircraft Rules identity"
+            tr!(model.vxl_dependencies_do_not_match_aircraft)
         );
         ensure!(
             appearance
                 .model_file
                 .as_ref()
                 .is_some_and(|file| file.eq_ignore_ascii_case(&selection.name)),
-            "Primary VXL does not match Aircraft Rules identity"
+            tr!(model.primary_vxl_does_not_match_aircraft)
         );
         let sample = self.aircraft_placement_sample().transpose()?;
         let mut pose = aircraft.pose;
@@ -82,7 +82,7 @@ impl Browser {
                 && pose.roll_degrees.is_finite()
                 && pose.pitch_degrees.abs() <= 90.
                 && pose.roll_degrees.abs() <= 90.,
-            "Static aircraft angles must be finite and within -90..90 degrees"
+            tr!(model.static_aircraft_angles_finite_within_90)
         );
         let mut selection = selection.clone();
         selection.attach_companions = false;
@@ -143,12 +143,17 @@ impl Browser {
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
             changed |= ui
-                .selectable_value(&mut self.native3d.aircraft, false, tr!("原始 VXL 栅格"))
+                .selectable_value(
+                    &mut self.native3d.aircraft,
+                    false,
+                    tr!(model.raw_vxl_raster),
+                )
                 .changed();
             if ui
                 .add_enabled(
                     available,
-                    egui::Button::new(tr!("Rules 飞机姿态")).selected(self.native3d.aircraft),
+                    egui::Button::new(tr!(model.rules_aircraft_pose))
+                        .selected(self.native3d.aircraft),
                 )
                 .clicked()
             {
@@ -159,19 +164,25 @@ impl Browser {
         if !self.native3d.aircraft {
             return changed;
         }
-        ui.small(tr!(
-            "独立原生机身或阴影页；地图位置用于朝向、坡面和锚点采样，不是地图合成或实时飞行。"
-        ));
+        ui.small(tr!(model.separate_native_body_shadow_pages_map));
         ui.horizontal_wrapped(|ui| {
             changed |= ui
-                .selectable_value(&mut self.native3d.shadow, false, tr!("机身原生页"))
+                .selectable_value(
+                    &mut self.native3d.shadow,
+                    false,
+                    tr!(model.native_body_page),
+                )
                 .changed();
             changed |= ui
-                .selectable_value(&mut self.native3d.shadow, true, tr!("阴影原生页"))
+                .selectable_value(
+                    &mut self.native3d.shadow,
+                    true,
+                    tr!(model.native_shadow_page),
+                )
                 .changed();
         });
         if self.native3d.shadow {
-            ui.small(tr!("阴影页显示原生黑色遮罩；地面混合效果需要地图合成。"));
+            ui.small(tr!(model.shadow_page_shows_native_black_stencil));
         }
         let before = self
             .aircraft_view
@@ -191,8 +202,11 @@ impl Browser {
                 .max_col_width((ui.available_width() - 70.).max(60.))
                 .show(ui, |ui| {
                     for (name, value) in [
-                        (tr!("Primary Facing"), &mut view.pose.primary_facing),
-                        (tr!("Secondary Facing"), &mut view.pose.secondary_facing),
+                        (tr!(common.primary_facing), &mut view.pose.primary_facing),
+                        (
+                            tr!(common.secondary_facing),
+                            &mut view.pose.secondary_facing,
+                        ),
                     ] {
                         let label =
                             ui.add(egui::Label::new(name).wrap_mode(egui::TextWrapMode::Wrap));
@@ -204,7 +218,8 @@ impl Browser {
                         ui.end_row();
                     }
                     let label = ui.add(
-                        egui::Label::new(tr!("机身俯仰（度）")).wrap_mode(egui::TextWrapMode::Wrap),
+                        egui::Label::new(tr!(common.body_pitch_degrees))
+                            .wrap_mode(egui::TextWrapMode::Wrap),
                     );
                     if stacked {
                         ui.end_row();
@@ -218,7 +233,7 @@ impl Browser {
                     ui.end_row();
                     if kind == Some(LocomotorKind::Fly) {
                         let label = ui.add(
-                            egui::Label::new(tr!("机身横滚（度）"))
+                            egui::Label::new(tr!(common.body_roll_degrees))
                                 .wrap_mode(egui::TextWrapMode::Wrap),
                         );
                         if stacked {
@@ -234,7 +249,7 @@ impl Browser {
                     }
                     if !bound {
                         let label = ui.add(
-                            egui::Label::new(tr!("阴影地面坡面"))
+                            egui::Label::new(tr!(model.shadow_ground_slope))
                                 .wrap_mode(egui::TextWrapMode::Wrap),
                         );
                         if stacked {
@@ -264,9 +279,11 @@ impl Browser {
             ));
         }
         if let Some(Ok(sample)) = self.aircraft_placement_sample() {
-            ui.small(format!(
-                "Body anchor={:?} · Shadow anchor={:?} · Shadow Z={:?}",
-                sample.body_anchor, sample.shadow_anchor, sample.shadow_z
+            ui.small(tr!(
+                model.body_anchor_body_shadow_anchor_shadow,
+                body = format!("{:?}", sample.body_anchor),
+                shadow = format!("{:?}", sample.shadow_anchor),
+                height = format!("{:?}", sample.shadow_z)
             ));
         }
         ui.separator();

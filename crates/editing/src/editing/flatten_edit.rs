@@ -22,6 +22,7 @@ struct Gesture {
 }
 #[derive(PartialEq)]
 struct Key {
+    language: crate::i18n::Language,
     document: u64,
     revision: u64,
     palette: usize,
@@ -59,8 +60,12 @@ impl FlattenEdit {
         doc: &MapDocument,
         scene: &MapScene,
     ) -> std::result::Result<Arc<PlateauPlan>, String> {
-        let g = self.gesture.as_ref().ok_or(tr!("按下并拖动刷平地表"))?;
+        let g = self
+            .gesture
+            .as_ref()
+            .ok_or(tr!(editing.press_drag_flatten_ground))?;
         let key = Key {
+            language: crate::i18n::selected_language(),
             document: doc.id,
             revision: doc.edit_revision(),
             palette: Arc::as_ptr(&scene.palette) as usize,
@@ -249,7 +254,7 @@ impl Editor {
                             self.gesture.feedback = cells.into_iter().collect();
                             self.commit(scene, TerrainMode::Flatten.name());
                             self.status = tr!(
-                                "平整至 {arg0} 层 · {arg1} 格",
+                                editing.flattened_level_cells,
                                 arg0 = plan.base,
                                 arg1 = self.gesture.feedback.len()
                             );
@@ -361,7 +366,7 @@ impl Editor {
                     rect.left_top() + egui::vec2(12., 12.),
                     egui::Align2::LEFT_TOP,
                     tr!(
-                        "刷平至 {arg0} 层 · {arg1} 格；松手提交，Esc 取消",
+                        editing.flatten_level_cells_release_apply_esc,
                         arg0 = plan.base,
                         arg1 = plan.edits.len()
                     ),

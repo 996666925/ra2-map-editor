@@ -40,7 +40,7 @@ fn page(shadow: bool) -> AircraftRasterPage3d {
             view_note: "synthetic page, decoded terrain".into(),
             kind: AssetKind::Vxl,
             source: "synthetic test pixels".into(),
-            palette: String::new(),
+            palette: "".into(),
             palette_source: String::new(),
             index: 0,
             count: 1,

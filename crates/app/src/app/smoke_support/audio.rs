@@ -286,7 +286,7 @@ impl AudioSmoke {
                         "original_resource_and_waveform_retained":true,
                     });
                 }
-                if browser.smoke_audio_click(ctx, tr!("播放")) {
+                if browser.smoke_audio_click(ctx, tr!(common.play)) {
                     self.phase = 1;
                     self.played_at = Some(Instant::now());
                 }
@@ -302,7 +302,7 @@ impl AudioSmoke {
                         "Standalone audio ended before a native Pause could be tested"
                     );
                     self.report["transport"]["playing"] = snapshot.clone();
-                    if browser.smoke_audio_click(ctx, tr!("暂停")) {
+                    if browser.smoke_audio_click(ctx, tr!(common.pause)) {
                         self.phase = 2;
                     }
                 } else if self

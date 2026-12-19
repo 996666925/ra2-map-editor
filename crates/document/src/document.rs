@@ -2,6 +2,7 @@
 use crate::mission::schema::MAX_WAYPOINT_INDEX;
 use crate::raw_ini::{PackedCodec, RawIni, lcw_encode, pack_lines};
 use anyhow::{Context, Result, bail, ensure};
+use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -73,14 +74,17 @@ impl Record {
             .map(<[u8]>::to_vec)
             .collect();
         for (index, value) in edits {
-            ensure!(*index < fields.len(), "记录缺少第 {} 个字段", index + 1);
+            ensure!(
+                *index < fields.len(),
+                tr!(document.field_index_missing_record, index = index + 1)
+            );
             ensure!(
                 !value.is_empty()
                     && value.is_ascii()
                     && !value
                         .bytes()
                         .any(|b| matches!(b, b',' | b';' | b'\r' | b'\n' | 0)),
-                "字段须为非空 ASCII 值，不能含逗号、分号或换行"
+                tr!(document.enter_nonempty_ascii_value_without_commas)
             );
             fields[*index] = value.as_bytes().to_vec();
         }
@@ -128,14 +132,16 @@ impl Record {
         if self.section == "Terrain" {
             ensure!(
                 cell[0] < self.coordinate_radix,
-                "地形对象横坐标须小于 {}",
-                self.coordinate_radix
+                tr!(
+                    document.terrain_object_x_coordinate_less,
+                    limit = self.coordinate_radix
+                )
             );
             record.key = (u32::from(cell[1]) * u32::from(self.coordinate_radix)
                 + u32::from(cell[0]))
             .to_string();
         } else if self.section == "Waypoints" {
-            ensure!(cell[0] < 1000, "航点横坐标须小于 1000");
+            ensure!(cell[0] < 1000, tr!(common.waypoint_x_less_than_1000));
             record.value =
                 format!("{}", u32::from(cell[1]) * 1000 + u32::from(cell[0])).into_bytes();
         } else {
@@ -145,7 +151,10 @@ impl Record {
                 .map(<[u8]>::to_vec)
                 .collect();
             let offset = if self.section == "Smudge" { 1 } else { 3 };
-            ensure!(fields.len() > offset + 1, "对象记录缺少坐标字段");
+            ensure!(
+                fields.len() > offset + 1,
+                tr!(document.object_record_missing_coordinate_fields)
+            );
             fields[offset] = cell[0].to_string().into_bytes();
             fields[offset + 1] = cell[1].to_string().into_bytes();
             record.value = fields.join(&b',');
@@ -193,7 +202,10 @@ pub(crate) fn overlay_ids(raw: &RawIni, cells: usize, wide: bool) -> Result<Vec<
     )?;
     if wide {
         let (words, tail) = bytes.as_chunks::<2>();
-        ensure!(tail.is_empty(), "OverlayPack 的 16 位编号被截断");
+        ensure!(
+            tail.is_empty(),
+            tr!(document.value_16_bit_id_overlay_pack_truncated)
+        );
         Ok(words
             .iter()
             .copied()
@@ -222,7 +234,10 @@ pub(crate) fn overlay_bytes(ids: Vec<OverlayId>, wide: bool) -> Result<Vec<u8>> 
                 if id == NO_OVERLAY_ID {
                     return Ok(u8::MAX);
                 }
-                ensure!(id < 255, "Overlay {id} 需要 NewINIFormat=5");
+                ensure!(
+                    id < 255,
+                    tr!(document.overlay_id_requires_new_iniformat_5, id = id)
+                );
                 Ok(id as u8)
             })
             .collect()
@@ -234,10 +249,10 @@ impl Baseline {
         // Earlier formats encode entity coordinates differently.
         ensure!(
             self.format == 4,
-            "旧版地图的坐标格式不同，不能直接写入编号 ≥255 的覆盖物"
+            tr!(document.older_maps_use_different_coordinate_format)
         );
         self.format_line
-            .context("需要唯一、显式的 [Basic] NewINIFormat=4 才能升级覆盖物格式")
+            .context(tr!(document.upgrading_overlay_format_requires_exactly))
     }
 
     /// First reserved index. Only modern coordinate formats can use word packs.
@@ -271,12 +286,12 @@ impl Baseline {
                                     text[close + 1..].trim_ascii_start().starts_with(b":")
                                 })
                 }),
-                "Ares 继承或 + 迭代键地图可预览并原样导出；物理记录编辑需要先展开为显式键值"
+                tr!(document.maps_ares_inheritance_iteration_keys)
             );
         }
         ensure!(
             raw.lines.iter().any(|line| line.section == "Map"),
-            "P2 暂不编辑 MIX 包装地图，请先提取 INI"
+            tr!(document.extract_ini_file_before_editing_map)
         );
         let grid = map.header.cell_grid();
         let side = usize::from(grid.side());
@@ -308,7 +323,10 @@ impl Baseline {
             if x == 0 && y == 0 {
                 break;
             }
-            ensure!(end + 11 <= terrain.len(), "Pack5 记录截断");
+            ensure!(
+                end + 11 <= terrain.len(),
+                tr!(document.truncated_pack5_record)
+            );
             // Use the core decoder's signed Pack5 lookup, including grid aliases.
             if let Some((x, y)) = grid.canonical_coord(i32::from(x), i32::from(y)) {
                 offsets.insert([x, y], end);
@@ -317,7 +335,7 @@ impl Baseline {
         }
         ensure!(
             end == terrain.len() || end + 4 <= terrain.len(),
-            "Pack5 尾部截断"
+            tr!(document.truncated_end_pack5)
         );
         let decode = |name| raw.packed_native(name, side * side, PackedCodec::Lcw);
         let format = map.basic.new_ini_format.unwrap_or(0);
@@ -328,9 +346,10 @@ impl Baseline {
             });
             indices.next().filter(|_| indices.next().is_none())
         };
-        let overlay =
-            overlay_ids(&raw, side * side, format >= 5).context("OverlayPack 不可编辑")?;
-        let frames = decode("OverlayDataPack").context("OverlayDataPack 不可编辑")?;
+        let overlay = overlay_ids(&raw, side * side, format >= 5)
+            .context(tr!(document.overlay_pack_cannot_edited))?;
+        let frames =
+            decode("OverlayDataPack").context(tr!(document.overlay_data_pack_cannot_edited))?;
         let mut records = BTreeMap::new();
         let mut seen = HashSet::new();
         let mut physical: Vec<_> = raw.lines.iter().enumerate().collect();
@@ -494,7 +513,7 @@ impl Snapshot {
                     let bytes = match value {
                         Some(Value::Ini(bytes)) => Some(bytes.clone()),
                         None => None,
-                        _ => bail!("INI 值类型不匹配"),
+                        _ => bail!(tr!(document.ini_value_type_mismatch)),
                     };
                     records.insert(*line, bytes);
                 }
@@ -507,9 +526,11 @@ impl Snapshot {
                     }
                 }
                 Target::Terrain(at) => {
-                    let Value::Terrain(value) = value.as_ref().context("地形记录不可删除")?
+                    let Value::Terrain(value) = value
+                        .as_ref()
+                        .context(tr!(document.terrain_records_cannot_deleted))?
                     else {
-                        bail!("地形值类型不匹配")
+                        bail!(tr!(document.terrain_value_type_mismatch))
                     };
                     let data = terrain.get_or_insert_with(|| base.terrain[..base.end].to_vec());
                     if let Some(offset) = base.offsets.get(at) {
@@ -522,7 +543,7 @@ impl Snapshot {
                 }
                 Target::Overlay(at) => {
                     let Some(Value::Overlay(id, frame)) = value else {
-                        bail!("overlay 值类型不匹配")
+                        bail!(tr!(document.overlay_value_type_mismatch))
                     };
                     let data = overlay.get_or_insert_with(|| {
                         let mut v = base.overlay.clone();
@@ -552,7 +573,7 @@ impl Snapshot {
                                                 record.section.as_str(),
                                                 "Terrain" | "Waypoints"
                                             )),
-                                    "不能改变原记录身份"
+                                    tr!(document.identity_original_record_cannot_changed)
                                 );
                                 if record.key == original.key {
                                     records.insert(*id as usize, Some(record.value.clone()));
@@ -569,7 +590,7 @@ impl Snapshot {
                                 // copies too, otherwise native reload resurrects it.
                                 erase_key(original, &mut records);
                             }
-                            _ => bail!("记录值类型不匹配"),
+                            _ => bail!(tr!(document.record_value_type_mismatch)),
                         }
                     } else if let Some(Value::Record(record)) = value {
                         append
@@ -617,8 +638,44 @@ struct Change {
     before: Option<Value>,
     after: Option<Value>,
 }
+
+/// Keep the original transaction name available to callers. Only editor-owned
+/// labels should be translated when the user inspects undo/redo history.
+#[derive(Clone)]
+pub enum HistoryName {
+    Editor(String),
+    Verbatim(String),
+    Localized {
+        raw: &'static str,
+        source: &'static str,
+    },
+}
+
+impl<T: Into<String>> From<T> for HistoryName {
+    fn from(value: T) -> Self {
+        Self::Editor(value.into())
+    }
+}
+
+impl HistoryName {
+    fn raw(&self) -> &str {
+        match self {
+            Self::Editor(name) | Self::Verbatim(name) => name,
+            Self::Localized { raw, .. } => raw,
+        }
+    }
+
+    fn display(&self) -> &str {
+        match self {
+            Self::Editor(name) => ra2_map_i18n::text(name),
+            Self::Verbatim(name) => name,
+            Self::Localized { source, .. } => ra2_map_i18n::text(source),
+        }
+    }
+}
+
 struct Transaction {
-    name: String,
+    name: HistoryName,
     changes: BTreeMap<Target, Change>,
     before: u64,
     after: u64,
@@ -687,10 +744,13 @@ impl MapDocument {
         self.replace_prepared(prepared, name)
     }
     pub fn replace_prepared(&mut self, prepared: PreparedReplacement, name: &str) -> Result<bool> {
-        ensure!(self.pending.is_empty(), "请先完成或取消当前编辑事务");
+        ensure!(
+            self.pending.is_empty(),
+            tr!(document.finish_cancel_current_edit_first)
+        );
         ensure!(
             prepared.identity == (self.id, self.state_id, self.edit_revision()),
-            "地图已改变，请重新准备替换"
+            tr!(document.map_changed_prepare_replacement_again)
         );
         let Some(base) = prepared.baseline else {
             return Ok(false);
@@ -761,7 +821,7 @@ impl MapDocument {
         ensure!(
             (self.id, self.state_id, self.next_state)
                 == (checkpoint.document, checkpoint.state, checkpoint.next_state),
-            "编辑检查点已失效"
+            tr!(document.edit_checkpoint_no_longer_valid)
         );
         self.changes = checkpoint.changes.clone();
         self.pending = checkpoint.pending.clone();
@@ -788,19 +848,25 @@ impl MapDocument {
     pub fn insert_waypoint_exact(&mut self, record: Record) -> Result<u64> {
         ensure!(
             record.section == "Waypoints",
-            "精确航点插入只支持 Waypoints"
+            tr!(document.exact_waypoint_insertion_supported_waypoints)
         );
-        let index = record.key.parse::<u32>().context("航点索引无效")?;
+        let index = record
+            .key
+            .parse::<u32>()
+            .context(tr!(document.invalid_waypoint_index))?;
         ensure!(
             index <= MAX_WAYPOINT_INDEX,
-            "航点索引应为 0..{MAX_WAYPOINT_INDEX}"
+            tr!(
+                document.waypoint_index_between_0_max,
+                max = MAX_WAYPOINT_INDEX
+            )
         );
         ensure!(
             !self
                 .record_iter()
                 .any(|(_, existing)| existing.section == "Waypoints"
                     && existing.key.parse::<u32>().ok() == Some(index)),
-            "航点编号 {index} 已存在"
+            tr!(document.waypoint_number_index_exists, index = index)
         );
         let id = self.next_record;
         self.set(Target::Record(id), Some(Value::Record(record)))?;
@@ -834,7 +900,7 @@ impl MapDocument {
             };
             record.key = (start..end)
                 .find(|n| !reserved.contains(&n.to_string()))
-                .context("没有可用的记录编号")?
+                .context(tr!(document.no_record_ids_available))?
                 .to_string();
         }
         let id = self.next_record;
@@ -872,16 +938,21 @@ impl MapDocument {
             for mut record in records {
                 ensure!(
                     !record.derelict || record.section == "Structures",
-                    "废弃建筑标记只能用于建筑"
+                    tr!(document.buildings_marked_derelict)
                 );
                 ensure!(
                     !record.value.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)),
-                    "记录不能包含换行或 NUL"
+                    tr!(document.records_cannot_contain_line_breaks_nul)
                 );
-                let at = record.cell().context("记录坐标无效")?;
+                let at = record
+                    .cell()
+                    .context(tr!(common.invalid_record_coordinates))?;
                 doc.check_cell(at)?;
                 if record.section == "Terrain" {
-                    ensure!(trees.insert(Some(at)), "该格子已有地形对象");
+                    ensure!(
+                        trees.insert(Some(at)),
+                        tr!(document.cell_contains_terrain_object)
+                    );
                 } else {
                     let keys = reserved.entry(record.section.clone()).or_default();
                     let index = next.entry(record.section.clone()).or_insert_with(|| {
@@ -905,7 +976,7 @@ impl MapDocument {
                     while *index < limit && keys.contains(&index.to_string()) {
                         *index += 1;
                     }
-                    ensure!(*index < limit, "没有可用的记录编号");
+                    ensure!(*index < limit, tr!(document.no_record_ids_available));
                     record.key = index.to_string();
                     keys.insert(record.key.clone());
                     *index += 1;
@@ -979,8 +1050,16 @@ impl MapDocument {
             (Target::IniLine(_) | Target::IniNew(_, _), None | Some(Value::Ini(_))) => {
                 let (section, key) = match &target {
                     Target::IniLine(line) => {
-                        let r = self.base.raw.lines.get(*line).context("INI 行不存在")?;
-                        (&r.section, r.key.as_ref().context("该行不是 INI 字段")?)
+                        let r = self
+                            .base
+                            .raw
+                            .lines
+                            .get(*line)
+                            .context(tr!(document.ini_line_does_not_exist))?;
+                        (
+                            &r.section,
+                            r.key.as_ref().context(tr!(document.line_not_ini_field))?,
+                        )
                     }
                     Target::IniNew(section, key) => (section, key),
                     _ => unreachable!(),
@@ -990,7 +1069,7 @@ impl MapDocument {
                     ensure!(
                         bytes.len() <= 480
                             && !bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0 | b';')),
-                        "INI 值最多 480 字节，不能含换行、NUL 或分号"
+                        tr!(document.ini_value_contain_most_480_bytes)
                     );
                 }
                 if section == "Map" && key == "VeraIce" {
@@ -1007,23 +1086,27 @@ impl MapDocument {
             (Target::Record(id), Some(Value::Record(record))) => {
                 ensure!(
                     !record.derelict || record.section == "Structures",
-                    "废弃建筑标记只能用于建筑"
+                    tr!(document.buildings_marked_derelict)
                 );
                 ensure!(
                     !record.value.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)),
-                    "记录不能包含换行或 NUL"
+                    tr!(document.records_cannot_contain_line_breaks_nul)
                 );
-                self.check_cell(record.cell().context("记录坐标无效")?)?;
+                self.check_cell(
+                    record
+                        .cell()
+                        .context(tr!(common.invalid_record_coordinates))?,
+                )?;
                 if record.section == "Terrain" {
                     ensure!(
                         !self.record_iter().any(|(other, r)| other != *id
                             && r.section == "Terrain"
                             && r.cell() == record.cell()),
-                        "该格子已有地形对象"
+                        tr!(document.cell_contains_terrain_object)
                     );
                 }
             }
-            _ => bail!("编辑值与目标不匹配"),
+            _ => bail!(tr!(document.edit_value_does_not_match_target)),
         }
         if let Some(Value::Overlay(id, _)) = &value
             && self.base.format < 5
@@ -1068,12 +1151,12 @@ impl MapDocument {
             let ini = IniFile::from_str(&format!("[Basic]\nNewINIFormat={format}\n"));
             ensure!(
                 snow && ini.section_or_empty("Basic").read_int("NewINIFormat", 0) >= 4,
-                "VERA 可破裂冰面需要 SNOW 环境和 NewINIFormat≥4"
+                tr!(document.vera_breakable_ice_requires_snow_theater)
             );
         } else if self.vera_ice_enabled() {
             ensure!(
                 !self.uses_vera_ice_tiles(),
-                "地图仍使用 VERA 冰面或雪岸素材，请先替换这些地块再关闭"
+                tr!(document.replace_all_vera_ice_snowy_shore)
             );
         }
         Ok(())
@@ -1108,11 +1191,14 @@ impl MapDocument {
         self.within_cell_grid(at) && self.within_size(at)
     }
     pub fn check_cell(&self, at: Cell) -> Result<()> {
-        ensure!(self.within_cell_grid(at), "坐标超过地图格网");
-        ensure!(self.within_size(at), "格子在 Size 之外");
+        ensure!(
+            self.within_cell_grid(at),
+            tr!(document.coordinates_outside_map_grid)
+        );
+        ensure!(self.within_size(at), tr!(common.cell_outside_size));
         Ok(())
     }
-    pub fn commit(&mut self, name: impl Into<String>) -> bool {
+    pub fn commit(&mut self, name: impl Into<HistoryName>) -> bool {
         self.pending.retain(|_, c| c.before != c.after);
         if self.pending.is_empty() {
             return false;
@@ -1174,7 +1260,15 @@ impl MapDocument {
         true
     }
     pub fn undo_name(&self) -> Option<&str> {
-        self.undo.back().map(|t| t.name.as_str())
+        self.undo.back().map(|t| t.name.raw())
+    }
+    pub fn history_display_name(&self, redo: bool) -> Option<&str> {
+        let tx = if redo {
+            self.redo.last()
+        } else {
+            self.undo.back()
+        }?;
+        Some(tx.name.display())
     }
     /// Stable identity of the actual next history step, including manual and structural edits.
     pub fn history_token(&self, redo: bool) -> Option<String> {
@@ -1186,7 +1280,7 @@ impl MapDocument {
         Some(format!("{}:{}:{}", self.id, tx.before, tx.after))
     }
     pub fn redo_name(&self) -> Option<&str> {
-        self.redo.last().map(|t| t.name.as_str())
+        self.redo.last().map(|t| t.name.raw())
     }
     pub fn dirty(&self) -> bool {
         self.saved_state != Some(self.state_id) || !self.pending.is_empty()
@@ -1268,13 +1362,13 @@ impl MapDocument {
         owner: &str,
         type_id: &str,
     ) -> Result<u64> {
-        ensure!([owner,type_id].iter().all(|s|!s.is_empty()&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')),"对象类型与所属方必须是 ASCII ID");
+        ensure!([owner,type_id].iter().all(|s|!s.is_empty()&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')),tr!(document.object_type_house_ascii_ids));
         ensure!(
             matches!(
                 section,
                 "Structures" | "Units" | "Infantry" | "Aircraft" | "Terrain" | "Smudge"
             ),
-            "不支持该对象分类"
+            tr!(document.unsupported_object_category)
         );
         if section == "Terrain" {
             let coordinate_radix = if self
@@ -1299,7 +1393,10 @@ impl MapDocument {
             };
             ensure!(
                 cell[0] < coordinate_radix,
-                "地形对象横坐标须小于 {coordinate_radix}；旧格式地图请使用 NewINIFormat=4"
+                tr!(
+                    document.legacy_terrain_x_out_of_range,
+                    coordinate_radix = coordinate_radix
+                )
             );
             let existing = self
                 .record_iter()
@@ -1365,10 +1462,19 @@ impl MapDocument {
     pub fn renumber_waypoint(&mut self, id: u64, index: u32) -> Result<()> {
         ensure!(
             index <= MAX_WAYPOINT_INDEX,
-            "航点索引应为 0..{MAX_WAYPOINT_INDEX}"
+            tr!(
+                document.waypoint_index_between_0_max,
+                max = MAX_WAYPOINT_INDEX
+            )
         );
-        let mut record = self.record(id).context("航点不存在")?.clone();
-        ensure!(record.section == "Waypoints", "所选记录不是航点");
+        let mut record = self
+            .record(id)
+            .context(tr!(document.waypoint_does_not_exist))?
+            .clone();
+        ensure!(
+            record.section == "Waypoints",
+            tr!(document.selected_record_not_waypoint)
+        );
         if record.key.parse::<u32>().ok() == Some(index) {
             return Ok(());
         }
@@ -1376,7 +1482,7 @@ impl MapDocument {
             !self.record_iter().any(|(other, r)| other != id
                 && r.section == "Waypoints"
                 && r.key.parse::<u32>().ok() == Some(index)),
-            "航点编号 {index} 已存在"
+            tr!(document.waypoint_number_index_exists, index = index)
         );
         record.key = index.to_string();
         self.set(Target::Record(id), Some(Value::Record(record)))
@@ -1385,9 +1491,12 @@ impl MapDocument {
     pub fn waypoint(&mut self, index: u32, cell: Cell) -> Result<()> {
         ensure!(
             index <= MAX_WAYPOINT_INDEX,
-            "航点索引应为 0..{MAX_WAYPOINT_INDEX}"
+            tr!(
+                document.waypoint_index_between_0_max,
+                max = MAX_WAYPOINT_INDEX
+            )
         );
-        ensure!(cell[0] < 1000, "航点横坐标须小于 1000");
+        ensure!(cell[0] < 1000, tr!(common.waypoint_x_less_than_1000));
         let key = index.to_string();
         let existing = self
             .record_iter()

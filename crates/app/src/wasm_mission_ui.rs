@@ -31,7 +31,7 @@ enum ModuleUpdate {
 }
 
 struct EmbeddedModules {
-    revision: (u64, u64),
+    revision: (u64, u64, crate::i18n::Language),
     modules: [Result<Option<Vec<u8>>>; 2],
 }
 
@@ -77,8 +77,12 @@ impl WasmMissionUi {
             return;
         }
         let mut open = self.open;
-        let mut window =
-            crate::ui_theme::window(ctx, tr!("扩展系统"), "wasm-mission", egui::vec2(480., 320.));
+        let mut window = crate::ui_theme::window(
+            ctx,
+            tr!(common.extension_system),
+            "wasm-mission",
+            egui::vec2(480., 320.),
+        );
         if self.creating_project {
             let available_height = (ctx.content_rect().shrink(12.).height() - 54.).max(160.);
             window = window.min_height(420_f32.min(available_height));
@@ -87,7 +91,12 @@ impl WasmMissionUi {
             self.project_controls(ui, ctx, editor, scene);
             ui.separator();
             if let Some(doc) = editor.document().filter(|_| scene.is_some()) {
-                let revision = (doc.id, doc.edit_revision());
+                // Failed extraction caches diagnostic text alongside the module bytes.
+                let revision = (
+                    doc.id,
+                    doc.edit_revision(),
+                    crate::i18n::selected_language(),
+                );
                 if self
                     .embedded
                     .as_ref()
@@ -111,15 +120,15 @@ impl WasmMissionUi {
                             ui.monospace(kind.file_name());
                             match embedded {
                                 Ok(Some(module)) => {
-                                    ui.label(tr!("{arg0} 字节", arg0 = module.len()));
+                                    ui.label(tr!(scripting.bytes, arg0 = module.len()));
                                 }
                                 Ok(None) => {
-                                    ui.weak(tr!("未嵌入扩展"));
+                                    ui.weak(tr!(scripting.no_extension_embedded));
                                 }
                                 Err(_) => {}
                             }
                             ui.add_enabled_ui(can_update, |ui| {
-                                if ui.button(tr!("导入…")).clicked()
+                                if ui.button(tr!(scripting.import)).clicked()
                                     && let Some(path) = rfd::FileDialog::new()
                                         .add_filter("WebAssembly", &["wasm"])
                                         .pick_file()
@@ -127,25 +136,31 @@ impl WasmMissionUi {
                                     update = Some((kind, Some(path)));
                                 }
                                 if let Ok(Some(module)) = embedded
-                                    && ui.button(tr!("导出…")).clicked()
+                                    && ui.button(tr!(scripting.export)).clicked()
                                     && let Some(path) = rfd::FileDialog::new()
                                         .add_filter("WebAssembly", &["wasm"])
                                         .set_file_name(kind.file_name())
                                         .save_file()
                                 {
                                     self.message = match agent::export_module(module, &path, true) {
-                                        Ok(_) => tr!("已导出 {arg0}", arg0 = kind.file_name()),
-                                        Err(error) => error.to_string(),
+                                        Ok(_) => tr!(scripting.exported, arg0 = kind.file_name()),
+                                        Err(error) => {
+                                            tr!(common.export_failed, error = format!("{error:#}"))
+                                        }
                                     };
                                 }
-                                if !matches!(embedded, Ok(None)) && ui.button(tr!("移除")).clicked()
+                                if !matches!(embedded, Ok(None))
+                                    && ui.button(tr!(common.remove)).clicked()
                                 {
                                     update = Some((kind, None));
                                 }
                             });
                         });
                         if let Err(error) = embedded {
-                            ui.label(format!("{error:#}"));
+                            ui.label(tr!(
+                                scripting.could_not_read_extension_error,
+                                error = format!("{error:#}")
+                            ));
                         }
                     });
                 }
@@ -153,14 +168,14 @@ impl WasmMissionUi {
                     self.begin(ctx, doc, kind, path);
                 }
             } else {
-                ui.weak(tr!("未打开地图"));
+                ui.weak(tr!(common.no_map_open));
                 // Keep all module types in one list even without a map. Only the
                 // map-backed rows need a document; the external AI stays usable.
                 ui.add_enabled_ui(false, |ui| {
                     for kind in [ModuleKind::Rules, ModuleKind::Ui] {
                         ui.horizontal_wrapped(|ui| {
                             ui.monospace(kind.file_name());
-                            let _ = ui.button(tr!("导入…"));
+                            let _ = ui.button(tr!(scripting.import));
                         });
                     }
                 });
@@ -188,9 +203,9 @@ impl WasmMissionUi {
         let mut dismiss = false;
         let modal = crate::ui_theme::modal(ctx, "wasm-source-changed", |ui| {
             ui.set_max_width((ctx.content_rect().width() - 48.).clamp(120., 440.));
-            ui.heading(tr!("扩展文件已修改"));
+            ui.heading(tr!(scripting.extension_file_changed));
             ui.label(tr!(
-                "{arg0} 已修改，是否重新导入？",
+                scripting.changed_reimport,
                 arg0 = source.kind.file_name()
             ));
             ui.add(egui::Label::new(source.path.display().to_string()).wrap());
@@ -198,8 +213,8 @@ impl WasmMissionUi {
                 ui.label(&self.reload_error);
             }
             ui.horizontal(|ui| {
-                reload = ui.button(tr!("重新导入")).clicked();
-                dismiss = ui.button(tr!("暂不导入")).clicked();
+                reload = ui.button(tr!(scripting.reimport)).clicked();
+                dismiss = ui.button(tr!(scripting.not)).clicked();
             });
         });
         if reload {
@@ -218,7 +233,7 @@ impl WasmMissionUi {
         editor: &Editor,
         scene: Option<&MapScene>,
     ) {
-        ui.strong(tr!("项目"));
+        ui.strong(tr!(scripting.project));
         let embed_target = editor
             .document()
             .filter(|_| scene.is_some())
@@ -226,12 +241,15 @@ impl WasmMissionUi {
         ui.add_enabled_ui(!self.shared_busy(), |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add(egui::Button::new(tr!("新建项目…")).selected(self.creating_project))
+                    .add(
+                        egui::Button::new(tr!(scripting.new_project))
+                            .selected(self.creating_project),
+                    )
                     .clicked()
                 {
                     self.creating_project = !self.creating_project;
                 }
-                if ui.button(tr!("打开项目…")).clicked()
+                if ui.button(tr!(common.open_project)).clicked()
                     && let Some(path) = rfd::FileDialog::new().pick_folder()
                 {
                     match mission_project::project_type(&path) {
@@ -239,28 +257,35 @@ impl WasmMissionUi {
                             self.select_project(path, kind);
                         }
                         Err(error) => {
-                            self.project_message =
-                                tr!("无法打开项目：{arg0}", arg0 = format!("{error:#}"));
+                            self.project_message = tr!(
+                                scripting.could_not_open_project,
+                                arg0 = format!("{error:#}")
+                            );
                         }
                     }
                 }
                 let selected = self.selected_project.clone();
                 if ui
-                    .add_enabled(selected.is_some(), egui::Button::new(tr!("打开 VS Code")))
-                    .on_hover_text(tr!("在 VS Code 中打开当前扩展项目（需要已安装 VS Code）"))
+                    .add_enabled(
+                        selected.is_some(),
+                        egui::Button::new(tr!(scripting.open_vs_code)),
+                    )
+                    .on_hover_text(tr!(scripting.open_current_extension_project_vs_code))
                     .clicked()
                     && let Some(path) = selected.as_ref()
                 {
                     match vscode::open_project(path) {
                         Ok(()) => self.project_message.clear(),
                         Err(error) => {
-                            self.project_message =
-                                tr!("无法打开 VS Code：{arg0}", arg0 = format!("{error:#}"));
+                            self.project_message = tr!(
+                                scripting.could_not_open_vs_code,
+                                arg0 = format!("{error:#}")
+                            );
                         }
                     }
                 }
                 if ui
-                    .add_enabled(selected.is_some(), egui::Button::new(tr!("构建")))
+                    .add_enabled(selected.is_some(), egui::Button::new(tr!(scripting.build)))
                     .clicked()
                     && let Some(path) = selected.as_ref()
                 {
@@ -269,7 +294,7 @@ impl WasmMissionUi {
                 if ui
                     .add_enabled(
                         selected.is_some() && embed_target.is_some() && self.worker.is_none(),
-                        egui::Button::new(tr!("构建并嵌入")),
+                        egui::Button::new(tr!(scripting.build_embed)),
                     )
                     .clicked()
                     && let Some(path) = selected
@@ -302,7 +327,7 @@ impl WasmMissionUi {
                 }
             }
         } else if !self.creating_project {
-            ui.weak(tr!("未选择项目"));
+            ui.weak(tr!(scripting.no_project_selected));
         }
         if !self.project_message.is_empty() {
             ui.label(&self.project_message);
@@ -310,7 +335,11 @@ impl WasmMissionUi {
     }
 
     fn create_project_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let labels = [tr!("项目语言"), tr!("项目名称"), tr!("项目位置")];
+        let labels = [
+            tr!(scripting.project_language),
+            tr!(scripting.project_name),
+            tr!(scripting.project_location),
+        ];
         let font = egui::TextStyle::Body.resolve(ui.style());
         let label_width = labels
             .iter()
@@ -369,7 +398,7 @@ impl WasmMissionUi {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 8.;
-                        let browse = tr!("浏览…");
+                        let browse = tr!(common.browse);
                         let browse_width = ui
                             .painter()
                             .layout_no_wrap(browse.to_owned(), font.clone(), crate::ui_theme::TEXT)
@@ -402,7 +431,7 @@ impl WasmMissionUi {
                         });
                         if ui
                             .add_sized([browse_width, 30.], egui::Button::new(browse))
-                            .accessible_name(tr!("选择位置…"))
+                            .accessible_name(tr!(scripting.choose_location))
                             .clicked()
                         {
                             let mut dialog = rfd::FileDialog::new();
@@ -426,20 +455,23 @@ impl WasmMissionUi {
             .filter(|_| valid_name)
             .map(|parent| parent.join(name));
         if !name.is_empty() && !valid_name {
-            ui.label(tr!("请输入有效的项目目录名称。"));
+            ui.label(tr!(scripting.enter_valid_project_folder_name));
         }
         ui.add_space(6.);
         ui.separator();
         ui.add_space(4.);
         crate::ui_theme::right_to_left(ui, |ui| {
             if ui
-                .add_enabled(target.is_some(), crate::ui_theme::primary(tr!("创建项目")))
+                .add_enabled(
+                    target.is_some(),
+                    crate::ui_theme::primary(tr!(scripting.create_project)),
+                )
                 .clicked()
                 && let Some(target) = target
             {
                 self.begin_create(ctx, target);
             }
-            if ui.button(tr!("取消")).clicked() {
+            if ui.button(tr!(common.cancel)).clicked() {
                 self.creating_project = false;
             }
         });
@@ -447,15 +479,14 @@ impl WasmMissionUi {
 
     fn begin_create(&mut self, ctx: &egui::Context, target: PathBuf) {
         let language = self.project_language;
-        self.project_message = tr!("正在创建项目…").to_owned();
+        self.project_message = tr!(scripting.creating_project).to_owned();
         self.create_worker = match ra2_map_ui::background::spawn(ctx, "mission-create", move || {
             mission_project::create_project_with_language(&target, language)?;
             Ok((target, language))
         }) {
             Ok(receiver) => Some(receiver),
             Err(error) => {
-                self.project_message =
-                    tr!("无法启动后台任务：{error}", error = format!("{error:#}"));
+                self.project_message = format!("{error:#}");
                 None
             }
         };
@@ -468,7 +499,9 @@ impl WasmMissionUi {
         let result = match worker.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(error) => Err(error.into()),
+            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!(tr!(
+                scripting.background_task_ended_unexpectedly
+            ))),
         };
         self.create_worker = None;
         self.project_message = match result {
@@ -477,27 +510,29 @@ impl WasmMissionUi {
                 self.selected_project_kind = Some(ProjectKind::Extension);
                 self.creating_project = false;
                 match language {
-                    ProjectLanguage::CSharp => tr!("项目已创建。").to_owned(),
+                    ProjectLanguage::CSharp => tr!(scripting.project_created).to_owned(),
                     ProjectLanguage::TypeScript => {
-                        tr!("项目已创建，请在项目目录执行 npm install。").to_owned()
+                        tr!(scripting.project_created_run_npm_install_project).to_owned()
                     }
                 }
             }
-            Err(error) => tr!("无法创建项目：{arg0}", arg0 = format!("{error:#}")),
+            Err(error) => tr!(
+                scripting.could_not_create_project,
+                arg0 = format!("{error:#}")
+            ),
         };
     }
 
     fn begin_build(&mut self, ctx: &egui::Context, path: PathBuf, embed_after_build: Option<u64>) {
         self.embed_after_build = embed_after_build;
-        self.project_message = tr!("正在构建…").to_owned();
+        self.project_message = tr!(scripting.building).to_owned();
         self.build_worker = match ra2_map_ui::background::spawn(ctx, "mission-build", move || {
             mission_project::build_modules(&path)
         }) {
             Ok(receiver) => Some(receiver),
             Err(error) => {
                 self.embed_after_build = None;
-                self.project_message =
-                    tr!("无法启动后台任务：{error}", error = format!("{error:#}"));
+                self.project_message = format!("{error:#}");
                 None
             }
         };
@@ -513,7 +548,9 @@ impl WasmMissionUi {
         let result = match worker.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(error) => Err(error.into()),
+            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!(tr!(
+                scripting.background_task_ended_unexpectedly
+            ))),
         };
         self.build_worker = None;
         let embed_after_build = std::mem::take(&mut self.embed_after_build);
@@ -524,7 +561,7 @@ impl WasmMissionUi {
                 } else {
                     modules[0].kind.into()
                 });
-                self.project_message = tr!("构建完成").to_owned();
+                self.project_message = tr!(scripting.build_complete).to_owned();
                 if let Some(document_id) = embed_after_build {
                     if let Some(doc) = editor.document().filter(|doc| doc.id == document_id)
                         && scene.is_some()
@@ -538,16 +575,17 @@ impl WasmMissionUi {
                                 .collect(),
                         );
                     } else {
-                        self.project_message = tr!("构建完成，但目标地图已切换或关闭。").to_owned();
+                        self.project_message =
+                            tr!(scripting.build_complete_but_target_map_switched).to_owned();
                     }
                 }
             }
             Ok(_) => {
                 self.project_message =
-                    tr!("构建失败：{arg0}", arg0 = "No extension modules produced");
+                    tr!(scripting.build_failed_no_extension_modules_produced).into();
             }
             Err(error) => {
-                self.project_message = tr!("构建失败：{arg0}", arg0 = format!("{error:#}"));
+                self.project_message = tr!(scripting.build_failed, arg0 = format!("{error:#}"));
             }
         }
     }
@@ -592,7 +630,7 @@ impl WasmMissionUi {
             .iter()
             .any(|(_, update)| matches!(update, ModuleUpdate::Reload(_)));
         self.reload_error.clear();
-        self.message = tr!("正在更新扩展…").to_owned();
+        self.message = tr!(scripting.updating_extension).to_owned();
         self.worker = match ra2_map_ui::background::spawn(ctx, "mission-update", move || {
             let mut sources = Vec::new();
             for (kind, update) in updates {
@@ -618,7 +656,7 @@ impl WasmMissionUi {
         }) {
             Ok(receiver) => Some(receiver),
             Err(error) => {
-                self.message = tr!("无法启动后台任务：{error}", error = format!("{error:#}"));
+                self.message = format!("{error:#}");
                 if std::mem::take(&mut self.reimporting) {
                     self.reload_error.clone_from(&self.message);
                 }
@@ -638,18 +676,22 @@ impl WasmMissionUi {
         let result = match worker.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(error) => Err(error.into()),
+            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!(tr!(
+                scripting.background_task_ended_unexpectedly
+            ))),
         };
         self.worker = None;
-        let result = result.and_then(|prepared| self.apply_prepared(editor, scene, prepared));
+        let result = result
+            .and_then(|prepared| self.apply_prepared(editor, scene, prepared))
+            .context(tr!(scripting.could_not_update_extension));
         if std::mem::take(&mut self.reimporting)
             && let Err(error) = &result
         {
             self.reload_error = format!("{error:#}");
         }
         self.message = match result {
-            Ok(true) => tr!("扩展已更新").to_owned(),
-            Ok(false) => tr!("扩展未变化").to_owned(),
+            Ok(true) => tr!(scripting.extension_updated).to_owned(),
+            Ok(false) => tr!(scripting.extension_unchanged).to_owned(),
             Err(error) => {
                 let message = format!("{error:#}");
                 // A committed property correction can make the queued snapshot
@@ -673,10 +715,13 @@ impl WasmMissionUi {
         scene: Option<&MapScene>,
         prepared: PreparedModule,
     ) -> Result<bool> {
-        scene.context(tr!("缺少地图"))?;
+        scene.context(tr!(scripting.missing_map))?;
         editor
             .replace_document_state(|doc| {
-                let changed = doc.replace_prepared(prepared.replacement, "Map extension")?;
+                let changed = doc.replace_prepared(
+                    prepared.replacement,
+                    crate::i18n::source!(scripting.map_extension),
+                )?;
                 for (kind, source) in prepared.sources {
                     self.sources.imported(doc, kind, source);
                 }

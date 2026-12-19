@@ -5,6 +5,7 @@ use crate::{
     new_map::MAX_PLAYERS,
 };
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 
 pub fn tag_column(section: &str) -> Option<usize> {
     match section {
@@ -56,13 +57,17 @@ pub fn available(doc: &MapDocument, record: &Record) -> bool {
 pub fn set(doc: &mut MapDocument, record_id: u64, slot: Option<u8>) -> Result<()> {
     ensure!(
         slot.is_none_or(|slot| slot < MAX_PLAYERS),
-        "开局归属的玩家起点超出范围"
+        tr!(document.player_start_initial_owner_out_range)
     );
-    let record = doc.records().remove(&record_id).context("对象不存在")?;
-    let column = tag_column(&record.section).context("该对象不支持所属方")?;
+    let record = doc
+        .records()
+        .remove(&record_id)
+        .context(tr!(common.object_does_not_exist))?;
+    let column =
+        tag_column(&record.section).context(tr!(document.object_does_not_support_ownership))?;
     ensure!(
         available(doc, &record),
-        "对象已有关联标签，请通过任务触发器设置开局归属"
+        tr!(document.object_tag_set_initial_owner_mission)
     );
     let old_slot = get(doc, &record);
     if old_slot == slot {
@@ -71,7 +76,10 @@ pub fn set(doc: &mut MapDocument, record_id: u64, slot: Option<u8>) -> Result<()
     if let Some(slot) = slot {
         ensure!(
             crate::player_starts::from_document(doc).contains(&slot),
-            "航点 {slot} 不是地图已配置的玩家起点"
+            tr!(
+                document.waypoint_slot_not_configured_player_start,
+                slot = slot
+            )
         );
     }
     let old_tag = record.fields()[column].clone();
@@ -96,7 +104,7 @@ pub fn set(doc: &mut MapDocument, record_id: u64, slot: Option<u8>) -> Result<()
                                 .any(|(_, key, _)| key.eq_ignore_ascii_case(id))
                         }) && doc.ini_entries(id).is_empty()
                     })
-                    .context("无法分配触发器 ID")?;
+                    .context(tr!(document.could_not_allocate_trigger_id))?;
                 for (section, value) in [
                     ("Triggers", header(slot)),
                     ("Events", "1,13,0,0".into()),

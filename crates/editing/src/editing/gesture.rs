@@ -306,15 +306,10 @@ impl Editor {
                             self.flatten_fixed = true;
                         }
                         self.gesture.picking_height = false;
-                        self.status = tr!(
-                            "已拾取 {arg0} 层；点击目标地表，按住预览，松开提交。",
-                            arg0 = level
-                        );
-                    }
-                    Ok(_) => {
                         self.status =
-                            tr!("自动坡面支持 0～12 层；请先关闭自动坡面再拾取此高度。").into()
+                            tr!(editing.picked_level_click_target_ground_hold, arg0 = level);
                     }
+                    Ok(_) => self.status = tr!(editing.automatic_slopes_support_levels_0_12).into(),
                     Err(e) => self.status = format!("{e:#}"),
                 }
             }
@@ -440,11 +435,13 @@ impl Editor {
                     match self.tool {
                         Tool::Waypoint => doc.waypoint(self.waypoint, at)?,
                         Tool::Move => {
-                            let id = self.selected.context(tr!("请先选中对象或航点"))?;
+                            let id = self
+                                .selected
+                                .context(tr!(editing.select_object_waypoint_first))?;
                             let record = self
                                 .records
                                 .get(&id)
-                                .context(tr!("选中对象已不存在"))?
+                                .context(tr!(editing.selected_object_no_longer_exists))?
                                 .moved(at)?;
                             super::object_commands::move_records(
                                 doc,
@@ -455,11 +452,13 @@ impl Editor {
                             )?;
                         }
                         Tool::Clone => {
-                            let id = self.selected.context(tr!("请先选择要克隆的对象"))?;
+                            let id = self
+                                .selected
+                                .context(tr!(editing.select_object_clone_first))?;
                             let record = self
                                 .records
                                 .get(&id)
-                                .context(tr!("选中对象已不存在"))?
+                                .context(tr!(editing.selected_object_no_longer_exists))?
                                 .moved(at)?;
                             self.selected = Some(super::object_commands::copy_record(
                                 doc,
@@ -475,7 +474,7 @@ impl Editor {
                 })();
                 match result {
                     Ok(()) => {
-                        self.commit(scene, self.tool.name());
+                        self.commit(scene, self.tool.name_key());
                         let id = self.selected;
                         self.select(id);
                         if self.tool == Tool::Move {
@@ -605,16 +604,17 @@ impl Editor {
                                             Ok(changed)
                                         }
                                         Tool::Ore | Tool::Gems | Tool::Overlay => {
-                                            let id =
-                                                match stroke.tool {
-                                                    Tool::Ore => scene.catalog.ore.context(tr!(
-                                                        "当前规则没有注册矿石覆盖物"
-                                                    ))?,
-                                                    Tool::Gems => scene.catalog.gems.context(
-                                                        tr!("当前规则没有注册宝石覆盖物"),
-                                                    )?,
-                                                    _ => stroke.overlay,
-                                                };
+                                            let id = match stroke.tool {
+                                                Tool::Ore => {
+                                                    scene.catalog.ore.context(tr!(editing
+                                                        .no_ore_overlay_registered_current_rules))?
+                                                }
+                                                Tool::Gems => {
+                                                    scene.catalog.gems.context(tr!(editing
+                                                        .no_gem_overlay_registered_current_rules))?
+                                                }
+                                                _ => stroke.overlay,
+                                            };
                                             doc.set(
                                                 Target::Overlay(cell),
                                                 Some(Value::Overlay(
@@ -678,8 +678,8 @@ impl Editor {
                     }
                     self.commit(scene, summary.name);
                     self.status = tr!(
-                        "{arg0} · {arg1} 格",
-                        arg0 = summary.name,
+                        common.cells,
+                        arg0 = crate::i18n::text(summary.name),
                         arg1 = summary.feedback_count
                     );
                     if summary.clear_feedback {
@@ -697,7 +697,10 @@ impl Editor {
         cell: Cell,
     ) -> Result<()> {
         let doc = self.session.document.as_mut().unwrap();
-        let brush = scene.brushes.get(stroke.brush).context(tr!("请选择地形"))?;
+        let brush = scene
+            .brushes
+            .get(stroke.brush)
+            .context(tr!(editing.choose_terrain))?;
         let whole = stroke.mode == TerrainMode::Template;
         let symmetry = self
             .gesture
@@ -831,7 +834,10 @@ impl Editor {
         }
 
         self.cache(scene);
-        self.status = tr!("本笔未修改：{error}", error = format!("{:#}", error));
+        self.status = tr!(
+            editing.stroke_unchanged_error,
+            error = format!("{:#}", error)
+        );
     }
     /// Outline the complete footprint, including invalid boundary cells, before
     /// writing. Uses geometry cached by the resource worker.

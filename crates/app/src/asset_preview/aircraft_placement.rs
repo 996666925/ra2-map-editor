@@ -38,7 +38,7 @@ impl Browser {
             if let Some(view) = &mut self.view3d {
                 view.reset_model_fit();
             }
-            self.notice = Some(tr!("地图快照已更新；已解除飞机位置绑定。").into());
+            self.notice = Some(tr!(object_preview.map_snapshot_changed_aircraft_placement).into());
         }
     }
 
@@ -59,37 +59,38 @@ impl Browser {
         Some((|| {
             ensure!(
                 (0..=8192).contains(&selection.height),
-                "Aircraft test height is outside 0..8192 leptons"
+                tr!(object_preview.aircraft_test_height_outside_0_8192)
             );
             let (terrain, record) = self
                 .aircraft_map_record(selection.owner)
-                .context("Aircraft map record is no longer published")?;
+                .context(tr!(object_preview.aircraft_map_record_no_longer_published))?;
             ensure!(
                 record.section == "Aircraft" && record.type_id().eq_ignore_ascii_case(&view.id),
-                "Aircraft map record does not match the selected Rules identity"
+                tr!(object_preview.aircraft_map_record_does_not_match)
             );
-            let at = record.cell().context("Aircraft map record has no cell")?;
-            let cell = terrain
-                .cell(at[0], at[1])
-                .context("Aircraft map cell is outside the resolved terrain")?;
+            let at = record
+                .cell()
+                .context(tr!(object_preview.aircraft_map_record_no_cell))?;
+            let cell = terrain.cell(at[0], at[1]).context(tr!(
+                object_preview.aircraft_map_cell_outside_resolved_terrain
+            ))?;
             let bridge_available = cell.bridge_facts.raw_flags & 0x100 != 0;
             ensure!(
                 !selection.on_bridge || bridge_available,
-                "Selected aircraft map cell has no bridge"
+                tr!(object_preview.selected_aircraft_map_cell_no_bridge)
             );
             let xy = [i32::from(at[0]) * 256 + 128, i32::from(at[1]) * 256 + 128];
             let ground_z = static_aircraft_surface(terrain, xy, false)
-                .context("Aircraft map surface cannot be resolved")?;
+                .context(tr!(object_preview.aircraft_map_surface_cannot_resolved))?;
             let deck_z = if bridge_available {
-                Some(
-                    static_aircraft_surface(terrain, xy, true)
-                        .context("Aircraft map bridge surface cannot be resolved")?,
-                )
+                Some(static_aircraft_surface(terrain, xy, true).context(tr!(
+                    object_preview.aircraft_map_bridge_surface_cannot_resolved
+                ))?)
             } else {
                 None
             };
             let surface = if selection.on_bridge {
-                deck_z.context("Missing bridge surface")?
+                deck_z.context(tr!(object_preview.missing_bridge_surface))?
             } else {
                 ground_z
             };
@@ -98,18 +99,18 @@ impl Browser {
                 xy[1],
                 surface
                     .checked_add(selection.height)
-                    .context("Aircraft height overflow")?,
+                    .context(tr!(object_preview.aircraft_height_overflow))?,
             ];
             let fields = record.fields();
             let facing = fields
                 .get(5)
                 .and_then(|s| s.parse::<u8>().ok())
-                .context("Aircraft map facing is invalid")?;
+                .context(tr!(object_preview.aircraft_map_facing_invalid))?;
             let facing = u16::from(facing) * 256;
             let appearance = self
                 .current_objects()
                 .and_then(|objects| objects.catalog.aircraft_appearance(&view.id))
-                .context("Aircraft Rules source is no longer published")?;
+                .context(tr!(object_preview.aircraft_rules_source_no_longer_published))?;
             let shadow = static_aircraft_shadow(
                 terrain,
                 AircraftShadowContext {
@@ -167,16 +168,15 @@ impl Browser {
             view.pose.secondary_facing = sample.facing;
         }
         let mut changed = false;
-        egui::CollapsingHeader::new(tr!("地图位置（静态检视）"))
+        egui::CollapsingHeader::new(tr!(object_preview.map_placement_static_inspection))
+            .id_salt("aircraft-placement-inspector")
             .default_open(true)
             .show(ui, |ui| {
-                ui.small(tr!(
-                    "位置和朝向来自已发布地图；高度和桥面标志是测试输入，不是实时游戏状态。"
-                ));
+                ui.small(tr!(object_preview.position_facing_come_published_map_height));
                 let view = self.aircraft_view.as_mut().expect("checked aircraft view");
                 let mut selected = view.placement.map(|p| p.owner);
                 let previous = selected;
-                let label = ui.label(tr!("地图飞机记录"));
+                let label = ui.label(tr!(object_preview.map_aircraft_record));
                 egui::ComboBox::from_id_salt("aircraft-map-placement")
                     .width(ui.available_width())
                     .truncate()
@@ -188,10 +188,14 @@ impl Browser {
                                     .find(|(owner, _)| *owner == id)
                                     .map(|(_, label)| label.as_str())
                             })
-                            .unwrap_or(tr!("不绑定地图位置")),
+                            .unwrap_or(tr!(object_preview.no_map_placement)),
                     )
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut selected, None, tr!("不绑定地图位置"));
+                        ui.selectable_value(
+                            &mut selected,
+                            None,
+                            tr!(object_preview.no_map_placement),
+                        );
                         for (owner, label) in &options {
                             ui.selectable_value(&mut selected, Some(*owner), label);
                         }
@@ -208,7 +212,7 @@ impl Browser {
                 }
                 if let Some(placement) = &mut view.placement {
                     ui.horizontal_wrapped(|ui| {
-                        let label = ui.label(tr!("离地高度（leptons）"));
+                        let label = ui.label(tr!(object_preview.height_above_surface_leptons));
                         changed |= ui
                             .add(
                                 egui::DragValue::new(&mut placement.height)
@@ -236,31 +240,46 @@ impl Browser {
                                         sample.bridge_available,
                                         egui::Checkbox::new(
                                             &mut placement.on_bridge,
-                                            tr!("桥面标志（测试输入）"),
+                                            tr!(object_preview.bridge_test_input),
                                         ),
                                     )
                                     .changed();
                             }
-                            ui.small(tr!("高度参考表面 Z={surface} · 地面 Z={ground}",
-                                surface = sample.surface_z, ground = sample.ground_z));
+                            ui.small(tr!(
+                                object_preview.height_reference_z_surface_ground_z,
+                                surface = sample.surface_z,
+                                ground = sample.ground_z
+                            ));
                             if let Some(deck) = sample.deck_z {
-                                ui.small(tr!("桥面 Z={deck}；桥面标志选择机身高度基准，阴影接收位置仍由引擎判定。", deck = deck));
+                                ui.small(tr!(
+                                    object_preview.bridge_z_deck_bridge_flag_selects,
+                                    deck = deck
+                                ));
                             }
                             if let Some(shadow) = sample.shadow_z {
-                                ui.small(tr!("阴影参考 Z={shadow} · 地形坡面={terrain} · 阴影坡面={slope}",
-                                    shadow = shadow, terrain = sample.terrain_slope, slope = sample.slope));
+                                ui.small(tr!(
+                                    object_preview.shadow_reference_z_shadow_terrain_slope,
+                                    shadow = shadow,
+                                    terrain = sample.terrain_slope,
+                                    slope = sample.slope
+                                ));
                             }
                             if sample.shadow_anchor.is_none() {
-                                ui.small(tr!("此移动方式没有飞机地面阴影；仅应用地图朝向。"));
+                                ui.small(tr!(
+                                    object_preview.locomotor_no_aircraft_ground_shadow_map
+                                ));
                             }
                             if self.native3d.enabled {
-                                ui.small(tr!("地图朝向已锁定；本页分别显示机身或阴影，锚点仅用于诊断。"));
+                                ui.small(tr!(object_preview.map_facing_locked_page_shows_body));
                             } else {
-                                ui.small(tr!("地图朝向已锁定；机身保持画布原点，高度用于机身与地面阴影的相对位置。"));
+                                ui.small(tr!(object_preview.map_facing_locked_body_stays_canvas));
                             }
-                            ui.small(format!(
-                                "XYZ={:?} · slope={} · body={:?} · shadow={:?}",
-                                sample.xyz, sample.slope, sample.body_anchor, sample.shadow_anchor
+                            ui.small(tr!(
+                                object_preview.xyz_xyz_slope_slope_body_body,
+                                xyz = format!("{:?}", sample.xyz),
+                                slope = sample.slope,
+                                body = format!("{:?}", sample.body_anchor),
+                                shadow = format!("{:?}", sample.shadow_anchor),
                             ));
                         }
                         Err(error) => {
@@ -273,7 +292,10 @@ impl Browser {
                                 && placement.on_bridge
                             {
                                 changed |= ui
-                                    .checkbox(&mut placement.on_bridge, tr!("桥面标志（测试输入）"))
+                                    .checkbox(
+                                        &mut placement.on_bridge,
+                                        tr!(object_preview.bridge_test_input),
+                                    )
                                     .changed();
                             }
                             ui.colored_label(egui::Color32::LIGHT_RED, format!("{error:#}"));

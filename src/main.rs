@@ -14,6 +14,7 @@ use ra2_map_app::app::{EditorApp, LaunchOptions};
 use ra2_map_document::new_map::{
     MAX_MAP_DIMENSION, MAX_MAP_SPAN, MAX_PLAYERS, MIN_MAP_DIMENSION, NewMapOptions,
 };
+use ra2_map_i18n::tr;
 use ra2_map_io::cli::Headless;
 
 fn main() -> Result<()> {
@@ -117,7 +118,7 @@ fn main() -> Result<()> {
         renderer: eframe::Renderer::Wgpu,
         system_font_fallback: true,
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("尤里的复仇地图编辑器")
+            .with_title(tr!(common.editor_title))
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([900.0, 600.0]),
         multisampling: 0,
@@ -137,7 +138,7 @@ fn main() -> Result<()> {
                 .map_err(Into::into)
         }),
     )
-    .map_err(|error| anyhow::anyhow!("编辑器启动失败：{error}"))?;
+    .map_err(|error| anyhow::anyhow!(tr!(workspace.editor_start_failed, error = error)))?;
     #[cfg(feature = "smoke-test")]
     if smoke {
         match result_handle.lock().expect("smoke outcome").take() {
@@ -252,10 +253,10 @@ struct WindowArgs {
 fn parse_size(text: &str) -> Result<NewMapOptions> {
     let (width, height) = text
         .split_once(['x', 'X'])
-        .context("--new-map 使用 WIDTHxHEIGHT，例如 80x80")?;
+        .context(tr!(workspace.new_map_size))?;
     Ok(NewMapOptions {
-        width: width.parse().context("地图宽度无效")?,
-        height: height.parse().context("地图高度无效")?,
+        width: width.parse().context(tr!(workspace.invalid_map_width))?,
+        height: height.parse().context(tr!(workspace.invalid_map_height))?,
         ..Default::default()
     })
 }
@@ -340,10 +341,10 @@ fn cli_map_argument(name: String) -> Result<String> {
         // CLI accepts both disk paths and archive member names. Preserve bare
         // relative disk files before the loader classifies the input syntax.
         path.canonicalize()
-            .with_context(|| format!("无法解析地图路径：{name}"))?
+            .with_context(|| tr!(workspace.resolve_map_path_failed, name = name))?
             .into_os_string()
             .into_string()
-            .map_err(|_| anyhow::anyhow!("地图路径无效"))
+            .map_err(|_| anyhow::anyhow!(tr!(workspace.invalid_map_path)))
     } else {
         Ok(name)
     }

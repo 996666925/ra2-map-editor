@@ -502,7 +502,10 @@ pub(super) fn apply_pending(context: ApplyContext<'_>) -> Option<String> {
     if let Err(error) = tunnel_edit::mirror_created_routes(document, &targets, |cell| {
         mirror_cell(scene, cell, mode, offset)
     }) {
-        status = Some(tr!("对称隧道路径未能写入：{error}", error = error));
+        status = Some(tr!(
+            editing.could_not_write_mirrored_tunnel_paths,
+            error = error
+        ));
     }
 
     let mut wall_cells = BTreeSet::new();
@@ -528,14 +531,14 @@ pub(super) fn apply_pending(context: ApplyContext<'_>) -> Option<String> {
                     mirror_terrain_value(scene, source_value, at, mirrored, mode, offset)
                         .map(Value::Terrain)
                 else {
-                    status = Some(
-                        tr!("该方向性地形模板无法沿当前对称轴完整映射，已跳过以避免损坏模板。")
-                            .into(),
-                    );
+                    status = Some(tr!(editing.directional_terrain_template_cannot_fully).into());
                     continue;
                 };
                 if let Err(error) = document.set(Target::Terrain(mirrored), Some(value)) {
-                    status = Some(tr!("对称地形未能写入：{error}", error = error));
+                    status = Some(tr!(
+                        editing.could_not_write_mirrored_terrain_error,
+                        error = error
+                    ));
                 }
             }
             Target::Overlay(at) => {
@@ -552,7 +555,10 @@ pub(super) fn apply_pending(context: ApplyContext<'_>) -> Option<String> {
                 if let Err(error) =
                     document.set(Target::Overlay(mirrored), Some(Value::Overlay(id, frame)))
                 {
-                    status = Some(tr!("对称覆盖物未能写入：{error}", error = error));
+                    status = Some(tr!(
+                        editing.could_not_write_mirrored_overlays_error,
+                        error = error
+                    ));
                 }
             }
             Target::Record(id) => {
@@ -695,7 +701,10 @@ pub(super) fn apply_pending(context: ApplyContext<'_>) -> Option<String> {
         && !wall_cells.is_empty()
         && let Err(error) = terrain_tools::connect_walls(document, scene, &wall_cells)
     {
-        status = Some(tr!("对称墙体连接未完成：{error}", error = error));
+        status = Some(tr!(
+            editing.could_not_complete_mirrored_wall_connections,
+            error = error
+        ));
     }
     status
 }

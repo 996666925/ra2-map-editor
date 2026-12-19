@@ -7,6 +7,7 @@ use ra2_map_document::{
     mission::{self, Kind},
     raw_ini::RawIni,
 };
+use ra2_map_i18n::tr;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -37,7 +38,7 @@ pub struct Report {
     pub entry: String,
     pub shell_campaign: String,
     pub dependencies: Vec<Dependency>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
     pub files: Vec<String>,
 }
 
@@ -91,7 +92,73 @@ fn first_valid_audio_file(
         .find(|candidate| valid(candidate))
 }
 
-const MOVIE_PRESENCE_WARNING: &str = "Movie 依赖仅检查目录存在性，未验证视频可解码或可播放；WebM 解码失败时引擎需要 BIK 回退，已存在的 BIK 会一并保留。";
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Warning {
+    OneTimeOnly {
+        file: String,
+    },
+    NumericParameter {
+        file: String,
+        id: String,
+        action: String,
+    },
+    UnknownAction {
+        file: String,
+        id: String,
+        action: String,
+    },
+    InvalidActions {
+        file: String,
+        id: String,
+        reason: String,
+    },
+    InvalidScript {
+        file: String,
+        id: String,
+        key: String,
+    },
+    MoviePresence,
+}
+
+impl Warning {
+    pub fn message(&self) -> String {
+        match self {
+            Self::OneTimeOnly { file } => {
+                tr!(campaign.file_one_time_returns_main_menu, file = file)
+            }
+            Self::NumericParameter { file, id, action } => tr!(
+                campaign.file_actions_id_action_action_uses,
+                file = file,
+                id = id,
+                action = action
+            ),
+            Self::UnknownAction { file, id, action } => tr!(
+                campaign.file_actions_id_unnamed_action_action,
+                file = file,
+                id = id,
+                action = action
+            ),
+            Self::InvalidActions { file, id, reason } => {
+                format!("{file}/Actions/{id}: {}", ra2_map_i18n::text(reason))
+            }
+            Self::InvalidScript { file, id, key } => tr!(
+                campaign.file_id_key_cannot_parse_script,
+                file = file,
+                id = id,
+                key = key
+            ),
+            Self::MoviePresence => tr!(campaign.movie_dependency_checks_verify_catalog).into(),
+        }
+    }
+}
+
+// Keep the dependency report on disk independent of the editor's current language.
+impl Serialize for Warning {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::Chinese);
+        serializer.serialize_str(&self.message())
+    }
+}
 
 /// Match `movie_media::movie_installed`: native builds admit a same-stem
 /// WebM, wasm only BIK. Use catalog presence, never `open_movie` or a payload
@@ -128,7 +195,10 @@ fn audio_dependency_resolved(
     }
 }
 pub fn read_project(path: &Path) -> Result<Project> {
-    ensure!(fs::metadata(path)?.len() < 4 * 1024 * 1024, "项目文件过大");
+    ensure!(
+        fs::metadata(path)?.len() < 4 * 1024 * 1024,
+        tr!(campaign.project_file_too_large)
+    );
     let project: Project = serde_json::from_slice(&fs::read(path)?)?;
     project.validate()?;
     Ok(project)
@@ -145,10 +215,13 @@ pub fn save_project_checked(
 ) -> Result<()> {
     project.validate()?;
     let bytes = serde_json::to_vec_pretty(project)?;
-    ensure!(bytes.len() < 4 * 1024 * 1024, "项目文件过大");
+    ensure!(
+        bytes.len() < 4 * 1024 * 1024,
+        tr!(campaign.project_file_too_large)
+    );
     ensure!(
         crate::editor_io::Stamp::file(path)? == expected,
-        "项目目标文件已改变，请重新读取后保存"
+        tr!(campaign.target_project_file_changed_reload_before)
     );
     let temp = path.with_extension(format!(
         "{}-{}.tmp",
@@ -168,7 +241,7 @@ pub fn save_project_checked(
         drop(file);
         ensure!(
             crate::editor_io::Stamp::file(path)? == expected,
-            "项目目标文件已改变，请重新读取后保存"
+            tr!(campaign.target_project_file_changed_reload_before)
         );
         if expected.is_none() {
             fs::hard_link(&temp, path)?;
@@ -186,12 +259,18 @@ pub fn patch_ini(bytes: &[u8], values: &[(String, String, String)]) -> Result<Ve
     let mut changes = BTreeMap::new();
     let mut append: BTreeMap<String, Vec<(String, Vec<u8>)>> = BTreeMap::new();
     for (s, k, value) in values {
-        ensure!(!value.contains(['\r', '\n', ';']), "INI 值含控制字符");
+        ensure!(
+            !value.contains(['\r', '\n', ';']),
+            tr!(campaign.ini_value_contains_control_characters)
+        );
         let rows: Vec<_> = raw
             .entries(s)
             .filter(|(_, l)| l.key.as_deref() == Some(k))
             .collect();
-        ensure!(rows.len() <= 1, "重复元数据字段 {s}/{k}");
+        ensure!(
+            rows.len() <= 1,
+            tr!(campaign.duplicate_metadata_field_k, s = s, k = k)
+        );
         if let Some((line, _)) = rows.first() {
             changes.insert(*line, Some(value.as_bytes().to_vec()));
         } else {
@@ -214,7 +293,12 @@ pub fn merge_csf(base: &[u8], strings: &BTreeMap<String, String>) -> Result<Vec<
     }
     let mut cursor = 24usize;
     fn word(bytes: &[u8], at: &mut usize) -> Result<u32> {
-        let v = u32::from_le_bytes(bytes.get(*at..*at + 4).context("CSF 截断")?.try_into()?);
+        let v = u32::from_le_bytes(
+            bytes
+                .get(*at..*at + 4)
+                .context(tr!(campaign.csf_file_truncated))?
+                .try_into()?,
+        );
         *at += 4;
         Ok(v)
     }
@@ -222,30 +306,36 @@ pub fn merge_csf(base: &[u8], strings: &BTreeMap<String, String>) -> Result<Vec<
         if base[cursor..].iter().all(|b| *b == 0) {
             break;
         }
-        ensure!(word(base, &mut cursor)? == 0x4c424c20, "CSF 记录标记无效");
+        ensure!(
+            word(base, &mut cursor)? == 0x4c424c20,
+            tr!(campaign.invalid_csf_record_marker)
+        );
         let pairs = word(base, &mut cursor)?;
         let len = word(base, &mut cursor)? as usize;
         cursor = cursor
             .checked_add(len)
             .filter(|n| *n <= base.len())
-            .context("CSF 标签截断")?;
+            .context(tr!(campaign.truncated_csf_label))?;
         for _ in 0..pairs {
             let magic = word(base, &mut cursor)?;
             ensure!(
                 matches!(magic, 0x53545220 | 0x53545257),
-                "CSF 字符串标记无效"
+                tr!(campaign.invalid_csf_string_marker)
             );
             let len = word(base, &mut cursor)? as usize;
             cursor = cursor
-                .checked_add(len.checked_mul(2).context("CSF 长度溢出")?)
+                .checked_add(
+                    len.checked_mul(2)
+                        .context(tr!(campaign.csf_length_overflow))?,
+                )
                 .filter(|n| *n <= base.len())
-                .context("CSF 文本截断")?;
+                .context(tr!(campaign.truncated_csf_text))?;
             if magic == 0x53545257 {
                 let len = word(base, &mut cursor)? as usize;
                 cursor = cursor
                     .checked_add(len)
                     .filter(|n| *n <= base.len())
-                    .context("CSF 扩展截断")?;
+                    .context(tr!(campaign.truncated_csf_extension))?;
             }
         }
     }
@@ -257,7 +347,7 @@ pub fn merge_csf(base: &[u8], strings: &BTreeMap<String, String>) -> Result<Vec<
                 && key.is_ascii()
                 && !key.contains('\0')
                 && !text.contains('\0'),
-            "CSF 标签/文本无效"
+            tr!(campaign.invalid_csf_label_text)
         );
         let units: Vec<_> = text.encode_utf16().collect();
         for n in [0x4c424c20, 1, key.len() as u32] {
@@ -274,12 +364,15 @@ pub fn merge_csf(base: &[u8], strings: &BTreeMap<String, String>) -> Result<Vec<
     for at in [8, 12] {
         let n = u32::from_le_bytes(base[at..at + 4].try_into()?)
             .checked_add(strings.len().try_into()?)
-            .context("CSF 数量溢出")?;
+            .context(tr!(campaign.csf_count_overflow))?;
         out[at..at + 4].copy_from_slice(&n.to_le_bytes());
     }
     let parsed = CsfFile::from_bytes(&out)?;
     for (key, text) in strings {
-        ensure!(parsed.get(key) == Some(text.as_str()), "CSF 回读失败");
+        ensure!(
+            parsed.get(key) == Some(text.as_str()),
+            tr!(campaign.csf_readback_failed)
+        );
     }
     Ok(out)
 }
@@ -291,8 +384,7 @@ pub struct Prepared {
 pub(crate) fn read_bounded(path: &Path) -> Result<Vec<u8>> {
     ensure!(
         fs::metadata(path)?.len() <= 256 * 1024 * 1024,
-        "资源超过 256 MiB：{}",
-        path.display()
+        tr!(campaign.asset_exceeds_256_mib_path, path = path.display())
     );
     Ok(fs::read(path)?)
 }
@@ -352,8 +444,7 @@ pub(crate) fn prepare_with_maps(
             !map.ini
                 .section_or_empty("Basic")
                 .read_bool("MultiplayerOnly", false),
-            "{} 仍标为多人地图",
-            m.file
+            tr!(campaign.file_still_marked_multiplayer_map, file = m.file)
         );
         let roster = vera20k_core::map::houses::parse_house_roster(&map.ini, &[], None);
         let player = map
@@ -362,8 +453,7 @@ pub(crate) fn prepare_with_maps(
             .read_string("Player", "", 64);
         ensure!(
             roster.houses.iter().any(|h| h.name == player),
-            "{} 的 Player 未注册",
-            m.file
+            tr!(campaign.player_not_registered_file, file = m.file)
         );
         for (key, value) in [
             ("UIName", &m.ui_name),
@@ -444,18 +534,17 @@ pub(crate) fn prepare_with_maps(
         if !terminal {
             ensure!(
                 map.basic.skip_map_select == Some(true),
-                "{} 续关须启用 SkipMapSelect；当前发布器生成直接分支目录",
-                m.file
+                tr!(campaign.enable_skip_map_select_file_continue, file = m.file)
             );
             let mut edges = BTreeSet::new();
             for branch in [false, true] {
                 let next = destination(&map.basic, branch)
                     .filter(|s| !s.is_empty())
                     .with_context(|| {
-                        format!(
-                            "{} 缺少 {}",
-                            m.file,
-                            if branch {
+                        tr!(
+                            campaign.file_missing_field,
+                            file = m.file,
+                            field = if branch {
                                 "AltNextScenario"
                             } else {
                                 "NextScenario"
@@ -466,14 +555,22 @@ pub(crate) fn prepare_with_maps(
                     .missions
                     .iter()
                     .position(|m| m.file.eq_ignore_ascii_case(next))
-                    .with_context(|| format!("关卡 {} 引用未打包的 {next}", m.file))?;
+                    .with_context(|| {
+                        tr!(
+                            campaign.mission_file_references_next_which_not,
+                            file = m.file,
+                            next = next
+                        )
+                    })?;
                 if edges.insert(index) {
                     mapsel.push_str(&format!("{}=EDSTAGE{index}\n", edges.len() - 1));
                 }
             }
         }
         if map.basic.one_time_only == Some(true) {
-            warnings.push(format!("{} OneTimeOnly 会返回主界面，不进入下一关", m.file));
+            warnings.push(Warning::OneTimeOnly {
+                file: m.file.clone(),
+            });
         }
     }
     payload.insert("mapselmd.ini".into(), mapsel.into_bytes());
@@ -525,8 +622,9 @@ pub fn audit_resources(
             themes.push(entry);
         }
     }
-    let art =
-        IniFile::from_bytes(lookup(install.manager.ini_roots().art()).context("缺少 artmd.ini")?)?;
+    let art = IniFile::from_bytes(
+        lookup(install.manager.ini_roots().art()).context(tr!(campaign.missing_artmd_ini))?,
+    )?;
     let movies: Vec<_> = art
         .section("Movies")
         .map(|s| s.raw_entries().map(|(_, v)| v.to_string()).collect())
@@ -535,10 +633,12 @@ pub fn audit_resources(
     let audio = if custom_audio {
         Some(
             vera20k_core::assets::audio_bag::AudioIndex::from_idx_bag(
-                lookup("audio.idx").context("缺少 audio.idx")?,
-                lookup("audio.bag").context("缺少 audio.bag")?.to_vec(),
+                lookup("audio.idx").context(tr!(campaign.missing_audio_idx))?,
+                lookup("audio.bag")
+                    .context(tr!(campaign.missing_audio_bag))?
+                    .to_vec(),
             )
-            .context("自定义音频索引无效")?,
+            .context(tr!(campaign.invalid_custom_audio_index))?,
         )
     } else {
         install.manager.load_audio_index()?.map(|a| a.index)
@@ -628,13 +728,24 @@ pub fn audit_resources(
         let doc = MapDocument::new(Baseline::parse(
             payload
                 .get(&m.file.to_ascii_lowercase())
-                .with_context(|| format!("依赖检查缺少地图快照：{}", m.file))?
+                .with_context(|| {
+                    tr!(
+                        campaign.missing_map_snapshot_dependency_check_file,
+                        file = m.file
+                    )
+                })?
                 .clone()
                 .into(),
             map,
         )?);
         for id in mission::ids(&doc, Kind::Trigger) {
-            match mission::decode_list(&doc.ini_text("Actions", &id), false) {
+            // decode_list returns editor-owned diagnostic keys. Keep their original
+            // wording for export and translate them when rendering the report.
+            let actions = {
+                let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::Chinese);
+                mission::decode_list(&doc.ini_text("Actions", &id), false)
+            };
+            match actions {
                 Ok(rows) => {
                     for row in rows {
                         let kind = match row[1].as_str() {
@@ -676,19 +787,28 @@ pub fn audit_resources(
                             };
                             if literal.is_some_and(|v| v.parse::<i32>().is_err()) {
                                 invalid_parameters = true;
-                                warnings.push(format!("{}/Actions/{id}: 动作 {} 的数值参数包含名称，请使用对应资源参数类型", m.file, row[0]));
+                                warnings.push(Warning::NumericParameter {
+                                    file: m.file.clone(),
+                                    id: id.clone(),
+                                    action: row[0].clone(),
+                                });
                             }
                             refs.push((consumed.into(), ordinal_name(consumed, value)));
                         }
                         if mission::schema::opcode(false, row[0].parse().unwrap_or(-1)).is_none() {
-                            warnings.push(format!(
-                                "{}/Actions/{id}: 未具名动作 {} 可能含额外资源依赖",
-                                m.file, row[0]
-                            ));
+                            warnings.push(Warning::UnknownAction {
+                                file: m.file.clone(),
+                                id: id.clone(),
+                                action: row[0].clone(),
+                            });
                         }
                     }
                 }
-                Err(e) => warnings.push(format!("{}/Actions/{id}: {e}", m.file)),
+                Err(e) => warnings.push(Warning::InvalidActions {
+                    file: m.file.clone(),
+                    id,
+                    reason: e.to_string(),
+                }),
             }
         }
         for id in mission::ids(&doc, Kind::Script) {
@@ -698,7 +818,11 @@ pub fn audit_resources(
                 }
                 let row = mission::csv(&String::from_utf8_lossy(&value));
                 if row.len() != 2 {
-                    warnings.push(format!("{}/{id}/{key}: 无法解析脚本资源引用", m.file));
+                    warnings.push(Warning::InvalidScript {
+                        file: m.file.clone(),
+                        id: id.clone(),
+                        key,
+                    });
                     continue;
                 }
                 let kind = match row[0].as_str() {
@@ -759,11 +883,8 @@ pub fn audit_resources(
                                 .into_iter()
                                 .map(|file| (file, false)),
                         );
-                        if !warnings
-                            .iter()
-                            .any(|warning| warning == MOVIE_PRESENCE_WARNING)
-                        {
-                            warnings.push(MOVIE_PRESENCE_WARNING.into());
+                        if !warnings.contains(&Warning::MoviePresence) {
+                            warnings.push(Warning::MoviePresence);
                         }
                     }
                     movie.is_some()
@@ -874,22 +995,31 @@ pub fn audit_map(bytes: &[u8], name: &str, install: &Install) -> Result<Report> 
 /// Install into a new directory against an explicit base installation. Only
 /// base archives, selected process roots and declared file dependencies enter it.
 pub fn install_clean(package: &Path, base: &Path, output: &Path) -> Result<()> {
-    ensure!(!output.exists(), "验收安装目录已存在");
+    ensure!(
+        !output.exists(),
+        tr!(campaign.test_installation_folder_exists)
+    );
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(package.join("manifest.json"))?)?;
     let files = manifest["files_sha256"]
         .as_object()
-        .context("无效发布清单")?;
+        .context(tr!(campaign.invalid_publication_manifest))?;
     let report: serde_json::Value =
         serde_json::from_slice(&fs::read(package.join("dependencies.json"))?)?;
-    ensure!(report["passed"] == true, "发布包依赖未通过");
+    ensure!(
+        report["passed"] == true,
+        tr!(campaign.package_dependency_checks_failed)
+    );
     let mut checked = Vec::new();
     for (name, hash) in files {
         filename(name)?;
         let bytes = read_bounded(&package.join(name))?;
         ensure!(
             Some(vera20k_core::util::sha256::sha256_hex(&bytes).as_str()) == hash.as_str(),
-            "发布文件校验失败：{name}"
+            tr!(
+                campaign.published_file_verification_failed_name,
+                name = name
+            )
         );
         checked.push((name.clone(), bytes));
     }
@@ -918,7 +1048,10 @@ pub fn install_clean(package: &Path, base: &Path, output: &Path) -> Result<()> {
         .into_iter()
         .map(str::to_owned)
         .collect();
-        for d in report["dependencies"].as_array().context("依赖表无效")? {
+        for d in report["dependencies"]
+            .as_array()
+            .context(tr!(campaign.invalid_dependency_table))?
+        {
             if d["kind"] == "File"
                 && let Some(name) = d["name"].as_str()
             {
@@ -949,9 +1082,17 @@ pub fn install_clean(package: &Path, base: &Path, output: &Path) -> Result<()> {
 }
 /// Destination must be new; no user's installation is modified by export.
 pub fn export(prepared: Prepared, output: &Path) -> Result<Report> {
-    ensure!(prepared.report.passed, "资源依赖缺失，请先查看依赖报告");
-    ensure!(!output.exists(), "发布目录已存在，请选择新目录");
-    let parent = output.parent().context("发布目录无父目录")?;
+    ensure!(
+        prepared.report.passed,
+        tr!(campaign.missing_resources_review_dependency_report)
+    );
+    ensure!(
+        !output.exists(),
+        tr!(campaign.publication_folder_exists_choose_new_folder)
+    );
+    let parent = output
+        .parent()
+        .context(tr!(campaign.publication_folder_no_parent_directory))?;
     fs::create_dir_all(parent)?;
     let stage = parent.join(format!(
         ".yr-package-{}-{}",

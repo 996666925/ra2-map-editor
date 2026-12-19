@@ -58,6 +58,7 @@ fn synthetic_scene(part_count: usize) -> Arc<Scene3d> {
             .collect(),
         warnings: (0..160)
             .map(|i| format!("synthetic diagnostic {i}: {}", "detail ".repeat(32)))
+            .map(crate::i18n::Message::Verbatim)
             .collect(),
     })
 }
@@ -176,18 +177,18 @@ fn assert_common_controls(harness: &mut Harness<'_, LayoutState>) {
     let preview = harness.state().preview;
     let canvas = harness.state().browser.canvas_rect.unwrap();
     for label in [
-        tr!("自由三维"),
-        tr!("无光照"),
-        tr!("几何法线"),
-        tr!("透视"),
-        tr!("正交"),
-        tr!("适应视图"),
-        tr!("重置镜头"),
-        tr!("游戏视角"),
-        tr!("等距"),
-        tr!("导出三维视图 PNG…"),
-        tr!("上一帧"),
-        tr!("下一帧"),
+        tr!(model.free_3d),
+        tr!(model.unlit),
+        tr!(model.geometry_normals),
+        tr!(model.perspective),
+        tr!(model.orthographic),
+        tr!(common.fit_view),
+        tr!(model.reset_camera),
+        tr!(model.game_view),
+        tr!(model.isometric),
+        tr!(model.export_3d_view_png),
+        tr!(common.previous_frame),
+        tr!(common.next_frame),
     ] {
         harness.get_by_label(label).scroll_to_me();
         harness.run();
@@ -208,11 +209,11 @@ fn assert_secondary_sliders_fit_width(harness: &Harness<'_, LayoutState>) {
     // Vertical scrolling may hide these controls, but it must never shift
     // their intrinsic horizontal allocations beyond the preview's boundary.
     for label in [
-        tr!("炮塔角度"),
-        tr!("炮管俯仰"),
-        tr!("灯光方向"),
-        tr!("主光强度"),
-        tr!("环境光"),
+        tr!(model.turret_yaw),
+        tr!(model.barrel_pitch),
+        tr!(model.light_direction),
+        tr!(model.main_light_intensity),
+        tr!(model.ambient_light),
     ] {
         let mut count = 0;
         for control in harness.get_all_by_label(label) {
@@ -229,7 +230,7 @@ fn assert_secondary_sliders_fit_width(harness: &Harness<'_, LayoutState>) {
 
 fn open_section(harness: &mut Harness<'_, LayoutState>, label: &str) {
     if harness.query_by_label(label).is_none() {
-        harness.get_by_label(tr!("预览设置")).click();
+        harness.get_by_label(tr!(common.preview_settings)).click();
         harness.run();
     }
     harness.get_by_label(label).scroll_to_me();
@@ -258,20 +259,20 @@ fn viewport_dominates_ordinary_compact_and_high_dpi_layouts_in_both_languages() 
             assert!((harness.ctx.pixels_per_point() - ppp).abs() < 0.001);
             assert_viewport(&harness, min_height);
             if layout_rects(&harness).inspector == egui::Rect::NOTHING {
-                harness.get_by_label(tr!("预览设置")).click();
+                harness.get_by_label(tr!(common.preview_settings)).click();
                 harness.run();
             }
             assert_common_controls(&mut harness);
             assert!(
-                harness.query_by_label(tr!("前视")).is_none(),
+                harness.query_by_label(tr!(model.front)).is_none(),
                 "secondary presets start folded"
             );
-            harness.get_by_label(tr!("下一帧")).scroll_to_me();
+            harness.get_by_label(tr!(common.next_frame)).scroll_to_me();
             harness.run();
-            harness.get_by_label(tr!("下一帧")).click();
+            harness.get_by_label(tr!(common.next_frame)).click();
             harness.run();
             assert_eq!(harness.state().browser.view3d.as_ref().unwrap().frame, 1);
-            harness.get_by_label(tr!("正交")).click();
+            harness.get_by_label(tr!(model.orthographic)).click();
             harness.run();
             assert_eq!(
                 harness
@@ -286,7 +287,7 @@ fn viewport_dominates_ordinary_compact_and_high_dpi_layouts_in_both_languages() 
             );
             assert_viewport(&harness, min_height);
             if layout_rects(&harness).inspector == egui::Rect::NOTHING {
-                harness.get_by_label(tr!("预览设置")).click();
+                harness.get_by_label(tr!(common.preview_settings)).click();
                 harness.run();
             }
             assert_common_controls(&mut harness);
@@ -301,18 +302,18 @@ fn expanded_inspector_long_errors_parts_and_diagnostics_cannot_displace_viewport
         let mut harness = layout_harness(size, ppp, 192);
         harness.run();
         for label in [
-            tr!("相机预设与背景"),
-            tr!("部件与检查光照"),
-            tr!("模型来源与诊断"),
-            tr!("模型依赖"),
+            tr!(model.camera_presets_background),
+            tr!(model.parts_inspection_lighting),
+            tr!(model.model_sources_diagnostics),
+            tr!(model.model_dependencies),
         ] {
             open_section(&mut harness, label);
-            if label == tr!("部件与检查光照") {
+            if label == tr!(model.parts_inspection_lighting) {
                 assert_secondary_sliders_fit_width(&harness);
             }
             assert_viewport(&harness, min_height);
             if layout_rects(&harness).inspector == egui::Rect::NOTHING {
-                harness.get_by_label(tr!("预览设置")).click();
+                harness.get_by_label(tr!(common.preview_settings)).click();
                 harness.run();
             }
             assert_common_controls(&mut harness);
@@ -321,17 +322,17 @@ fn expanded_inspector_long_errors_parts_and_diagnostics_cannot_displace_viewport
         harness.run();
         assert_viewport(&harness, min_height);
         assert_common_controls(&mut harness);
-        harness.get_by_label(tr!("下一帧")).scroll_to_me();
+        harness.get_by_label(tr!(common.next_frame)).scroll_to_me();
         harness.run();
-        harness.get_by_label(tr!("下一帧")).click();
+        harness.get_by_label(tr!(common.next_frame)).click();
         harness.run();
         assert_eq!(harness.state().browser.view3d.as_ref().unwrap().frame, 1);
-        harness.get_by_label(tr!("等距")).click();
+        harness.get_by_label(tr!(model.isometric)).click();
         harness.run();
-        harness.get_by_label(tr!("播放")).click();
+        harness.get_by_label(tr!(common.play)).click();
         harness.run();
         assert!(harness.state().browser.playing);
-        assert!(harness.query_by_label(tr!("暂停")).is_some());
+        assert!(harness.query_by_label(tr!(common.pause)).is_some());
         assert_viewport(&harness, min_height);
     }
 }
@@ -341,7 +342,7 @@ fn bounded_part_list_keeps_last_part_reachable_without_moving_transport_or_canva
     let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
     let mut harness = layout_harness([1024., 768.], 1.25, 192);
     harness.run();
-    open_section(&mut harness, tr!("部件与检查光照"));
+    open_section(&mut harness, tr!(model.parts_inspection_lighting));
     let last = "layout-part-191";
     harness.get_by_label(last).scroll_to_me();
     harness.run();
@@ -366,10 +367,10 @@ fn bounded_part_list_keeps_last_part_reachable_without_moving_transport_or_canva
     assert!(!harness.state().browser.view3d.as_ref().unwrap().visible[191]);
     assert_eq!(harness.state().browser.canvas_rect.unwrap(), before);
     assert_common_controls(&mut harness);
-    open_section(&mut harness, tr!("模型来源与诊断"));
-    harness.get_by_label(tr!("下一帧")).scroll_to_me();
+    open_section(&mut harness, tr!(model.model_sources_diagnostics));
+    harness.get_by_label(tr!(common.next_frame)).scroll_to_me();
     harness.run();
-    harness.get_by_label(tr!("下一帧")).click();
+    harness.get_by_label(tr!(common.next_frame)).click();
     harness.run();
     assert_eq!(harness.state().browser.view3d.as_ref().unwrap().frame, 1);
     assert_viewport(&harness, 350.);
@@ -391,12 +392,12 @@ fn real_browser_chrome_keeps_compact_viewport_dominant_with_scrolled_parts_and_e
             harness.run();
             assert_viewport(&harness, min_height);
             if layout_rects(&harness).inspector == egui::Rect::NOTHING {
-                harness.get_by_label(tr!("预览设置")).click();
+                harness.get_by_label(tr!(common.preview_settings)).click();
                 harness.run();
             }
             assert_common_controls(&mut harness);
-            open_section(&mut harness, tr!("相机预设与背景"));
-            for label in [tr!("地面网格"), tr!("坐标轴")] {
+            open_section(&mut harness, tr!(model.camera_presets_background));
+            for label in [tr!(model.ground_grid), tr!(model.axes)] {
                 harness.get_by_label(label).scroll_to_me();
                 harness.run();
                 let inspector = layout_rects(&harness).inspector;
@@ -414,7 +415,7 @@ fn real_browser_chrome_keeps_compact_viewport_dominant_with_scrolled_parts_and_e
             }
             assert!(!harness.state().browser.view3d.as_ref().unwrap().grid);
             assert!(!harness.state().browser.view3d.as_ref().unwrap().axes);
-            open_section(&mut harness, tr!("部件与检查光照"));
+            open_section(&mut harness, tr!(model.parts_inspection_lighting));
             assert_secondary_sliders_fit_width(&harness);
             let last = "layout-part-191";
             harness.get_by_label(last).scroll_to_me();
@@ -433,19 +434,19 @@ fn real_browser_chrome_keeps_compact_viewport_dominant_with_scrolled_parts_and_e
             harness.run();
             assert!(!harness.state().browser.view3d.as_ref().unwrap().visible[191]);
             assert_viewport(&harness, min_height);
-            open_section(&mut harness, tr!("模型来源与诊断"));
+            open_section(&mut harness, tr!(model.model_sources_diagnostics));
             harness.state_mut().browser.error =
                 Some("synthetic multiline diagnostic\n".repeat(120));
             harness.run();
             assert_viewport(&harness, min_height);
             if layout_rects(&harness).inspector == egui::Rect::NOTHING {
-                harness.get_by_label(tr!("预览设置")).click();
+                harness.get_by_label(tr!(common.preview_settings)).click();
                 harness.run();
             }
             assert_common_controls(&mut harness);
-            harness.get_by_label(tr!("下一帧")).scroll_to_me();
+            harness.get_by_label(tr!(common.next_frame)).scroll_to_me();
             harness.run();
-            harness.get_by_label(tr!("下一帧")).click();
+            harness.get_by_label(tr!(common.next_frame)).click();
             harness.run();
             assert_eq!(harness.state().browser.view3d.as_ref().unwrap().frame, 1);
         }
@@ -458,14 +459,14 @@ fn collapsing_settings_expands_canvas_without_changing_frame_or_camera() {
     h.run();
     let before = assert_viewport(&h, 500.);
     let frame = h.state().browser.view3d.as_ref().unwrap().frame;
-    h.get_by_label(tr!("预览设置")).click();
+    h.get_by_label(tr!(common.preview_settings)).click();
     h.run();
     let after = assert_viewport(&h, 500.);
     assert!(after.width() > before.width() + 200.);
     assert_eq!(before.y_range(), after.y_range());
     assert_eq!(h.state().browser.view3d.as_ref().unwrap().frame, frame);
-    assert!(h.query_by_label(tr!("模型依赖")).is_none());
-    h.get_by_label(tr!("预览设置")).click();
+    assert!(h.query_by_label(tr!(model.model_dependencies)).is_none());
+    h.get_by_label(tr!(common.preview_settings)).click();
     h.run();
     assert_eq!(assert_viewport(&h, 500.), before);
 }
@@ -479,12 +480,12 @@ fn frequent_numeric_property_edits_keep_inspector_controls_stationary() {
         let _language = crate::i18n::enter(language);
         let mut h = layout_harness([1024., 768.], 1., 3);
         h.run();
-        open_section(&mut h, tr!("部件与检查光照"));
-        h.get_by_role_and_label(egui::accesskit::Role::Slider, tr!("灯光方向"))
+        open_section(&mut h, tr!(model.parts_inspection_lighting));
+        h.get_by_role_and_label(egui::accesskit::Role::Slider, tr!(model.light_direction))
             .scroll_to_me();
         h.run();
         let before = h
-            .get_by_role_and_label(egui::accesskit::Role::Slider, tr!("灯光方向"))
+            .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(model.light_direction))
             .rect();
         let canvas = h.state().browser.canvas_rect;
         for (i, value) in [0., 9., -9., 99., -99., 180., -180., 0.]
@@ -501,7 +502,7 @@ fn frequent_numeric_property_edits_keep_inspector_controls_stationary() {
             h.state_mut().browser.preferences.fps = if i % 2 == 0 { 1. } else { 30. };
             h.step();
             let actual = h
-                .get_by_role_and_label(egui::accesskit::Role::Slider, tr!("灯光方向"))
+                .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(model.light_direction))
                 .rect();
             assert!(
                 (before.min - actual.min).length() < 0.75

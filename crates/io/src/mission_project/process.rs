@@ -1,5 +1,6 @@
 //! Shared path handling for external language toolchains.
 
+use ra2_map_i18n::tr;
 use std::path::{Path, PathBuf};
 use std::{
     cell::RefCell,
@@ -36,12 +37,12 @@ impl TaskControl {
         if self.cancelled.load(Ordering::Acquire) {
             Err(io::Error::new(
                 io::ErrorKind::Interrupted,
-                "Extension task cancelled",
+                tr!(scripting.extension_task_cancelled),
             ))
         } else if Instant::now() >= self.deadline {
             Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "Extension task deadline exceeded",
+                tr!(scripting.extension_task_deadline_exceeded),
             ))
         } else {
             Ok(())
@@ -82,9 +83,7 @@ pub(super) fn output(command: &mut Command) -> io::Result<Output> {
     let status = loop {
         control.check()?;
         if stdout.metadata()?.len() > MAX_OUTPUT || stderr.metadata()?.len() > MAX_OUTPUT {
-            return Err(io::Error::other(
-                "Extension compiler output exceeds 8 MiB per stream",
-            ));
+            return Err(io::Error::other(tr!(scripting.compiler_stream_limit)));
         }
         if let Some(status) = process.child.try_wait()? {
             break status;
@@ -99,7 +98,9 @@ pub(super) fn output(command: &mut Command) -> io::Result<Output> {
         let mut bytes = Vec::new();
         file.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_OUTPUT {
-            return Err(io::Error::other("Extension compiler output exceeds 8 MiB"));
+            return Err(io::Error::other(tr!(
+                scripting.extension_compiler_output_exceeds_8_mi
+            )));
         }
         Ok(bytes)
     }
@@ -163,7 +164,9 @@ impl LiveProcess {
                 return Err(io::Error::last_os_error());
             }
             if unsafe { ResumeThread(process.child.main_thread_handle().as_raw_handle()) } != 1 {
-                return Err(io::Error::other("Cannot resume extension compiler"));
+                return Err(io::Error::other(tr!(
+                    scripting.cannot_resume_extension_compiler
+                )));
             }
             Ok(process)
         }
@@ -241,7 +244,7 @@ impl LiveProcess {
                 if Instant::now() >= deadline {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
-                        "Compiler process tree did not exit within 5 seconds",
+                        tr!(scripting.compiler_process_tree_did_not_exit),
                     ));
                 }
                 thread::sleep(Duration::from_millis(10));

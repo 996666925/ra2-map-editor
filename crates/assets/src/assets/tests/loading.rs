@@ -121,7 +121,7 @@ fn partial_palette_requires_animation_preview_before_placement() {
         ("Animations".into(), "CUSTOM".into()),
         crate::sprites::SpritePreview {
             image: None,
-            detail: "prepared without image".into(),
+            detail: ra2_map_i18n::Message::Verbatim("prepared without image".into()),
             voxel: false,
             empty_building_body: false,
             building_shp: None,

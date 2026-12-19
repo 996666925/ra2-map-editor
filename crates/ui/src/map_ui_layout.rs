@@ -88,7 +88,14 @@ impl LayoutIni {
             .filter(|(_, candidate, _)| candidate.eq_ignore_ascii_case(key))
             .map(|(_, key, _)| key)
             .collect();
-        anyhow::ensure!(keys.len() <= 1, "界面字段大小写重复：{section}.{key}");
+        anyhow::ensure!(
+            keys.len() <= 1,
+            tr!(
+                layout.duplicate_interface_field_differing_case,
+                section = section,
+                key = key
+            )
+        );
         doc.set_ini(
             section,
             keys.iter().next().map_or(key, String::as_str),
@@ -188,7 +195,10 @@ impl Draft {
             }
             anyhow::ensure!(
                 section_names.insert(section.to_ascii_lowercase()),
-                "界面节名大小写重复：{section}"
+                tr!(
+                    layout.duplicate_interface_section_differing_case,
+                    section = section
+                )
             );
         }
         let mut names_seen = HashSet::new();
@@ -199,8 +209,10 @@ impl Draft {
                         .source_name
                         .as_deref()
                         .is_some_and(|source| source.eq_ignore_ascii_case(&part.name)),
-                "部件名已被已有界面定义占用：{}",
-                part.name
+                tr!(
+                    layout.existing_interface_definition_uses_name_name,
+                    name = part.name
+                )
             );
             anyhow::ensure!(
                 !part.name.trim().is_empty()
@@ -208,12 +220,14 @@ impl Draft {
                     && part.name.is_ascii()
                     && !part.name.bytes().any(|byte| !byte.is_ascii_graphic()
                         || matches!(byte, b',' | b'[' | b']' | b';' | b'=')),
-                "地图界面部件名无效"
+                tr!(layout.invalid_map_interface_component_name)
             );
             anyhow::ensure!(
                 names_seen.insert(part.name.to_ascii_lowercase()),
-                "地图界面部件名重复：{}",
-                part.name
+                tr!(
+                    layout.duplicate_map_interface_component_name_name,
+                    name = part.name
+                )
             );
             let mut keys = HashSet::new();
             for (key, value) in &part.fields {
@@ -226,15 +240,17 @@ impl Draft {
                 )?;
                 anyhow::ensure!(
                     keys.insert(key.trim().to_ascii_lowercase()),
-                    "部件 {} 的字段重复：{}",
-                    part.name,
-                    key
+                    tr!(
+                        layout.duplicate_field_key_component_name,
+                        name = part.name,
+                        key = key
+                    )
                 );
                 anyhow::ensure!(
                     !value
                         .bytes()
                         .any(|byte| matches!(byte, b'\r' | b'\n' | 0 | b';')),
-                    "INI 字段不能包含换行、NUL 或分号"
+                    tr!(layout.ini_fields_cannot_contain_line_breaks)
                 );
             }
         }
@@ -243,16 +259,20 @@ impl Draft {
         for part in &self.parts {
             anyhow::ensure!(
                 identities.insert(part.name.to_ascii_lowercase()),
-                "地图界面部件名重复：{}",
-                part.name
+                tr!(
+                    layout.duplicate_map_interface_component_name_name,
+                    name = part.name
+                )
             );
             if let Some(source) = &part.source_name
                 && !source.eq_ignore_ascii_case(&part.name)
             {
                 anyhow::ensure!(
                     identities.insert(source.to_ascii_lowercase()),
-                    "部件新名称与原有引用冲突：{}",
-                    part.name
+                    tr!(
+                        layout.new_component_name_conflicts_existing,
+                        name = part.name
+                    )
                 );
             }
         }
@@ -260,12 +280,15 @@ impl Draft {
         for root in &self.roots {
             anyhow::ensure!(
                 roots_seen.insert(root.to_ascii_lowercase()),
-                "地图界面顶层部件重复：{root}"
+                tr!(
+                    layout.duplicate_top_level_map_interface_component,
+                    root = root
+                )
             );
             let part = self.find_part(root);
             anyhow::ensure!(
                 part.is_some_and(|part| part.parent.is_none()),
-                "顶层部件不存在：{root}"
+                tr!(layout.top_level_component_not_found_root, root = root)
             );
         }
         for part in &self.parts {
@@ -273,16 +296,17 @@ impl Draft {
             let group = kind.eq_ignore_ascii_case("Row") || kind.eq_ignore_ascii_case("Column");
             anyhow::ensure!(
                 group || part.children.is_empty(),
-                "只有行或列可以包含子部件：{}",
-                part.name
+                tr!(layout.rows_columns_children_name, name = part.name)
             );
             let mut children_seen = HashSet::new();
             for child in &part.children {
                 anyhow::ensure!(
                     children_seen.insert(child.to_ascii_lowercase()),
-                    "部件 {} 的子部件重复：{}",
-                    part.name,
-                    child
+                    tr!(
+                        layout.duplicate_child_child_component_name,
+                        name = part.name,
+                        child = child
+                    )
                 );
                 let candidate = self.find_part(child);
                 anyhow::ensure!(
@@ -292,9 +316,11 @@ impl Draft {
                             .as_deref()
                             .is_some_and(|parent| self.name_matches(parent, &part.name))
                     }),
-                    "找不到子部件 {}：{}",
-                    part.name,
-                    child
+                    tr!(
+                        layout.component_name_no_child_named_child,
+                        name = part.name,
+                        child = child
+                    )
                 );
             }
             if let Some(parent) = &part.parent {
@@ -307,17 +333,21 @@ impl Draft {
                             .iter()
                             .any(|child| self.name_matches(child, &part.name))
                     }),
-                    "部件 {} 的父组无效：{}",
-                    part.name,
-                    parent
+                    tr!(
+                        layout.invalid_parent_group_parent_component_name,
+                        name = part.name,
+                        parent = parent
+                    )
                 );
             } else {
                 anyhow::ensure!(
                     roots_seen
                         .iter()
                         .any(|root| self.name_matches(root, &part.name)),
-                    "部件未列入地图界面：{}",
-                    part.name
+                    tr!(
+                        layout.component_missing_map_interface_name,
+                        name = part.name
+                    )
                 );
             }
         }
@@ -352,7 +382,7 @@ impl Draft {
             .map(|name| {
                 self.find_part(name)
                     .map(|part| part.name.clone())
-                    .with_context(|| format!("找不到界面部件：{name}"))
+                    .with_context(|| tr!(layout.interface_component_not_found_name, name = name))
             })
             .collect()
     }
@@ -374,28 +404,40 @@ impl Draft {
                 PART_TYPES
                     .iter()
                     .any(|candidate| candidate.eq_ignore_ascii_case(kind)),
-                "部件 {} 的 Type 无效",
-                part.name
+                tr!(layout.invalid_type_component_name, name = part.name)
             );
             if let Some(hold) = field(part, "Hold") {
                 anyhow::ensure!(
                     HOLDS
                         .iter()
                         .any(|candidate| candidate.eq_ignore_ascii_case(hold)),
-                    "部件 {} 的 Hold 无效",
-                    part.name
+                    tr!(layout.invalid_hold_component_name, name = part.name)
                 );
             }
             for key in ["X", "Y", "Width", "Height", "Gap", "Rows", "Columns"] {
                 if let Some(value) = field(part, key) {
-                    let number = value
-                        .parse::<i32>()
-                        .with_context(|| format!("部件 {} 的 {key} 必须是整数", part.name))?;
+                    let number = value.parse::<i32>().with_context(|| {
+                        tr!(
+                            layout.key_integer_component_name,
+                            name = part.name,
+                            key = key
+                        )
+                    })?;
                     if matches!(key, "Width" | "Height" | "Rows" | "Columns") {
-                        anyhow::ensure!(number > 0, "部件 {} 的 {key} 必须大于 0", part.name);
+                        anyhow::ensure!(
+                            number > 0,
+                            tr!(
+                                layout.key_greater_than_0_component_name,
+                                name = part.name,
+                                key = key
+                            )
+                        );
                     }
                     if key == "Gap" {
-                        anyhow::ensure!(number >= 0, "部件 {} 的 Gap 不能为负数", part.name);
+                        anyhow::ensure!(
+                            number >= 0,
+                            tr!(layout.gap_cannot_negative_component_name, name = part.name)
+                        );
                     }
                 }
             }
@@ -404,8 +446,10 @@ impl Draft {
                     ["Command", "Label", "Art"]
                         .iter()
                         .any(|key| field(part, key).is_some_and(|value| !value.is_empty())),
-                    "按钮 {} 至少需要 Command、Label 或 Art",
-                    part.name
+                    tr!(
+                        layout.button_name_requires_command_label_art,
+                        name = part.name
+                    )
                 ),
                 "text" => {
                     let value = field(part, "Value");
@@ -417,16 +461,22 @@ impl Draft {
                         .iter()
                         .any(|known| known.eq_ignore_ascii_case(value)))
                             || label.is_some_and(|label| !label.is_empty()),
-                        "文本 {} 需要有效的 Value 或 Label",
-                        part.name
+                        tr!(
+                            layout.text_component_name_requires_valid_value,
+                            name = part.name
+                        )
                     );
                 }
                 "image" => anyhow::ensure!(
                     field(part, "Art").is_some_and(|value| !value.is_empty()),
-                    "图片 {} 需要 Art",
-                    part.name
+                    tr!(layout.image_name_requires_art, name = part.name)
                 ),
-                "cameogrid" => anyhow::bail!("地图界面不能包含 CameoGrid：{}", part.name),
+                "cameogrid" => {
+                    anyhow::bail!(tr!(
+                        layout.map_interfaces_cannot_contain_cameo_grid,
+                        name = part.name
+                    ))
+                }
                 "row" | "column" => {
                     for child_name in &part.children {
                         let Some(child) = self.parts.iter().find(|candidate| {
@@ -436,15 +486,20 @@ impl Draft {
                                     .as_deref()
                                     .is_some_and(|name| name.eq_ignore_ascii_case(child_name))
                         }) else {
-                            anyhow::bail!("找不到子部件：{}", child_name);
+                            anyhow::bail!(tr!(
+                                layout.child_component_not_found_child,
+                                child = child_name
+                            ));
                         };
                         let child_kind = field(child, "Type").unwrap_or("");
                         anyhow::ensure!(
                             ComponentKind::CHILDREN
                                 .iter()
                                 .any(|kind| child_kind.eq_ignore_ascii_case(kind.name())),
-                            "组 {} 只能包含按钮、文本、图片、状态条或列表",
-                            part.name
+                            tr!(
+                                layout.group_name_contain_buttons_text_images,
+                                name = part.name
+                            )
                         );
                     }
                 }

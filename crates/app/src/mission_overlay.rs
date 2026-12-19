@@ -37,7 +37,7 @@ impl MissionOverlay {
                         at,
                         kind: Kind::CellTag,
                         id,
-                        label: tr!("格子标签 {arg0}", arg0 = String::from_utf8_lossy(&value)),
+                        label: tr!(workspace.cell_tag, arg0 = String::from_utf8_lossy(&value)),
                     });
                 }
             }
@@ -58,7 +58,7 @@ impl MissionOverlay {
                         kind: Kind::Tag,
                         id: tag.clone(),
                         label: tr!(
-                            "{arg0} {arg1} · 标签 {tag}",
+                            workspace.tag_tag,
                             arg0 = crate::labels::field(&record.section),
                             arg1 = record.key,
                             tag = tag

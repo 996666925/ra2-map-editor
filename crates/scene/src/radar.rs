@@ -3,6 +3,7 @@ use crate::map::MapScene;
 use anyhow::Result;
 use egui::{ColorImage, Pos2, Rect};
 use ra2_map_document::document::MapDocument;
+use ra2_map_i18n::tr;
 
 pub struct RadarImage {
     pub image: ColorImage,
@@ -38,7 +39,7 @@ pub fn render(scene: &MapScene, doc: Option<&MapDocument>) -> Result<RadarImage>
     let resolved = scene
         .resolved
         .as_deref()
-        .context("没有可生成地图导航预览的地形")?;
+        .with_context(|| tr!(map.no_terrain_available_map_navigation_preview))?;
     // The editor supports heights 13/14; the engine preview's TMP colour table
     // ends at 12. Saturate only this derived colour input, never authored heights.
     let saturated;
@@ -100,8 +101,8 @@ pub fn render(scene: &MapScene, doc: Option<&MapDocument>) -> Result<RadarImage>
         .map(|w| (w.index as u8, w.rx, w.ry))
         .collect();
     let waypoints = preview::marker_waypoints(&starts);
-    let mut rendered =
-        preview::render_preview(&cells, &waypoints).context("没有可生成地图导航预览的地形")?;
+    let mut rendered = preview::render_preview(&cells, &waypoints)
+        .with_context(|| tr!(map.no_terrain_available_map_navigation_preview))?;
     // Convert the engine's surface origin to the editor's flat canvas frame.
     // Each pair spans 60 world pixels and each row 30. Keep the same integer
     // projection as GenerateTerrainPreview so clicks and annotations stay aligned.

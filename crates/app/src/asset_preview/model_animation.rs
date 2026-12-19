@@ -11,39 +11,39 @@ impl view3d::View3d {
     ) -> Result<()> {
         ensure!(
             self.active_game().is_none(),
-            "Raw GLB animation does not control ART timelines"
+            tr!(model.raw_glb_animation_does_not_control)
         );
         let model = self
             .scene
             .model
             .as_ref()
-            .context("No loaded raw GLB model")?;
+            .context(tr!(model.no_loaded_raw_glb_model))?;
         let clip = self.model_clip.and_then(|i| model.clips.get(i));
         match op {
             Op::SelectClip { clip: selected } => ensure!(
                 selected.is_none_or(|i| (i as usize) < model.clips.len()),
-                "Clip index exceeds actual GLB clips"
+                tr!(model.clip_index_exceeds_actual_glb_clips)
             ),
             Op::Speed { speed } => ensure!(
                 speed.is_finite() && (0.1..=4.).contains(speed),
-                "GLB speed must be finite and 0.1..4"
+                tr!(model.glb_speed_finite_0_1_4)
             ),
             Op::Pause => {}
             _ => {
-                let clip = clip.context("Select a GLB clip before controlling its timeline")?;
+                let clip = clip.context(tr!(model.select_glb_clip_before_controlling_timeline))?;
                 match op {
                     Op::SeekSeconds { seconds } => ensure!(
                         seconds.is_finite()
                             && (clip.time_range[0]..=clip.time_range[1]).contains(seconds),
-                        "Seconds exceed actual clip time range"
+                        tr!(model.seconds_exceed_actual_clip_time_range)
                     ),
                     Op::SeekFrame { frame } => ensure!(
                         (*frame as usize) < clip.frame_times.len(),
-                        "Frame exceeds actual GLB key frames"
+                        tr!(model.frame_exceeds_actual_glb_key_frames)
                     ),
                     Op::Play => ensure!(
                         clip.time_range[1] > clip.time_range[0] && !clip.frame_times.is_empty(),
-                        "Selected GLB clip has no playable time span"
+                        tr!(model.selected_glb_clip_no_playable_time)
                     ),
                     _ => {}
                 }

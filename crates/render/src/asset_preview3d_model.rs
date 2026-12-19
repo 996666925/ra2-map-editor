@@ -17,6 +17,7 @@
 use crate::asset_preview3d::Style3d;
 use glam::{Mat3, Mat4, Vec3, Vec4};
 use ra2_map_assets::preview::model3d::{ModelScene3d, ModelTexture3d};
+use ra2_map_i18n::{Message, deferred};
 use std::{
     collections::BTreeMap,
     num::NonZeroU64,
@@ -255,7 +256,7 @@ pub(super) struct ModelPipeline {
 
 impl ModelPipeline {
     /// No extra features required; run before pipeline/GPU allocation.
-    pub fn check_support(limits: &wgpu::Limits) -> Result<(), String> {
+    pub fn check_support(limits: &wgpu::Limits) -> Result<(), Message> {
         if limits.max_bind_groups < 2
             || limits.max_bind_groups_plus_vertex_buffers < 3
             || limits.max_bindings_per_bind_group < 6
@@ -274,12 +275,14 @@ impl ModelPipeline {
             || limits.max_texture_dimension_2d == 0
             || limits.min_uniform_buffer_offset_alignment == 0
         {
-            return Err("GLB 材质管线超出共享设备的 binding/uniform/vertex/texture 限制".into());
+            return Err(deferred!(
+                render.glb_material_pipeline_exceeds_shared_device
+            ));
         }
         Ok(())
     }
 
-    pub fn new(device: &wgpu::Device) -> Result<Self, String> {
+    pub fn new(device: &wgpu::Device) -> Result<Self, Message> {
         Self::check_support(&device.limits())?;
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("GLB callback-private draw uniform"),
@@ -457,7 +460,7 @@ impl ModelPipeline {
 
     /// Run before cache eviction/upload. Includes every material/image/geometry
     /// allocation and device limit before the first scene GPU allocation.
-    pub fn preflight(scene: &ModelScene3d, limits: &wgpu::Limits) -> Result<ModelBudget, String> {
+    pub fn preflight(scene: &ModelScene3d, limits: &wgpu::Limits) -> Result<ModelBudget, Message> {
         Ok(plan(scene, limits)?.budget)
     }
 
@@ -466,7 +469,7 @@ impl ModelPipeline {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         source: Arc<ModelScene3d>,
-    ) -> Result<GpuModel, String> {
+    ) -> Result<GpuModel, Message> {
         let limits = device.limits();
         let plan = plan(&source, &limits)?;
         let model = &source.model;
@@ -656,7 +659,7 @@ impl ModelPipeline {
         device: &wgpu::Device,
         gpu: &GpuModel,
         frame: &ModelFrame<'_>,
-    ) -> Result<ModelDraw, String> {
+    ) -> Result<ModelDraw, Message> {
         self.prepare_with_materials(device, gpu, frame, &ModelMaterialOptions::default())
     }
 
@@ -670,7 +673,7 @@ impl ModelPipeline {
         gpu: &GpuModel,
         frame: &ModelFrame<'_>,
         material_options: &ModelMaterialOptions,
-    ) -> Result<ModelDraw, String> {
+    ) -> Result<ModelDraw, Message> {
         let game = checked_game_options(frame.style, material_options)?;
         if material_options.aircraft_pose.is_some() && material_options.ground.is_some() {
             return Err("GLB aircraft pose and ground-unit pose are mutually exclusive".into());
@@ -694,11 +697,11 @@ impl ModelPipeline {
                     || !frame.ambient.is_finite()
                     || !(0.0..=64.0).contains(&frame.ambient)))
         {
-            return Err("GLB 相机、灯光或采样时间无效".into());
+            return Err(deferred!(render.invalid_glb_camera_lighting_sample_time));
         }
         let vp = Mat4::from_cols_array_2d(&frame.view_projection);
         if !vp.determinant().is_finite() || vp.determinant() == 0.0 {
-            return Err("GLB 相机矩阵不可逆".into());
+            return Err(deferred!(render.glb_camera_matrix_not_invertible));
         }
         let instance_table = if let Some(frames) = frame.game_frames {
             let metadata = gpu
@@ -959,7 +962,7 @@ impl ModelPipeline {
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < MAX_PREPARED_DRAWS).then_some(n + 1)
             })
-            .map_err(|_| "GLB 同场景待提交绘制已达 8 份预算上限")?;
+            .map_err(|_| deferred!(render.glb_scene_maximum_8_pending_draws))?;
         let slot = DrawSlot(gpu.slots.clone());
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("GLB callback-private camera and inverse-transpose node poses"),
@@ -1445,7 +1448,7 @@ fn validate_material(material: &ModelMaterial) -> Result<(), String> {
     Ok(())
 }
 
-fn plan(scene: &ModelScene3d, limits: &wgpu::Limits) -> Result<UploadPlan, String> {
+fn plan(scene: &ModelScene3d, limits: &wgpu::Limits) -> Result<UploadPlan, Message> {
     ModelPipeline::check_support(limits)?;
     let game_count = scene.game.as_ref().map_or(0, |game| game.instances.len());
     let instance_count = scene.instances.len().max(game_count);

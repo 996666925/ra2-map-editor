@@ -15,12 +15,12 @@ impl MapManagement {
     pub(super) fn layer_commands(&mut self, commands: &[LayerCommand]) -> Result<()> {
         ensure!(
             self.open && !self.apply_requested,
-            "Open an idle composition workspace first"
+            tr!(map.open_multiple_maps_wait_any_active)
         );
         let mut workspace = self
             .workspace
             .as_ref()
-            .context("No composition workspace")?
+            .context(tr!(map.multiple_maps_not_open))?
             .fork();
         let mut selected = self.selected;
         let mut changed = false;
@@ -29,19 +29,19 @@ impl MapManagement {
                 LayerCommand::Select(index) => {
                     ensure!(
                         *index < workspace.pieces.len(),
-                        "Layer index does not exist"
+                        tr!(map.specified_layer_does_not_exist)
                     );
                     selected = *index;
                 }
                 LayerCommand::Offset { index, value } => {
                     ensure!(
                         value.iter().all(|v| (-1024..=1024).contains(v)),
-                        "Layer offset must be within -1024..1024"
+                        tr!(map.layer_offsets_between_1024_1024)
                     );
                     let piece = workspace
                         .pieces
                         .get_mut(*index)
-                        .context("Layer index does not exist")?;
+                        .context(tr!(map.specified_layer_does_not_exist))?;
                     if piece.offset != *value {
                         piece.offset = *value;
                         changed = true;
@@ -52,12 +52,12 @@ impl MapManagement {
                         (1..=120).contains(&name.chars().count())
                             && !name.trim().is_empty()
                             && name.chars().all(|c| !c.is_control()),
-                        "Layer name must contain 1..120 printable characters"
+                        tr!(map.layer_names_contain_1_120_printable)
                     );
                     let piece = workspace
                         .pieces
                         .get_mut(*index)
-                        .context("Layer index does not exist")?;
+                        .context(tr!(map.specified_layer_does_not_exist))?;
                     if piece.name != *name {
                         piece.name = name.clone();
                         changed = true;
@@ -66,7 +66,7 @@ impl MapManagement {
                 LayerCommand::Remove(index) => {
                     ensure!(
                         *index > 0 && *index < workspace.pieces.len(),
-                        "Cannot remove base layer or a missing layer"
+                        tr!(map.cannot_remove_base_map_missing_layer)
                     );
                     workspace.pieces.remove(*index);
                     selected = if selected > *index {
@@ -82,7 +82,7 @@ impl MapManagement {
                             && *to > 0
                             && *index < workspace.pieces.len()
                             && *to < workspace.pieces.len(),
-                        "Reorder must keep the base layer first"
+                        tr!(map.base_map_stay_first_reordering_layers)
                     );
                     if index != to {
                         let piece = workspace.pieces.remove(*index);

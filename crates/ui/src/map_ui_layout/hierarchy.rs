@@ -6,13 +6,13 @@ const LAST_SELECTION: &str = "map-interface-hierarchy-last-selection";
 
 fn kind_label(kind: &str) -> &str {
     match kind.to_ascii_lowercase().as_str() {
-        "button" => tr!("按钮"),
-        "text" => tr!("文本"),
-        "image" => tr!("图片"),
-        "bar" => tr!("状态条"),
-        "list" => tr!("列表"),
-        "row" => tr!("行容器"),
-        "column" => tr!("列容器"),
+        "button" => tr!(layout.button),
+        "text" => tr!(layout.text),
+        "image" => tr!(layout.image),
+        "bar" => tr!(layout.bar),
+        "list" => tr!(layout.list),
+        "row" => tr!(layout.row_container),
+        "column" => tr!(layout.column),
         _ => kind,
     }
 }
@@ -57,35 +57,35 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
     }
 
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(tr!("组件层级")).strong());
+        ui.label(egui::RichText::new(tr!(common.component_hierarchy)).strong());
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 ui.menu_button("⋯", |ui| {
-                    if ui.button(tr!("展开全部组件")).clicked() {
+                    if ui.button(tr!(layout.expand_all_components)).clicked() {
                         action = Some(Action::ExpandAll(true));
                         ui.close();
                     }
-                    if ui.button(tr!("折叠全部组件")).clicked() {
+                    if ui.button(tr!(layout.collapse_all_components)).clicked() {
                         action = Some(Action::ExpandAll(false));
                         ui.close();
                     }
                 })
                 .response
-                .accessible_name(tr!("组件层级选项"))
-                .on_hover_text(tr!("展开或折叠全部组件"));
-                ui.menu_button(tr!("添加组件"), |ui| {
+                .accessible_name(tr!(layout.hierarchy_options))
+                .on_hover_text(tr!(layout.expand_collapse_all_components));
+                ui.menu_button(tr!(layout.add_component), |ui| {
                     let parent = selected.filter(|&index| {
                         field(&draft.parts[index], "Type").is_some_and(|kind| {
                             kind.eq_ignore_ascii_case("Row") || kind.eq_ignore_ascii_case("Column")
                         })
                     });
                     let kinds = if parent.is_some() {
-                        ui.label(tr!("添加到选中容器"));
+                        ui.label(tr!(layout.add_selected_container));
                         ComponentKind::CHILDREN.as_slice()
                     } else {
-                        ui.label(tr!("添加到界面"));
+                        ui.label(tr!(layout.add_interface));
                         ComponentKind::ALL.as_slice()
                     };
                     for &kind in kinds {
@@ -103,7 +103,7 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
                     }
                 })
                 .response
-                .accessible_name(tr!("添加组件"));
+                .accessible_name(tr!(layout.add_component));
             },
         );
     });
@@ -123,14 +123,14 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
             [(ui.available_width() - reserve).max(0.0), 26.0],
             egui::TextEdit::singleline(&mut filter)
                 .desired_width(0.0)
-                .hint_text(tr!("搜索名称或类型")),
+                .hint_text(tr!(layout.search_name_type)),
         )
-        .accessible_name(tr!("搜索组件"));
+        .accessible_name(tr!(layout.search_components));
         if !filter.is_empty()
             && ui
                 .add_sized([24.0, 26.0], egui::Button::new("×"))
-                .accessible_name(tr!("清除组件搜索"))
-                .on_hover_text(tr!("清除搜索"))
+                .accessible_name(tr!(layout.clear_component_search))
+                .on_hover_text(tr!(common.clear_search))
                 .clicked()
         {
             filter.clear();
@@ -177,12 +177,12 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
                 egui::vec2(ui.available_width(), 26.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.label(tr!("界面（顶层）"));
+                    ui.label(tr!(layout.interface_root));
                 },
             );
             drop_zone(ui, draft, root.response.rect, DropTarget::Root, &mut drop);
             if draft.parts.is_empty() {
-                ui.add(egui::Label::new(tr!("尚无组件，点击上方添加组件。")).wrap());
+                ui.add(egui::Label::new(tr!(layout.no_components_yet_use_add_component)).wrap());
                 return;
             }
             let mut visited = HashSet::new();
@@ -205,7 +205,7 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
                 }
             }
             if visible_rows.is_empty() {
-                ui.label(tr!("没有匹配的组件"));
+                ui.label(tr!(layout.no_matching_components));
             }
             // The unused viewport is a root drop target, not scrollable content.
             // Keep the empty drop target out of scroll content measurements.
@@ -245,20 +245,20 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
         });
     ui.separator();
     if let Some(index) = pending_index {
-        let message = format!("{} {}", tr!("删除整个子树？"), draft.parts[index].name);
+        let message = format!("{} {}", tr!(layout.delete_subtree), draft.parts[index].name);
         ui.add(egui::Label::new(&message).truncate())
             .on_hover_text(message);
         ui.horizontal(|ui| {
             if ui
-                .button(tr!("确认删除"))
-                .accessible_name(tr!("确认删除组件子树"))
+                .button(tr!(layout.confirm_deletion))
+                .accessible_name(tr!(layout.confirm_subtree_deletion))
                 .clicked()
             {
                 confirmed_delete = Some(index);
             }
             if ui
-                .button(tr!("取消"))
-                .accessible_name(tr!("取消删除组件"))
+                .button(tr!(common.cancel))
+                .accessible_name(tr!(layout.cancel_component_deletion))
                 .clicked()
             {
                 ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
@@ -269,15 +269,15 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
         for (column, label, name, hint) in [
             (
                 0,
-                tr!("复制"),
-                tr!("复制组件"),
-                tr!("复制组件及其子组件（Ctrl+D）"),
+                tr!(common.copy),
+                tr!(layout.duplicate_component),
+                tr!(layout.duplicate_component_children_ctrl_d),
             ),
             (
                 1,
-                tr!("删除"),
-                tr!("删除组件"),
-                tr!("删除组件；含子组件时需要确认（Del）"),
+                tr!(common.delete),
+                tr!(layout.delete_component),
+                tr!(layout.delete_component_confirm_children_del),
             ),
         ] {
             let ui = &mut columns[column];
@@ -452,9 +452,9 @@ fn branch(
                     .accessible_name(format!(
                         "{} {}",
                         if expanded {
-                            tr!("折叠组件")
+                            tr!(layout.collapse_component)
                         } else {
-                            tr!("展开组件")
+                            tr!(layout.expand_component)
                         },
                         part.name
                     ))
@@ -469,7 +469,7 @@ fn branch(
             let title = format!(
                 "{} · {}",
                 if part.name.is_empty() {
-                    tr!("未命名组件")
+                    tr!(layout.unnamed_component)
                 } else {
                     &part.name
                 },
@@ -481,7 +481,7 @@ fn branch(
                     egui::Button::selectable(
                         *selected == Some(index),
                         if part.name.is_empty() {
-                            tr!("未命名组件")
+                            tr!(layout.unnamed_component)
                         } else {
                             &part.name
                         },
@@ -490,7 +490,7 @@ fn branch(
                     .sense(egui::Sense::click_and_drag())
                     .truncate(),
                 )
-                .accessible_name(format!("{} {}", tr!("选择组件"), part.name))
+                .accessible_name(format!("{} {}", tr!(layout.select_component), part.name))
                 .on_hover_text(&title)
                 .on_hover_cursor(egui::CursorIcon::Grab);
             if depth > 0 {
@@ -546,7 +546,7 @@ fn branch(
             }
             response.context_menu(|ui| {
                 if group {
-                    ui.menu_button(tr!("添加子组件"), |ui| {
+                    ui.menu_button(tr!(layout.add_child_component), |ui| {
                         for kind in leaf_kinds() {
                             if ui.button(kind_label(kind.name())).clicked() {
                                 *action = Some(Action::AddChild(index, kind));
@@ -558,16 +558,20 @@ fn branch(
                 }
                 for (label, enabled, candidate) in [
                     (
-                        tr!("上移组件"),
+                        tr!(layout.move_component_up),
                         previous_sibling(draft, index).is_some(),
                         Action::Move(index, -1),
                     ),
                     (
-                        tr!("下移组件"),
+                        tr!(layout.move_component_down),
                         next_sibling(draft, index).is_some(),
                         Action::Move(index, 1),
                     ),
-                    (tr!("复制组件"), true, Action::Duplicate(index)),
+                    (
+                        tr!(layout.duplicate_component),
+                        true,
+                        Action::Duplicate(index),
+                    ),
                 ] {
                     if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
                         *action = Some(candidate);
@@ -576,11 +580,15 @@ fn branch(
                 }
                 ui.separator();
                 let label = if part.children.is_empty() {
-                    tr!("删除组件")
+                    tr!(layout.delete_component)
                 } else {
-                    tr!("删除组件及其子组件…")
+                    tr!(layout.delete_component_children)
                 };
-                if ui.button(label).accessible_name(tr!("删除组件")).clicked() {
+                if ui
+                    .button(label)
+                    .accessible_name(tr!(layout.delete_component))
+                    .clicked()
+                {
                     *action = Some(Action::Remove(index));
                     ui.close();
                 }

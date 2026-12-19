@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -102,21 +103,31 @@ impl MapResources {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error).with_context(|| sidecar.display().to_string()),
         };
-        Self::load(file, map)
-            .map(Some)
-            .with_context(|| format!("读取地图资源配置：{}", sidecar.display()))
+        Self::load(file, map).map(Some).with_context(|| {
+            tr!(
+                assets.reading_map_resource_settings_path,
+                path = sidecar.display()
+            )
+        })
     }
 
     /// Relative map paths are anchored to the imported configuration file.
     pub fn import(path: &Path) -> Result<Self> {
-        Self::load(File::open(path)?, path)
-            .with_context(|| format!("导入资源配置：{}", path.display()))
+        Self::load(File::open(path)?, path).with_context(|| {
+            tr!(
+                assets.importing_resource_settings_path,
+                path = path.display()
+            )
+        })
     }
 
     fn load(file: File, anchor: &Path) -> Result<Self> {
         let mut bytes = Vec::new();
         file.take(65537).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= 65536, "资源配置文件超过 64 KiB");
+        ensure!(
+            bytes.len() <= 65536,
+            tr!(assets.resource_settings_file_exceeds_64_ki)
+        );
         serde_json::from_slice::<Self>(&bytes)?.resolved(anchor)
     }
 
@@ -146,7 +157,12 @@ impl MapResources {
         if result.is_err() {
             let _ = fs::remove_file(temp);
         }
-        result.with_context(|| format!("保存地图资源配置：{}", sidecar.display()))
+        result.with_context(|| {
+            tr!(
+                assets.saving_map_resource_settings_path,
+                path = sidecar.display()
+            )
+        })
     }
 
     /// Exact portable sidecar representation, shared by GUI and prepared publication.
@@ -154,7 +170,10 @@ impl MapResources {
         let mut resources = self.clone().resolved(map)?;
         resources.relativize_lists(map)?;
         let bytes = serde_json::to_vec_pretty(&resources)?;
-        ensure!(bytes.len() <= 65536, "资源配置文件超过 64 KiB");
+        ensure!(
+            bytes.len() <= 65536,
+            tr!(assets.resource_settings_file_exceeds_64_ki)
+        );
         Ok(bytes)
     }
     /// Frozen publication uses a resolved destination which may not exist yet.
@@ -167,7 +186,10 @@ impl MapResources {
         Ok(bytes)
     }
     pub fn validate_stored(bytes: &[u8]) -> Result<()> {
-        ensure!(bytes.len() <= 65536, "资源配置文件超过 64 KiB");
+        ensure!(
+            bytes.len() <= 65536,
+            tr!(assets.resource_settings_file_exceeds_64_ki)
+        );
         serde_json::from_slice::<Self>(bytes)?.validate()
     }
     /// Serialize one map-local directory before its file command creates it.
@@ -197,15 +219,17 @@ impl MapResources {
             .chain(&mut resources.low_priority)
         {
             if item.base == PathBase::Map && item.path != directory {
-                item.path = parent
-                    .join(&item.path)
-                    .canonicalize()
-                    .with_context(|| format!("找不到地图素材：{}", item.path.display()))?;
+                item.path = parent.join(&item.path).canonicalize().with_context(|| {
+                    tr!(assets.map_asset_not_found_path, path = item.path.display())
+                })?;
             }
         }
         resources.relativize_lists(map)?;
         let bytes = serde_json::to_vec_pretty(&resources)?;
-        ensure!(bytes.len() <= 65536, "资源配置文件超过 64 KiB");
+        ensure!(
+            bytes.len() <= 65536,
+            tr!(assets.resource_settings_file_exceeds_64_ki)
+        );
         Ok(bytes)
     }
 
@@ -213,7 +237,12 @@ impl MapResources {
         let sidecar = Self::sidecar(map);
         match fs::remove_file(&sidecar) {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-            result => result.with_context(|| format!("移除地图资源配置：{}", sidecar.display())),
+            result => result.with_context(|| {
+                tr!(
+                    assets.removing_map_resource_settings_path,
+                    path = sidecar.display()
+                )
+            }),
         }
     }
 }

@@ -322,7 +322,7 @@ fn audio_real_installation_catalog_and_bag_audit() -> Result<()> {
             "missing_formats_are_verified": false,
             "pcm_retention": "one decoded response at a time; report retains metadata only",
         },
-        "catalog_truncated": backend.catalog.truncated, "catalog_notes": backend.catalog.notes,
+        "catalog_truncated": backend.catalog.truncated, "catalog_notes": backend.catalog.notes.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "limits": {
             "max_cached_bytes": limits.max_cached_bytes,
             "max_input_bytes": limits.audio.max_input_bytes,

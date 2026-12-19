@@ -1,4 +1,5 @@
 //! Application worker: compose resource decode, scene construction and GPU preparation.
+use crate::i18n::tr;
 use anyhow::{Context, Result};
 use eframe::{egui, egui_wgpu};
 use ra2_map_assets::assets::Install;
@@ -47,7 +48,7 @@ impl MapCreation {
             Self::PreparedSnapshot { bytes, .. } => {
                 anyhow::ensure!(
                     bytes.len() <= ra2_map_document::source::MAX_SOURCE_BYTES,
-                    "Recovery map exceeds 32 MiB"
+                    tr!(workspace.recovery_map_exceeds_32_mib)
                 );
                 Ok(())
             }
@@ -168,6 +169,7 @@ enum LoaderRequest {
     Map(Box<MapRequest>),
 }
 struct MapRequest {
+    language: crate::i18n::Language,
     generation: u64,
     directory: PathBuf,
     name: String,
@@ -253,6 +255,7 @@ impl MapLoader {
                     let request = match request {
                         LoaderRequest::Map(request) => *request,
                         LoaderRequest::Preload { generation, directory } => {
+                            let _language = crate::i18n::enter(crate::i18n::selected(&ctx));
                             let cancelled = || {
                                 preload_worker.load(Ordering::Acquire) != generation
                             };
@@ -315,7 +318,11 @@ impl MapLoader {
                             continue;
                         }
                     };
-                    let MapRequest {generation, directory, name, input, snapshot, new_map,profile,reuse_base_revision} = request;
+                    let MapRequest {
+                        generation, directory, name, input, snapshot, new_map,
+                        profile, reuse_base_revision, language,
+                    } = request;
+                    let _language = crate::i18n::enter(language);
                     let created = new_map.is_some();
                     let saved_snapshot = snapshot.clone();
                     let cancelled=||current.load(Ordering::Acquire)!=generation;
@@ -327,7 +334,7 @@ impl MapLoader {
                         let _ = progress_tx.send(LoadProgress {generation,stage});
                         ctx.request_repaint();
                     };
-                    stage("读取游戏资源…");
+                    stage(crate::i18n::source!(workspace.reading_game_assets));
                     let mut applied_resources = None;
                     let mut decoding = None;
                     let result = (|| {
@@ -387,19 +394,19 @@ impl MapLoader {
                         prewarmed = false;
                         timings.resources_ms = started.elapsed().as_secs_f64()*1000.;
                         decoding = Some(Instant::now());
-                        stage("解析地图与地形图像…");
+                        stage(crate::i18n::source!(workspace.parsing_map_terrain_images));
                         let install=&mut cached.as_mut().unwrap().1;
                         let recovery_dialect = new_map.as_ref().and_then(|creation|match creation { MapCreation::PreparedSnapshot {reads_ares,..} => *reads_ares, _=>None });
                         let scene = if let Some(options) = new_map {
                             let bytes = match options {
                                 MapCreation::Blank(options, _) => {
-                                    stage("生成空白地图…");
+                                    stage(crate::i18n::source!(workspace.generating_blank_map));
                                     options.bytes()?
                                 },
                                 MapCreation::Random(options, _) => ra2_map_scene::random_map::generate(install, &options, &cancelled, &stage)?,
                                 MapCreation::PreparedSnapshot { bytes, .. } => bytes.to_vec(),
                             };
-                            load_scene_bytes_interactive_controlled(install, &name, "新建地图".into(), bytes, Instant::now(),profile,&cancelled)?
+                            load_scene_bytes_interactive_controlled(install, &name, crate::i18n::source!(map.new_map).into(), bytes, Instant::now(),profile,&cancelled)?
                         } else if let Some(snapshot)=snapshot {
                             let attempt = if let Some((old,before,old_profile))=&previous {
                                 if *old_profile==profile {
@@ -439,12 +446,18 @@ impl MapLoader {
                                     snapshot_serialize_ms = serializing.elapsed().as_secs_f64() * 1000.;
                                     bytes
                                 };
-                                let mut scene = load_scene_bytes_interactive_controlled(install,&name,"编辑快照".into(),bytes,Instant::now(),profile,&cancelled)?;
+                                let mut scene = load_scene_bytes_interactive_controlled(install,&name,crate::i18n::source!(workspace.editing_snapshot).into(),bytes,Instant::now(),profile,&cancelled)?;
                                 scene.refresh_metrics.snapshot_serialize_ms = snapshot_serialize_ms;
                                 scene
                             }
-                        }else{load_scene_input_interactive_controlled(install, input.as_ref().context("Map input is missing")?,&cancelled)?};
-                        anyhow::ensure!(recovery_dialect.is_none_or(|ares| ares==scene.source.reads_ares), "Recovery INI dialect differs from the active resources");
+                        } else {
+                            let input = input.as_ref().context(tr!(workspace.map_input_missing))?;
+                            load_scene_input_interactive_controlled(install, input, &cancelled)?
+                        };
+                        anyhow::ensure!(
+                            recovery_dialect.is_none_or(|ares| ares == scene.source.reads_ares),
+                            tr!(workspace.recovery_ini_dialect_differs_active)
+                        );
                         timings.scene_refresh = scene.refresh_metrics;
                         Ok(scene)
                     })();
@@ -463,7 +476,7 @@ impl MapLoader {
                             capture_gpu_stats(&mut timings, gpu, true);
                             return Some(Ok(gpu.clone()));
                         }
-                        stage("准备地形图集与 GPU 管线…");
+                        stage(crate::i18n::source!(workspace.preparing_terrain_atlases_gpu_pipelines));
                         let preparing = Instant::now();
                         let updated = previous_gpu.as_ref().filter(|_|timings.incremental_scene && previous.as_ref().is_some_and(|(old,_,_)| old.resolved_terrain_is_shared(scene))).and_then(|gpu|gpu.updated_records(&state.device,&state.queue,scene));
                         let prepared = if let Some(gpu)=updated {
@@ -563,7 +576,7 @@ impl MapLoader {
                 generation,
                 directory,
             })
-            .context("地图线程已退出")
+            .context(tr!(workspace.map_loader_stopped))
     }
     pub fn cancel_resource_preload(&self) {
         self.preload_generation.fetch_add(1, Ordering::AcqRel);
@@ -607,6 +620,7 @@ impl MapLoader {
         self.latest.store(generation, Ordering::Release);
         self.requests
             .send(LoaderRequest::Map(Box::new(MapRequest {
+                language: crate::i18n::selected_language(),
                 generation,
                 directory,
                 name,
@@ -616,7 +630,7 @@ impl MapLoader {
                 profile: Default::default(),
                 reuse_base_revision: false,
             })))
-            .context("地图线程已退出")
+            .context(tr!(workspace.map_loader_stopped))
     }
     pub fn preview_profile(
         &self,
@@ -651,6 +665,7 @@ impl MapLoader {
         self.latest.store(generation, Ordering::Release);
         self.requests
             .send(LoaderRequest::Map(Box::new(MapRequest {
+                language: crate::i18n::selected_language(),
                 generation,
                 directory,
                 input: Some(Self::input_for_name(name.clone())),
@@ -660,7 +675,7 @@ impl MapLoader {
                 profile,
                 reuse_base_revision,
             })))
-            .context("地图线程已退出")
+            .context(tr!(workspace.map_loader_stopped))
     }
     pub fn create(
         &self,
@@ -674,6 +689,7 @@ impl MapLoader {
         self.latest.store(generation, Ordering::Release);
         self.requests
             .send(LoaderRequest::Map(Box::new(MapRequest {
+                language: crate::i18n::selected_language(),
                 generation,
                 directory,
                 name,
@@ -683,7 +699,7 @@ impl MapLoader {
                 profile: Default::default(),
                 reuse_base_revision: false,
             })))
-            .context("地图线程已退出")
+            .context(tr!(workspace.map_loader_stopped))
     }
 }
 

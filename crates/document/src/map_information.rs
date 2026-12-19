@@ -7,6 +7,7 @@
 //! MultiplayerOnly is the editor's existing mission/skirmish classification.
 use crate::document::MapDocument;
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::{source, tr};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,12 +31,12 @@ impl Group {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Listing => "基本信息",
-            Self::Environment => "资源与场景规则",
-            Self::Special => "特殊规则",
-            Self::Campaign => "单人任务与战役流程",
-            Self::Media => "音乐与过场动画",
-            Self::Multiplayer => "多人开局默认值",
+            Self::Listing => source!(settings.basic_information),
+            Self::Environment => source!(settings.resources_scenario_rules),
+            Self::Special => source!(settings.special_rules),
+            Self::Campaign => source!(settings.missions_campaign_flow),
+            Self::Media => source!(settings.music_movies),
+            Self::Multiplayer => source!(settings.multiplayer_defaults),
         }
     }
 }
@@ -89,171 +90,303 @@ const fn multiplayer(key: &'static str, label: &'static str, kind: Kind) -> Fiel
 // Name/Author and MaxPlayers/start waypoints remain owned by the existing
 // map-information controls. NewINIFormat is structural, never a metadata edit.
 pub const FIELDS: &[Field] = &[
-    basic(Group::Listing, "Briefing", "地图说明", Kind::Briefing),
-    basic(Group::Listing, "GameMode", "适用游戏模式", Kind::Text(255)),
+    basic(
+        Group::Listing,
+        "Briefing",
+        source!(settings.map_description),
+        Kind::Briefing,
+    ),
+    basic(
+        Group::Listing,
+        "GameMode",
+        source!(settings.allowed_game_modes),
+        Kind::Text(255),
+    ),
     basic(
         Group::Listing,
         "MinPlayers",
-        "最低玩家人数",
+        source!(settings.minimum_players),
         Kind::Integer(2, crate::new_map::MAX_PLAYERS as i32),
     ),
-    basic(Group::Listing, "Official", "标记为官方地图", Kind::Boolean),
-    basic(Group::Listing, "MultiplayerOnly", "多人地图", Kind::Boolean),
+    basic(
+        Group::Listing,
+        "Official",
+        source!(settings.mark_official_map),
+        Kind::Boolean,
+    ),
+    basic(
+        Group::Listing,
+        "MultiplayerOnly",
+        source!(settings.multiplayer_map),
+        Kind::Boolean,
+    ),
     basic(
         Group::Environment,
         "TiberiumGrowthEnabled",
-        "允许矿石生长机制",
+        source!(settings.enable_ore_growth_system),
         Kind::Boolean,
     ),
     Field {
         group: Group::Environment,
         section: "Map",
         key: "VeraIce",
-        label: "使用 VERA 可破裂冰面",
+        label: source!(settings.use_vera_breakable_ice),
         kind: Kind::Boolean,
     },
     basic(
         Group::Environment,
         "IceGrowthEnabled",
-        "允许冰层生长",
+        source!(settings.enable_ice_growth),
         Kind::Boolean,
     ),
     basic(
         Group::Environment,
         "VeinGrowthEnabled",
-        "允许藤蔓生长",
+        source!(settings.enable_vein_growth),
         Kind::Boolean,
     ),
     basic(
         Group::Environment,
         "TiberiumDeathToVisceroid",
-        "矿石致死生成变异体（Ares）",
+        source!(settings.ore_deaths_spawn_visceroids_ares),
         Kind::Boolean,
     ),
-    basic(Group::Environment, "FreeRadar", "免费雷达", Kind::Boolean),
+    basic(
+        Group::Environment,
+        "FreeRadar",
+        source!(settings.free_radar),
+        Kind::Boolean,
+    ),
     basic(
         Group::Environment,
         "FillSilos",
-        "开局填满矿仓",
+        source!(settings.fill_silos_start),
         Kind::Boolean,
     ),
     basic(
         Group::Environment,
         "TrainCrate",
-        "火车携带箱子",
+        source!(settings.trains_carry_crates),
         Kind::Boolean,
     ),
     basic(
         Group::Environment,
         "TruckCrate",
-        "卡车携带箱子",
+        source!(settings.trucks_carry_crates),
         Kind::Boolean,
     ),
     basic(
         Group::Environment,
         "IgnoreGlobalAITriggers",
-        "忽略全局 AI 触发器",
+        source!(settings.ignore_global_ai_triggers),
         Kind::Boolean,
     ),
-    special("MCVDeploy", "开局展开基地车"),
-    special("InitialVeteran", "初始作战单位精英化"),
-    special("TiberiumGrows", "矿石变密"),
-    special("TiberiumSpreads", "矿石向邻格扩散"),
-    special("DestroyableBridges", "桥梁可摧毁"),
-    special("Inert", "禁止世界伤害"),
-    special("FogOfWar", "特殊规则战争迷雾"),
-    special("HarvesterImmune", "矿车免于自动索敌"),
-    basic(Group::Campaign, "Player", "任务玩家所属方", Kind::Text(19)),
+    special("MCVDeploy", source!(settings.deploy_starting_mcvs)),
+    special(
+        "InitialVeteran",
+        source!(settings.elite_starting_combat_units),
+    ),
+    special("TiberiumGrows", source!(settings.ore_grows_denser)),
+    special(
+        "TiberiumSpreads",
+        source!(settings.ore_spreads_adjacent_cells),
+    ),
+    special("DestroyableBridges", source!(settings.destroyable_bridges)),
+    special("Inert", source!(settings.disable_world_damage)),
+    special("FogOfWar", source!(settings.special_rule_fog_war)),
+    special(
+        "HarvesterImmune",
+        source!(settings.exclude_harvesters_automatic_targeting),
+    ),
+    basic(
+        Group::Campaign,
+        "Player",
+        source!(settings.mission_player_house),
+        Kind::Text(19),
+    ),
     basic(
         Group::Campaign,
         "HomeCell",
-        "初始视野航点",
+        source!(settings.initial_camera_waypoint),
         Kind::Integer(0, i32::MAX),
     ),
     basic(
         Group::Campaign,
         "AltHomeCell",
-        "备用初始视野航点",
+        source!(settings.alternate_camera_waypoint),
         Kind::Integer(0, i32::MAX),
     ),
     basic(
         Group::Campaign,
         "NextScenario",
-        "下一任务地图",
+        source!(settings.next_mission_map),
         Kind::Text(259),
     ),
     basic(
         Group::Campaign,
         "AltNextScenario",
-        "备用下一任务地图",
+        source!(settings.alternate_next_mission_map),
         Kind::Text(259),
     ),
     basic(
         Group::Campaign,
         "TimerInherit",
-        "继承上一任务计时器",
+        source!(settings.inherit_previous_mission_timer),
         Kind::Boolean,
     ),
     basic(
         Group::Campaign,
         "CarryOverMoney",
-        "继承资金比例",
+        source!(settings.money_carry_over_fraction),
         Kind::Fraction,
     ),
     basic(
         Group::Campaign,
         "CarryOverCap",
-        "继承资金上限",
+        source!(settings.money_carry_over_cap),
         Kind::Integer(-1, i32::MAX),
     ),
-    basic(Group::Campaign, "SkipScore", "跳过任务评分", Kind::Boolean),
+    basic(
+        Group::Campaign,
+        "SkipScore",
+        source!(settings.skip_mission_score),
+        Kind::Boolean,
+    ),
     basic(
         Group::Campaign,
         "EndOfGame",
-        "胜利后结束战役",
+        source!(settings.end_campaign_victory),
         Kind::Boolean,
     ),
     basic(
         Group::Campaign,
         "OneTimeOnly",
-        "胜利后返回主菜单",
+        source!(settings.return_menu_victory),
         Kind::Boolean,
     ),
     basic(
         Group::Campaign,
         "SkipMapSelect",
-        "跳过战役选图",
+        source!(settings.skip_campaign_map_selection),
         Kind::Boolean,
     ),
-    basic(Group::Media, "Theme", "开局音乐", Kind::Text(127)),
-    basic(Group::Media, "Intro", "开场动画", Kind::Text(127)),
-    basic(Group::Media, "Brief", "简报动画", Kind::Text(127)),
-    basic(Group::Media, "Action", "任务开始动画", Kind::Text(127)),
-    basic(Group::Media, "Win", "胜利动画", Kind::Text(127)),
-    basic(Group::Media, "Lose", "失败动画", Kind::Text(127)),
-    basic(Group::Media, "PostScore", "评分后动画", Kind::Text(127)),
-    basic(Group::Media, "PreMapSelect", "选图前动画", Kind::Text(127)),
-    multiplayer("Bases", "开局有基地车", Kind::Boolean),
-    multiplayer("Money", "开局资金默认值", Kind::Integer(0, i32::MAX)),
+    basic(
+        Group::Media,
+        "Theme",
+        source!(settings.starting_theme),
+        Kind::Text(127),
+    ),
+    basic(
+        Group::Media,
+        "Intro",
+        source!(settings.intro_movie),
+        Kind::Text(127),
+    ),
+    basic(
+        Group::Media,
+        "Brief",
+        source!(settings.briefing_movie),
+        Kind::Text(127),
+    ),
+    basic(
+        Group::Media,
+        "Action",
+        source!(settings.mission_start_movie),
+        Kind::Text(127),
+    ),
+    basic(
+        Group::Media,
+        "Win",
+        source!(settings.victory_movie),
+        Kind::Text(127),
+    ),
+    basic(
+        Group::Media,
+        "Lose",
+        source!(settings.defeat_movie),
+        Kind::Text(127),
+    ),
+    basic(
+        Group::Media,
+        "PostScore",
+        source!(settings.post_score_movie),
+        Kind::Text(127),
+    ),
+    basic(
+        Group::Media,
+        "PreMapSelect",
+        source!(settings.pre_map_selection_movie),
+        Kind::Text(127),
+    ),
+    multiplayer("Bases", source!(settings.start_mcvs), Kind::Boolean),
     multiplayer(
-        "UnitCount",
-        "开局部队数量默认值",
+        "Money",
+        source!(settings.default_starting_credits),
         Kind::Integer(0, i32::MAX),
     ),
-    multiplayer("TechLevel", "科技等级默认值", Kind::Integer(0, 10)),
-    multiplayer("GameSpeed", "游戏速度默认值", Kind::Speed),
-    multiplayer("BridgeDestruction", "多人桥梁可摧毁", Kind::Boolean),
-    multiplayer("Shroud", "开局黑幕", Kind::Boolean),
-    multiplayer("TiberiumGrows", "多人矿石生长", Kind::Boolean),
-    multiplayer("Crates", "随机箱子", Kind::Boolean),
-    multiplayer("HarvesterTruce", "矿车停战", Kind::Boolean),
-    multiplayer("MultiEngineer", "多工程师占领", Kind::Boolean),
-    multiplayer("AllyChangeAllowed", "允许修改结盟", Kind::Boolean),
-    multiplayer("ShortGame", "快速游戏", Kind::Boolean),
-    multiplayer("SuperWeaponsAllowed", "允许超级武器", Kind::Boolean),
-    multiplayer("BuildOffAlly", "允许依附盟友建造", Kind::Boolean),
-    multiplayer("FogOfWar", "多人战争迷雾", Kind::Boolean),
-    multiplayer("MCVRedeploys", "允许重新部署基地车", Kind::Boolean),
+    multiplayer(
+        "UnitCount",
+        source!(settings.default_starting_unit_count),
+        Kind::Integer(0, i32::MAX),
+    ),
+    multiplayer(
+        "TechLevel",
+        source!(settings.default_tech_level),
+        Kind::Integer(0, 10),
+    ),
+    multiplayer(
+        "GameSpeed",
+        source!(settings.default_game_speed),
+        Kind::Speed,
+    ),
+    multiplayer(
+        "BridgeDestruction",
+        source!(settings.multiplayer_bridge_destruction),
+        Kind::Boolean,
+    ),
+    multiplayer("Shroud", source!(settings.initial_shroud), Kind::Boolean),
+    multiplayer(
+        "TiberiumGrows",
+        source!(settings.multiplayer_ore_growth),
+        Kind::Boolean,
+    ),
+    multiplayer("Crates", source!(common.random_crates), Kind::Boolean),
+    multiplayer(
+        "HarvesterTruce",
+        source!(settings.harvester_truce),
+        Kind::Boolean,
+    ),
+    multiplayer(
+        "MultiEngineer",
+        source!(settings.multi_engineer_capture),
+        Kind::Boolean,
+    ),
+    multiplayer(
+        "AllyChangeAllowed",
+        source!(settings.allow_alliance_changes),
+        Kind::Boolean,
+    ),
+    multiplayer("ShortGame", source!(playtest.short_game), Kind::Boolean),
+    multiplayer(
+        "SuperWeaponsAllowed",
+        source!(settings.allow_superweapons),
+        Kind::Boolean,
+    ),
+    multiplayer(
+        "BuildOffAlly",
+        source!(settings.build_off_allies),
+        Kind::Boolean,
+    ),
+    multiplayer(
+        "FogOfWar",
+        source!(settings.multiplayer_fog_war),
+        Kind::Boolean,
+    ),
+    multiplayer(
+        "MCVRedeploys",
+        source!(settings.allow_mcv_redeployment),
+        Kind::Boolean,
+    ),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -279,12 +412,15 @@ impl Draft {
 
     /// Preserve existing Mod/legacy values; validate only deliberate changes.
     pub fn validate(&self, original: &Self) -> Result<()> {
-        ensure!(self.values.len() == FIELDS.len(), "地图信息字段不完整");
+        ensure!(
+            self.values.len() == FIELDS.len(),
+            tr!(settings.map_information_fields_incomplete)
+        );
         for field in FIELDS {
             let value = self
                 .values
                 .get(&(field.section, field.key))
-                .context("缺少地图信息字段")?;
+                .context(tr!(settings.map_information_field_missing))?;
             if Some(value) == original.values.get(&(field.section, field.key)) {
                 continue;
             }
@@ -296,23 +432,34 @@ impl Draft {
                 !value.contains(';')
                     && !value.chars().any(|c| c.is_control()
                         && !(matches!(field.kind, Kind::Briefing) && matches!(c, '\n' | '\r'))),
-                "{}包含不支持的分号或控制字符",
-                field.label
+                tr!(
+                    settings.field_contains_unsupported_semicolon_control,
+                    field = ra2_map_i18n::text(field.label)
+                )
             );
             match field.kind {
                 Kind::Boolean => ensure!(
                     matches!(value, "yes" | "no"),
-                    "{}须为开启、关闭或默认",
-                    field.label
+                    tr!(
+                        settings.field_off_default,
+                        field = ra2_map_i18n::text(field.label)
+                    )
                 ),
                 Kind::Integer(min, max) => {
-                    let number = value
-                        .parse::<i32>()
-                        .with_context(|| format!("{}须为整数", field.label))?;
+                    let number = value.parse::<i32>().with_context(|| {
+                        tr!(
+                            settings.field_integer,
+                            field = ra2_map_i18n::text(field.label)
+                        )
+                    })?;
                     ensure!(
                         (min..=max).contains(&number),
-                        "{}须在 {min}～{max} 之间",
-                        field.label
+                        tr!(
+                            settings.field_between_min_max,
+                            field = ra2_map_i18n::text(field.label),
+                            min = min,
+                            max = max
+                        )
                     );
                 }
                 Kind::Fraction => {
@@ -320,20 +467,30 @@ impl Draft {
                         / if value.ends_with('%') { 100. } else { 1. };
                     ensure!(
                         number.is_finite() && (0.0..=1.0).contains(&number),
-                        "继承资金比例须在 0～1 或 0%～100% 之间"
+                        tr!(settings.money_carryover_ratio_between_0_1)
                     );
                 }
-                Kind::Text(max) => ensure!(value.len() <= max, "{}最多 {max} 字节", field.label),
+                Kind::Text(max) => ensure!(
+                    value.len() <= max,
+                    tr!(
+                        settings.field_cannot_exceed_max_bytes,
+                        field = ra2_map_i18n::text(field.label),
+                        max = max
+                    )
+                ),
                 Kind::Briefing => {
-                    ensure!(value.chars().count() <= 2000, "地图说明最多 2000 个字符")
+                    ensure!(
+                        value.chars().count() <= 2000,
+                        tr!(settings.map_description_cannot_exceed_2000)
+                    )
                 }
                 Kind::Speed => {
                     let speed = value
                         .parse::<u8>()
-                        .context("游戏速度须为 0～6 或 8（90 帧）")?;
+                        .context(tr!(settings.game_speed_0_6_8_90))?;
                     ensure!(
                         vera20k_core::sim::game_options::is_selectable_game_speed(speed),
-                        "游戏速度须为 0～6 或 8（90 帧）"
+                        tr!(settings.game_speed_0_6_8_90)
                     );
                 }
             }
@@ -353,7 +510,10 @@ impl Draft {
                 "[Basic]\nMaxPlayers={maximum}\n"
             ));
             let max = ini.section_or_empty("Basic").read_int("MaxPlayers", -1);
-            ensure!(max < 2 || min <= max, "最低玩家人数不能超过出生点数量");
+            ensure!(
+                max < 2 || min <= max,
+                tr!(settings.minimum_player_count_cannot_exceed_number)
+            );
         }
         doc.atomic(|doc| {
             for field in FIELDS {

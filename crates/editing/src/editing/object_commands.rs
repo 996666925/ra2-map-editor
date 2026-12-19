@@ -10,10 +10,15 @@ pub(crate) fn move_records(
     auto_walls: bool,
 ) -> Result<()> {
     let ids: BTreeSet<_> = proposed.iter().map(|(id, _)| *id).collect();
-    ensure!(ids.len() == proposed.len(), "Duplicate object identities");
+    ensure!(
+        ids.len() == proposed.len(),
+        tr!(editing.duplicate_object_ids)
+    );
     let mut terrain_ids = Vec::new();
     for (id, _) in proposed {
-        let original = doc.record(*id).context("Object no longer exists")?;
+        let original = doc
+            .record(*id)
+            .context(tr!(editing.object_no_longer_exists))?;
         if original.section == "Terrain" {
             terrain_ids.push(*id);
         }
@@ -23,7 +28,9 @@ pub(crate) fn move_records(
     let mut walls = BTreeSet::new();
     if auto_walls {
         for (id, record) in proposed {
-            let original = doc.record(*id).context("Object no longer exists")?;
+            let original = doc
+                .record(*id)
+                .context(tr!(editing.object_no_longer_exists))?;
             for record in [original, record] {
                 if record.section == "Structures" {
                     walls.extend(placement::footprint(scene, record)?);
@@ -55,7 +62,7 @@ pub(crate) fn copy_record(
 ) -> Result<u64> {
     ensure!(
         record.section != "Waypoints",
-        "Use the waypoint command or region copy for waypoints"
+        tr!(editing.create_waypoints_waypoint_tool_copy_them)
     );
     placement::validate(
         doc,
@@ -86,7 +93,9 @@ pub(crate) fn delete_records(
 ) -> Result<()> {
     let mut walls = BTreeSet::new();
     for id in ids {
-        let record = doc.record(*id).context("Object no longer exists")?;
+        let record = doc
+            .record(*id)
+            .context(tr!(editing.object_no_longer_exists))?;
         if auto_walls && record.section == "Structures" {
             walls.extend(placement::footprint(scene, record)?);
         }

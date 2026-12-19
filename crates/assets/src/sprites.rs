@@ -4,6 +4,7 @@ use crate::{
     catalog::Catalog,
 };
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::{LocalizedString, Message, deferred, tr};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -49,7 +50,7 @@ impl SpritePlan {
 #[derive(Clone)]
 pub struct SpritePreview {
     pub image: Option<Arc<DecodedImage>>,
-    pub detail: String,
+    pub detail: Message,
     pub voxel: bool,
     pub(crate) empty_building_body: bool,
     pub(crate) building_shp: Option<String>,
@@ -236,7 +237,10 @@ impl SpritePalette {
                 && preview.empty_building_body
             {
                 let image = object.image(0);
-                preview.detail = format!("{} · 建筑附属图层", image.info.name);
+                preview.detail = deferred!(
+                    assets.name_building_attachment_layer,
+                    name = image.info.name
+                );
                 preview.image = Some(image.clone());
             }
         }
@@ -495,7 +499,10 @@ impl<'a> PicturePairPreflight<'a> {
                 ]
             })
             .unwrap_or([picture.width, picture.height]);
-        ensure!(canvas[0] > 0 && canvas[1] > 0, "PictureSize 不能为空");
+        ensure!(
+            canvas[0] > 0 && canvas[1] > 0,
+            tr!(assets.picture_size_cannot_empty)
+        );
         let scale = picture.width / canvas[0];
         ensure!(
             scale > 0
@@ -503,11 +510,13 @@ impl<'a> PicturePairPreflight<'a> {
                 && scale == picture.height / canvas[1]
                 && canvas[0].checked_mul(scale) == Some(picture.width)
                 && canvas[1].checked_mul(scale) == Some(picture.height),
-            "Picture 的尺寸 {}x{} 不是 PictureSize={}x{} 的整数倍",
-            picture.width,
-            picture.height,
-            canvas[0],
-            canvas[1]
+            tr!(
+                assets.picture_dimensions_width_x_height_multiple,
+                width = picture.width,
+                height = picture.height,
+                w = canvas[0],
+                h = canvas[1]
+            )
         );
         let mut decoded_bytes = picture_budget_add(
             picture_budget_add(source_bytes, scratch_bytes)?,
@@ -553,10 +562,21 @@ impl PictureDecoder {
         section: &str,
         id: &str,
     ) -> Result<Self> {
-        let (art_section, declaration) = picture_declaration(catalog, section, id)
-            .with_context(|| format!("[{section}] {id} 没有 Picture= 美术声明"))?;
-        Self::read_declared(install, catalog, art_section, id, declaration)?
-            .with_context(|| format!("找不到 {id} 的 Picture={} 文件", declaration.file))
+        let (art_section, declaration) =
+            picture_declaration(catalog, section, id).with_context(|| {
+                deferred!(
+                    assets.section_id_no_picture_art_declaration,
+                    section = section,
+                    id = id
+                )
+            })?;
+        Self::read_declared(install, catalog, art_section, id, declaration)?.with_context(|| {
+            deferred!(
+                assets.file_not_found_id_picture_file,
+                id = id,
+                file = declaration.file
+            )
+        })
     }
 
     /// A missing named main image is optional; invalid parents, selected
@@ -598,9 +618,9 @@ impl PictureDecoder {
         let bytes = install
             .manager
             .get_ref(&name)
-            .with_context(|| format!("读取 {id} 的 Picture {name} 失败"))?;
+            .with_context(|| deferred!(assets.cannot_read_picture_name_id, id = id, name = name))?;
         let picture = PictureFrames::decode(bytes)
-            .with_context(|| format!("解析 Picture 文件 {name} 失败"))?;
+            .with_context(|| deferred!(assets.failed_parse_picture_file_name, name = name))?;
         let canvas = declaration
             .size
             .map(|size| {
@@ -610,7 +630,10 @@ impl PictureDecoder {
                 ]
             })
             .unwrap_or([picture.width, picture.height]);
-        ensure!(canvas[0] > 0 && canvas[1] > 0, "PictureSize 不能为空");
+        ensure!(
+            canvas[0] > 0 && canvas[1] > 0,
+            deferred!(assets.picture_size_cannot_empty)
+        );
         let scale_x = picture.width / canvas[0];
         let scale_y = picture.height / canvas[1];
         ensure!(
@@ -618,12 +641,14 @@ impl PictureDecoder {
                 && scale_x <= 8
                 && scale_x == scale_y
                 && [picture.width, picture.height] == [canvas[0] * scale_x, canvas[1] * scale_x],
-            "Picture {} 的尺寸 {}x{} 不是 PictureSize={}x{} 的整数倍",
-            name,
-            picture.width,
-            picture.height,
-            canvas[0],
-            canvas[1]
+            deferred!(
+                assets.picture_name_dimensions_width_x_height,
+                name = name,
+                width = picture.width,
+                height = picture.height,
+                w = canvas[0],
+                h = canvas[1]
+            )
         );
         let mask_name = name
             .rsplit_once('.')
@@ -636,16 +661,18 @@ impl PictureDecoder {
             let bytes = install
                 .manager
                 .get_ref(&name)
-                .with_context(|| format!("读取 Picture 遮罩 {name} 失败"))?;
+                .with_context(|| deferred!(assets.cannot_read_picture_mask_name, name = name))?;
             let mask = PictureFrames::decode(bytes)
-                .with_context(|| format!("解析 Picture 遮罩 {name} 失败"))?;
+                .with_context(|| deferred!(assets.picture_mask_parse_failed, name = name))?;
             ensure!(
                 mask.width == picture.width
                     && mask.height == picture.height
                     && mask.frames.len() == picture.frames.len(),
-                "Picture 遮罩 {} 与图片 {} 的尺寸或帧数不匹配",
-                name,
-                declaration.file
+                deferred!(
+                    assets.picture_mask_mask_image_file_differ,
+                    mask = name,
+                    file = declaration.file
+                )
             );
             Ok::<_, anyhow::Error>(mask)
         })
@@ -675,8 +702,14 @@ impl PictureDecoder {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self> {
         check_picture_cancelled(cancelled)?;
-        let (art_section, declaration) = picture_declaration(catalog, section, id)
-            .with_context(|| format!("[{section}] {id} 没有 Picture= 美术声明"))?;
+        let (art_section, declaration) =
+            picture_declaration(catalog, section, id).with_context(|| {
+                tr!(
+                    assets.section_id_no_picture_art_declaration,
+                    section = section,
+                    id = id
+                )
+            })?;
         Self::read_declared_bounded(
             install,
             catalog,
@@ -686,7 +719,13 @@ impl PictureDecoder {
             budget,
             cancelled,
         )?
-        .with_context(|| format!("找不到 {id} 的 Picture={} 文件", declaration.file))
+        .with_context(|| {
+            tr!(
+                assets.file_not_found_id_picture_file,
+                id = id,
+                file = declaration.file
+            )
+        })
     }
 
     /// A Picture building's BibShape/Buildup names NAME.png beside its own
@@ -754,8 +793,14 @@ impl PictureDecoder {
         let picture = install
             .manager
             .resolve_ref_bounded(&name, read_limit.min(PICTURE_SOURCE_FILE_MAX))
-            .with_context(|| format!("读取 {id} 的 Picture {name} 超过预算或失败"))?
-            .with_context(|| format!("Picture {name} 预检前不可用"))?;
+            .with_context(|| {
+                tr!(
+                    assets.reading_picture_name_id_failed_exceeded,
+                    id = id,
+                    name = name
+                )
+            })?
+            .with_context(|| tr!(assets.picture_name_unavailable_preflight, name = name))?;
         check_picture_cancelled(cancelled)?;
         let remaining = read_limit
             .checked_sub(picture.bytes.len())
@@ -767,8 +812,15 @@ impl PictureDecoder {
                 let asset = install
                     .manager
                     .resolve_ref_bounded(name, remaining.min(PICTURE_SOURCE_FILE_MAX))
-                    .with_context(|| format!("读取 Picture 遮罩 {name} 超过预算或失败"))?
-                    .with_context(|| format!("Picture 遮罩 {name} 预检前不可用"))?;
+                    .with_context(|| {
+                        tr!(
+                            assets.reading_picture_mask_name_failed_exceeded,
+                            name = name
+                        )
+                    })?
+                    .with_context(|| {
+                        tr!(assets.picture_mask_name_unavailable_preflight, name = name)
+                    })?;
                 check_picture_cancelled(cancelled)?;
                 Ok::<_, anyhow::Error>(asset)
             })
@@ -792,15 +844,19 @@ impl PictureDecoder {
             .context("Picture decoded budget exceeded")?;
         check_picture_cancelled(cancelled)?;
         let decoded = PictureFrames::decode(preflight.picture_bytes.as_ref())
-            .with_context(|| format!("解析 Picture 文件 {name} 失败"))?;
+            .with_context(|| tr!(assets.failed_parse_picture_file_name, name = name))?;
         check_picture_cancelled(cancelled)?;
         let decoded_mask = preflight
             .mask_bytes
             .as_deref()
             .map(|bytes| {
                 check_picture_cancelled(cancelled)?;
-                let decoded = PictureFrames::decode(bytes)
-                    .with_context(|| format!("解析 Picture 遮罩 {mask_name:?} 失败"))?;
+                let decoded = PictureFrames::decode(bytes).with_context(|| {
+                    tr!(
+                        assets.picture_mask_parse_failed,
+                        name = format!("{mask_name:?}")
+                    )
+                })?;
                 check_picture_cancelled(cancelled)?;
                 Ok::<_, anyhow::Error>(decoded)
             })
@@ -857,7 +913,13 @@ impl PictureDecoder {
         let scale_x = *scale;
         let frame_rgba = picture
             .shrunk_region(frame, scale_x, *canvas)
-            .with_context(|| format!("Picture {name} 帧 {frame} 越界"))?;
+            .with_context(|| {
+                deferred!(
+                    assets.picture_name_frame_frame_out_range,
+                    name = name,
+                    frame = frame
+                )
+            })?;
         let mut left = canvas[0];
         let mut top = canvas[1];
         let mut right = 0;
@@ -1006,9 +1068,11 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
     if picture_declaration(catalog, section, id).is_some() {
         return match decode_picture_frame(install, catalog, section, id, 0) {
             Ok(image) => SpritePreview {
-                detail: format!(
-                    "{} · Picture 帧 {} / {}",
-                    image.info.name, image.info.index, image.info.count
+                detail: deferred!(
+                    assets.name_picture_frame_index_count,
+                    name = image.info.name,
+                    index = image.info.index,
+                    count = image.info.count
                 ),
                 image: Some(Arc::new(image)),
                 voxel: false,
@@ -1017,7 +1081,14 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
             },
             Err(error) => SpritePreview {
                 image: None,
-                detail: format!("Picture 美术不可用：{error:#}"),
+                // Cache the full chain while its deferred contexts are available.
+                // Changing the UI language must never reopen or decode the asset.
+                detail: Message::Localized(LocalizedString::new(|| {
+                    tr!(
+                        assets.picture_art_unavailable_error,
+                        error = format!("{error:#}")
+                    )
+                })),
                 voxel: false,
                 empty_building_body: section == "Structures",
                 building_shp: None,
@@ -1025,13 +1096,20 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
         };
     }
     if voxel && catalog.art.resolve_declared_model(id, &image).is_some() {
-        return match crate::map_sprites::model_frames(install, catalog, id, &image)
-            .and_then(|mut frames| frames.drain(..1).next().context("模型没有可见帧"))
-        {
+        return match crate::map_sprites::model_frames(install, catalog, id, &image).and_then(
+            |frames| {
+                frames
+                    .into_iter()
+                    .next()
+                    .context(deferred!(assets.model_no_visible_frames))
+            },
+        ) {
             Ok(image) => SpritePreview {
-                detail: format!(
-                    "{} · Model 帧 {} / {}",
-                    image.info.name, image.info.index, image.info.count
+                detail: deferred!(
+                    assets.name_model_frame_index_count,
+                    name = image.info.name,
+                    index = image.info.index,
+                    count = image.info.count
                 ),
                 image: Some(image),
                 voxel: true,
@@ -1040,7 +1118,12 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
             },
             Err(error) => SpritePreview {
                 image: None,
-                detail: format!("Model 美术不可用：{error:#}"),
+                detail: Message::Localized(LocalizedString::new(|| {
+                    tr!(
+                        assets.model_art_unavailable_error,
+                        error = format!("{error:#}")
+                    )
+                })),
                 voxel: true,
                 empty_building_body: section == "Structures",
                 building_shp: None,
@@ -1126,7 +1209,9 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
         .map(Some)
     } else {
         selected
-            .context(format!("未找到图像：{}", candidates.join(" / ")))
+            .with_context(|| {
+                deferred!(assets.image_not_found_names, names = candidates.join(" / "))
+            })
             .and_then(|name| {
                 if section == "Structures" {
                     let source = install.manager.resolve_ref(name);
@@ -1187,13 +1272,21 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
     };
     match loaded {
         Ok(Some(image)) => SpritePreview {
-            detail: format!(
-                "{} · 帧 {} / {}{}",
-                image.info.name,
-                image.info.index,
-                image.info.count,
-                if voxel { " · 静态体素预览" } else { "" }
-            ),
+            detail: if voxel {
+                deferred!(
+                    assets.name_frame_index_count_static_voxel,
+                    name = image.info.name,
+                    index = image.info.index,
+                    count = image.info.count
+                )
+            } else {
+                deferred!(
+                    assets.name_frame_index_count,
+                    name = image.info.name,
+                    index = image.info.index,
+                    count = image.info.count
+                )
+            },
             image: Some(Arc::new(image)),
             voxel,
             empty_building_body: false,
@@ -1201,14 +1294,17 @@ fn preview(install: &Install, catalog: &Catalog, section: &str, id: &str) -> Spr
         },
         Ok(None) => SpritePreview {
             image: None,
-            detail: format!("{} 没有可见帧", selected.map_or("SHP", String::as_str)),
+            detail: deferred!(
+                assets.name_no_visible_frames,
+                name = selected.map_or("SHP", String::as_str)
+            ),
             voxel,
             empty_building_body: section == "Structures",
             building_shp,
         },
         Err(error) => SpritePreview {
             image: None,
-            detail: format!("{error:#}"),
+            detail: Message::Localized(LocalizedString::new(|| format!("{error:#}"))),
             voxel,
             empty_building_body: false,
             building_shp,
@@ -1308,7 +1404,7 @@ fn decode_shp(install: &Install, name: &str, palette: &Palette) -> Result<Option
     let source = install
         .manager
         .resolve_ref(name)
-        .context("图像资源不可读取")?;
+        .context(deferred!(assets.cannot_read_image_asset))?;
     let bytes = source.bytes;
     let count = usize::from(ShpFile::frame_count_from_bytes(bytes)?);
     for index in 0..count {
@@ -1326,12 +1422,17 @@ fn decode_shp(install: &Install, name: &str, palette: &Palette) -> Result<Option
 }
 pub(crate) fn shp_frame_dimensions(bytes: &[u8], index: usize) -> Result<[u32; 2]> {
     let count = usize::from(ShpFile::frame_count_from_bytes(bytes)?);
-    ensure!(index < count, "SHP 帧越界");
+    ensure!(index < count, deferred!(assets.shp_frame_out_range));
     let offset = 8 + index * 24 + 4;
-    let size = bytes.get(offset..offset + 4).context("SHP 帧头截断")?;
+    let size = bytes
+        .get(offset..offset + 4)
+        .context(deferred!(assets.truncated_shp_frame_header))?;
     let width = u32::from(u16::from_le_bytes([size[0], size[1]]));
     let height = u32::from(u16::from_le_bytes([size[2], size[3]]));
-    ensure!(width * height <= 4 * 1024 * 1024, "SHP 帧尺寸无效");
+    ensure!(
+        width * height <= 4 * 1024 * 1024,
+        deferred!(assets.invalid_shp_frame_dimensions)
+    );
     Ok([width, height])
 }
 
@@ -1344,10 +1445,10 @@ pub(crate) fn decode_shp_frame(
     let source = install
         .manager
         .resolve_ref(name)
-        .context("图像资源不可读取")?;
+        .context(deferred!(assets.cannot_read_image_asset))?;
     let bytes = source.bytes;
     let [width, height] = shp_frame_dimensions(bytes, index)?;
-    ensure!(width > 0 && height > 0, "SHP 帧为空");
+    ensure!(width > 0 && height > 0, deferred!(assets.empty_shp_frame));
     let indices = ShpFile::decode_frame(bytes, index)?;
     let word = |offset| u16::from_le_bytes([bytes[offset], bytes[offset + 1]]);
     let count = usize::from(ShpFile::frame_count_from_bytes(bytes)?);

@@ -146,7 +146,10 @@ impl Editor {
                 section,
                 "Structures" | "Units" | "Infantry" | "Aircraft" | "Terrain" | "Smudge"
             ),
-            "Unsupported placement section"
+            tr!(
+                editing.unsupported_object_category_placement,
+                section = section
+            )
         );
         ensure!(
             scene
@@ -154,11 +157,11 @@ impl Editor {
                 .object_types
                 .get(section)
                 .is_some_and(|ids| ids.iter().any(|id| id == type_id)),
-            "Unknown object material; query object_types"
+            tr!(editing.object_asset_not_found_id, id = type_id)
         );
         ensure!(
             scene.sprites.object_is_ready(section, type_id),
-            "Object material is not prepared"
+            tr!(editing.object_asset_not_ready_id, id = type_id)
         );
         Ok(())
     }
@@ -185,10 +188,13 @@ impl Editor {
             .overlays
             .iter()
             .position(|id| id == type_id)
-            .context("Unknown overlay material; query overlay_types")?;
+            .with_context(|| tr!(editing.overlay_asset_not_found_id, id = type_id))?;
         ensure!(
             index < usize::from(u16::MAX),
-            "Overlay material index is not writable"
+            tr!(
+                editing.overlay_index_outside_writable_range_index,
+                index = index
+            )
         );
         ensure!(
             scene.sprites.complete
@@ -196,7 +202,7 @@ impl Editor {
                     .sprites
                     .overlay_frames
                     .contains_key(&(type_id.into(), 0)),
-            "Overlay material is not prepared"
+            tr!(editing.overlay_asset_not_ready_id, id = type_id)
         );
         Ok(index as u16)
     }
@@ -226,11 +232,18 @@ impl Editor {
             .position(|b| {
                 b.key.tile_id == tile_id && b.key.variant == variant && b.key.sub_tile == subtile
             })
-            .context("Unknown terrain material; query terrain_templates")?;
+            .with_context(|| {
+                tr!(
+                    editing.terrain_asset_not_found_tile_tile,
+                    tile = tile_id,
+                    variant = variant,
+                    subtile = subtile
+                )
+            })?;
         let brush = &scene.brushes[index];
         ensure!(
             scene.palette.images.contains_key(&brush.key),
-            "Terrain material image is not prepared"
+            tr!(editing.terrain_image_not_ready_tile_tile, tile = tile_id)
         );
         if !subtiles && mode != TerrainMode::Fill {
             ensure!(
@@ -240,7 +253,7 @@ impl Editor {
                     .get(&(tile_id, variant))
                     .and_then(|t| t.cells.get(usize::from(subtile)))
                     .is_some_and(Option::is_some),
-                "Whole template requires a valid anchor in the prepared template geometry"
+                tr!(editing.choose_valid_subtile_anchor_whole_template)
             );
         }
         if mode == TerrainMode::Fill {
@@ -274,7 +287,7 @@ impl Editor {
         let key = scene
             .brushes
             .get(index)
-            .context("Terrain material is missing")?
+            .context(tr!(editing.selected_terrain_asset_missing))?
             .key;
         let mode = if self.tool == Tool::Terrain && self.terrain_mode == TerrainMode::Fill {
             TerrainMode::Fill

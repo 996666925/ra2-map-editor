@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::{Message, deferred};
 use vera20k_core::assets::{
     av1_decode::Av1Decoder,
     bink_audio::BinkAudioDecoder,
@@ -93,7 +94,7 @@ pub struct VideoInfo {
     /// Logical reservation including input, parse peak, codec and one batch.
     pub reserved_working_bytes: usize,
     pub codec_workspace_is_estimated: bool,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Message>,
 }
 
 impl VideoInfo {
@@ -769,10 +770,12 @@ fn open_webm(
     } else {
         None
     };
-    let mut warnings = vec!["AV1/Opus working reservation is estimated; core has no allocator cap or in-packet cancellation".into(),
-        "Video uses the core constant frame clock; Opus chunks use contiguous post-pre-skip samples and expose source timestamps separately".into()];
+    let mut warnings = vec![
+        deferred!(media.av1_opus_memory_use_estimate_engine),
+        deferred!(media.video_uses_engine_fixed_frame),
+    ];
     if scan.opus && movie.audio.is_none() {
-        warnings.push("Core ignored an invalid/unsupported Opus track header".into());
+        warnings.push(deferred!(media.engine_ignored_invalid_unsupported_opus));
     }
     let info = VideoInfo {
         format: VideoFormat::Webm,

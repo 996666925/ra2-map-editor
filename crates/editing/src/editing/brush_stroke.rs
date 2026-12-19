@@ -182,7 +182,7 @@ impl BrushStroke {
             name: if settings.tool == Tool::Terrain {
                 settings.mode.name()
             } else {
-                settings.tool.name()
+                settings.tool.name_key()
             },
             feedback_count: feedback.len(),
             mirrors_at_commit: settings.tool == Tool::Terrain && settings.mode.edits_height(),

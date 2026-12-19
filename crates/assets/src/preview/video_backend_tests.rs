@@ -189,6 +189,9 @@ fn replacement_can_supply_a_missing_bik() {
 
 #[test]
 fn bad_replacement_header_falls_back_and_releases_its_snapshot() {
+    use ra2_map_i18n::{Language, enter};
+
+    let _chinese = enter(Language::Chinese);
     let fixture = Fixture::with_startup_archives();
     fs::write(fixture.0.join("clip.webm"), b"broken container").unwrap();
     fs::write(fixture.0.join("clip.bik"), silent()).unwrap();
@@ -196,8 +199,16 @@ fn bad_replacement_header_falls_back_and_releases_its_snapshot() {
     let resource = backend.open_video("clip.bik", &|| false).unwrap();
     assert_eq!(resource.info.format, VideoFormat::Bink);
     let note = resource.fallback_note.unwrap();
-    assert!(note.contains("clip.webm"));
+    assert!(note.contains("无法预览替换文件 clip.webm"));
     assert!(note.contains("loose:"));
+    let chinese = note.to_string();
+    {
+        let _english = enter(Language::English);
+        assert!(note.contains("Cannot preview the WebM replacement clip.webm"));
+        assert!(note.contains("Open video clip.webm from loose:"));
+        assert!(note.contains("clip.bik"));
+    }
+    assert_eq!(note.as_str(), chinese);
     assert_eq!(backend.retained.len(), 1);
     assert!(backend.retained.contains_key("clip.bik"));
     assert!(!backend.retained.contains_key("clip.webm"));
@@ -205,6 +216,7 @@ fn bad_replacement_header_falls_back_and_releases_its_snapshot() {
 
 #[test]
 fn parsed_but_undecodable_first_webm_picture_falls_back() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = Fixture::with_startup_archives();
     fs::write(fixture.0.join("clip.webm"), broken_first_webm_picture()).unwrap();
     fs::write(fixture.0.join("clip.bik"), silent()).unwrap();
@@ -217,6 +229,7 @@ fn parsed_but_undecodable_first_webm_picture_falls_back() {
 
 #[test]
 fn explicit_bad_webm_errors_even_with_a_valid_bik() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = Fixture::with_startup_archives();
     fs::write(fixture.0.join("clip.webm"), broken_first_webm_picture()).unwrap();
     fs::write(fixture.0.join("clip.bik"), silent()).unwrap();
@@ -228,6 +241,7 @@ fn explicit_bad_webm_errors_even_with_a_valid_bik() {
 
 #[test]
 fn missing_and_failed_originals_report_both_attempts() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = Fixture::with_startup_archives();
     fs::write(fixture.0.join("clip.webm"), b"bad replacement").unwrap();
     let mut backend = backend(&fixture, PreviewLimits::default());
@@ -279,6 +293,7 @@ fn bounded_winner_read_rejects_oversize_loose_without_archive_fallback() {
 
 #[test]
 fn oversized_replacement_can_fall_back_with_single_snapshot_budget() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = Fixture::with_startup_archives();
     let original = silent();
     fs::write(fixture.0.join("clip.webm"), webm()).unwrap();
@@ -434,6 +449,7 @@ fn pre_cancel_and_invalid_names_leave_cached_payload_untouched() {
 
 #[test]
 fn bounded_probe_stops_audio_heavy_first_slot_before_unbounded_replay() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     // Eight valid Bink tracks need eight audio calls, then one picture call.
     // A one-packet step makes the independent eight-step probe ceiling exact.
     let mut session = VideoSession::open(

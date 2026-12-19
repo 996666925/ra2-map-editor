@@ -343,7 +343,7 @@ impl VideoSmoke {
                     browser.smoke_video_silent()?;
                     self.started_frame =
                         snapshot["frame"].as_u64().context("Movie frame missing")?;
-                    if browser.smoke_video_click(ctx, tr!("播放")) {
+                    if browser.smoke_video_click(ctx, tr!(common.play)) {
                         self.playback_probe = Some(PlaybackProbe::new(&snapshot, Instant::now())?);
                         self.phase = 1
                     }
@@ -357,7 +357,7 @@ impl VideoSmoke {
                             .is_some_and(|frame| frame > self.started_frame)
                     {
                         self.report["transport"]["playing"] = snapshot;
-                        if browser.smoke_video_click(ctx, tr!("暂停")) {
+                        if browser.smoke_video_click(ctx, tr!(common.pause)) {
                             self.phase = 2
                         }
                     }
@@ -413,7 +413,7 @@ impl VideoSmoke {
                     self.seek_seconds = snapshot["seconds"].as_f64().unwrap_or(0.);
                     self.started_frame = self.seek_frame as u64;
                     self.report["transport"]["nonzero_seek_paused"] = snapshot.clone();
-                    if browser.smoke_video_click(ctx, tr!("播放")) {
+                    if browser.smoke_video_click(ctx, tr!(common.play)) {
                         self.playback_probe = Some(PlaybackProbe::new(&snapshot, Instant::now())?);
                         self.phase = 2;
                     }
@@ -432,7 +432,7 @@ impl VideoSmoke {
                             "Movie clock moved backward after nonzero seek"
                         );
                         self.report["transport"]["nonzero_seek_resumed"] = snapshot.clone();
-                        if browser.smoke_video_click(ctx, tr!("暂停")) {
+                        if browser.smoke_video_click(ctx, tr!(common.pause)) {
                             self.phase = 3;
                         }
                     }
@@ -479,7 +479,7 @@ impl VideoSmoke {
                     "Backward seek reused old decoder generation"
                 );
                 self.report["transport"]["backward_zero"] = snapshot;
-                if browser.smoke_video_click(ctx, tr!("下一帧")) {
+                if browser.smoke_video_click(ctx, tr!(common.next_frame)) {
                     self.phase = 2
                 }
                 return Ok(None);
@@ -492,7 +492,7 @@ impl VideoSmoke {
                     snapshot["frame"] == 1,
                     "Production Next frame did not seek to one"
                 );
-                if browser.smoke_video_click(ctx, tr!("上一帧")) {
+                if browser.smoke_video_click(ctx, tr!(common.previous_frame)) {
                     self.phase = 3
                 }
                 return Ok(None);
@@ -509,9 +509,9 @@ impl VideoSmoke {
                 let track = snapshot["track"]
                     .as_u64()
                     .context("BIK fixture has no audio track to mute")?;
-                tr!("音轨 {index}", index = track + 1)
+                tr!(media.audio_track_index, index = track + 1)
             } else {
-                tr!("静音").to_string()
+                tr!(media.muted).to_string()
             };
             if browser.smoke_video_click(ctx, &label) {
                 self.phase += 1;

@@ -3,6 +3,7 @@
 //! Game shading reuses native normal-index -> VPL pages, NOT native raster.
 use glam::{Mat3, Mat4, Vec3};
 use ra2_map_assets::preview::scene3d::{Part3d, PartRole3d, Scene3d};
+use ra2_map_i18n::{Message, deferred, tr};
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -313,7 +314,7 @@ pub struct ResourceStats3d {
 }
 
 pub struct Renderer3d {
-    model: Result<model::ModelPipeline, String>,
+    model: Result<model::ModelPipeline, Message>,
     geometry: wgpu::RenderPipeline,
     auxiliary: wgpu::RenderPipeline,
     quad: wgpu::RenderPipeline,
@@ -674,7 +675,7 @@ impl Renderer3d {
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < MAX_READBACKS).then_some(n + 1)
             })
-            .map_err(|_| "3D 导出队列已满（最多两个未释放的读回请求）".to_owned())?;
+            .map_err(|_| tr!(render.value_3d_export_queue_full_most_two).to_owned())?;
         let shared = Arc::new(ReadbackShared {
             state: Mutex::new(ReadbackState::Pending),
             slots: self.readbacks.clone(),
@@ -708,8 +709,9 @@ impl Renderer3d {
         });
         // Prepared retains target/geometry while commands are encoded/submitted.
         // WGPU commands retain their own references after submission.
-        let (prepared, _warning) =
-            self.prepare(device, queue, &mut encoder, frame, Some(&shared))?;
+        let (prepared, _warning) = self
+            .prepare(device, queue, &mut encoder, frame, Some(&shared))
+            .map_err(|error| error.to_string())?;
         queue.submit([encoder.finish()]);
         drop(prepared);
         Ok(Readback3d { shared })
@@ -723,6 +725,7 @@ impl Renderer3d {
         egui_wgpu::Callback::new_paint_callback(
             rect,
             Draw3d {
+                language: ra2_map_i18n::selected_language(),
                 renderer: self.clone(),
                 frame,
                 prepared: Mutex::new(None),
@@ -768,30 +771,33 @@ impl Renderer3d {
         encoder: &mut wgpu::CommandEncoder,
         frame: &Frame3d,
         readback: Option<&Arc<ReadbackShared>>,
-    ) -> Result<(Prepared, Option<String>), String> {
+    ) -> Result<(Prepared, Option<String>), Message> {
         if !frame
             .view_projection
             .iter()
             .flatten()
             .all(|v| v.is_finite() && v.abs() <= 1.0e12)
         {
-            return Err("3D 相机矩阵含无效或过大数值，已拒绝绘制".into());
+            return Err(deferred!(render.invalid_camera_matrix_values));
         }
         if Mat4::from_cols_array_2d(&frame.view_projection).determinant() == 0.0 {
-            return Err("3D 相机矩阵不可逆，已拒绝绘制".into());
+            return Err(deferred!(render.cannot_render_because_3d_camera_matrix));
         }
         let limits = device.limits();
         let size = bounded_size(frame.size, limits.max_texture_dimension_2d)?;
         let mut warnings = Vec::new();
         if size != frame.size {
-            warnings.push(format!(
-                "3D 离屏尺寸已从 {}×{} 限制为 {}×{}（设备/4096/1600万像素上限）",
-                frame.size[0], frame.size[1], size[0], size[1]
+            warnings.push(tr!(
+                render.value_3d_offscreen_size_reduced_w_h,
+                from_w = frame.size[0],
+                from_h = frame.size[1],
+                width = size[0],
+                height = size[1]
             ));
         }
         if frame.style == Style3d::Game && frame.scene.model.is_none() && frame.scene.vpl.is_empty()
         {
-            return Err("缺少 VPL，Game 模式不可用；请切换 Studio / Unlit 进行辅助检查".into());
+            return Err(deferred!(render.game_mode_requires_vpl_switch_studio));
         }
         for part in &frame.scene.parts {
             if let Some(pose) = part
@@ -799,14 +805,17 @@ impl Renderer3d {
                 .get(frame.frame_index.checked_rem(part.poses.len()).unwrap_or(0))
                 && !safe_pose(&Mat4::from_cols_array_2d(pose))
             {
-                warnings.push(format!("部件 {} 的 HVA 姿态无效，使用单位姿态", part.name));
+                warnings.push(tr!(
+                    render.invalid_hva_pose_part_name_using,
+                    name = part.name
+                ));
                 break;
             }
         }
         let mut cache = self
             .cache
             .try_lock()
-            .map_err(|_| "3D GPU 缓存正忙，请重绘当前视口".to_owned())?;
+            .map_err(|_| deferred!(render.value_3d_gpu_cache_busy_redraw_current))?;
         if self.clear_requested.swap(false, Ordering::AcqRel) {
             cache.clear();
         }
@@ -824,7 +833,7 @@ impl Renderer3d {
             {
                 let Some(index) = cache.scenes.iter().position(|s| Arc::strong_count(s) == 1)
                 else {
-                    return Err("3D 几何缓存已满（128 MiB / 8 场景），旧视口仍持有资源".into());
+                    return Err(deferred!(render.value_3d_geometry_cache_full_128_mi));
                 };
                 cache.scenes.remove(index);
             }
@@ -850,9 +859,7 @@ impl Renderer3d {
             {
                 let Some(index) = cache.targets.iter().position(|t| Arc::strong_count(t) == 1)
                 else {
-                    return Err(
-                        "3D 离屏缓存已满（256 MiB / 8 目标），请减少并发视口或分辨率".into(),
-                    );
+                    return Err(deferred!(render.value_3d_offscreen_cache_full_256_mi));
                 };
                 cache.targets.remove(index);
             }
@@ -893,7 +900,7 @@ impl Renderer3d {
         let model_draw = if let Some(model) = &gpu.model {
             let pipeline = self.model.as_ref().map_err(Clone::clone)?;
             if model.uses_blend_cutoff {
-                warnings.push("GLB BLEND 按引擎阈值 0.5 裁切，未使用透明排序".into());
+                warnings.push(tr!(render.glb_blend_uses_engine_0).into());
             }
             let model_frame = model::ModelFrame {
                 view_projection: frame.view_projection,
@@ -907,25 +914,23 @@ impl Renderer3d {
                 game_frames: frame.model_game_frames.as_deref(),
                 visible: &frame.visible,
             };
-            let game_lighting = if frame.style == Style3d::Game && model_frame.game_frames.is_some()
-            {
-                let declaration = model
-                    .source
-                    .game
-                    .as_ref()
-                    .ok_or("GLB ART 模式需要已加载的声明")?;
-                let basis = ra2_map_voxel::vxl_raster::body_draw_matrix(
-                    &ra2_map_voxel::vxl_raster::VxlRenderParams::default(),
-                );
-                Some(model::GameModelLighting {
-                    native_from_preview: basis.to_cols_array_2d(),
-                    draw_viewer_native: basis.transform_vector3(Vec3::Z).normalize().to_array(),
-                    page_brightness: declaration.page_brightness,
-                    mode: model::GameModelLightMode::Unit,
-                })
-            } else {
-                None
-            };
+            let game_lighting =
+                if frame.style == Style3d::Game && model_frame.game_frames.is_some() {
+                    let declaration = model.source.game.as_ref().ok_or_else(|| {
+                        deferred!(render.glb_art_mode_requires_loaded_declaration)
+                    })?;
+                    let basis = ra2_map_voxel::vxl_raster::body_draw_matrix(
+                        &ra2_map_voxel::vxl_raster::VxlRenderParams::default(),
+                    );
+                    Some(model::GameModelLighting {
+                        native_from_preview: basis.to_cols_array_2d(),
+                        draw_viewer_native: basis.transform_vector3(Vec3::Z).normalize().to_array(),
+                        page_brightness: declaration.page_brightness,
+                        mode: model::GameModelLightMode::Unit,
+                    })
+                } else {
+                    None
+                };
             if frame.model_aircraft_pose.is_some()
                 && (frame.style != Style3d::Game || model_frame.game_frames.is_none())
             {
@@ -1057,7 +1062,7 @@ impl Renderer3d {
                 _draws: draws,
                 _auxiliary_bind: auxiliary_bind,
             },
-            (!warnings.is_empty()).then(|| warnings.join("；")),
+            (!warnings.is_empty()).then(|| warnings.join(tr!(common.separator))),
         ))
     }
     fn uniform_bind(
@@ -1164,9 +1169,9 @@ fn buffer_binding(
         count: None,
     }
 }
-fn bounded_size(size: [u32; 2], device_edge: u32) -> Result<[u32; 2], String> {
+fn bounded_size(size: [u32; 2], device_edge: u32) -> Result<[u32; 2], Message> {
     if size.contains(&0) || device_edge == 0 {
-        return Err("3D 离屏尺寸必须大于零".into());
+        return Err(deferred!(render.value_3d_offscreen_dimensions_positive));
     }
     let edge = f64::from(device_edge.min(MAX_EDGE));
     let scale = (edge / f64::from(size[0]))
@@ -1175,14 +1180,14 @@ fn bounded_size(size: [u32; 2], device_edge: u32) -> Result<[u32; 2], String> {
         .min(1.0);
     Ok(size.map(|x| (f64::from(x) * scale).floor().max(1.0) as u32))
 }
-fn geometry_bytes(scene: &Scene3d, limits: &wgpu::Limits) -> Result<u64, String> {
+fn geometry_bytes(scene: &Scene3d, limits: &wgpu::Limits) -> Result<u64, Message> {
     if let Some(model) = &scene.model {
         let bytes = model::ModelPipeline::preflight(model, limits)?
             .bytes
             .checked_add(33 * 1024)
             .ok_or("GLB GPU budget overflow")?;
         if bytes > GEOMETRY_BUDGET {
-            return Err("GLB 场景与辅助线超过 128 MiB GPU 预算".into());
+            return Err(deferred!(render.glb_scene_guides_exceed_128_mi));
         }
         return Ok(bytes);
     }
@@ -1191,25 +1196,26 @@ fn geometry_bytes(scene: &Scene3d, limits: &wgpu::Limits) -> Result<u64, String>
         .iter()
         .any(|p| !p.vertices.is_empty() && !p.indices.is_empty())
     {
-        return Err("3D 场景没有可绘制三角形".into());
+        return Err(deferred!(render.value_3d_scene_no_triangles_draw));
     }
     if scene.parts.len() > MAX_PARTS {
-        return Err(format!(
-            "3D 部件数量 {} 超过上限 {MAX_PARTS}",
-            scene.parts.len()
+        return Err(deferred!(
+            render.value_3d_part_count_count_exceeds_limit,
+            count = scene.parts.len(),
+            max_parts = MAX_PARTS
         ));
     }
     if scene.vpl.len() > 256 {
-        return Err("3D VPL 页数超过 256 的安全上限".into());
+        return Err(deferred!(render.value_3d_vpl_page_count_exceeds_safety));
     }
     let tables = 1024 + scene.vpl.len() as u64 * 1024;
     if tables > limits.max_storage_buffer_binding_size || tables > limits.max_buffer_size {
-        return Err("3D PAL/VPL 查表超出当前 GPU storage buffer 限额".into());
+        return Err(deferred!(render.value_3d_pal_vpl_lookup_table_exceeds));
     }
     if limits.max_storage_buffers_per_shader_stage < 1
         || limits.max_uniform_buffer_binding_size < std::mem::size_of::<Uniform>() as u64
     {
-        return Err("当前 GPU 不支持 3D 预览所需的整数查表/部件 uniform 限额".into());
+        return Err(deferred!(render.gpu_lacks_integer_lookup_table_part));
     }
     let mut total = tables + 32 * 1024; // conservative world-guide reservation
     for part in &scene.parts {
@@ -1220,20 +1226,20 @@ fn geometry_bytes(scene: &Scene3d, limits: &wgpu::Limits) -> Result<u64, String>
             || part.indices.len() > u32::MAX as usize
             || part.vertices.len() > u32::MAX as usize
         {
-            return Err(format!(
-                "3D 部件 {} 几何超出 GPU buffer / u32 索引限额",
-                part.name
+            return Err(deferred!(
+                render.geometry_3d_part_name_exceeds_gpu,
+                name = part.name
             ));
         }
         total = total
             .checked_add(vb)
             .and_then(|n| n.checked_add(ib))
-            .ok_or_else(|| "3D 几何大小溢出".to_owned())?;
+            .ok_or_else(|| deferred!(render.value_3d_geometry_size_overflow))?;
     }
     if total > GEOMETRY_BUDGET {
-        return Err(format!(
-            "3D 场景需要 {} MiB，超过 128 MiB 几何上限",
-            total / 1024 / 1024
+        return Err(deferred!(
+            render.value_3d_scene_requires_size_mib,
+            size = total / 1024 / 1024
         ));
     }
     Ok(total)
@@ -1244,13 +1250,13 @@ fn upload_scene(
     model_pipeline: Option<&model::ModelPipeline>,
     scene: &Arc<Scene3d>,
     bytes: u64,
-) -> Result<GpuScene, String> {
+) -> Result<GpuScene, Message> {
     // Validate ALL parts before allocating any GPU geometry.
     for part in &scene.parts {
         if part.indices.len() % 3 != 0 {
-            return Err(format!(
-                "3D 部件 {} 的三角形索引数量不是 3 的倍数",
-                part.name
+            return Err(deferred!(
+                render.triangle_index_count_3d_part_name,
+                name = part.name
             ));
         }
         if part
@@ -1258,7 +1264,10 @@ fn upload_scene(
             .iter()
             .any(|&i| i as usize >= part.vertices.len())
         {
-            return Err(format!("3D 部件 {} 含越界索引", part.name));
+            return Err(deferred!(
+                render.value_3d_part_name_contains_out_range,
+                name = part.name
+            ));
         }
         if part.vertices.iter().any(|v| {
             v.position
@@ -1269,7 +1278,10 @@ fn upload_scene(
                 || v.color_index > 255
                 || v.normal_index > 255
         }) {
-            return Err(format!("3D 部件 {} 含无效顶点/法线/调色板索引", part.name));
+            return Err(deferred!(
+                render.value_3d_part_name_invalid_vertices_normals,
+                name = part.name
+            ));
         }
     }
     let model = scene
@@ -1277,7 +1289,7 @@ fn upload_scene(
         .as_ref()
         .map(|source| {
             model_pipeline
-                .ok_or("GLB 材质管线不可用")?
+                .ok_or_else(|| deferred!(render.glb_material_pipeline_unavailable))?
                 .upload(device, queue, source.clone())
         })
         .transpose()?;
@@ -1457,6 +1469,7 @@ struct Prepared {
     _auxiliary_bind: Option<wgpu::BindGroup>,
 }
 struct Draw3d {
+    language: ra2_map_i18n::Language,
     renderer: Arc<Renderer3d>,
     frame: Arc<Frame3d>,
     prepared: Mutex<Option<Prepared>>,
@@ -1465,6 +1478,7 @@ struct Draw3d {
 impl Drop for Draw3d {
     fn drop(&mut self) {
         if let Some(readback) = &self.readback {
+            let _language = ra2_map_i18n::enter(self.language);
             readback.callback_discarded();
         }
     }
@@ -1478,9 +1492,11 @@ impl egui_wgpu::CallbackTrait for Draw3d {
         encoder: &mut wgpu::CommandEncoder,
         _resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
+        let _language = ra2_map_i18n::enter(self.language);
         let Ok(mut slot) = self.prepared.try_lock() else {
-            self.renderer
-                .set_error(Some("3D 视口准备正忙，请重绘".into()));
+            self.renderer.set_error(Some(
+                tr!(render.value_3d_viewport_busy_preparing_frame_redraw).into(),
+            ));
             return Vec::new();
         };
         *slot = None; // release previous lease before reusing a retained callback
@@ -1493,7 +1509,7 @@ impl egui_wgpu::CallbackTrait for Draw3d {
                 self.renderer.set_error(warning);
             }
             Err(error) => {
-                self.renderer.set_error(Some(error.clone()));
+                self.renderer.set_error(Some(error.to_string()));
                 if let Some(readback) = &self.readback {
                     readback.fail(error);
                 }
@@ -1507,9 +1523,11 @@ impl egui_wgpu::CallbackTrait for Draw3d {
         pass: &mut wgpu::RenderPass<'static>,
         _resources: &egui_wgpu::CallbackResources,
     ) {
+        let _language = ra2_map_i18n::enter(self.language);
         let Ok(slot) = self.prepared.try_lock() else {
-            self.renderer
-                .set_error(Some("3D 视口绘制正忙，请重绘".into()));
+            self.renderer.set_error(Some(
+                tr!(render.value_3d_viewport_busy_drawing_redraw_retry).into(),
+            ));
             return;
         };
         if let Some(prepared) = slot.as_ref() {
@@ -1548,14 +1566,16 @@ enum ReadbackState {
         row: u32,
         receiver: Receiver<Result<(), wgpu::BufferAsyncError>>,
     },
-    Failed(String),
+    Failed(Message),
     Consumed,
 }
 impl ReadbackShared {
     fn callback_discarded(&self) {
-        self.fail("capture callback discarded before GPU submission".into());
+        self.fail(deferred!(
+            render.capture_callback_discarded_before_gpu_submission
+        ));
     }
-    fn fail(&self, error: String) {
+    fn fail(&self, error: Message) {
         if let Ok(mut state) = self.state.try_lock()
             && matches!(*state, ReadbackState::Pending)
         {
@@ -1568,20 +1588,35 @@ impl Readback3d {
     /// Keep repainting while pending. Copy/unpremultiply may cost CPU time on
     /// large targets: preferably consume on a worker, then PNG-encode there.
     pub fn try_take(&self, device: &wgpu::Device) -> Result<Option<ReadbackImage3d>, String> {
+        self.try_take_localized(device)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Keep diagnostics translatable when a worker forwards the result to the UI.
+    pub fn try_take_localized(
+        &self,
+        device: &wgpu::Device,
+    ) -> Result<Option<ReadbackImage3d>, Message> {
         device
             .poll(wgpu::PollType::Poll)
-            .map_err(|e| format!("3D 异步读回 poll 失败：{e}"))?;
+            .map_err(|e| deferred!(render.asynchronous_3d_readback_poll_failed_e, e = e))?;
         let Ok(mut state) = self.shared.state.try_lock() else {
             return Ok(None);
         };
         let result = match &*state {
             ReadbackState::Pending => return Ok(None),
-            ReadbackState::Consumed => return Err("3D 读回请求已消费".into()),
+            ReadbackState::Consumed => {
+                return Err(deferred!(render.value_3d_readback_request_consumed));
+            }
             ReadbackState::Failed(error) => return Err(error.clone()),
             ReadbackState::Mapping { receiver, .. } => match receiver.try_recv() {
-                Ok(result) => result.map_err(|e| format!("3D GPU 映射失败：{e}")),
+                Ok(result) => {
+                    result.map_err(|e| deferred!(render.value_3d_gpu_mapping_failed_e, e = e))
+                }
                 Err(TryRecvError::Empty) => return Ok(None),
-                Err(TryRecvError::Disconnected) => Err("3D GPU 映射回调已取消".into()),
+                Err(TryRecvError::Disconnected) => {
+                    Err(deferred!(render.value_3d_gpu_mapping_callback_canceled))
+                }
             },
         };
         if let Err(error) = result {
@@ -1599,7 +1634,7 @@ impl Readback3d {
         let mapped = buffer
             .slice(..)
             .get_mapped_range()
-            .map_err(|e| format!("3D 映射内容不可读：{e}"))?;
+            .map_err(|e| deferred!(render.cannot_read_mapped_3d_data_e, e = e))?;
         let mut rgba = Vec::with_capacity(size[0] as usize * size[1] as usize * 4);
         for source in mapped.chunks_exact(row as usize).take(size[1] as usize) {
             rgba.extend_from_slice(&source[..size[0] as usize * 4]);
@@ -1626,11 +1661,11 @@ fn encode_readback(
     encoder: &mut wgpu::CommandEncoder,
     target: &Target,
     shared: &Arc<ReadbackShared>,
-) -> Result<(), String> {
+) -> Result<(), Message> {
     let mut state = shared
         .state
         .try_lock()
-        .map_err(|_| "3D 导出请求状态正忙".to_owned())?;
+        .map_err(|_| deferred!(render.value_3d_export_request_state_busy))?;
     if !matches!(*state, ReadbackState::Pending) {
         return Ok(());
     }
@@ -1638,7 +1673,9 @@ fn encode_readback(
         * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let bytes = u64::from(row) * u64::from(target.size[1]);
     if bytes > device.limits().max_buffer_size {
-        return Err("3D 导出 staging buffer 超出设备限额，请减小尺寸".into());
+        return Err(deferred!(
+            render.value_3d_export_staging_buffer_exceeds_device
+        ));
     }
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("3D bounded async RGBA readback"),

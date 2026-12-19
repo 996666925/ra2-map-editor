@@ -2,6 +2,7 @@
 //! Only named handlers are offered. Other opcodes keep their original payload.
 use super::{Kind, MapDocument};
 use anyhow::{Result, ensure};
+use ra2_map_i18n::{source, tr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParameterKind {
@@ -9,6 +10,9 @@ pub enum ParameterKind {
         min: i32,
         max: i32,
         unit: &'static str,
+        /// False for engine registry ordinals and packed operands that cannot
+        /// be copied safely between maps without remapping.
+        portable: bool,
     },
     Reference(Kind),
     Waypoint {
@@ -46,7 +50,30 @@ const fn int(
     Parameter {
         index,
         label,
-        kind: ParameterKind::Integer { min, max, unit },
+        kind: ParameterKind::Integer {
+            min,
+            max,
+            unit,
+            portable: true,
+        },
+    }
+}
+const fn opaque_int(
+    index: usize,
+    label: &'static str,
+    min: i32,
+    max: i32,
+    unit: &'static str,
+) -> Parameter {
+    Parameter {
+        index,
+        label,
+        kind: ParameterKind::Integer {
+            min,
+            max,
+            unit,
+            portable: false,
+        },
     }
 }
 const fn reference(index: usize, label: &'static str, kind: Kind) -> Parameter {
@@ -59,1261 +86,1853 @@ const fn reference(index: usize, label: &'static str, kind: Kind) -> Parameter {
 const fn wp(index: usize, letters: bool) -> Parameter {
     Parameter {
         index,
-        label: "航点",
+        label: source!(common.waypoints),
         kind: ParameterKind::Waypoint { letters },
     }
 }
 const COUNTRY: Parameter = Parameter {
     index: 2,
-    label: "国家索引（动作 8997 为保留 House）",
+    label: source!(schema.country_index_8997_keeps_house_actions),
     kind: ParameterKind::Country,
 };
-const LOCAL: Parameter = reference(2, "局部变量", Kind::Variable);
-const GLOBAL: Parameter = reference(2, "全局变量", Kind::Global);
-const TEAM: Parameter = reference(2, "小队", Kind::Team);
-const TRIGGER: Parameter = reference(2, "触发器", Kind::Trigger);
-const SECONDS: Parameter = int(2, "时间", 0, i32::MAX / 15, "秒（15 逻辑帧/秒）");
+const LOCAL: Parameter = reference(2, source!(mission.local_variables), Kind::Variable);
+const GLOBAL: Parameter = reference(2, source!(mission.global_variables), Kind::Global);
+const TEAM: Parameter = reference(2, source!(triggers.teams), Kind::Team);
+const TRIGGER: Parameter = reference(2, source!(triggers.trigger), Kind::Trigger);
+const SECONDS: Parameter = int(
+    2,
+    source!(common.time),
+    0,
+    i32::MAX / 15,
+    source!(mission.seconds_15_logic_frames_s),
+);
 const CSF: Parameter = Parameter {
     index: 2,
-    label: "字符串标签",
+    label: source!(schema.string_label),
     kind: ParameterKind::Csf,
 };
 macro_rules! opcode {
-    ($id:literal,$name:literal,$ty:literal,[$($p:expr),*],$hint:literal) => {
+    ($id:literal,$name:expr,$ty:literal,[$($p:expr),*],$hint:expr) => {
         Opcode { id:$id,name:$name,parameter_type:$ty,parameters:&[$($p),*],hint:$hint }
     };
 }
 pub const EVENTS: &[Opcode] = &[
     opcode!(
         19,
-        "最近建成建筑",
+        source!(schema.last_building_built),
         0,
-        [Parameter {
-            index: 2,
-            label: "建筑类型序号",
-            kind: ParameterKind::Integer {
-                min: 0,
-                max: i32::MAX,
-                unit: "原生类型序号"
-            }
-        }],
-        "incoming House 的 last-built 建筑序号，运行时创建/发现也可更新；匹配后锁存。"
+        [opaque_int(
+            2,
+            source!(schema.building_type_index),
+            0,
+            i32::MAX,
+            source!(schema.native_type_index)
+        )],
+        source!(schema.incoming_house_last_built_building)
     ),
     opcode!(
         20,
-        "最近建成车辆",
+        source!(schema.last_vehicle_built),
         0,
-        [Parameter {
-            index: 2,
-            label: "车辆类型序号",
-            kind: ParameterKind::Integer {
-                min: 0,
-                max: i32::MAX,
-                unit: "原生类型序号"
-            }
-        }],
-        "incoming House 的 last-built 原生数组序号。"
+        [opaque_int(
+            2,
+            source!(schema.vehicle_type_index),
+            0,
+            i32::MAX,
+            source!(schema.native_type_index)
+        )],
+        source!(schema.incoming_house_last_built_native)
     ),
     opcode!(
         21,
-        "最近建成步兵",
+        source!(schema.last_infantry_built),
         0,
-        [Parameter {
-            index: 2,
-            label: "步兵类型序号",
-            kind: ParameterKind::Integer {
-                min: 0,
-                max: i32::MAX,
-                unit: "原生类型序号"
-            }
-        }],
-        "incoming House 的 last-built 原生数组序号。"
+        [opaque_int(
+            2,
+            source!(schema.infantry_type_index),
+            0,
+            i32::MAX,
+            source!(schema.native_type_index)
+        )],
+        source!(schema.incoming_house_last_built_native)
     ),
     opcode!(
         22,
-        "最近建成飞机",
+        source!(schema.last_aircraft_built),
         0,
-        [Parameter {
-            index: 2,
-            label: "飞机类型序号",
-            kind: ParameterKind::Integer {
-                min: 0,
-                max: i32::MAX,
-                unit: "原生类型序号"
-            }
-        }],
-        "incoming House 的 last-built 原生数组序号。"
+        [opaque_int(
+            2,
+            source!(schema.aircraft_type_index),
+            0,
+            i32::MAX,
+            source!(schema.native_type_index)
+        )],
+        source!(schema.incoming_house_last_built_native)
     ),
     opcode!(
         32,
-        "建筑类型存在",
+        source!(schema.building_type_exists),
         0,
-        [Parameter {
-            index: 2,
-            label: "建筑类型序号",
-            kind: ParameterKind::Integer {
-                min: 0,
-                max: i32::MAX,
-                unit: "原生类型序号"
-            }
-        }],
-        "incoming House 的当前 active count 非零；不锁存曾经存在的结果。"
+        [opaque_int(
+            2,
+            source!(schema.building_type_index),
+            0,
+            i32::MAX,
+            source!(schema.native_type_index)
+        )],
+        source!(schema.incoming_house_active_count_positive)
     ),
     opcode!(
         54,
-        "间谍伪装步兵",
+        source!(schema.spy_infantry_disguise),
         0,
-        [Parameter {
-            index: 2,
-            label: "步兵类型序号",
-            kind: ParameterKind::Integer {
-                min: 0,
-                max: i32::MAX,
-                unit: "原生类型序号"
-            }
-        }],
-        "Agent 进入 CellTag，强制伪装的 InfantryType 原生序号。"
+        [opaque_int(
+            2,
+            source!(schema.infantry_type_index),
+            0,
+            i32::MAX,
+            source!(schema.native_type_index)
+        )],
+        source!(schema.agent_enters_cell_tag_native_infantry)
     ),
     opcode!(
         57,
-        "建筑类型不存在",
+        source!(schema.building_type_does_not_exist),
         0,
-        [Parameter {
-            index: 2,
-            label: "建筑类型序号",
-            kind: ParameterKind::Integer {
-                min: 0,
-                max: i32::MAX,
-                unit: "原生类型序号"
-            }
-        }],
-        "incoming House 的当前 active count 为零；不锁存曾经不存在的结果。"
+        [opaque_int(
+            2,
+            source!(schema.building_type_index),
+            0,
+            i32::MAX,
+            source!(schema.native_type_index)
+        )],
+        source!(schema.incoming_house_current_active_count)
     ),
     opcode!(
         4,
-        "对象发现通知",
+        source!(schema.object_discovered),
         0,
         [],
-        "需对象 Tag；原生击杀路径也可能发布同编号。"
+        source!(schema.requires_object_tag_native_kill_paths)
     ),
     opcode!(
         5,
-        "国家已发现",
+        source!(schema.country_discovered),
         0,
         [COUNTRY],
-        "指定 Country 的首个 House，不是规则 owner。"
+        source!(schema.uses_first_house_specified_country_not)
     ),
     opcode!(
         6,
-        "遭攻击",
+        source!(schema.attacked),
         0,
         [],
-        "对象或 House 攻击通知，来源不保证为敌方。"
+        source!(schema.object_house_attack_notification_source_not)
     ),
     opcode!(
         9,
-        "国家单位消灭",
+        source!(schema.country_units_destroyed),
         0,
         [COUNTRY],
-        "首个 House 在场 Unit/Infantry 计数分别 <= 0；不含 Aircraft 和 limbo 乘客。"
+        source!(schema.first_house_map_vehicle_infantry)
     ),
-    opcode!(10, "国家建筑消灭", 0, [COUNTRY], "跟踪建筑数 <= 0。"),
+    opcode!(
+        10,
+        source!(schema.country_buildings_destroyed),
+        0,
+        [COUNTRY],
+        source!(schema.tracked_building_count_0)
+    ),
     opcode!(
         11,
-        "国家全部消灭",
+        source!(schema.country_destroyed),
         0,
         [COUNTRY],
-        "首个 House 跟踪建筑数 <= 0 且在场 Unit/Infantry 清空；不含 Aircraft 和 limbo 乘客。"
+        source!(schema.first_house_no_tracked_buildings_map)
     ),
     opcode!(
         12,
-        "资金不少于",
+        source!(schema.credits_least),
         0,
-        [int(2, "资金", 0, i32::MAX, "credits")],
-        "读取规则 incoming House 的可用资金。"
+        [int(2, source!(layout.credits), 0, i32::MAX, "credits")],
+        source!(schema.reads_rule_incoming_house_s)
     ),
     opcode!(
         15,
-        "建筑损失不少于",
-        0,
-        [int(2, "数量", 0, i32::MAX, "座")],
-        "读取规则 incoming House 的累计损失。"
-    ),
-    opcode!(
-        16,
-        "单位损失不少于",
-        0,
-        [int(2, "数量", 0, i32::MAX, "个")],
-        "读取规则 incoming House 的累计损失。"
-    ),
-    opcode!(
-        17,
-        "没有工厂",
-        0,
-        [],
-        "规则 incoming House 没有非 limbo 工厂建筑。"
-    ),
-    opcode!(
-        23,
-        "小队离场",
-        1,
-        [TEAM],
-        "指定 TeamType 的空离场队伍；离场入口通知。"
-    ),
-    opcode!(
-        25,
-        "经过水平线",
-        0,
-        [COUNTRY],
-        "绑定格子；同 Tag 同时有垂直线时水平优先。"
-    ),
-    opcode!(26, "经过垂直线", 0, [COUNTRY], "绑定格子的原生垂直线。"),
-    opcode!(29, "对象任意销毁", 0, [], "包含无攻击来源的原生销毁路径。"),
-    opcode!(
-        30,
-        "国家缺电",
-        0,
-        [COUNTRY],
-        "Country 首个 House 的电力状态。"
-    ),
-    opcode!(33, "对象选择", 0, [], "单人模式选择入口；联机不发布。"),
-    opcode!(35, "探照灯发现", 0, [], "由探照灯照射通知其附着对象。"),
-    opcode!(
-        38,
-        "有来源的首次受伤",
-        0,
-        [],
-        "从满血第一次受伤；来源无敌对限制。"
-    ),
-    opcode!(
-        39,
-        "有来源的黄血",
-        0,
-        [],
-        "跨过原生黄血阈值，不是持续血量状态。"
-    ),
-    opcode!(40, "有来源的红血", 0, [], "跨过 ConditionRed 阈值。"),
-    opcode!(41, "首次受伤", 0, [], "从满血第一次受伤。"),
-    opcode!(42, "跨过黄血", 0, [], "跨过原生黄血阈值。"),
-    opcode!(43, "跨过红血", 0, [], "跨过 ConditionRed 阈值。"),
-    opcode!(
-        45,
-        "环境亮度不高于",
-        0,
-        [int(2, "亮度", i32::MIN, i32::MAX, "原始整数")],
-        "读取 current ambient，不是百分比。"
-    ),
-    opcode!(
-        46,
-        "环境亮度不低于",
-        0,
-        [int(2, "亮度", i32::MIN, i32::MAX, "原始整数")],
-        "读取 current ambient，不是目标亮度。"
-    ),
-    opcode!(
-        48,
-        "销毁或移除",
-        0,
-        [],
-        "销毁、进入建筑等路径发布；不同类别遵循原生入口。"
-    ),
-    opcode!(
-        49,
-        "对象拾取木箱",
-        0,
-        [],
-        "绑定对象拾取带 crate_trigger 的木箱。"
-    ),
-    opcode!(
-        50,
-        "任意木箱拾取",
-        0,
-        [],
-        "带 crate_trigger 的木箱拾取后发布全局通知。"
-    ),
-    opcode!(
-        51,
-        "随机经过时间",
-        0,
-        [int(2, "时间参数", 0, 95_443_717, "游戏秒")],
-        "等待 floor(n/2)+RNG[0,n] 秒；与事件 13 共用计时器。"
-    ),
-    opcode!(
-        52,
-        "资金不多于",
-        0,
-        [int(2, "资金", 0, i32::MAX, "credits")],
-        "规则 incoming House 的可用资金。"
-    ),
-    opcode!(
-        53,
-        "间谍伪装国家",
-        0,
-        [COUNTRY],
-        "Agent 进入绑定格子；比较其显示所属方。"
-    ),
-    opcode!(
-        55,
-        "国家海军消灭",
-        0,
-        [COUNTRY],
-        "首个 House 跟踪 Naval=yes 且 Passengers=0 的 Unit 数 <= 0；不含海军运输工具。"
-    ),
-    opcode!(
-        56,
-        "国家陆军消灭",
-        0,
-        [COUNTRY],
-        "首个 House 的跟踪车辆减海军数及跟踪步兵数均 <= 0；海军运输工具和普通运输中的步兵仍计入。"
-    ),
-    opcode!(
-        58,
-        "国家电力充足",
-        0,
-        [COUNTRY],
-        "Country 首个 House 的电力状态。"
-    ),
-    opcode!(
-        59,
-        "进入或飞越格子",
-        0,
-        [COUNTRY],
-        "高空对象每 16 帧发布通知。"
-    ),
-    opcode!(
-        7,
-        "附着对象被摧毁",
-        0,
-        [],
-        "对象销毁事件入口；需要给目标对象绑定 Tag。"
-    ),
-    opcode!(
-        1,
-        "进入附着格 / 对象",
-        0,
-        [COUNTRY],
-        "将 Tag 绑定格子或对象；国家索引不是 Houses 的序号。"
-    ),
-    opcode!(
-        8,
-        "任意事件 / 始终满足",
-        0,
-        [],
-        "由可达的 Tag 事件入口评估，不是每帧无条件执行。"
-    ),
-    opcode!(
-        13,
-        "经过时间",
-        0,
-        [SECONDS],
-        "相对触发器计时；重新启用或重置会影响计时。"
-    ),
-    opcode!(14, "倒计时结束", 0, [], "需要先用倒计时动作设置并启动。"),
-    opcode!(
-        34,
-        "接近航点",
-        0,
-        [wp(2, false)],
-        "附着移动对象距离航点不超过 1280 leptons（5 格）时判断。"
-    ),
-    opcode!(
-        24,
-        "进入相连区域",
-        0,
-        [COUNTRY],
-        "判断附着格所属移动 zone；不等同于只进入这个格子。"
-    ),
-    opcode!(
-        27,
-        "全局变量已设置",
-        0,
-        [GLOBAL],
-        "跨场景全局变量；管理面板属于后续战役批次。"
-    ),
-    opcode!(
-        28,
-        "全局变量已清除",
-        0,
-        [GLOBAL],
-        "全局编号范围以当前引擎 SCENARIO_GLOBAL_COUNT 为准。"
-    ),
-    opcode!(31, "桥梁被摧毁", 0, [], "桥梁回调触发附着 Tag。"),
-    opcode!(
-        44,
-        "指定 House 来源伤害",
+        source!(schema.buildings_lost_least),
         0,
         [int(
             2,
-            "来源 House 序号",
+            source!(common.count),
             0,
             i32::MAX,
-            "原生 House 数组索引"
+            source!(schema.buildings)
         )],
-        "对象 Tag 伤害通知；参数不是 Country。SDK 仅单人模式投影最终 Houses 注册顺序。"
+        source!(schema.incoming_house_losses)
+    ),
+    opcode!(
+        16,
+        source!(schema.units_lost_least),
+        0,
+        [int(
+            2,
+            source!(common.count),
+            0,
+            i32::MAX,
+            source!(mission.items)
+        )],
+        source!(schema.incoming_house_losses)
+    ),
+    opcode!(
+        17,
+        source!(schema.no_factories),
+        0,
+        [],
+        source!(schema.rule_incoming_house_no_non)
+    ),
+    opcode!(
+        23,
+        source!(schema.team_leaves_map),
+        1,
+        [TEAM],
+        source!(schema.empty_departing_team_specified_team_type)
+    ),
+    opcode!(
+        25,
+        source!(schema.crosses_horizontal_line),
+        0,
+        [COUNTRY],
+        source!(schema.attach_cell_horizontal_takes_priority_if)
+    ),
+    opcode!(
+        26,
+        source!(schema.crosses_vertical_line),
+        0,
+        [COUNTRY],
+        source!(schema.native_vertical_line_through_attached_cell)
+    ),
+    opcode!(
+        29,
+        source!(schema.object_destroyed_any_cause),
+        0,
+        [],
+        source!(schema.includes_native_destruction_paths_without)
+    ),
+    opcode!(
+        30,
+        source!(schema.country_low_power),
+        0,
+        [COUNTRY],
+        source!(schema.power_state_country_first_house)
+    ),
+    opcode!(
+        33,
+        source!(schema.object_selected),
+        0,
+        [],
+        source!(schema.single_player_selection_path_not_emitted)
+    ),
+    opcode!(
+        35,
+        source!(schema.searchlight_detects_object),
+        0,
+        [],
+        source!(schema.searchlight_illumination_notifies_attached)
+    ),
+    opcode!(
+        38,
+        source!(schema.first_damage_source),
+        0,
+        [],
+        source!(schema.first_damage_full_health_source_need)
+    ),
+    opcode!(
+        39,
+        source!(schema.yellow_health_source),
+        0,
+        [],
+        source!(schema.crosses_native_yellow_health_threshold_not)
+    ),
+    opcode!(
+        40,
+        source!(schema.red_health_source),
+        0,
+        [],
+        source!(schema.crosses_condition_red_threshold)
+    ),
+    opcode!(
+        41,
+        source!(schema.first_damage),
+        0,
+        [],
+        source!(schema.first_damage_full_health)
+    ),
+    opcode!(
+        42,
+        source!(schema.crosses_yellow_health),
+        0,
+        [],
+        source!(schema.crosses_native_yellow_health_threshold)
+    ),
+    opcode!(
+        43,
+        source!(schema.crosses_red_health),
+        0,
+        [],
+        source!(schema.crosses_condition_red_threshold)
+    ),
+    opcode!(
+        45,
+        source!(schema.ambient_brightness_most),
+        0,
+        [int(
+            2,
+            source!(schema.brightness),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.raw_integer)
+        )],
+        source!(schema.reads_current_ambient_not_percentage)
+    ),
+    opcode!(
+        46,
+        source!(schema.ambient_brightness_least),
+        0,
+        [int(
+            2,
+            source!(schema.brightness),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.raw_integer)
+        )],
+        source!(schema.reads_current_ambient_not_target_brightness)
+    ),
+    opcode!(
+        48,
+        source!(schema.destroyed_removed),
+        0,
+        [],
+        source!(schema.emitted_destruction_entering_buildings)
+    ),
+    opcode!(
+        49,
+        source!(schema.object_collects_crate),
+        0,
+        [],
+        source!(schema.attached_object_collects_crate_crate_trigger)
+    ),
+    opcode!(
+        50,
+        source!(schema.any_crate_collected),
+        0,
+        [],
+        source!(schema.collecting_crate_crate_trigger_emits_global)
+    ),
+    opcode!(
+        51,
+        source!(schema.random_elapsed_time),
+        0,
+        [int(
+            2,
+            source!(schema.time_parameter),
+            0,
+            95_443_717,
+            source!(schema.game_seconds)
+        )],
+        source!(schema.waits_floor_n_2_rng_0)
+    ),
+    opcode!(
+        52,
+        source!(schema.credits_most),
+        0,
+        [int(2, source!(layout.credits), 0, i32::MAX, "credits")],
+        source!(schema.rule_incoming_house_available)
+    ),
+    opcode!(
+        53,
+        source!(schema.spy_country_disguise),
+        0,
+        [COUNTRY],
+        source!(schema.agent_enters_attached_cell_compares)
+    ),
+    opcode!(
+        55,
+        source!(schema.country_navy_destroyed),
+        0,
+        [COUNTRY],
+        source!(schema.first_house_tracked_naval_yes)
+    ),
+    opcode!(
+        56,
+        source!(schema.country_ground_forces_destroyed),
+        0,
+        [COUNTRY],
+        source!(schema.first_house_tracked_vehicles_minus)
+    ),
+    opcode!(
+        58,
+        source!(schema.country_power_sufficient),
+        0,
+        [COUNTRY],
+        source!(schema.power_state_country_first_house)
+    ),
+    opcode!(
+        59,
+        source!(schema.enters_flies_over_cell),
+        0,
+        [COUNTRY],
+        source!(schema.high_altitude_objects_emit_notification)
+    ),
+    opcode!(
+        7,
+        source!(schema.attached_object_destroyed),
+        0,
+        [],
+        source!(schema.object_destruction_event_requires_tag)
+    ),
+    opcode!(
+        1,
+        source!(schema.enters_attached_cell_object),
+        0,
+        [COUNTRY],
+        source!(schema.attach_tag_cell_object_country_indices)
+    ),
+    opcode!(
+        8,
+        source!(schema.any_event_always_true),
+        0,
+        [],
+        source!(schema.evaluated_through_reachable_tag_event_entry)
+    ),
+    opcode!(
+        13,
+        source!(schema.elapsed_time),
+        0,
+        [SECONDS],
+        source!(schema.time_relative_trigger_reenabling_resetting)
+    ),
+    opcode!(
+        14,
+        source!(schema.countdown_expires),
+        0,
+        [],
+        source!(schema.first_set_start_countdown_timer_action)
+    ),
+    opcode!(
+        34,
+        source!(schema.near_waypoint),
+        0,
+        [wp(2, false)],
+        source!(schema.checks_attached_mobile_object_within_1280)
+    ),
+    opcode!(
+        24,
+        source!(schema.enters_connected_zone),
+        0,
+        [COUNTRY],
+        source!(schema.checks_attached_cell_movement_zone)
+    ),
+    opcode!(
+        27,
+        source!(schema.global_variable_set),
+        0,
+        [GLOBAL],
+        source!(schema.global_variables_persist_across_scenarios)
+    ),
+    opcode!(
+        28,
+        source!(schema.global_variable_cleared),
+        0,
+        [GLOBAL],
+        source!(schema.global_id_range_follows_engine_s)
+    ),
+    opcode!(
+        31,
+        source!(schema.bridge_destroyed),
+        0,
+        [],
+        source!(schema.bridge_callback_activates_attached_tag)
+    ),
+    opcode!(
+        44,
+        source!(schema.damage_specified_house),
+        0,
+        [opaque_int(
+            2,
+            source!(schema.source_house_index),
+            0,
+            i32::MAX,
+            source!(mission.native_house_array_index)
+        )],
+        source!(schema.object_tag_damage_notification_parameter_not)
     ),
     opcode!(
         36,
-        "局部变量已设置",
+        source!(schema.local_variable_set),
         0,
         [LOCAL],
-        "0～99，引用 VariableNames。"
+        source!(schema.value_0_99_referencing_variable_names)
     ),
     opcode!(
         37,
-        "局部变量已清除",
+        source!(schema.local_variable_cleared),
         0,
         [LOCAL],
-        "0～99，引用 VariableNames。"
+        source!(schema.value_0_99_referencing_variable_names)
     ),
     opcode!(
         60,
-        "科技类型存在",
+        source!(schema.techno_type_exists),
         2,
         [Parameter {
             index: 3,
-            label: "科技类型",
+            label: source!(schema.techno_type),
             kind: ParameterKind::Type("")
         }],
-        "类型名称在第 3 字段，0 作为原生整数占位。"
+        source!(schema.type_name_field_3_0_native)
     ),
     opcode!(
         61,
-        "科技类型不存在",
+        source!(schema.techno_type_does_not_exist),
         2,
         [Parameter {
             index: 3,
-            label: "科技类型",
+            label: source!(schema.techno_type),
             kind: ParameterKind::Type("")
         }],
-        "在活动规则目录中选择类型。"
+        source!(schema.choose_type_active_rules_catalog)
     ),
     opcode!(
         47,
-        "场景经过时间",
+        source!(schema.scenario_elapsed_time),
         0,
         [SECONDS],
-        "从场景逻辑帧起计时，不是该 Trigger 的独立倒计时。"
+        source!(schema.counts_scenario_logic_frames_not_separate)
     ),
 ];
 pub const ACTIONS: &[Opcode] = &[
     opcode!(
         43,
-        "航点体素动画",
+        source!(schema.voxel_animation_waypoint),
         0,
         [
-            int(2, "体素动画序号", 0, i32::MAX, "VoxelAnimType 原生数组"),
+            opaque_int(
+                2,
+                source!(schema.voxel_animation_index),
+                0,
+                i32::MAX,
+                source!(schema.native_voxel_anim_type_array)
+            ),
             wp(7, true)
         ],
-        "读取 VoxelAnims 注册序号，不是 Animations；在航点生成体素碎片动画。"
+        source!(schema.uses_voxel_anims_registration_indices_not)
     ),
     opcode!(
         52,
-        "附着探照灯模式",
+        source!(schema.attached_searchlight_mode),
         0,
-        [int(2, "模式", 0, 3, "原生枚举")],
-        "仅当前活动 Trigger Tag 关联的有效探照灯建筑。"
+        [int(
+            2,
+            source!(schema.mode),
+            0,
+            3,
+            source!(schema.native_enum)
+        )],
+        source!(schema.valid_searchlight_buildings_attached_active)
     ),
     opcode!(
         41,
-        "航点动画",
+        source!(schema.animation_waypoint),
         0,
         [
-            int(2, "动画序号", 0, i32::MAX, "AnimType 原生数组"),
+            opaque_int(
+                2,
+                source!(schema.animation_index),
+                0,
+                i32::MAX,
+                source!(schema.native_anim_type_array)
+            ),
             wp(7, true)
         ],
-        "包含隐式注册的动画顺序。"
+        source!(schema.includes_implicitly_registered_animations)
     ),
     opcode!(
         42,
-        "航点爆炸",
+        source!(schema.explosion_waypoint),
         0,
         [
-            int(2, "武器序号", 0, i32::MAX, "WeaponType 原生数组"),
+            opaque_int(
+                2,
+                source!(schema.weapon_index),
+                0,
+                i32::MAX,
+                source!(schema.native_weapon_type_array)
+            ),
             wp(7, true)
         ],
-        "读取武器的 Damage 和 Warhead，直接引爆；不发射弹体。序号包含隐式注册的武器。"
+        source!(schema.detonates_directly_using_weapon_damage)
     ),
     opcode!(
         88,
-        "航点粒子系统",
+        source!(schema.particle_system_waypoint),
         0,
         [
-            int(2, "系统序号", 0, i32::MAX, "ParticleSystemType 原生数组"),
+            opaque_int(
+                2,
+                source!(schema.system_index),
+                0,
+                i32::MAX,
+                source!(schema.native_particle_system_type_array)
+            ),
             wp(7, true)
         ],
-        "原生粒子系统构造入口。"
+        source!(schema.native_particle_system_construction_path)
     ),
     opcode!(
         9,
-        "House 紧急策略",
+        source!(schema.house_emergency_strategy),
         0,
         [COUNTRY],
-        "仅设置状态 4，由普通 AI 帧决定出售/猎杀。"
+        source!(schema.sets_state_4_normal_ai_frames)
     ),
     opcode!(
         12,
-        "删除触发器实例",
+        source!(schema.delete_trigger_instances),
         2,
         [TRIGGER],
-        "延迟删除目标定义的活动实例。"
+        source!(schema.defers_deletion_active_instances_target)
     ),
     opcode!(
         13,
-        "启用自动组队",
+        source!(schema.enable_autocreate_teams),
         0,
         [COUNTRY],
-        "与生产/AI 触发选择开关独立。"
+        source!(schema.independent_production_ai_trigger_selection)
     ),
     opcode!(
         30,
-        "自动基地建设",
+        source!(schema.automatic_base_construction),
         0,
-        [int(2, "启用", 0, 1, "布尔")],
-        "incoming House 基地建设开关。"
+        [int(
+            2,
+            source!(common.enable),
+            0,
+            1,
+            source!(schema.boolean)
+        )],
+        source!(schema.base_construction_switch_incoming_house)
     ),
     opcode!(
         35,
-        "超武目标类别",
+        source!(schema.superweapon_target_category),
         0,
-        [int(2, "类别", i32::MIN, i32::MAX, "原生 Quarry/策略")],
-        "incoming House；1 特指最佳集结目标。"
+        [int(
+            2,
+            source!(schema.category),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.native_quarry_strategy)
+        )],
+        source!(schema.incoming_house_1_specifically_selects_best)
     ),
     opcode!(
         37,
-        "双方同盟",
+        source!(schema.mutual_alliance),
         0,
         [COUNTRY],
-        "incoming House 与所选 House 互设同盟。"
+        source!(schema.incoming_selected_houses_become_mutual)
     ),
     opcode!(
         38,
-        "双方敌对",
+        source!(schema.mutual_hostility),
         0,
         [COUNTRY],
-        "incoming House 与所选 House 互设敌对。"
+        source!(schema.mutual_hostility_hint)
     ),
     opcode!(
         58,
-        "陨石雨",
+        source!(schema.meteor_shower),
         0,
-        [int(2, "强度", 0, 3, "原生档位"), wp(7, true)],
-        "四档数量基数为 1、5、9、15，实际数量还受场景随机数影响；需要活动资源中的陨石动画。"
+        [
+            int(
+                2,
+                source!(schema.intensity),
+                0,
+                3,
+                source!(schema.native_setting)
+            ),
+            wp(7, true)
+        ],
+        source!(schema.base_counts_1_5_9_15)
     ),
-    opcode!(59, "减少矿物", 0, [wp(2, false)], "共享矿物减少入口。"),
-    opcode!(63, "航点桥梁伤害", 0, [wp(2, false)], "共享桥梁伤害入口。"),
     opcode!(
-        64,
-        "小型战斗光照",
+        59,
+        source!(schema.reduce_ore),
         0,
         [wp(2, false)],
-        "C4 impact damage 50，仅光照请求。"
+        source!(schema.shared_ore_reduction_path)
+    ),
+    opcode!(
+        63,
+        source!(schema.damage_bridge_waypoint),
+        0,
+        [wp(2, false)],
+        source!(schema.shared_bridge_damage_path)
+    ),
+    opcode!(
+        64,
+        source!(schema.small_combat_lighting),
+        0,
+        [wp(2, false)],
+        source!(schema.c4_impact_damage_50_lighting_request)
     ),
     opcode!(
         65,
-        "中型战斗光照",
+        source!(schema.medium_combat_lighting),
         0,
         [wp(2, false)],
-        "C4 impact damage 100，仅光照请求。"
+        source!(schema.c4_impact_damage_100_lighting_request)
     ),
     opcode!(
         66,
-        "大型战斗光照",
+        source!(schema.large_combat_lighting),
         0,
         [wp(2, false)],
-        "C4 impact damage 300，仅光照请求。"
+        source!(schema.c4_impact_damage_300_lighting_request)
     ),
-    opcode!(69, "结束场景", 0, [], "单人结果/退出入口。"),
+    opcode!(
+        69,
+        source!(schema.end_scenario),
+        0,
+        [],
+        source!(schema.single_player_result_exit_path)
+    ),
     opcode!(
         70,
-        "删除 Tag 实例",
+        source!(schema.delete_tag_instance),
         3,
         [reference(2, "Tag", Kind::Tag)],
-        "即时删除 Tag，关联 Trigger 延迟清理。"
+        source!(schema.deletes_tag_immediately_associated_triggers)
     ),
     opcode!(
         71,
-        "环境变化步长",
+        source!(schema.ambient_change_step),
         0,
-        [int(2, "binary32 位", i32::MIN, i32::MAX, "浮点位编码")],
-        "把整数位解释为 binary32，再转 binary64。"
+        [int(
+            2,
+            source!(schema.binary32_bits),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.floating_point_bit_encoding)
+        )],
+        source!(schema.interprets_integer_bits_binary32_converts)
     ),
     opcode!(
         72,
-        "环境变化率",
+        source!(schema.ambient_change_rate),
         0,
-        [int(2, "binary32 位", i32::MIN, i32::MAX, "浮点位编码")],
-        "不是整数比例；同原生浮点读取。"
+        [int(
+            2,
+            source!(schema.binary32_bits),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.floating_point_bit_encoding)
+        )],
+        source!(schema.not_integer_ratio_follows_native_floating)
     ),
     opcode!(
         73,
-        "环境亮度",
+        source!(schema.ambient_brightness),
         0,
-        [int(2, "亮度", i32::MIN, i32::MAX, "百分数")],
-        "普通 ambient 和非风暴目标。"
+        [int(
+            2,
+            source!(schema.brightness),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.percentage)
+        )],
+        source!(schema.normal_ambient_non_storm_target)
     ),
     opcode!(
         76,
-        "AI 触发组队比例",
+        source!(schema.ai_trigger_team_ratio),
         0,
-        [int(2, "比例", i32::MIN, i32::MAX, "原生整数")],
-        "incoming House；不重启计时。"
+        [int(
+            2,
+            source!(schema.ratio),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.native_integer)
+        )],
+        source!(schema.incoming_house_does_not_restart_timer)
     ),
     opcode!(
         77,
-        "飞机组队比例",
+        source!(schema.aircraft_team_ratio),
         0,
-        [int(2, "比例", i32::MIN, i32::MAX, "原生整数")],
-        "incoming House。"
+        [int(
+            2,
+            source!(schema.ratio),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.native_integer)
+        )],
+        source!(schema.incoming_house)
     ),
     opcode!(
         78,
-        "步兵组队比例",
+        source!(schema.infantry_team_ratio),
         0,
-        [int(2, "比例", i32::MIN, i32::MAX, "原生整数")],
-        "incoming House。"
+        [int(
+            2,
+            source!(schema.ratio),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.native_integer)
+        )],
+        source!(schema.incoming_house)
     ),
     opcode!(
         79,
-        "车辆组队比例",
+        source!(schema.vehicle_team_ratio),
         0,
-        [int(2, "比例", i32::MIN, i32::MAX, "原生整数")],
-        "incoming House。"
+        [int(
+            2,
+            source!(schema.ratio),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.native_integer)
+        )],
+        source!(schema.incoming_house)
     ),
     opcode!(
         85,
-        "藤蔓生长",
+        source!(schema.vein_growth),
         0,
-        [int(2, "启用", 0, 1, "布尔")],
-        "修改场景开关。"
+        [int(
+            2,
+            source!(common.enable),
+            0,
+            1,
+            source!(schema.boolean)
+        )],
+        source!(schema.changes_scenario_switch)
     ),
     opcode!(
         86,
-        "矿物生长",
+        source!(schema.ore_growth),
         0,
-        [int(2, "启用", 0, 1, "布尔")],
-        "修改矿物 grower 开关。"
+        [int(
+            2,
+            source!(common.enable),
+            0,
+            1,
+            source!(schema.boolean)
+        )],
+        source!(schema.changes_ore_grower_switch)
     ),
     opcode!(
         87,
-        "冰生长",
+        source!(schema.ice_growth),
         0,
-        [int(2, "启用", 0, 1, "布尔")],
-        "仅场景冰开关，不调用矿物 grower。"
+        [int(
+            2,
+            source!(common.enable),
+            0,
+            1,
+            source!(schema.boolean)
+        )],
+        source!(schema.scenario_ice_switch_does_not_call)
     ),
     opcode!(
         89,
-        "结束航点粒子系统",
+        source!(schema.end_particle_system_waypoint),
         0,
         [wp(7, true)],
-        "标记完成，由原生命周期清理。"
+        source!(schema.marks_complete_normal_lifecycle_cleanup)
     ),
-    opcode!(94, "离子爆炸", 0, [wp(7, true)], "共享效果入口。"),
-    opcode!(95, "核打击", 0, [wp(7, true)], "共享核弹入口。"),
-    opcode!(96, "化学打击", 0, [wp(7, true)], "共享化学打击入口。"),
-    opcode!(97, "切换火车木箱", 0, [], "反转场景 TrainCrate。"),
+    opcode!(
+        94,
+        source!(schema.ion_blast),
+        0,
+        [wp(7, true)],
+        source!(schema.shared_effect_path)
+    ),
+    opcode!(
+        95,
+        source!(schema.nuclear_strike),
+        0,
+        [wp(7, true)],
+        source!(schema.shared_nuclear_strike_path)
+    ),
+    opcode!(
+        96,
+        source!(schema.chemical_strike),
+        0,
+        [wp(7, true)],
+        source!(schema.shared_chemical_strike_path)
+    ),
+    opcode!(
+        97,
+        source!(schema.toggle_train_crate),
+        0,
+        [],
+        source!(schema.toggles_scenario_train_crate_flag)
+    ),
     opcode!(
         106,
-        "类型科技等级",
+        source!(schema.type_tech_level),
         9,
         [
             Parameter {
                 index: 2,
-                label: "类型",
+                label: source!(common.type_label),
                 kind: ParameterKind::Type("")
             },
-            int(7, "科技", i32::MIN, i32::MAX, "等级")
+            int(
+                7,
+                source!(schema.tech),
+                i32::MIN,
+                i32::MAX,
+                source!(schema.level)
+            )
         ],
-        "运行时科技类型精确名称。"
+        source!(schema.exact_runtime_techno_type_name)
     ),
     opcode!(
         113,
-        "House 欢呼",
+        source!(schema.house_cheer),
         0,
         [COUNTRY],
-        "成员是否可欢呼由原生对象判断。"
+        source!(schema.native_objects_determine_whether_members)
     ),
-    opcode!(118, "清除全部污迹", 0, [], "清除 smudge 身份并请求重绘。"),
+    opcode!(
+        118,
+        source!(schema.remove_all_smudges),
+        0,
+        [],
+        source!(schema.clears_smudge_identities_requests_redraw)
+    ),
     opcode!(
         142,
-        "光照红色",
+        source!(schema.lighting_red),
         0,
-        [int(2, "强度", i32::MIN, i32::MAX, "百分数")],
-        "修改普通 light 组件并发布 normal palette。"
+        [int(
+            2,
+            source!(schema.intensity),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.percentage)
+        )],
+        source!(schema.changes_normal_light_component_publishes)
     ),
     opcode!(
         143,
-        "光照绿色",
+        source!(schema.lighting_green),
         0,
-        [int(2, "强度", i32::MIN, i32::MAX, "百分数")],
-        "修改普通 light 组件。"
+        [int(
+            2,
+            source!(schema.intensity),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.percentage)
+        )],
+        source!(schema.changes_normal_light_component)
     ),
     opcode!(
         144,
-        "光照蓝色",
+        source!(schema.lighting_blue),
         0,
-        [int(2, "强度", i32::MIN, i32::MAX, "百分数")],
-        "修改普通 light 组件。"
+        [int(
+            2,
+            source!(schema.intensity),
+            i32::MIN,
+            i32::MAX,
+            source!(schema.percentage)
+        )],
+        source!(schema.changes_normal_light_component)
     ),
     opcode!(
         10,
-        "全屏影片",
+        source!(schema.fullscreen_movie),
         0,
-        [int(2, "影片序号", 0, i32::MAX, "Movie 注册序号")],
-        "仅单人影片服务。"
+        [opaque_int(
+            2,
+            source!(schema.movie_index),
+            0,
+            i32::MAX,
+            source!(schema.movie_registration_index)
+        )],
+        source!(schema.single_player_movie_service)
     ),
     opcode!(
         100,
-        "雷达影片",
+        source!(schema.radar_movie),
         0,
-        [int(2, "影片序号", 0, i32::MAX, "Movie 注册序号")],
-        "仅战役，不暂停场景。"
+        [opaque_int(
+            2,
+            source!(schema.movie_index),
+            0,
+            i32::MAX,
+            source!(schema.movie_registration_index)
+        )],
+        source!(schema.campaign_does_not_pause_scenario)
     ),
     opcode!(
         117,
-        "暂停雷达影片",
+        source!(schema.pausing_radar_movie),
         0,
-        [int(2, "影片序号", 0, i32::MAX, "Movie 注册序号")],
-        "仅战役，播放结束释放暂停。"
+        [opaque_int(
+            2,
+            source!(schema.movie_index),
+            0,
+            i32::MAX,
+            source!(schema.movie_registration_index)
+        )],
+        source!(schema.campaign_resumes_playback_ends)
     ),
     opcode!(
         98,
-        "随机航点声音",
+        source!(schema.sound_random_waypoint),
         7,
         [Parameter {
             index: 2,
-            label: "声音",
+            label: source!(schema.sound),
             kind: ParameterKind::Sound
         }],
-        "引擎 RNG 选取已有航点。"
+        source!(schema.engine_rng_selects_existing_waypoint)
     ),
     opcode!(
         99,
-        "航点声音",
+        source!(schema.sound_waypoint),
         7,
         [
             Parameter {
                 index: 2,
-                label: "声音",
+                label: source!(schema.sound),
                 kind: ParameterKind::Sound
             },
             wp(7, true)
         ],
-        "原生位置声音入口。"
+        source!(schema.native_positional_sound_path)
     ),
     opcode!(
         116,
-        "停止航点声音",
+        source!(schema.stop_sound_waypoint),
         0,
         [wp(7, true)],
-        "停止自定义声源或匹配位置请求。"
+        source!(schema.stops_custom_sources_matching_positional)
     ),
-    opcode!(46, "锁定输入", 0, [], "场景输入锁。"),
-    opcode!(47, "解除输入锁", 0, [], "场景输入锁。"),
+    opcode!(
+        46,
+        source!(schema.lock_input),
+        0,
+        [],
+        source!(schema.scenario_input_lock)
+    ),
+    opcode!(
+        47,
+        source!(schema.unlock_input),
+        0,
+        [],
+        source!(schema.scenario_input_lock)
+    ),
     opcode!(
         110,
-        "场景暂停",
+        source!(schema.pause_scenario),
         0,
-        [int(2, "持续时间", 1, 35_791_394, "60 个 16ms 桶")],
-        "定时到期宿主恢复；0 为无脚本恢复入口的无限期暂停，SDK 拒绝。"
+        [int(
+            2,
+            source!(schema.duration),
+            1,
+            35_791_394,
+            source!(schema.value_60_16ms_buckets)
+        )],
+        source!(schema.host_resumes_timer_expires_0_pauses)
     ),
     opcode!(
         127,
-        "超时空画面",
+        source!(schema.chrono_screen_effect),
         0,
-        [int(2, "阶段时间", 0, i32::MAX, "服务帧")],
-        "两段时间及中间 45 帧，恢复输入与暂停。"
+        [int(
+            2,
+            source!(schema.phase_duration),
+            0,
+            i32::MAX,
+            source!(schema.service_frames)
+        )],
+        source!(schema.two_durations_45_frames_between_them)
     ),
     opcode!(
         105,
-        "对话气泡",
+        source!(schema.speech_bubble),
         5,
-        [TEAM, int(7, "气泡", 0, 3, "图形编号")],
-        "首个 Team 首成员；-1 Team 清除气泡。"
+        [
+            TEAM,
+            int(
+                7,
+                source!(schema.bubble),
+                0,
+                3,
+                source!(schema.graphic_index)
+            )
+        ],
+        source!(schema.first_member_first_team_team_1)
     ),
     opcode!(
         32,
-        "销毁附着对象",
+        source!(schema.destroy_attached_objects),
         0,
         [],
-        "当前活动 Trigger 的 Tag 对象集合；C4 接收链。"
+        source!(schema.tagged_objects_active_trigger_uses_c4)
     ),
     opcode!(
         60,
-        "出售附着建筑",
+        source!(schema.sell_attached_buildings),
         0,
         [],
-        "当前活动 Trigger 的 Tag 建筑集合。"
+        source!(schema.tagged_buildings_active_trigger)
     ),
-    opcode!(61, "附着建筑离线", 0, [], "仅作用于当前 Tag 的建筑。"),
-    opcode!(62, "附着建筑在线", 0, [], "仅作用于当前 Tag 的建筑。"),
-    opcode!(91, "附着步兵 Psycho", 0, [], "仅作用于当前 Tag 的步兵。"),
-    opcode!(81, "唤醒附着对象", 0, [], "附着 Sleep/Harmless 移动对象。"),
+    opcode!(
+        61,
+        source!(schema.attached_buildings_offline),
+        0,
+        [],
+        source!(schema.affects_buildings_attached_current_tag)
+    ),
+    opcode!(
+        62,
+        source!(schema.attached_buildings_online),
+        0,
+        [],
+        source!(schema.affects_buildings_attached_current_tag)
+    ),
+    opcode!(
+        91,
+        source!(schema.attached_infantry_psycho),
+        0,
+        [],
+        source!(schema.affects_infantry_attached_current_tag)
+    ),
+    opcode!(
+        81,
+        source!(schema.wake_attached_objects),
+        0,
+        [],
+        source!(schema.attached_mobile_objects_sleep_harmless)
+    ),
     opcode!(
         82,
-        "唤醒其他 House",
+        source!(schema.wake_other_houses),
         0,
         [],
-        "非 incoming House 的 Sleep 移动对象，无敌对过滤。"
+        source!(schema.sleep_mobile_objects_outside_incoming_house)
     ),
     opcode!(
         83,
-        "唤醒本 House",
+        source!(schema.wake_house),
         0,
         [],
-        "incoming House 的 Harmless 移动对象。"
+        source!(schema.harmless_mobile_objects_incoming_house)
     ),
     opcode!(
         84,
-        "唤醒 Group",
+        source!(schema.wake_group),
         0,
-        [int(2, "Group", i32::MIN, i32::MAX, "编号")],
-        "不按 House 过滤。"
+        [int(2, "Group", i32::MIN, i32::MAX, source!(mission.id))],
+        source!(schema.does_not_filter_house)
     ),
     opcode!(
         125,
-        "创建建筑",
+        source!(schema.create_building),
         10,
         [
             Parameter {
                 index: 2,
-                label: "建筑",
+                label: source!(common.buildings),
                 kind: ParameterKind::Type("BuildingTypes")
             },
             wp(7, true)
         ],
-        "incoming House；原生清理地基/放置准入。"
+        source!(schema.incoming_house_native_foundation_clearing)
     ),
-    opcode!(111, "释放驻军", 0, [], "首个符合条件的附着建筑。"),
+    opcode!(
+        111,
+        source!(schema.release_garrison),
+        0,
+        [],
+        source!(schema.first_eligible_attached_building)
+    ),
     opcode!(
         119,
-        "摧毁 House 全部对象",
+        source!(schema.destroy_all_house_objects),
         0,
         [COUNTRY],
-        "原生 HouseBlowup All 集合。"
+        source!(schema.native_house_blowup_all_set)
     ),
     opcode!(
         120,
-        "摧毁 House 建筑",
+        source!(schema.destroy_house_buildings),
         0,
         [COUNTRY],
-        "原生 HouseBlowup Buildings 集合。"
+        source!(schema.native_house_blowup_buildings_set)
     ),
     opcode!(
         121,
-        "摧毁 House 陆军",
+        source!(schema.destroy_house_ground_forces),
         0,
         [COUNTRY],
-        "按类型 Naval=no 选择非建筑对象，包含 Aircraft；跳过 limbo。"
+        source!(schema.selects_non_building_naval_no_objects)
     ),
     opcode!(
         122,
-        "摧毁 House 海军",
+        source!(schema.destroy_house_navy),
         0,
         [COUNTRY],
-        "按类型 Naval=yes 选择非建筑对象，包含海军运输工具；跳过 limbo。"
+        source!(schema.selects_non_building_naval_yes_objects)
     ),
     opcode!(
         123,
-        "控制 House 建筑",
+        source!(schema.control_house_buildings),
         0,
         [COUNTRY],
-        "incoming House 夺取所选 House 建筑，并记录原属。"
+        source!(schema.incoming_house_captures_selected_house_s)
     ),
     opcode!(
         124,
-        "归还 House 建筑",
+        source!(schema.return_house_buildings),
         0,
         [COUNTRY],
-        "归还此前由 incoming House 控制且记录原属为所选 House 的建筑。"
+        source!(schema.returns_buildings_controlled_incoming_house)
     ),
     opcode!(
         126,
-        "恢复初始对象",
+        source!(schema.restore_starting_objects),
         0,
         [COUNTRY],
-        "从引擎已保存开局历史重建四类对象。"
+        source!(schema.recreates_four_object_categories_engine)
     ),
     opcode!(
         130,
-        "恢复初始建筑",
+        source!(schema.restore_starting_buildings),
         0,
         [COUNTRY],
-        "从开局历史修复或补建建筑。"
+        source!(schema.repairs_recreates_buildings_starting_history)
     ),
     opcode!(
         36,
-        "转交 House 全部对象",
+        source!(schema.transfer_all_house_objects),
         0,
         [COUNTRY],
-        "incoming House 的对象转交所选 House。"
+        source!(schema.transfers_incoming_house_objects_selected)
     ),
     opcode!(
         131,
-        "闪烁本 House 建筑",
+        source!(schema.flash_house_buildings),
         9,
         [
             Parameter {
                 index: 2,
-                label: "建筑",
+                label: source!(common.buildings),
                 kind: ParameterKind::Type("BuildingTypes")
             },
-            int(7, "时间", i32::MIN, i32::MAX, "逻辑帧")
+            int(
+                7,
+                source!(common.time),
+                i32::MIN,
+                i32::MAX,
+                source!(object_preview.logic_frames)
+            )
         ],
-        "精确类型 ID。"
+        source!(schema.exact_type_id)
     ),
     opcode!(
         33,
-        "授予一次超武",
+        source!(schema.grant_one_shot_superweapon),
         0,
-        [int(2, "超武序号", 0, i32::MAX, "SuperWeaponTypes 序号")],
-        "incoming House 的超武实例。"
+        [opaque_int(
+            2,
+            source!(schema.superweapon_index),
+            0,
+            i32::MAX,
+            source!(schema.super_weapon_types_index)
+        )],
+        source!(schema.superweapon_instance_incoming_house)
     ),
     opcode!(
         34,
-        "授予重复超武",
+        source!(schema.grant_repeating_superweapon),
         0,
-        [int(2, "超武序号", 0, i32::MAX, "SuperWeaponTypes 序号")],
-        "不绕过目标与发射准入。"
+        [opaque_int(
+            2,
+            source!(schema.superweapon_index),
+            0,
+            i32::MAX,
+            source!(schema.super_weapon_types_index)
+        )],
+        source!(schema.does_not_bypass_target_launch_checks)
     ),
     opcode!(
         129,
-        "设置超武充能",
+        source!(schema.set_superweapon_charge),
         11,
         [
-            int(2, "超武序号", 0, i32::MAX, "序号"),
-            int(7, "充能", 0, 100, "百分比")
+            opaque_int(
+                2,
+                source!(schema.superweapon_index),
+                0,
+                i32::MAX,
+                source!(mission.index)
+            ),
+            int(7, source!(schema.charge), 0, 100, source!(schema.percent))
         ],
-        "需要已授予；尾参数不是航点。"
+        source!(schema.granted_trailing_parameter_not_waypoint)
     ),
     opcode!(
         132,
-        "覆盖超武充能时间",
+        source!(schema.override_superweapon_recharge_time),
         11,
         [
-            int(2, "超武序号", 0, i32::MAX, "序号"),
-            int(7, "时间", 0, i32::MAX, "逻辑帧")
+            opaque_int(
+                2,
+                source!(schema.superweapon_index),
+                0,
+                i32::MAX,
+                source!(mission.index)
+            ),
+            int(
+                7,
+                source!(common.time),
+                0,
+                i32::MAX,
+                source!(object_preview.logic_frames)
+            )
         ],
-        "不重启当前计时。"
+        source!(schema.does_not_restart_current_timer)
     ),
     opcode!(
         133,
-        "恢复超武充能时间",
+        source!(schema.restore_superweapon_recharge_time),
         0,
-        [int(2, "超武序号", 0, i32::MAX, "序号")],
-        "恢复类型时间，不重启当前计时。"
+        [opaque_int(
+            2,
+            source!(schema.superweapon_index),
+            0,
+            i32::MAX,
+            source!(mission.index)
+        )],
+        source!(schema.restores_type_time_without_restarting)
     ),
     opcode!(
         134,
-        "重置超武",
+        source!(schema.reset_superweapon),
         0,
-        [int(2, "超武序号", 0, i32::MAX, "序号")],
-        "共享 SuperClass Reset 入口。"
+        [opaque_int(
+            2,
+            source!(schema.superweapon_index),
+            0,
+            i32::MAX,
+            source!(mission.index)
+        )],
+        source!(schema.shared_super_class_reset_path)
     ),
     opcode!(
         135,
-        "超武首选目标",
+        source!(schema.preferred_superweapon_target),
         0,
         [wp(7, true)],
-        "incoming House；不立即发射。"
+        source!(schema.incoming_house_does_not_launch_immediately)
     ),
-    opcode!(136, "清除超武目标", 0, [], "incoming House。"),
+    opcode!(
+        136,
+        source!(schema.clear_superweapon_target),
+        0,
+        [],
+        source!(schema.incoming_house)
+    ),
     opcode!(
         140,
-        "超武防御位置",
+        source!(schema.superweapon_defense_position),
         0,
         [wp(7, true)],
-        "设置 incoming House 防御位置和当前帧戳。"
+        source!(schema.sets_incoming_house_defense_position)
     ),
-    opcode!(141, "清除超武防御", 0, [], "清除位置并恢复原生帧戳。"),
+    opcode!(
+        141,
+        source!(schema.clear_superweapon_defense),
+        0,
+        [],
+        source!(schema.clears_position_restores_native_frame_stamp)
+    ),
     opcode!(
         90,
-        "闪电云与闪电",
+        source!(schema.lightning_cloud_bolt),
         0,
         [wp(7, true)],
-        "CreateCloudBolt 原生入口。"
+        source!(schema.native_create_cloud_bolt_path)
     ),
     opcode!(
         44,
-        "全局闪电风暴",
+        source!(schema.global_lightning_storm),
         0,
-        [int(2, "持续时间", 1, i32::MAX, "逻辑帧")],
-        "无 House，Rules 延迟。"
+        [int(
+            2,
+            source!(schema.duration),
+            1,
+            i32::MAX,
+            source!(object_preview.logic_frames)
+        )],
+        source!(schema.no_house_delay_comes_rules)
     ),
     opcode!(
         45,
-        "停止闪电风暴",
+        source!(schema.stop_lightning_storm),
         0,
         [],
-        "请求已活动风暴结束，不立即删除云。"
+        source!(schema.requests_active_storm_end_without)
     ),
     opcode!(
         102,
-        "航点闪电风暴",
+        source!(schema.lightning_storm_waypoint),
         0,
         [wp(7, true)],
-        "incoming House，Rules 时间/延迟。"
+        source!(schema.incoming_house_duration_delay_come_rules)
     ),
     opcode!(
         128,
-        "House 超时空",
+        source!(schema.chronoshift_house),
         0,
         [wp(7, true)],
-        "incoming House 的可移动对象。"
+        source!(schema.movable_objects_incoming_house)
     ),
-    opcode!(109, "航点铁幕", 0, [wp(7, true)], "原生铁幕范围效果。"),
+    opcode!(
+        109,
+        source!(schema.iron_curtain_waypoint),
+        0,
+        [wp(7, true)],
+        source!(schema.native_iron_curtain_area_effect)
+    ),
     opcode!(
         17,
-        "揭示航点周围",
+        source!(schema.reveal_around_waypoint),
         0,
         [wp(2, false)],
-        "当前玩家；原生固定范围。"
+        source!(schema.current_player_native_fixed_radius)
     ),
     opcode!(
         18,
-        "揭示航点区域",
+        source!(schema.reveal_waypoint_zone),
         0,
         [wp(2, false)],
-        "原生 zone，不是自定义半径。"
+        source!(schema.native_zone_not_custom_radius)
     ),
-    opcode!(31, "生长迷雾", 0, [], "原生全地图迷雾生长服务。"),
+    opcode!(
+        31,
+        source!(schema.grow_shroud),
+        0,
+        [],
+        source!(schema.native_whole_map_shroud_growth_service)
+    ),
     opcode!(
         40,
-        "修改显示范围",
+        source!(schema.change_view_rectangle),
         0,
         [
-            int(3, "X", 0, 65535, "格"),
-            int(4, "Y", 0, 65535, "格"),
-            int(5, "宽", 1, 65535, "格"),
-            int(6, "高", 1, 65535, "格")
+            int(3, "X", 0, 65535, source!(editing.cells)),
+            int(4, "Y", 0, 65535, source!(editing.cells)),
+            int(5, source!(layout.width), 1, 65535, source!(editing.cells)),
+            int(6, source!(layout.height), 1, 65535, source!(editing.cells))
         ],
-        "四个坐标字段，不使用主整数和尾航点。"
+        source!(schema.uses_four_coordinate_fields_not_primary)
     ),
     opcode!(
         48,
-        "平移镜头",
+        source!(schema.pan_camera),
         0,
-        [int(2, "速度", 0, 4, "原生速度档位"), wp(7, true)],
-        "客户端镜头请求。"
+        [
+            int(
+                2,
+                source!(schema.speed),
+                0,
+                4,
+                source!(schema.native_speed_setting)
+            ),
+            wp(7, true)
+        ],
+        source!(schema.client_camera_request)
     ),
-    opcode!(51, "重新遮蔽地图", 0, [], "作用于规则 incoming House。"),
+    opcode!(
+        51,
+        source!(schema.reshroud_map),
+        0,
+        [],
+        source!(schema.affects_rule_incoming_house)
+    ),
     opcode!(
         55,
-        "雷达提示",
+        source!(schema.radar_event),
         0,
-        [int(2, "种类", 0, 16, "枚举"), wp(7, true)],
-        "客户端准入与去重。"
+        [
+            int(2, source!(schema.kind), 0, 16, source!(schema.enum_label)),
+            wp(7, true)
+        ],
+        source!(schema.client_eligibility_checks_deduplication)
     ),
     opcode!(
         101,
-        "遮蔽航点周围",
+        source!(schema.shroud_around_waypoint),
         0,
         [wp(2, false)],
-        "当前玩家的原生固定范围。"
+        source!(schema.native_fixed_radius_current_player)
     ),
-    opcode!(112, "跳转镜头", 0, [wp(7, true)], "立即跳至航点。"),
+    opcode!(
+        112,
+        source!(schema.jump_camera),
+        0,
+        [wp(7, true)],
+        source!(schema.jumps_waypoint_immediately)
+    ),
     opcode!(
         114,
-        "侧栏页",
+        source!(schema.sidebar_tab),
         0,
-        [int(2, "页", 0, 3, "枚举")],
-        "空页由客户端拒绝。"
+        [int(
+            2,
+            source!(schema.tab),
+            0,
+            3,
+            source!(schema.enum_label)
+        )],
+        source!(schema.client_rejects_empty_tabs)
     ),
     opcode!(
         115,
-        "闪烁侧栏图标",
+        source!(schema.flash_sidebar_icon),
         9,
         [
             Parameter {
                 index: 2,
-                label: "科技类型",
+                label: source!(schema.techno_type),
                 kind: ParameterKind::Type("")
             },
-            int(7, "时间", i32::MIN, i32::MAX, "逻辑帧")
+            int(
+                7,
+                source!(common.time),
+                i32::MIN,
+                i32::MAX,
+                source!(object_preview.logic_frames)
+            )
         ],
-        "类型 9：名称位于字段 2，时间位于字段 7。"
+        source!(schema.type_9_name_field_2_duration)
     ),
     opcode!(
         139,
-        "雷达中断",
+        source!(schema.radar_outage),
         0,
-        [int(2, "时间", 0, i32::MAX, "逻辑帧")],
-        "作用于规则 incoming House。"
+        [int(
+            2,
+            source!(common.time),
+            0,
+            i32::MAX,
+            source!(object_preview.logic_frames)
+        )],
+        source!(schema.affects_rule_incoming_house)
     ),
-    opcode!(145, "回基地镜头", 0, [], "本地玩家 Home 入口。"),
+    opcode!(
+        145,
+        source!(schema.camera_home),
+        0,
+        [],
+        source!(schema.local_player_home_path)
+    ),
     opcode!(
         1,
-        "指定国家胜利",
+        source!(schema.country_wins),
         0,
         [COUNTRY],
-        "Country 索引：与当前玩家 Country 相同则胜、不同则负；不作用于触发器 owner。"
+        source!(schema.country_index_matching_current_player_s)
     ),
     opcode!(
         2,
-        "指定国家失败",
+        source!(schema.country_loses),
         0,
         [COUNTRY],
-        "与当前玩家 Country 相同则负、不同则胜；不选择触发器 House。"
+        source!(schema.matching_current_player_country_loses)
     ),
-    opcode!(3, "生产开始", 0, [COUNTRY], "激活所选 House 的生产行为。"),
+    opcode!(
+        3,
+        source!(schema.begin_production),
+        0,
+        [COUNTRY],
+        source!(schema.activates_production_selected_house)
+    ),
     opcode!(
         74,
-        "启用 House AI 触发器",
+        source!(schema.enable_house_ai_triggers),
         0,
         [COUNTRY],
-        "启用 House 的 AI 选择；AITriggerTypesEnable、小队/工厂及条件仍分别校验。"
+        source!(schema.enables_house_ai_selection_aitrigger_types)
     ),
     opcode!(
         75,
-        "禁用 House AI 触发器",
+        source!(schema.disable_house_ai_triggers),
         0,
         [COUNTRY],
-        "只关闭 House 的 AI 选择，不销毁已出队的小队。"
+        source!(schema.disables_house_ai_selection_without)
     ),
     opcode!(
         4,
-        "创建小队（招募）",
+        source!(schema.create_team_recruit),
         1,
         [TEAM],
-        "从现有对象招募，不凭空生成成员。"
+        source!(schema.recruits_existing_objects_without_spawning)
     ),
-    opcode!(5, "删除小队", 1, [TEAM], "销毁所选类型的活动 Team。"),
-    opcode!(6, "全部猎杀", 0, [COUNTRY], "所选 House 的 AllToHunt。"),
+    opcode!(
+        5,
+        source!(schema.delete_team),
+        1,
+        [TEAM],
+        source!(schema.destroys_active_teams_selected_type)
+    ),
+    opcode!(
+        6,
+        source!(schema.all_hunt),
+        0,
+        [COUNTRY],
+        source!(schema.all_hunt_selected_house)
+    ),
     opcode!(
         7,
-        "小队增援",
+        source!(schema.reinforce_team),
         1,
         [TEAM],
-        "使用 Team.Waypoint；本动作尾部的航点不会覆盖它。"
+        source!(schema.uses_team_waypoint_action_trailing)
     ),
     opcode!(
         8,
-        "下达投放区信标",
+        source!(schema.drop_zone_beacon),
         0,
         [wp(7, true)],
-        "字母编码航点；是否显示由游戏呈现层决定。"
+        source!(schema.letter_encoded_waypoint_visibility_decided)
     ),
     opcode!(
         11,
-        "显示文本",
+        source!(schema.display_text),
         4,
         [CSF],
-        "使用 CSF 标签，最多 31 字节；不自动添加外部字符串文件。"
+        source!(schema.uses_csf_label_up_31_bytes)
     ),
-    opcode!(16, "显示整张地图", 0, [], "解除地图遮蔽。"),
+    opcode!(
+        16,
+        source!(schema.reveal_entire_map),
+        0,
+        [],
+        source!(schema.removes_map_shroud)
+    ),
     opcode!(
         14,
-        "改变附着对象所属方",
+        source!(schema.change_attached_object_house),
         0,
         [COUNTRY],
-        "改变挂接此触发器的全部有效对象；4475～4594 分别为航点 0～119 的玩家（8 以上为 VERA 扩展），8997 为保留 House。"
+        source!(schema.changes_all_valid_objects_attached_trigger)
     ),
     opcode!(
         19,
-        "播放声音",
+        source!(schema.play_sound),
         7,
         [Parameter {
             index: 2,
-            label: "声音",
+            label: source!(schema.sound),
             kind: ParameterKind::Sound
         }],
-        "使用活动 SOUND 根的声音 ID。"
+        source!(schema.uses_sound_ids_active_sound_root)
     ),
     opcode!(
         20,
-        "播放音乐",
+        source!(schema.play_music),
         8,
         [Parameter {
             index: 2,
-            label: "音乐",
+            label: source!(campaign.music),
             kind: ParameterKind::Theme
         }],
-        "使用活动 THEME 根的曲目 ID。"
+        source!(schema.uses_track_ids_active_theme_root)
     ),
     opcode!(
         21,
-        "播放 EVA",
+        source!(schema.play_eva),
         6,
         [Parameter {
             index: 2,
-            label: "EVA 事件",
+            label: source!(schema.eva_event),
             kind: ParameterKind::Eva
         }],
-        "使用活动 EVA 根的事件 ID。"
+        source!(schema.uses_event_ids_active_eva_root)
     ),
-    opcode!(22, "强制触发", 2, [TRIGGER], "通过 Trigger 定义引用执行。"),
-    opcode!(23, "启动倒计时", 0, [], "继续当前场景倒计时。"),
-    opcode!(24, "停止倒计时", 0, [], "停止但保留剩余时间。"),
-    opcode!(25, "延长倒计时", 0, [SECONDS], "原生秒数转换为逻辑帧。"),
-    opcode!(26, "缩短倒计时", 0, [SECONDS], "原生秒数转换为逻辑帧。"),
     opcode!(
-        27,
-        "设置倒计时",
+        22,
+        source!(schema.force_trigger),
+        2,
+        [TRIGGER],
+        source!(schema.executes_through_trigger_definition)
+    ),
+    opcode!(
+        23,
+        source!(schema.start_countdown),
+        0,
+        [],
+        source!(schema.resumes_current_scenario_countdown)
+    ),
+    opcode!(
+        24,
+        source!(schema.stop_countdown),
+        0,
+        [],
+        source!(schema.stops_keeping_remaining_time)
+    ),
+    opcode!(
+        25,
+        source!(schema.extend_countdown),
         0,
         [SECONDS],
-        "设置剩余时间并启动，同时清空标题；自定义标题须在此动作之后设置。"
+        source!(schema.native_seconds_converted_logic_frames)
     ),
-    opcode!(28, "设置全局变量", 0, [GLOBAL], "改变共享场景全局变量。"),
-    opcode!(29, "清除全局变量", 0, [GLOBAL], "改变共享场景全局变量。"),
-    opcode!(53, "启用触发器", 2, [TRIGGER], "启用定义对应的活动触发器。"),
-    opcode!(54, "禁用触发器", 2, [TRIGGER], "禁用定义对应的活动触发器。"),
+    opcode!(
+        26,
+        source!(schema.shorten_countdown),
+        0,
+        [SECONDS],
+        source!(schema.native_seconds_converted_logic_frames)
+    ),
+    opcode!(
+        27,
+        source!(schema.set_countdown),
+        0,
+        [SECONDS],
+        source!(schema.sets_remaining_time_starts_timer_clears)
+    ),
+    opcode!(
+        28,
+        source!(schema.set_global_variable),
+        0,
+        [GLOBAL],
+        source!(schema.changes_shared_scenario_global_variables)
+    ),
+    opcode!(
+        29,
+        source!(schema.clear_global_variable),
+        0,
+        [GLOBAL],
+        source!(schema.changes_shared_scenario_global_variables)
+    ),
+    opcode!(
+        53,
+        source!(schema.enable_trigger),
+        2,
+        [TRIGGER],
+        source!(schema.enables_active_triggers_definition)
+    ),
+    opcode!(
+        54,
+        source!(schema.disable_trigger),
+        2,
+        [TRIGGER],
+        source!(schema.disables_active_triggers_definition)
+    ),
     opcode!(
         56,
-        "设置局部变量",
+        source!(schema.set_local_variable),
         0,
         [LOCAL],
-        "改变 VariableNames 的对应编号。"
+        source!(schema.changes_corresponding_variable_names_id)
     ),
     opcode!(
         57,
-        "清除局部变量",
+        source!(schema.clear_local_variable),
         0,
         [LOCAL],
-        "改变 VariableNames 的对应编号。"
+        source!(schema.changes_corresponding_variable_names_id)
     ),
-    opcode!(67, "宣告胜利", 0, [], "通过当前玩家的任务胜利入口。"),
-    opcode!(68, "宣告失败", 0, [], "通过当前玩家的任务失败入口。"),
+    opcode!(
+        67,
+        source!(schema.declare_victory),
+        0,
+        [],
+        source!(schema.uses_current_player_mission_victory)
+    ),
+    opcode!(
+        68,
+        source!(schema.declare_defeat),
+        0,
+        [],
+        source!(schema.uses_current_player_mission_defeat)
+    ),
     opcode!(
         80,
-        "小队在指定航点增援",
+        source!(schema.reinforce_team_waypoint),
         1,
         [TEAM, wp(7, true)],
-        "覆盖 Team.Waypoint；字段 7 为 A/AA 等字母编码。"
+        source!(schema.overrides_team_waypoint_field_7_uses)
     ),
-    opcode!(103, "设置倒计时标题", 4, [CSF], "引用 CSF 标签。"),
+    opcode!(
+        103,
+        source!(schema.set_countdown_title),
+        4,
+        [CSF],
+        source!(schema.references_csf_label)
+    ),
     opcode!(
         104,
-        "闪烁小队成员",
+        source!(schema.flash_team_members),
         5,
-        [TEAM, int(7, "闪烁时间", i32::MIN, i32::MAX, "带符号逻辑帧")],
-        "类型 5 在尾字段保存整数；该字段不是航点。"
+        [
+            TEAM,
+            int(
+                7,
+                source!(schema.flash_duration),
+                i32::MIN,
+                i32::MAX,
+                source!(schema.signed_logic_frames)
+            )
+        ],
+        source!(schema.type_5_stores_integer_trailing_field)
     ),
     opcode!(
         107,
-        "超时空小队增援",
+        source!(schema.chrono_team_reinforcement),
         1,
         [TEAM, wp(7, true)],
-        "通过超时空增援路径投放。"
+        source!(schema.deploys_through_chrono_reinforcement_path)
     ),
     opcode!(
         108,
-        "创建木箱",
+        source!(schema.create_crate),
         0,
-        [int(2, "木箱种类", 0, 20, "20 表示随机"), wp(7, true)],
-        "使用活动覆盖物/木箱规则。"
+        [
+            int(
+                2,
+                source!(schema.crate_type),
+                0,
+                20,
+                source!(schema.value_20_means_random)
+            ),
+            wp(7, true)
+        ],
+        source!(schema.uses_active_overlay_crate_rules)
     ),
     opcode!(
         137,
-        "设置备用基地",
+        source!(schema.set_alternate_base),
         0,
         [wp(7, true)],
-        "修改活动触发器所属 House 的备用基地格子；不移动建筑。"
+        source!(schema.changes_active_trigger_house_alternate)
     ),
     opcode!(
         138,
-        "清除备用基地",
+        source!(schema.clear_alternate_base),
         0,
         [],
-        "清除活动触发器所属 House 的备用基地格子。"
+        source!(schema.clears_active_trigger_house_alternate)
     ),
 ];
 #[path = "mission_ares.rs"]
@@ -1369,7 +1988,10 @@ pub const MAX_WAYPOINT_INDEX: u32 = 18_277;
 pub fn waypoint_token(index: u32) -> Result<String> {
     ensure!(
         index <= MAX_WAYPOINT_INDEX,
-        "航点须在 0～{MAX_WAYPOINT_INDEX} 之间"
+        tr!(
+            schema.waypoint_number_between_0_max,
+            max = MAX_WAYPOINT_INDEX
+        )
     );
     let mut ordinal = index + 1;
     let mut letters = ['A'; 3];
@@ -1394,14 +2016,19 @@ pub fn waypoint_index(value: &str, letters: bool) -> Option<u32> {
 }
 pub fn parameter_error(doc: &MapDocument, kind: ParameterKind, value: &str) -> Option<String> {
     match kind {
-        ParameterKind::Integer { min, max, unit } => {
+        ParameterKind::Integer { min, max, unit, .. } => {
             if value.parse::<i32>().ok().is_none_or(|n| n < min || n > max) {
-                return Some(format!("须为 {min}～{max} 的整数（{unit}）"));
+                return Some(tr!(
+                    schema.integer_min_max_unit,
+                    min = min,
+                    max = max,
+                    unit = ra2_map_i18n::text(unit)
+                ));
             }
         }
         ParameterKind::Reference(Kind::Variable) => {
             if value.parse::<u32>().ok().is_none_or(|n| n >= 100) {
-                return Some("局部变量须为 0～99".into());
+                return Some(tr!(schema.local_variable_0_99).into());
             }
         }
         ParameterKind::Reference(Kind::Global) => {
@@ -1410,7 +2037,7 @@ pub fn parameter_error(doc: &MapDocument, kind: ParameterKind, value: &str) -> O
                 .ok()
                 .is_none_or(|n| n >= crate::campaign::GLOBAL_COUNT)
             {
-                return Some("全局变量须为 0～49".into());
+                return Some(tr!(common.global_variable_0_49).into());
             }
         }
         ParameterKind::Waypoint { letters } => {
@@ -1419,12 +2046,12 @@ pub fn parameter_error(doc: &MapDocument, kind: ParameterKind, value: &str) -> O
                 !doc.record_iter()
                     .any(|(_, r)| r.section == "Waypoints" && r.key.parse::<u32>().ok() == Some(id))
             }) {
-                return Some("航点不存在；字母编码字段请使用 A/B/AA 等".into());
+                return Some(tr!(schema.waypoint_not_found_use_b_aa).into());
             }
         }
         ParameterKind::Country => {
             if value.parse::<i32>().ok().is_none_or(|n| n < -1) {
-                return Some("国家索引须为 -1 或非负整数".into());
+                return Some(tr!(schema.country_index_1_nonnegative).into());
             }
         }
         ParameterKind::Cell128 => {
@@ -1435,14 +2062,14 @@ pub fn parameter_error(doc: &MapDocument, kind: ParameterKind, value: &str) -> O
                         .check_cell([(n % 128) as u16, (n / 128) as u16])
                         .is_err()
             }) {
-                return Some("坐标须为 y × 128 + x，且在地图内".into());
+                return Some(tr!(schema.coordinates_y_128_x_inside_map).into());
             }
         }
         ParameterKind::Type(_) if value.is_empty() || value.len() > 24 => {
-            return Some("类型 ID 须为 1～24 字节".into());
+            return Some(tr!(schema.type_id_1_24_bytes).into());
         }
         ParameterKind::Csf if value.is_empty() || value.len() > 31 => {
-            return Some("CSF 标签须为 1～31 字节".into());
+            return Some(tr!(schema.csf_label_1_31_bytes).into());
         }
         _ => {}
     }

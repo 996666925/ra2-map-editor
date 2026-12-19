@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use ra2_map_document::document::{Cell, MapDocument, Record, TerrainValue};
+use ra2_map_i18n::{source, tr};
 use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::map::{
     bridge_facts::{BridgeStampFamily, high_bridge_stamp_for_overlay},
@@ -206,10 +207,10 @@ impl BridgeKind {
     ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::HighConcrete => "悬崖间高架混凝土桥",
-            Self::HighWood => "悬崖间高架木桥",
-            Self::LowWood => "水面低木桥",
-            Self::LowConcrete => "水面低混凝土桥",
+            Self::HighConcrete => source!(landscape.elevated_concrete_bridge),
+            Self::HighWood => source!(landscape.elevated_wooden_bridge),
+            Self::LowWood => source!(landscape.low_wooden_bridge_over_water),
+            Self::LowConcrete => source!(landscape.low_concrete_bridge_over_water),
         }
     }
     pub fn high(self) -> bool {
@@ -221,7 +222,7 @@ fn cell(a: Cell, x: i32, y: i32) -> Result<Cell> {
     let y = i32::from(a[1]) + y;
     ensure!(
         (0..i32::from(MAX_CELL_SIDE)).contains(&x) && (0..i32::from(MAX_CELL_SIDE)).contains(&y),
-        "桥梁越过固定格网"
+        tr!(landscape.bridge_extends_beyond_grid)
     );
     Ok([x as u16, y as u16])
 }
@@ -252,10 +253,10 @@ fn overlay(scene: &MapScene, id: u16, frame: u8) -> Result<()> {
         .catalog
         .overlays
         .get(usize::from(id))
-        .context("当前环境缺少桥面覆盖物")?;
+        .with_context(|| tr!(landscape.theater_no_bridge_deck_overlays))?;
     ensure!(
         standard_overlay(scene, id),
-        "覆盖物编号 {id} 已被 Mod 改写，无法安全生成标准桥梁"
+        tr!(landscape.mod_overrides_overlay_id_id_standard, id = id)
     );
     // Some bridge-end cross rows are intentionally empty SHP frames. Their
     // map data is still required even though the renderer has no image.
@@ -265,7 +266,11 @@ fn overlay(scene: &MapScene, id: u16, frame: u8) -> Result<()> {
             .get("Overlay", name)
             .and_then(|p| p.image.as_ref())
             .is_some_and(|p| usize::from(frame) < p.info.count),
-        "缺少桥面 {name} 的第 {frame} 帧"
+        tr!(
+            landscape.frame_frame_missing_bridge_deck_name,
+            name = name,
+            frame = frame
+        )
     );
     Ok(())
 }
@@ -279,16 +284,29 @@ fn high_overlay(scene: &MapScene, id: u16) -> bool {
 }
 
 fn clear_crossing(doc: &MapDocument, scene: &MapScene, at: Cell) -> Result<TerrainValue> {
-    let id = u16::try_from(scene.palette.tile_ids.context("缺少地形配置")?.clear)?;
-    let tile = *scene.catalog.raw_tiles.get(&id).context("原地形无法识别")?;
+    let id = u16::try_from(
+        scene
+            .palette
+            .tile_ids
+            .with_context(|| tr!(landscape.missing_terrain_configuration))?
+            .clear,
+    )?;
+    let tile = *scene
+        .catalog
+        .raw_tiles
+        .get(&id)
+        .with_context(|| tr!(landscape.existing_terrain_unrecognized))?;
     let sub = scene
         .palette
         .templates
         .get(&(id, 0))
         .and_then(|t| t.cells.first())
         .and_then(|s| *s)
-        .context("原地形几何缺失")?;
-    ensure!(sub.height == 0 && sub.slope == 0, "桥梁范围内有坡面");
+        .with_context(|| tr!(landscape.missing_geometry_existing_terrain))?;
+    ensure!(
+        sub.height == 0 && sub.slope == 0,
+        tr!(landscape.bridge_area_contains_slopes)
+    );
     Ok(TerrainValue {
         tile,
         sub: 0,
@@ -329,7 +347,7 @@ fn bank_level(doc: &MapDocument, scene: &MapScene, at: Cell) -> Result<u8> {
         .palette
         .raw_ids
         .get(&v.tile)
-        .context("落地点地形未知")?;
+        .with_context(|| tr!(landscape.unknown_terrain_landing))?;
     if crate::coastal_cliffs::piece(scene, *id).is_some() || bridge_head(scene, *id) {
         let sub = scene
             .palette
@@ -337,12 +355,12 @@ fn bank_level(doc: &MapDocument, scene: &MapScene, at: Cell) -> Result<u8> {
             .get(&(*id, 0))
             .and_then(|t| t.cells.get(usize::from(v.sub)))
             .and_then(|s| *s)
-            .context("悬崖子块缺失")?;
+            .with_context(|| tr!(landscape.missing_cliff_subtile))?;
         return v
             .level
             .checked_sub(sub.height)
             .and_then(|b| b.checked_add(4))
-            .context("悬崖高度无效");
+            .with_context(|| tr!(landscape.invalid_cliff_height));
     }
     Ok(v.level)
 }
@@ -374,13 +392,15 @@ fn same_head_geometry(scene: &MapScene, a: u16, b: u16) -> bool {
 
 fn head_tile(scene: &MapScene, family: u16, relative: i32) -> Result<u16> {
     let offset = u16::try_from(relative - 1)?;
-    let preferred = family.checked_add(offset).context("桥头编号溢出")?;
+    let preferred = family
+        .checked_add(offset)
+        .with_context(|| tr!(landscape.bridgehead_id_overflow))?;
     let reference = scene
         .palette
         .tile_ids
         .and_then(|ids| ids.cliffs.bridge_set)
         .and_then(|base| base.checked_add(offset))
-        .context("当前环境缺少桥头方向配置")?;
+        .with_context(|| tr!(landscape.theater_lacks_bridgehead_orientation))?;
     if same_head_geometry(scene, preferred, reference) {
         return Ok(preferred);
     }
@@ -390,7 +410,7 @@ fn head_tile(scene: &MapScene, family: u16, relative: i32) -> Result<u16> {
     (0..16)
         .filter_map(|n| family.checked_add(n))
         .find(|&tile| same_head_geometry(scene, tile, reference))
-        .context("当前环境缺少桥头方向配置")
+        .with_context(|| tr!(landscape.theater_lacks_bridgehead_orientation))
 }
 
 /// Recover the same bank profile when later cliff edits encounter a saved head.
@@ -439,20 +459,21 @@ pub fn erase_head(doc: &MapDocument, scene: &MapScene, at: Cell) -> Result<Optio
     else {
         return Ok(None);
     };
-    let (axis, edge, reverse) = head_profile(scene, id).context("桥头方向缺失")?;
+    let (axis, edge, reverse) =
+        head_profile(scene, id).with_context(|| tr!(landscape.missing_bridgehead_orientation))?;
     let template = &scene.palette.templates[&(id, 0)];
     let metadata = template
         .cells
         .get(usize::from(old.sub))
         .and_then(|s| *s)
-        .context("桥头子块无效")?;
+        .with_context(|| tr!(landscape.invalid_bridgehead_subtile))?;
     let base = old
         .level
         .checked_sub(metadata.height)
-        .context("桥头高度无效")?;
+        .with_context(|| tr!(landscape.invalid_bridgehead_height))?;
     ensure!(
         base <= crate::cliff_tools::MAX_CLIFF_BASE,
-        "桥头高度超出悬崖范围"
+        tr!(landscape.bridgehead_height_outside_cliff_range)
     );
     let origin = cell(
         at,
@@ -513,7 +534,7 @@ pub fn erase_head(doc: &MapDocument, scene: &MapScene, at: Cell) -> Result<Optio
             v.tile == old.tile
                 && usize::from(v.sub) == sub
                 && v.level.checked_sub(metadata.height) == Some(base),
-            "桥头模板不完整，未擦除"
+            tr!(landscape.bridgehead_template_incomplete_nothing)
         );
         let relative = i32::from(p[axis]) - i32::from(origin[axis]);
         // Both heads include a raised cliff lip at `edge`. Rebuild it as
@@ -600,7 +621,7 @@ fn high_end(
         .palette
         .raw_ids
         .get(&v.tile)
-        .context("落地点地形未知")?;
+        .with_context(|| tr!(landscape.unknown_terrain_landing))?;
     let reach = if crate::coastal_cliffs::piece(scene, *id).is_some() {
         let t = &scene.palette.templates[&(*id, 0)];
         if axis == 0 { t.width } else { t.height }
@@ -616,14 +637,11 @@ fn high_end(
     }
     ensure!(
         value(doc, scene, at).level == landing,
-        "请从高地或悬崖边缘拖动高桥"
+        tr!(landscape.start_dragging_elevated_bridge_high_ground)
     );
     loop {
         let next = step(at, axis, direction)?;
-        ensure!(
-            next != other,
-            "两端之间没有可跨越的低地；水面同高桥请选择低桥"
-        );
+        ensure!(next != other, tr!(landscape.there_no_lower_ground_span_use));
         doc.check_cell(next)?;
         if let Some(end) = saved_head_end(doc, scene, next, axis, direction) {
             return Ok(end);
@@ -665,7 +683,7 @@ fn low_end(
         }
         at = behind;
     }
-    anyhow::bail!("低桥端点需要靠近同高岸边，请从一岸拖到另一岸")
+    anyhow::bail!(tr!(landscape.low_bridges_need_banks_equal_height))
 }
 
 fn endpoints(mut a: Cell, mut b: Cell) -> (Cell, Cell, bool) {
@@ -722,8 +740,8 @@ pub fn preview_low(
     b: Cell,
     kind: BridgeKind,
 ) -> Result<PlateauPlan> {
-    ensure!(!kind.high(), "此预览仅用于水面低桥");
-    ensure!(a != b, "拖动确定桥梁跨度");
+    ensure!(!kind.high(), tr!(landscape.preview_low_bridges_over_water));
+    ensure!(a != b, tr!(landscape.drag_set_bridge_span));
     let (a, b, along_x) = endpoints(a, b);
     doc.check_cell(a)?;
     doc.check_cell(b)?;
@@ -765,30 +783,42 @@ pub fn repair_hut_records(
         .keys()
         .map(|at| at[axis])
         .min()
-        .context("桥面缺少端点")?;
+        .with_context(|| tr!(landscape.missing_bridge_deck_endpoint))?;
     let deck_end = plan
         .overlays
         .keys()
         .map(|at| at[axis])
         .max()
-        .context("桥面缺少端点")?;
+        .with_context(|| tr!(landscape.missing_bridge_deck_endpoint))?;
     let (start, end) = if kind.high() {
         (
-            deck_start.checked_sub(1).context("桥头超出地图")?,
-            deck_end.checked_add(1).context("桥头超出地图")?,
+            deck_start
+                .checked_sub(1)
+                .with_context(|| tr!(landscape.bridgehead_extends_beyond_map))?,
+            deck_end
+                .checked_add(1)
+                .with_context(|| tr!(landscape.bridgehead_extends_beyond_map))?,
         )
     } else {
         (deck_start, deck_end)
     };
     let approach_start = if kind.high() {
-        start.checked_sub(2).context("桥头后方没有放置空间")?
+        start
+            .checked_sub(2)
+            .with_context(|| tr!(landscape.there_no_room_behind_bridgehead))?
     } else {
-        start.checked_sub(1).context("桥头后方没有放置空间")?
+        start
+            .checked_sub(1)
+            .with_context(|| tr!(landscape.there_no_room_behind_bridgehead))?
     };
-    let approach_end = end.checked_add(1).context("桥头后方没有放置空间")?;
+    let approach_end = end
+        .checked_add(1)
+        .with_context(|| tr!(landscape.there_no_room_behind_bridgehead))?;
     let side = if kind.high() { 3i32 } else { 2i32 };
     let landing_level = if kind.high() {
-        plan.base.checked_add(4).context("桥梁高度无效")?
+        plan.base
+            .checked_add(4)
+            .with_context(|| tr!(landscape.invalid_bridge_height))?
     } else {
         plan.base
     };
@@ -889,7 +919,7 @@ pub fn repair_hut_records(
             placed = true;
             break;
         }
-        ensure!(placed, "桥头附近没有可放置维修小屋的平坦空地");
+        ensure!(placed, tr!(landscape.there_no_clear_flat_ground_beside));
     }
     Ok(huts)
 }
@@ -914,8 +944,8 @@ pub fn plan_mirrored(
     let [ma, mb] = [mirror(a)?, mirror(b)?];
     validate_mirrored_span(a, b, ma, mb)?;
     let (mut source, source_footprint) = plan_with_footprint(doc, scene, a, b, kind)?;
-    let (reflected, reflected_footprint) =
-        plan_with_footprint(doc, scene, ma, mb, kind).context("对称侧无法架设桥梁")?;
+    let (reflected, reflected_footprint) = plan_with_footprint(doc, scene, ma, mb, kind)
+        .with_context(|| tr!(landscape.bridge_cannot_placed_mirrored_side))?;
     let mut reflected_levels = BTreeMap::new();
     if source.edits != reflected.edits
         || source.overlays != reflected.overlays
@@ -923,7 +953,7 @@ pub fn plan_mirrored(
     {
         ensure!(
             source_footprint.is_disjoint(&reflected_footprint),
-            "两侧桥梁的桥头、落地点或桥面重叠，请调整跨度或对称轴"
+            tr!(landscape.mirrored_bridgeheads_landings_decks_overlap)
         );
         if source.base != reflected.base {
             reflected_levels.extend(reflected.overlays.keys().map(|&at| (at, reflected.base)));
@@ -958,7 +988,7 @@ pub fn preview_low_mirrored(
                 .overlays
                 .keys()
                 .all(|at| !source.overlays.contains_key(at)),
-            "两侧桥面重叠，请调整跨度或对称轴"
+            tr!(landscape.mirrored_decks_overlap_adjust_span_symmetry)
         );
         if source.base != reflected.base {
             reflected_levels.extend(reflected.overlays.keys().map(|&at| (at, reflected.base)));
@@ -976,7 +1006,7 @@ fn validate_mirrored_span(a: Cell, b: Cell, ma: Cell, mb: Cell) -> Result<()> {
         ma.iter().zip(mb).any(|(&a, b)| a == b)
             && a[0].abs_diff(b[0]) + a[1].abs_diff(b[1])
                 == ma[0].abs_diff(mb[0]) + ma[1].abs_diff(mb[1]),
-        "桥梁无法沿当前对称轴映射为等长直桥"
+        tr!(landscape.current_symmetry_axis_cannot_produce)
     );
     Ok(())
 }
@@ -988,7 +1018,7 @@ fn plan_with_footprint(
     b: Cell,
     kind: BridgeKind,
 ) -> Result<(PlateauPlan, BTreeSet<Cell>)> {
-    ensure!(a != b, "拖动确定桥梁跨度");
+    ensure!(a != b, tr!(landscape.drag_set_bridge_span));
     let (mut a, mut b, along_x) = endpoints(a, b);
     doc.check_cell(a)?;
     doc.check_cell(b)?;
@@ -1003,7 +1033,10 @@ fn plan_with_footprint(
     } else {
         value(doc, scene, b).level
     };
-    ensure!(end_level == landing, "两端落地点必须等高");
+    ensure!(
+        end_level == landing,
+        tr!(landscape.both_landings_same_height)
+    );
     if kind.high() {
         let start = high_end(doc, scene, a, b, axis, 1, landing)?;
         b = high_end(doc, scene, b, a, axis, -1, landing)?;
@@ -1012,20 +1045,26 @@ fn plan_with_footprint(
         a = low_end(doc, scene, a, axis, -1, landing)?;
         b = low_end(doc, scene, b, axis, 1, landing)?;
     }
-    ensure!(a[axis] < b[axis], "桥梁两端没有有效跨度");
+    ensure!(
+        a[axis] < b[axis],
+        tr!(landscape.there_no_usable_span_between_bridge)
+    );
     let span = b[axis] - a[axis];
     ensure!(
         span >= if kind.high() { 3 } else { 2 },
-        "桥梁跨度过短，无法容纳两端桥头与桥面"
+        tr!(landscape.span_too_short_bridgeheads_deck)
     );
     let base = if kind.high() {
         landing
             .checked_sub(BRIDGE_DECK_HEIGHT_LEVELS as u8)
-            .context("高架桥两端至少应在第 4 层")?
+            .with_context(|| tr!(landscape.both_ends_elevated_bridge_level_4))?
     } else {
         landing
     };
-    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?;
     let translated: BTreeMap<_, _> = scene
         .catalog
         .raw_tiles
@@ -1048,14 +1087,20 @@ fn plan_with_footprint(
         } else {
             ids.cliffs.bridge_set
         }
-        .context("当前环境没有该类型的桥头模板")?;
-        let rim = scene.palette.bridge_rim.context("缺少桥头方向配置")?;
+        .with_context(|| tr!(landscape.theater_no_bridgehead_template_bridge_type))?;
+        let rim = scene
+            .palette
+            .bridge_rim
+            .with_context(|| tr!(landscape.missing_bridgehead_orientation_settings))?;
         let (first, last) = if along_x {
             (rim.top_left[0], rim.bottom_right[0])
         } else {
             (rim.top_right[0], rim.bottom_left[0])
         };
-        ensure!(first > 0 && last > 0, "当前环境缺少桥头方向配置");
+        ensure!(
+            first > 0 && last > 0,
+            tr!(landscape.theater_lacks_bridgehead_orientation)
+        );
         let o1 = if along_x {
             cell(a, -1, -2)?
         } else {
@@ -1069,7 +1114,10 @@ fn plan_with_footprint(
         for (n, origin) in [(first, o1), (last, o2)] {
             let tile = head_tile(scene, family, n)?;
             for (at, v) in stamp(doc, scene, tile, origin, base)? {
-                ensure!(p.edits.insert(at, v).is_none(), "两端桥头重叠，请增加跨度");
+                ensure!(
+                    p.edits.insert(at, v).is_none(),
+                    tr!(landscape.bridgeheads_overlap_increase_span)
+                );
                 footprint.insert(at);
             }
             p.cliffs.push(CliffStamp { tile, origin, base });
@@ -1088,7 +1136,7 @@ fn plan_with_footprint(
                 let old = value(doc, scene, at);
                 ensure!(
                     old.level == landing && land(scene, old),
-                    "桥头后方需要同高的平坦陆地（宽 5 格）"
+                    tr!(landscape.each_bridgehead_needs_flat_strip_land)
                 );
                 footprint.insert(at);
             }
@@ -1126,7 +1174,7 @@ fn plan_with_footprint(
                     .unwrap_or_else(|| value(doc, scene, at));
                 ensure!(
                     (under.level as i8) <= (base as i8) || side == -2 && under.level == landing,
-                    "桥下地形必须与桥基等高或更低"
+                    tr!(landscape.terrain_under_bridge_below_base_bridge)
                 );
                 under_deck.insert(at);
                 footprint.insert(at);
@@ -1149,7 +1197,7 @@ fn plan_with_footprint(
                 let old = value(doc, scene, at);
                 ensure!(
                     old.level == base && land(scene, old),
-                    "低桥两端需要同高陆地"
+                    tr!(landscape.low_bridges_need_land_equal_height)
                 );
                 footprint.insert(at);
             }
@@ -1173,19 +1221,23 @@ fn plan_with_footprint(
         let id = doc.overlay(at).0;
         ensure!(
             id == NO_OVERLAY_ID || standard_overlay(scene, id),
-            "{},{} 已有覆盖物，未放置桥梁",
-            at[0],
-            at[1]
+            tr!(
+                landscape.overlay_x_y_prevented_bridge_placement,
+                x = at[0],
+                y = at[1]
+            )
         );
         let v = value(doc, scene, at);
-        let id = translated.get(&v.tile).context("原地形无法识别")?;
+        let id = translated
+            .get(&v.tile)
+            .with_context(|| tr!(landscape.existing_terrain_unrecognized))?;
         let t = scene
             .palette
             .templates
             .get(&(*id, 0))
             .and_then(|t| t.cells.get(usize::from(v.sub)))
             .and_then(|s| *s)
-            .context("原地形几何缺失")?;
+            .with_context(|| tr!(landscape.missing_geometry_existing_terrain))?;
         let land_cliff = crate::coastal_cliffs::piece(scene, *id).is_some();
         let old_head =
             bridge_head(scene, *id) && p.edits.get(&at).is_some_and(|new| new.level == v.level);
@@ -1210,19 +1262,21 @@ fn plan_with_footprint(
                 || old_head
                 || keep_cliff
                 || land_cliff && (p.edits.contains_key(&at) || v.level == base),
-            "桥梁范围 {},{} 有不能替换的特殊地形 #{}（{}）",
-            at[0],
-            at[1],
-            id,
-            scene
-                .palette
-                .groups
-                .get(id)
-                .map_or("未知", |g| g.name.as_str())
+            tr!(
+                landscape.special_terrain_tile_name_x_y,
+                x = at[0],
+                y = at[1],
+                tile = id,
+                name = scene
+                    .palette
+                    .groups
+                    .get(id)
+                    .map_or(tr!(common.unknown), |g| g.name.as_str())
+            )
         );
         ensure!(
             t.slope == 0 || old_head || keep_slope || keep_cliff,
-            "桥梁范围内有坡面"
+            tr!(landscape.bridge_area_contains_slopes)
         );
         if kind.high() {
             ensure!(
@@ -1230,10 +1284,13 @@ fn plan_with_footprint(
                     || v.level == base
                     || v.level == landing
                     || under_deck.contains(&at) && (v.level as i8) < (base as i8),
-                "桥梁范围内高度不匹配"
+                tr!(landscape.heights_within_bridge_area_do_not)
             );
         } else {
-            ensure!(v.level == base, "低桥范围必须等高");
+            ensure!(
+                v.level == base,
+                tr!(landscape.low_bridge_needs_level_surface_across)
+            );
         }
     }
     for r in doc
@@ -1244,11 +1301,13 @@ fn plan_with_footprint(
         for at in crate::placement::footprint(scene, r)? {
             ensure!(
                 !footprint.contains(&at),
-                "桥梁范围 {},{} 被 {}（{}）占用，请移开对象或调整桥位",
-                at[0],
-                at[1],
-                scene.catalog.object_name(&r.type_id()),
-                r.type_id()
+                tr!(
+                    landscape.name_id_occupies_x_y_move,
+                    x = at[0],
+                    y = at[1],
+                    name = scene.catalog.object_name(&r.type_id()),
+                    id = r.type_id()
+                )
             );
         }
     }

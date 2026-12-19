@@ -12,6 +12,56 @@ mod object_symmetry;
 mod waypoint_materialization;
 
 #[test]
+fn client_history_labels_stay_literal_when_they_match_editor_text() {
+    use crate::i18n::{self, Language};
+    let (_fixture, scene) = scene();
+    let (mut editor, _, root) = crate::test_support::editor();
+    editor.attach(&scene);
+    let mut agent = Agent::default();
+    let context = context(&mut agent, &mut editor, &scene);
+    let label = i18n::source!(common.settings);
+    invoke(
+        &mut agent,
+        &mut editor,
+        &scene,
+        "map_settings_edit",
+        json!({
+            "context_id":context["context_ref"], "request_id":"literal-label",
+            "mode":"apply", "label":label, "operations":[{"op":"players","count":4}]
+        }),
+    );
+    let _english = i18n::enter(Language::English);
+    assert_ne!(i18n::text(label), label);
+    let document = doc(&editor).unwrap();
+    assert_eq!(document.undo_name(), Some(label));
+    assert_eq!(document.history_display_name(false), Some(label));
+    let token = document.history_token(false);
+    editor.history(false, &scene);
+    assert_eq!(editor.status, format!("Undone: {label}"));
+    let document = doc(&editor).unwrap();
+    assert_eq!(document.redo_name(), Some(label));
+    assert_eq!(document.history_display_name(true), Some(label));
+    assert_eq!(document.history_token(true), token);
+    editor.history(true, &scene);
+    assert_eq!(editor.status, format!("Redone: {label}"));
+    editor
+        .edit_document(&scene, DEFAULT_EDIT_NAME, |document| {
+            document.waypoint(8, [20, 20])
+        })
+        .unwrap();
+    let document = doc(&editor).unwrap();
+    assert_eq!(document.history_display_name(false), Some("Agent map edit"));
+    let _chinese = i18n::enter(Language::Chinese);
+    assert_eq!(document.undo_name(), Some("Agent map edit"));
+    assert_eq!(
+        document.history_display_name(false),
+        Some(i18n::source!(editing.agent_map_edit))
+    );
+    drop(editor);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn object_startup_owner_accepts_the_last_configured_player_start_and_undoes_graph() {
     let (_fixture, mut scene) = scene();
     Arc::make_mut(&mut scene.catalog)

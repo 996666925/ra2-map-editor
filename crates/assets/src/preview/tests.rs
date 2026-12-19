@@ -160,7 +160,14 @@ fn catalog_is_known_names_sorted_deduplicated_searchable_and_typed() {
         catalog
             .notes
             .iter()
-            .any(|note| note.contains("不是完整 MIX"))
+            .any(|note| note.to_string().contains("不是完整 MIX"))
+    );
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
+    assert!(
+        catalog
+            .notes
+            .iter()
+            .any(|note| note.to_string().contains("known names"))
     );
 }
 

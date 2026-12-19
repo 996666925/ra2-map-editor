@@ -1,5 +1,6 @@
 //! VERA offline -SPAWN options: one local player or observer and up to 119 AIs.
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use vera20k_core::map::map_file::MapFile;
 pub const MAX_PLAYTEST_PLAYERS: u8 = vera20k_core::skirmish_launch::SKIRMISH_MAX_SLOT_COUNT as u8;
 pub const PLAYER_COLOR_COUNT: u8 = 8;
@@ -15,12 +16,12 @@ pub(crate) struct PlaytestBot {
 pub fn verify_bot(bytes: &[u8]) -> Result<()> {
     ensure!(
         bytes.len() <= vera20k_core::map::ext_module_pack::MAX_MODULE_BYTES,
-        "Wasm module exceeds 8 MiB"
+        tr!(common.wasm_module_exceeds_8_mib)
     );
     vera20k_core::sim::ext_modules::PreparedExtModules::default()
         .add_bot(1, BOT_FILE_NAME, bytes)
         .map_err(anyhow::Error::msg)
-        .context("试玩 AI 模块不符合引擎 Bot ABI")
+        .context(tr!(playtest.playtest_ai_module_does_not_match))
 }
 
 pub use ra2_map_document::player_starts::indices as player_start_indices;
@@ -133,7 +134,12 @@ impl PlayOptions {
             return Ok(None);
         }
         let bytes = crate::wasm_mission::read_module(std::path::Path::new(&self.ai_bot))
-            .with_context(|| format!("读取试玩 AI 模块失败：{}", self.ai_bot))?;
+            .with_context(|| {
+                tr!(
+                    playtest.failed_read_playtest_ai_module_path,
+                    path = self.ai_bot
+                )
+            })?;
         verify_bot(&bytes)?;
         let digest = vera20k_core::util::sha256::sha256_hex(&bytes);
         Ok(Some(PlaytestBot { bytes, digest }))
@@ -149,12 +155,12 @@ impl PlayOptions {
     pub(crate) fn write_settings(&self, directory: &std::path::Path) -> Result<()> {
         ensure!(
             self.zoom == 0 || ((100..=10_000).contains(&self.zoom) && self.zoom.is_multiple_of(50)),
-            "试玩游戏缩放档位无效"
+            tr!(playtest.invalid_playtest_zoom_level)
         );
         if let Some(display) = &self.display {
             ensure!(
                 !display.is_empty() && !display.contains(['\r', '\n', '\0']),
-                "试玩显示器设备名无效"
+                tr!(playtest.invalid_playtest_monitor_device_name)
             );
         }
         let settings = format!(
@@ -191,17 +197,20 @@ impl PlayOptions {
             ensure!(
                 self.mission_difficulty <= 2
                     && vera20k_core::sim::game_options::is_selectable_game_speed(self.speed),
-                "任务难度或速度超出范围"
+                tr!(playtest.mission_difficulty_speed_out_range)
             );
             let player = map
                 .ini
                 .section_or_empty("Basic")
                 .read_name("Player", 64)
-                .context("任务缺少 [Basic] Player")?;
+                .context(tr!(playtest.missing_player_mission_basic_section))?;
             let roster = vera20k_core::map::houses::parse_house_roster(&map.ini, &[], None);
             ensure!(
                 roster.houses.iter().any(|h| h.name == player),
-                "任务 Player 未在 [Houses] 中定义：{player}"
+                tr!(
+                    playtest.mission_player_not_defined_houses_player,
+                    player = player
+                )
             );
             return Ok(format!(
                 "[Settings]\nScenario=spawnmap.ini\nAres={ares}\nIsSinglePlayer=Yes\nCampaignID=-1\nSide=0\nDifficultyModeHuman={}\nDifficultyModeComputer={}\nGameSpeed={}\nBuildOffAlly=No\n",
@@ -221,17 +230,19 @@ impl PlayOptions {
                 && vera20k_core::sim::game_options::is_selectable_game_speed(self.speed)
                 && self.tech <= 10
                 && self.credits <= i32::MAX as u32,
-            "试玩参数超出 VERA -SPAWN 支持范围"
+            tr!(playtest.playtest_parameters_outside_range_supported)
         );
         ensure!(
             !self.observer || self.ai >= 2,
-            "旁观 AI 对战至少需要 2 个电脑"
+            tr!(playtest.observing_ai_match_requires_least_two)
         );
         let starts = map_player_starts(map);
         ensure!(
             self.observer || starts.contains(&self.start),
-            "航点 {} 不在可试玩的起点范围内，试玩起点需从航点 0 连续编号",
-            self.start
+            tr!(
+                playtest.waypoint_start_not_playable_starting,
+                start = self.start
+            )
         );
         let available: Vec<_> = starts
             .into_iter()
@@ -239,8 +250,7 @@ impl PlayOptions {
             .collect();
         ensure!(
             available.len() >= usize::from(self.ai),
-            "地图有效玩家起点不足以容纳 {} 个 AI",
-            self.ai
+            tr!(playtest.map_does_not_enough_valid_starting, count = self.ai)
         );
         let yes = |v| if v { "Yes" } else { "No" };
         let mut out = format!(

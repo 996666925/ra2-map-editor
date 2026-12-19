@@ -13,10 +13,10 @@ pub(super) fn preview_panes(ui: &mut egui::Ui, salt: &'static str) -> PreviewPan
             .unwrap_or(ui.available_width() >= 560.)
     });
     ui.horizontal(|ui| {
-        ui.strong(tr!("预览"));
+        ui.strong(tr!(common.preview));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .add(egui::Button::new(tr!("预览设置")).selected(open))
+                .add(egui::Button::new(tr!(common.preview_settings)).selected(open))
                 .clicked()
             {
                 open = !open;

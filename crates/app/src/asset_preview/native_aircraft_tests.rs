@@ -143,7 +143,7 @@ fn rules_aircraft_native_request_retains_binding_pose_and_engine_options() {
             .unwrap()
             .metadata
             .view_note
-            .contains("static")
+            .contains("飞机静态姿态")
     );
     b.native3d.shadow = true;
     b.request_native3d();
@@ -198,7 +198,7 @@ fn native_aircraft_map_changes_revoke_pages_and_raw_mode_restores_independence()
             .unwrap()
             .metadata
             .view_note
-            .contains("rawprimary=")
+            .contains("仅显示主部件")
     );
     b.switch_native3d(false);
     assert!(b.displayed.is_none());
@@ -334,17 +334,17 @@ fn native_aircraft_controls_scroll_without_consuming_canvas_at_both_dpis() {
                 h.state_mut().switch_native3d(true);
                 finish(h.state_mut(), &ctx);
                 h.run();
-                if h.query_by_label(tr!("Primary Facing")).is_none() {
-                    h.get_by_label(tr!("预览设置")).click();
+                if h.query_by_label(tr!(common.primary_facing)).is_none() {
+                    h.get_by_label(tr!(common.preview_settings)).click();
                     h.run();
                 }
                 for label in [
-                    tr!("Primary Facing"),
-                    tr!("Secondary Facing"),
-                    tr!("机身俯仰（度）"),
-                    tr!("机身横滚（度）"),
-                    tr!("阴影地面坡面"),
-                    tr!("HVA 帧"),
+                    tr!(common.primary_facing),
+                    tr!(common.secondary_facing),
+                    tr!(common.body_pitch_degrees),
+                    tr!(common.body_roll_degrees),
+                    tr!(model.shadow_ground_slope),
+                    tr!(model.hva_frame),
                 ] {
                     let control = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, label);
                     assert!(
@@ -367,9 +367,9 @@ fn native_aircraft_controls_scroll_without_consuming_canvas_at_both_dpis() {
                         "canvas too small: {canvas:?}"
                     );
                 }
-                h.get_by_label(tr!("阴影原生页")).scroll_to_me();
+                h.get_by_label(tr!(model.native_shadow_page)).scroll_to_me();
                 h.run();
-                h.get_by_label(tr!("阴影原生页")).click();
+                h.get_by_label(tr!(model.native_shadow_page)).click();
                 h.run_steps(2);
                 finish(h.state_mut(), &ctx);
                 h.run();
@@ -547,7 +547,10 @@ fn native_aircraft_context_mode_navigation_is_unique_in_the_complete_3d_page() {
             *h.state_mut() = browser(&scene, &source, &ctx);
             bind_context(h.state_mut(), &ctx, owner);
             h.run();
-            for label in [tr!("原生机身/阴影页"), tr!("地图遮挡快照")] {
+            for label in [
+                tr!(model.native_body_shadow_pages),
+                tr!(model.map_occlusion_snapshot),
+            ] {
                 assert_eq!(
                     h.get_all_by_label(label).count(),
                     1,
@@ -559,14 +562,18 @@ fn native_aircraft_context_mode_navigation_is_unique_in_the_complete_3d_page() {
                         .contains_rect(h.get_by_label(label).rect())
                 );
             }
-            h.get_by_label(tr!("地图遮挡快照")).click();
+            h.get_by_label(tr!(model.map_occlusion_snapshot)).click();
             h.run_steps(2);
             finish_context(h.state_mut(), &ctx);
             h.run();
             assert!(h.state().native_context.enabled);
-            assert_eq!(h.get_all_by_label(tr!("地图遮挡快照")).count(), 1);
+            assert_eq!(
+                h.get_all_by_label(tr!(model.map_occlusion_snapshot))
+                    .count(),
+                1
+            );
             assert!(h.state().native_context_pixels().is_some());
-            h.get_by_label(tr!("原生机身/阴影页")).click();
+            h.get_by_label(tr!(model.native_body_shadow_pages)).click();
             h.run();
             assert!(!h.state().native_context.enabled);
             assert!(h.state().displayed.is_some());

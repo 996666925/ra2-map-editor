@@ -103,7 +103,25 @@ fn protection_and_resource_errors_leave_the_entire_document_unchanged() {
     doc.commit("unit");
     assert!(plan(&doc, &scene, region.clone(), 4).is_err());
     doc.undo();
-    assert!(plan(&doc, &scene, region.clone(), MAX_CLIFF_BASE + 1).is_err());
+    let invalid_height = || {
+        plan(&doc, &scene, region.clone(), MAX_CLIFF_BASE + 1)
+            .err()
+            .unwrap()
+            .to_string()
+    };
+    {
+        let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
+        assert_eq!(
+            invalid_height(),
+            format!(
+                "Cliffs rise four levels. Set the low ground between levels 0 and {MAX_CLIFF_BASE}."
+            )
+        );
+    }
+    assert_eq!(
+        invalid_height(),
+        format!("悬崖高差为 4 层，低地基准高度须在 0～{MAX_CLIFF_BASE} 层")
+    );
     assert!(plan(&doc, &scene, rectangle([1, 39], [8, 46]), 4).is_err());
     let base = scene.palette.tile_ids.unwrap().cliffs.cliff_set.unwrap();
     Arc::get_mut(&mut scene.palette)

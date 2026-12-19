@@ -172,7 +172,13 @@ fn video_initialization_logic_does_not_consume_catalog_or_image_responses() {
             browser.pending_request.as_mut().unwrap().action =
                 PreviewAction::Video("tiny.bik".into());
             browser.receive_video_initialization(&ctx, Ok(Some(received)));
-            assert!(browser.error.as_ref().unwrap().contains("non-video"));
+            assert!(
+                browser
+                    .error
+                    .as_ref()
+                    .unwrap()
+                    .contains(tr!(preview.video_request_returned_non_video_response))
+            );
             assert!(browser.displayed.is_none());
             assert!(browser.catalog.is_none());
             assert!(browser.request_id.is_none());

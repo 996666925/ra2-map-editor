@@ -1,6 +1,7 @@
 //! Regenerate engine-readable RGB/LZO previews without touching authored sections.
 use crate::raw_ini::{RawIni, pack_lines};
 use anyhow::{Result, ensure};
+use ra2_map_i18n::tr;
 use std::{collections::BTreeMap, sync::Arc};
 pub fn embed(bytes: &[u8], width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
     ensure!(
@@ -9,7 +10,7 @@ pub fn embed(bytes: &[u8], width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u
             && width <= 2048
             && height <= 2048
             && rgba.len() == (width * height * 4) as usize,
-        "地图预览尺寸或像素数无效"
+        tr!(document.invalid_map_preview_dimensions_pixel_count)
     );
     let raw = RawIni::parse(Arc::from(bytes))?;
     let mut out = raw.patch(&BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new(), true);

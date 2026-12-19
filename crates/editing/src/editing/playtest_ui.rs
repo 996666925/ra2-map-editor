@@ -28,27 +28,27 @@ fn resolution_surface(options: &PlayOptions, displays: &[PlayDisplay]) -> [u32; 
 }
 
 const COUNTRIES: [&str; 10] = [
-    "美国",
-    "韩国",
-    "法国",
-    "德国",
-    "英国",
-    "利比亚",
-    "伊拉克",
-    "古巴",
-    "苏俄",
-    "尤里",
+    crate::i18n::source!(playtest.america),
+    crate::i18n::source!(playtest.korea),
+    crate::i18n::source!(playtest.france),
+    crate::i18n::source!(playtest.germany),
+    crate::i18n::source!(playtest.great_britain),
+    crate::i18n::source!(playtest.libya),
+    crate::i18n::source!(playtest.iraq),
+    crate::i18n::source!(playtest.cuba),
+    crate::i18n::source!(playtest.russia),
+    crate::i18n::source!(playtest.yuri),
 ];
 // Display order differs from the persisted engine values: 8 is 90 TPS, 0 is unlimited.
 pub const SPEEDS: [(&str, u8); 8] = [
-    ("最慢", 6),
-    ("更慢", 5),
-    ("慢", 4),
-    ("正常", 3),
-    ("快", 2),
-    ("更快", 1),
+    (crate::i18n::source!(settings.slowest), 6),
+    (crate::i18n::source!(playtest.slower), 5),
+    (crate::i18n::source!(settings.slow), 4),
+    (crate::i18n::source!(object_preview.normal), 3),
+    (crate::i18n::source!(settings.fast), 2),
+    (crate::i18n::source!(playtest.faster), 1),
     ("90 TPS", vera20k_core::sim::game_options::GAME_SPEED_90_TPS),
-    ("最快", 0),
+    (crate::i18n::source!(playtest.fastest), 0),
 ];
 
 /// Query current document records, including pending edits, for launch starts.
@@ -77,7 +77,7 @@ fn speed(ui: &mut egui::Ui, options: &mut PlayOptions) {
         .position(|&(_, speed)| speed == options.speed)
         .unwrap_or(2);
     ui.horizontal(|ui| {
-        ui.label(tr!("游戏速度"));
+        ui.label(tr!(playtest.game_speed));
         if ui
             .add(
                 egui::Slider::new(&mut position, 0..=7).custom_formatter(|n, _| {
@@ -89,7 +89,7 @@ fn speed(ui: &mut egui::Ui, options: &mut PlayOptions) {
             options.speed = SPEEDS[position].1;
         }
     });
-    ui.small(tr!("向右加快；最快档不限制游戏帧率。"));
+    ui.small(tr!(playtest.move_right_faster_gameplay_fastest_setting));
 }
 
 fn display(ui: &mut egui::Ui, options: &mut PlayOptions, displays: &[PlayDisplay]) {
@@ -97,18 +97,22 @@ fn display(ui: &mut egui::Ui, options: &mut PlayOptions, displays: &[PlayDisplay
         return;
     }
     ui.horizontal(|ui| {
-        let label = ui.label(tr!("显示器"));
+        let label = ui.label(tr!(playtest.monitor));
         egui::ComboBox::from_id_salt("playtest-display")
             .selected_text(
                 displays
                     .iter()
                     .find(|display| options.display.as_ref() == Some(&display.id))
-                    .map_or(tr!("自动（跟随系统）"), |display| {
+                    .map_or(tr!(playtest.automatic_system_default), |display| {
                         display.label.as_str()
                     }),
             )
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut options.display, None, tr!("自动（跟随系统）"));
+                ui.selectable_value(
+                    &mut options.display,
+                    None,
+                    tr!(playtest.automatic_system_default),
+                );
                 for display in displays {
                     ui.selectable_value(
                         &mut options.display,
@@ -137,13 +141,17 @@ fn resolution(ui: &mut egui::Ui, options: &mut PlayOptions, surface: [u32; 2]) {
         };
         let (width, height) = (width * 100 / percent, height * 100 / percent);
         if zoom == 0 {
-            tr!("自动（{width} × {height}）", width = width, height = height)
+            tr!(
+                playtest.automatic_width_height,
+                width = width,
+                height = height
+            )
         } else {
             format!("{width} × {height}")
         }
     };
     ui.horizontal(|ui| {
-        let label = ui.label(tr!("游戏内分辨率"));
+        let label = ui.label(tr!(playtest.game_resolution));
         egui::ComboBox::from_id_salt("playtest-resolution")
             .selected_text(label_for(options.zoom))
             .show_ui(ui, |ui| {
@@ -153,13 +161,11 @@ fn resolution(ui: &mut egui::Ui, options: &mut PlayOptions, surface: [u32; 2]) {
             })
             .response
             .labelled_by(label.id)
-            .on_hover_text(
-                tr!("按所选显示器的实际像素列出档位。游戏会按实际绘制区域应用缩放，调整游戏窗口后渲染尺寸可能变化。"),
-            );
+            .on_hover_text(tr!(playtest.resolutions_follow_selected_monitor_s));
     });
-    ui.small(tr!("分辨率越高，画面越小，可见地图范围越大。"));
+    ui.small(tr!(playtest.higher_resolutions_show_smaller_objects_more));
     ui.small(tr!(
-        "按显示器 {width} × {height} 列出档位。",
+        playtest.resolutions_monitor_size_width_height,
         width = width,
         height = height
     ));
@@ -187,16 +193,16 @@ impl Editor {
         use anyhow::ensure;
         ensure!(
             executable.chars().count() <= 4096 && !executable.chars().any(char::is_control),
-            "Game path must contain at most 4096 printable characters"
+            tr!(playtest.game_path_contain_up_4096_printable)
         );
         ensure!(
             options.ai_bot == self.play_options.ai_bot,
-            "Select or remove the Bot through the extension controls"
+            tr!(playtest.select_remove_bot_extension_settings)
         );
         ensure!(
             options.zoom == 0
                 || ((100..=10000).contains(&options.zoom) && options.zoom.is_multiple_of(50)),
-            "Game zoom must be Auto or 100..10000 in steps of 50"
+            tr!(playtest.set_game_zoom_auto_value_100)
         );
         ensure!(
             options.display == self.play_options.display
@@ -205,7 +211,7 @@ impl Editor {
                     .play_displays
                     .iter()
                     .any(|display| Some(&display.id) == options.display.as_ref()),
-            "Display is unavailable; read the current display list"
+            tr!(playtest.display_unavailable_check_current_display)
         );
         ensure!(
             options.mission_difficulty <= 2
@@ -218,7 +224,7 @@ impl Editor {
                 && options.tech <= 10
                 && options.credits <= i32::MAX as u32
                 && vera20k_core::sim::game_options::is_selectable_game_speed(options.speed),
-            "Playtest setting is outside the supported range"
+            tr!(playtest.playtest_setting_outside_supported_range)
         );
         self.executable = executable;
         self.play_options = options;
@@ -254,7 +260,7 @@ impl Editor {
                         let id = monitor.name()?;
                         let size = monitor.size();
                         let suffix = if primary.as_ref() == Some(&monitor) {
-                            tr!("（主显示器）")
+                            tr!(playtest.primary)
                         } else {
                             ""
                         };
@@ -268,7 +274,7 @@ impl Editor {
                     .enumerate()
                     .map(|(index, mut display)| {
                         display.label = tr!(
-                            "显示器 {arg0} · {arg1}",
+                            playtest.monitor_summary,
                             arg0 = index + 1,
                             arg1 = display.label
                         );
@@ -305,28 +311,32 @@ impl Editor {
             .max_height((ui.available_height() - 104.).max(48.))
             .show(ui, |ui| {
                 self.playtest_records_ui(ui);
-                ui.label(tr!("配置本次试玩，使用当前地图（包含未保存的修改）。"));
+                ui.label(tr!(playtest.playtest_current_map_including_unsaved));
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(
                         &mut self.play_options.mission,
                         false,
-                        tr!("遭遇战 · 配置电脑"),
+                        tr!(playtest.skirmish_configure_ai),
                     );
-                    ui.selectable_value(&mut self.play_options.mission, true, tr!("单人任务"));
+                    ui.selectable_value(
+                        &mut self.play_options.mission,
+                        true,
+                        tr!(playtest.single_player_mission),
+                    );
                 });
                 ui.separator();
                 let o = &mut self.play_options;
                 if o.mission {
-                    ui.strong(tr!("任务难度"));
+                    ui.strong(tr!(playtest.mission_difficulty));
                     ui.horizontal_wrapped(|ui| {
-                        for (i, label) in [tr!("简单"), tr!("普通"), tr!("困难")].iter().enumerate()
+                        for (i, label) in [tr!(common.easy), tr!(common.normal), tr!(common.hard)]
+                            .iter()
+                            .enumerate()
                         {
                             ui.selectable_value(&mut o.mission_difficulty, i as u8, *label);
                         }
                     });
-                    ui.small(tr!(
-                        "电脑阵营、部队和资金由地图任务定义；选择遭遇战可设置电脑对手。"
-                    ));
+                    ui.small(tr!(playtest.mission_defines_ai_sides_units_credits));
                     if let Some(doc) = &self.session.document {
                         let player = doc.ini_text("Basic", "Player");
                         if !ra2_map_document::mission::ids(
@@ -336,51 +346,61 @@ impl Editor {
                         .contains(&player)
                         {
                             invalid = Some(
-                                tr!("单人任务需要在任务制作中设置有效的玩家所属方。").to_owned(),
+                                tr!(playtest.single_player_missions_require_valid_player)
+                                    .to_owned(),
                             );
                         }
                     }
                 } else {
-                    ui.strong(tr!("玩家与电脑"));
-                    ui.checkbox(&mut o.observer, tr!("旁观 AI 对战"));
+                    ui.strong(tr!(playtest.players_ai));
+                    ui.checkbox(&mut o.observer, tr!(playtest.observe_ai_battle));
                     if o.observer {
-                        ui.small(tr!("旁观者不占用地图起点；至少需要 2 个电脑。"));
+                        ui.small(tr!(playtest.observer_takes_no_map_start_least));
                     }
                     let capacity = o.ai_capacity(starts.len());
                     ui.add_enabled_ui(!o.observer, |ui| {
-                        country(ui, "playtest-player-country", tr!("玩家国家"), &mut o.side);
+                        country(
+                            ui,
+                            "playtest-player-country",
+                            tr!(playtest.player_country),
+                            &mut o.side,
+                        );
                         ui.horizontal(|ui| {
-                            ui.label(tr!("玩家起点"));
+                            ui.label(tr!(common.player_starts));
                             egui::ComboBox::from_id_salt("playtest-start")
-                                .selected_text(tr!("航点 {arg0}", arg0 = o.start))
+                                .selected_text(tr!(common.waypoint_number, start = o.start))
                                 .show_ui(ui, |ui| {
                                     for start in &starts {
                                         ui.selectable_value(
                                             &mut o.start,
                                             *start,
-                                            tr!("航点 {start}", start = start),
+                                            tr!(common.waypoint_number, start = start),
                                         );
                                     }
                                 });
                         });
                     });
                     ui.horizontal(|ui| {
-                        let label = ui.label(tr!("电脑数量"));
+                        let label = ui.label(tr!(playtest.ai_count));
                         egui::ComboBox::from_id_salt("playtest-ai-count")
                             .selected_text(if o.ai == 0 {
-                                tr!("不添加电脑").into()
+                                tr!(playtest.no_ai_opponents).into()
                             } else {
-                                tr!("{arg0} 个电脑", arg0 = o.ai)
+                                tr!(playtest.ai_opponents, count = o.ai)
                             })
                             .show_ui(ui, |ui| {
                                 if !o.observer {
-                                    ui.selectable_value(&mut o.ai, 0, tr!("不添加电脑"));
+                                    ui.selectable_value(
+                                        &mut o.ai,
+                                        0,
+                                        tr!(playtest.no_ai_opponents),
+                                    );
                                 }
                                 for count in (if o.observer { 2 } else { 1 })..=capacity {
                                     ui.selectable_value(
                                         &mut o.ai,
                                         count,
-                                        tr!("{count} 个电脑", count = count),
+                                        tr!(playtest.ai_opponents, count = count),
                                     );
                                 }
                             })
@@ -388,14 +408,19 @@ impl Editor {
                             .labelled_by(label.id);
                     });
                     ui.add_enabled_ui(o.ai > 0, |ui| {
-                        country(ui, "playtest-ai-country", tr!("电脑国家"), &mut o.ai_side);
+                        country(
+                            ui,
+                            "playtest-ai-country",
+                            tr!(playtest.ai_country),
+                            &mut o.ai_side,
+                        );
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(tr!("电脑难度"));
+                            ui.label(tr!(playtest.ai_difficulty));
                             // Engine HouseHandicaps: 0 hard, 1 normal, 2 easy, 3 adaptive VERA AI.
                             for (value, label) in [
-                                (2, tr!("简单")),
-                                (1, tr!("普通")),
-                                (0, tr!("困难")),
+                                (2, tr!(common.easy)),
+                                (1, tr!(common.normal)),
+                                (0, tr!(common.hard)),
                                 (3, "VERA AI"),
                             ] {
                                 ui.selectable_value(&mut o.difficulty, value, label);
@@ -403,77 +428,88 @@ impl Editor {
                         });
                     });
                     if o.ai_bot.is_empty() {
-                        ui.small(tr!("AI 控制：原生 AI"));
+                        ui.small(tr!(playtest.ai_control_native_ai));
                     } else {
-                        ui.small(tr!("AI 控制：扩展系统中的 Wasm 模块"));
-                        ui.small(tr!("在“扩展系统”的 AI 扩展行中选择、校验或移除模块。"));
+                        ui.small(tr!(playtest.ai_control_wasm_module_extension_system));
+                        ui.small(tr!(playtest.select_validate_remove_module_ai_extension));
                         if o.ai > 0 && !Path::new(&o.ai_bot).is_file() {
-                            invalid = Some(tr!("AI Wasm 模块文件不存在。").into());
+                            invalid = Some(tr!(playtest.ai_wasm_module_file_does_not).into());
                         }
                     }
                     ui.small(tr!(
-                        "地图可用玩家起点 {arg0} 个，最多添加 {capacity} 个电脑。",
+                        playtest.player_starts_available_up_capacity_ai,
                         arg0 = starts.len(),
                         capacity = capacity
                     ));
-                    ui.small(tr!("电脑共用上述国家和难度。"));
+                    ui.small(tr!(playtest.all_ai_opponents_use_country_difficulty));
                     if o.ai >= PLAYER_COLOR_COUNT {
-                        ui.small(tr!("超过 8 人时循环使用现有 8 种玩家颜色。"));
+                        ui.small(tr!(playtest.above_8_players_existing_8_colors));
                     }
                     if o.observer && o.ai < 2 {
-                        invalid = Some(tr!("旁观 AI 对战至少需要 2 个电脑。").into());
+                        invalid = Some(tr!(playtest.observing_ai_battle_requires_least_2).into());
                     } else if !o.observer && !starts.contains(&o.start) {
-                        invalid = Some(
-                            tr!("试玩起点需从航点 0 连续编号，请选择范围内的起点。").to_owned(),
-                        );
+                        invalid =
+                            Some(tr!(playtest.playtest_starts_numbered_consecutively).to_owned());
                     } else if o.ai > capacity {
                         invalid = Some(tr!(
-                            "当前地图最多容纳 {capacity} 个电脑，请减少电脑数量。",
+                            playtest.map_supports_up_capacity_ai_opponents,
                             capacity = capacity
                         ));
                     }
                 }
                 ui.separator();
                 display(ui, o, &self.play_displays);
-                ui.checkbox(&mut o.full_screen, tr!("全屏"));
+                ui.checkbox(&mut o.full_screen, tr!(playtest.fullscreen));
                 let surface = resolution_surface(o, &self.play_displays);
                 resolution(ui, o, surface);
                 speed(ui, o);
                 if !o.mission {
-                    egui::CollapsingHeader::new(tr!("资金、单位与对局规则")).show(ui, |ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut o.credits)
-                                .range(0..=1_000_000)
-                                .prefix(tr!("初始资金  ")),
-                        );
-                        ui.add(egui::Slider::new(&mut o.units, 0..=50).text(tr!("初始单位")));
-                        ui.add(egui::Slider::new(&mut o.tech, 0..=10).text(tr!("科技等级")));
-                        ui.add_enabled(
-                            !o.observer,
-                            egui::Slider::new(&mut o.color, 0..=PLAYER_COLOR_COUNT - 1)
-                                .text(tr!("玩家颜色")),
-                        );
-                        ui.add(egui::DragValue::new(&mut o.seed).prefix(tr!("随机种子  ")));
-                        ui.horizontal_wrapped(|ui| {
-                            ui.checkbox(&mut o.superweapons, tr!("超级武器"));
-                            ui.checkbox(&mut o.crates, tr!("随机箱子"));
-                            ui.checkbox(&mut o.short_game, tr!("快速游戏"));
+                    egui::CollapsingHeader::new(tr!(playtest.credits_units_game_rules))
+                        .id_salt("playtest-game-rules")
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut o.credits)
+                                    .range(0..=1_000_000)
+                                    .prefix(tr!(playtest.starting_credits)),
+                            );
+                            ui.add(
+                                egui::Slider::new(&mut o.units, 0..=50)
+                                    .text(tr!(playtest.starting_units)),
+                            );
+                            ui.add(
+                                egui::Slider::new(&mut o.tech, 0..=10)
+                                    .text(tr!(playtest.tech_level)),
+                            );
+                            ui.add_enabled(
+                                !o.observer,
+                                egui::Slider::new(&mut o.color, 0..=PLAYER_COLOR_COUNT - 1)
+                                    .text(tr!(playtest.player_color)),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut o.seed).prefix(tr!(playtest.random_seed)),
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                ui.checkbox(&mut o.superweapons, tr!(playtest.superweapons));
+                                ui.checkbox(&mut o.crates, tr!(common.random_crates));
+                                ui.checkbox(&mut o.short_game, tr!(playtest.short_game));
+                            });
                         });
-                    });
                 }
-                ui.collapsing(tr!("游戏程序"), |ui| {
-                    if theme::path_entry(
-                        ui,
-                        &mut self.executable,
-                        tr!("vera20k.exe 的完整路径"),
-                        tr!("选择…"),
-                    ) && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("VERA20k", &["exe"])
-                        .pick_file()
-                    {
-                        self.executable = path.display().to_string();
-                    }
-                });
+                egui::CollapsingHeader::new(tr!(playtest.game_executable))
+                    .id_salt("playtest-game-executable")
+                    .show(ui, |ui| {
+                        if theme::path_entry(
+                            ui,
+                            &mut self.executable,
+                            tr!(playtest.full_path_vera20k_exe),
+                            tr!(common.choose),
+                        ) && let Some(path) = rfd::FileDialog::new()
+                            .add_filter("VERA20k", &["exe"])
+                            .pick_file()
+                        {
+                            self.executable = path.display().to_string();
+                        }
+                    });
             });
         if self.executable != previous_executable || self.play_options != previous_options {
             let executable = std::mem::replace(&mut self.executable, previous_executable);
@@ -483,10 +519,10 @@ impl Editor {
             }
         }
         if !Path::new(&self.executable).is_file() {
-            invalid = Some(tr!("请在“游戏程序”中选择 vera20k.exe。").into());
+            invalid = Some(tr!(playtest.select_vera20k_exe_under_game_executable).into());
         }
         if self.session.document.is_none() {
-            invalid = Some(tr!("请先打开或新建可编辑地图。").into());
+            invalid = Some(tr!(playtest.open_create_editable_map_first).into());
         }
         if let Some(message) = &invalid {
             ui.colored_label(theme::WARNING, message);
@@ -496,9 +532,9 @@ impl Editor {
             .add_enabled(
                 invalid.is_none() && self.can_start_playtest() && !self.gesture_active(),
                 theme::primary(if self.launching {
-                    tr!("正在准备试玩…")
+                    tr!(playtest.preparing_playtest)
                 } else {
-                    tr!("启动试玩")
+                    tr!(playtest.launch_playtest)
                 }),
             )
             .clicked()
@@ -514,11 +550,11 @@ impl Editor {
 
     fn playtest_records_ui(&mut self, ui: &mut egui::Ui) {
         if self.playtest_recovery_pending {
-            ui.label(tr!("正在检查上次试玩…"));
+            ui.label(tr!(playtest.checking_last_playtest));
         }
         if let Some(error) = &self.playtest_recovery_error {
             ui.colored_label(theme::WARNING, error);
-            if ui.button(tr!("重新检查试玩")).clicked() {
+            if ui.button(tr!(playtest.check_playtest_again)).clicked() {
                 self.playtest_recovery_retry = true;
             }
         }
@@ -530,14 +566,12 @@ impl Editor {
             .collect();
         for (client, launch_id) in unresolved {
             ui.horizontal_wrapped(|ui| {
-                ui.label(tr!("上次试玩未保存进程信息"))
+                ui.label(tr!(playtest.no_process_information_saved_last_playtest))
                     .on_hover_text(&launch_id);
                 if ui
-                    .push_id(&launch_id, |ui| ui.button(tr!("标记为已处理")))
+                    .push_id(&launch_id, |ui| ui.button(tr!(playtest.mark_resolved)))
                     .inner
-                    .on_hover_text(tr!(
-                        "确认已检查上次试玩后，保存处理结果。此操作只处理记录。"
-                    ))
+                    .on_hover_text(tr!(playtest.after_reviewing_last_playtest_save_result))
                     .clicked()
                     && let Err(error) = self.dismiss_uncertain_playtest(&client, &launch_id)
                 {
@@ -548,12 +582,19 @@ impl Editor {
         let record_errors: Vec<_> = self
             .playtest_tracking
             .iter()
-            .filter_map(|(id, tracking)| tracking.error().map(|error| format!("{id}：{error}")))
+            .filter_map(|(id, tracking)| {
+                tracking
+                    .error()
+                    .map(|error| tr!(playtest.playtest_record_id_error, id = id, error = error))
+            })
             .collect();
         if !record_errors.is_empty() {
-            ui.colored_label(theme::WARNING, tr!("试玩记录未保存"))
+            ui.colored_label(theme::WARNING, tr!(playtest.playtest_record_not_saved))
                 .on_hover_text(record_errors.join("\n"));
-            if ui.button(tr!("重试保存试玩记录")).clicked() {
+            if ui
+                .button(tr!(playtest.retry_saving_playtest_records))
+                .clicked()
+            {
                 self.retry_playtest_records();
             }
         }
@@ -576,8 +617,8 @@ impl Editor {
             .collect();
         if !finished.is_empty()
             && ui
-                .button(tr!("清除已结束记录"))
-                .on_hover_text(tr!("清除已结束的试玩记录，保留日志、输出文件和操作回执。"))
+                .button(tr!(playtest.clear_finished_records))
+                .on_hover_text(tr!(playtest.clear_finished_playtest_records_keep_logs))
                 .clicked()
         {
             for (client, launch_id) in finished {
@@ -587,28 +628,34 @@ impl Editor {
             }
         }
         if self.playtest_forgetting.values().any(Option::is_none) {
-            ui.label(tr!("正在清理试玩记录…"));
+            ui.label(tr!(playtest.clearing_playtest_records));
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(25));
         }
         for error in self.playtest_forgetting.values().flatten() {
-            ui.colored_label(theme::WARNING, tr!("清理试玩记录失败"))
-                .on_hover_text(error);
+            ui.colored_label(
+                theme::WARNING,
+                tr!(playtest.could_not_clear_playtest_records),
+            )
+            .on_hover_text(error);
         }
         if self.playtest_tracking.len() >= 200 {
-            ui.colored_label(theme::WARNING, tr!("试玩记录已满，请先清除已结束记录。"));
+            ui.colored_label(
+                theme::WARNING,
+                tr!(editing.playtest_history_full_clear_finished_records),
+            );
         }
         for runtime in self
             .playtest_observations()
             .into_iter()
             .filter(|runtime| runtime.phase == "running")
         {
-            let folder = tr!("日志：{arg0}", arg0 = runtime.folder.display());
+            let folder = tr!(common.log_entry, arg0 = runtime.folder.display());
             let launch_id = runtime.launch_id;
             ui.add(egui::Label::new(&folder).truncate())
                 .on_hover_text(&folder);
             if ui
-                .push_id(&launch_id, |ui| ui.button(tr!("停止本次试玩")))
+                .push_id(&launch_id, |ui| ui.button(tr!(playtest.stop_playtest)))
                 .inner
                 .clicked()
                 && let Err(e) = self.stop_playtest(&launch_id)

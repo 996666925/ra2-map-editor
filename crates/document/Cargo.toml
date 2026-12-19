@@ -9,6 +9,7 @@ publish.workspace = true
 test-support = []
 
 [dependencies]
+ra2-map-i18n.workspace = true
 anyhow.workspace = true
 fnv.workspace = true
 serde.workspace = true

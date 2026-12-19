@@ -405,7 +405,7 @@ impl LongVideoSmoke {
                     self.phase(3);
                 } else if !Browser::smoke_video_input_pending(ctx)
                     && self.callback.is_none()
-                    && browser.smoke_video_click(ctx, tr!("播放"))
+                    && browser.smoke_video_click(ctx, tr!(common.play))
                 {
                     self.callback = Some(PlaybackProbe::new(&snapshot, Instant::now())?);
                 }

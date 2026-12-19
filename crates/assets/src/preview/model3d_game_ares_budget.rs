@@ -1,6 +1,7 @@
 //! Memory and work bounds for the locked Ares ART inheritance readers.
 use super::{ART_ENTRIES_MAX, ART_SECTIONS_MAX, Budget, add, check, mul};
 use anyhow::{Result, ensure};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::{
     assets::mix_hash::crc_engine, rules::ini_parser::IniSection,
@@ -226,7 +227,7 @@ impl DirectiveInheritanceBudget {
     }
 
     fn charge_graph(&mut self, budget: &mut Budget, bytes: usize) -> Result<()> {
-        budget.charge(bytes, "GameModel ART $Inherits graph budget")?;
+        budget.charge(bytes, tr!(model.budget_game_inherits_graph))?;
         self.graph_bytes = add(self.graph_bytes, bytes)?;
         Ok(())
     }
@@ -324,7 +325,7 @@ impl DirectiveInheritanceBudget {
         }
         self.charge_work(mul(count, 32)?)?;
         let scratch = mul(count, size_of::<(u32, usize)>())?;
-        budget.charge(scratch, "GameModel ART $Inherits header graph scratch")?;
+        budget.charge(scratch, tr!(model.budget_game_inherits_header))?;
         // Header copies precede the destination body. Keep the union of all
         // possible lists under each CRC across earlier physical sections and
         // overwrites. The current source prefix fixes the order of copies.
@@ -355,7 +356,7 @@ impl DirectiveInheritanceBudget {
         let (authored_sections, authored_entries) = authored_counts;
         let physical_sections = add(authored_sections, header.copy_headers)?;
         let scratch = mul(self.sections.len(), 192)?;
-        budget.charge(scratch, "GameModel ART $Inherits traversal graph scratch")?;
+        budget.charge(scratch, tr!(model.budget_game_inherits_traversal))?;
         let (references, depth, widest) =
             self.reference_bound(max_depth, physical_sections, cancelled)?;
         budget.release(scratch);

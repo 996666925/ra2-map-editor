@@ -6,6 +6,7 @@ use crate::{
     raw_ini::{PackedCodec, RawIni, lcw_encode, pack_lines},
 };
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::{source, tr};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::{
@@ -89,7 +90,7 @@ impl Options {
             self.offset
                 .iter()
                 .all(|v| (-i32::from(MAX_MAP_SPAN)..=i32::from(MAX_MAP_SPAN)).contains(v)),
-            "平移偏移超出范围"
+            tr!(settings.translation_offset_out_range)
         );
         let [l, t, w, h] = self.local.map(i64::from);
         ensure!(
@@ -99,7 +100,7 @@ impl Options {
                 && h > 0
                 && l + w <= i64::from(self.width) - 2
                 && t + h <= i64::from(self.height) - 6,
-            "LocalSize 须位于引擎有效边距内：左/上至少 2，右至少 2，下至少 6"
+            tr!(settings.local_size_requires_margins_least_2)
         );
         Ok(())
     }
@@ -128,6 +129,38 @@ pub struct Affected {
     pub source: String,
     pub cell: Cell,
     pub blocking: bool,
+    #[serde(skip)]
+    detail: Option<Box<AffectedDetail>>,
+}
+
+// Preserve the original source string for serialization and mission protection.
+// Only descriptions need localized formatting. Physical INI paths stay literal.
+#[derive(Clone, Debug)]
+enum AffectedDetail {
+    BaseNode { house: String, building: String },
+    ScriptCell { script: String, key: String },
+    Viewport { key: String },
+}
+
+impl Affected {
+    pub fn display_source(&self) -> String {
+        match self.detail.as_deref() {
+            Some(AffectedDetail::BaseNode { house, building }) => tr!(
+                settings.house_base_node_building,
+                house = house,
+                building = building
+            ),
+            Some(AffectedDetail::ScriptCell { script, key }) => tr!(
+                settings.script_key_script_action_4_legacy,
+                script = script,
+                key = key
+            ),
+            Some(AffectedDetail::Viewport { key }) => {
+                tr!(settings.actions_key_action_40_viewport_rectangle, key = key)
+            }
+            None => self.source.clone(),
+        }
+    }
 }
 #[derive(Default, Clone, Debug, Serialize)]
 pub struct Summary {
@@ -154,12 +187,18 @@ impl Plan {
             .all(|a| !a.blocking && self.options.delete_outside)
     }
     pub fn apply(&self, doc: &mut MapDocument) -> Result<bool> {
-        ensure!(self.can_apply(), "越界项尚未处理或未选择删除越界内容");
+        ensure!(
+            self.can_apply(),
+            tr!(settings.resolve_out_bounds_items_select_option)
+        );
         ensure!(
             self.identity == (doc.id, doc.state_id) && self.source == doc.snapshot().bytes()?,
-            "地图已改变，请重新应用尺寸设置"
+            tr!(settings.map_changed_apply_size_settings_again)
         );
-        doc.replace_bytes(self.bytes.clone(), "地图尺寸与可玩区域")
+        doc.replace_bytes(
+            self.bytes.clone(),
+            source!(workspace.map_dimensions_playable_area),
+        )
     }
 }
 struct Patch<'a> {
@@ -174,7 +213,14 @@ impl Patch<'_> {
             .entries(section)
             .filter(|(_, l)| l.key.as_deref() == Some(key))
             .collect();
-        ensure!(rows.len() <= 1, "重复空间字段 {section}/{key}，请先消歧");
+        ensure!(
+            rows.len() <= 1,
+            tr!(
+                settings.resolve_duplicate_spatial_field_section_key,
+                section = section,
+                key = key
+            )
+        );
         if let Some((line, _)) = rows.first() {
             self.lines.insert(*line, value);
         } else if let Some(value) = value {
@@ -192,17 +238,18 @@ fn number(bytes: &[u8]) -> Result<i32> {
 fn patch_columns(bytes: &[u8], edits: &[(usize, i32)]) -> Result<Vec<u8>> {
     let mut f: Vec<_> = bytes.split(|b| *b == b',').map(<[u8]>::to_vec).collect();
     for (i, v) in edits {
-        ensure!(*i < f.len(), "空间记录字段不足");
+        ensure!(*i < f.len(), tr!(settings.spatial_record_too_few_fields));
         f[*i] = v.to_string().into_bytes();
     }
     Ok(f.join(&b','))
 }
-fn lost(summary: &mut Summary, source: String, cell: Cell, blocking: bool) {
-    summary.affected.push(Affected {
+fn lost(summary: &mut Summary, source: String, cell: Cell, blocking: bool) -> &mut Affected {
+    summary.affected.push_mut(Affected {
+        detail: None,
         source,
         cell,
         blocking,
-    });
+    })
 }
 /// Footprints come from the active installation's ART foundation registry.
 pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Result<Plan> {
@@ -290,15 +337,20 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
             {
                 ensure!(
                     sections.insert(line.section.clone()),
-                    "重复空间 section {}",
-                    line.section
+                    tr!(
+                        settings.duplicate_spatial_section_section,
+                        section = line.section
+                    )
                 );
             }
             if let Some(key) = &line.key {
                 ensure!(
                     keys.insert((line.section.clone(), key.clone())),
-                    "重复空间字段 {}/{key}",
-                    line.section
+                    tr!(
+                        settings.duplicate_spatial_field_section_key,
+                        section = line.section,
+                        key = key
+                    )
                 );
             }
         }
@@ -330,10 +382,13 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
             if x == 0 && y == 0 {
                 break;
             }
-            ensure!(cursor + 11 <= terrain.len(), "地形 Pack 截断");
+            ensure!(
+                cursor + 11 <= terrain.len(),
+                tr!(settings.truncated_terrain_pack)
+            );
             ensure!(
                 (0..old_side as i16).contains(&x) && usize::from(y) < old_side,
-                "Pack 含网格别名坐标，请先消歧"
+                tr!(settings.pack_contains_coordinates_refer_same_grid)
             );
             let at = [x as u16, y];
             if let Some(next) = options.translated(at, delta) {
@@ -341,7 +396,7 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
                     values
                         .insert(next, terrain[cursor + 4..cursor + 11].to_vec())
                         .is_none(),
-                    "地形 Pack 含重复格子"
+                    tr!(settings.terrain_pack_contains_duplicate_cells)
                 );
             } else {
                 summary.terrain_removed += 1;
@@ -416,9 +471,13 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
         let mut removed_units = BTreeSet::new();
         let mut moved = Vec::new();
         for record in scratch.records().values() {
-            let at = record
-                .cell()
-                .with_context(|| format!("{}/{} 坐标无效", record.section, record.key))?;
+            let at = record.cell().with_context(|| {
+                tr!(
+                    settings.invalid_coordinates_section_key,
+                    section = record.section,
+                    key = record.key
+                )
+            })?;
             let next = options.translated(at, delta);
             let fits = next.is_some_and(|at| {
                 record.section != "Structures"
@@ -486,15 +545,20 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
         let mut tags = BTreeMap::new();
         for (_, line) in raw.entries("CellTags") {
             let key = line.key.as_ref().unwrap();
-            let n = key.parse::<u32>().context("CellTags 坐标无效")?;
+            let n = key
+                .parse::<u32>()
+                .context(tr!(settings.invalid_cell_tags_coordinates))?;
             let at = [(n % radix) as u16, (n / radix) as u16];
             if let Some(next) = options.translated(at, delta) {
-                ensure!(u32::from(next[0]) < radix, "旧 CellTag 横坐标超过 127");
+                ensure!(
+                    u32::from(next[0]) < radix,
+                    tr!(settings.legacy_cell_tag_x_coordinate_exceeds)
+                );
                 let key = (u32::from(next[1]) * radix + u32::from(next[0])).to_string();
                 ensure!(
                     tags.insert(key, raw.bytes[line.value.clone()].to_vec())
                         .is_none(),
-                    "CellTag 格子别名冲突"
+                    tr!(settings.multiple_cell_tag_keys_refer_same)
                 );
                 summary.references_moved += 1;
             } else {
@@ -524,7 +588,11 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
                         format!("{house}/基地节点 {}", node.building),
                         node.cell,
                         false,
-                    );
+                    )
+                    .detail = Some(Box::new(AffectedDetail::BaseNode {
+                        house: house.clone(),
+                        building: node.building.clone(),
+                    }));
                 }
             }
             for (section, key, value) in
@@ -540,7 +608,7 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
         for (line, row) in raw.entries("Tubes") {
             let bytes = raw.value(line);
             let f: Vec<_> = bytes.split(|b| *b == b',').collect();
-            ensure!(f.len() >= 6, "Tubes 记录字段不足");
+            ensure!(f.len() >= 6, tr!(settings.tubes_record_too_few_fields));
             let mut points = vec![
                 [u16::try_from(number(f[0])?)?, u16::try_from(number(f[1])?)?],
                 [u16::try_from(number(f[3])?)?, u16::try_from(number(f[4])?)?],
@@ -553,7 +621,10 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
                     terminated = true;
                     break;
                 }
-                ensure!((0..8).contains(&n), "Tubes 路径方向无效");
+                ensure!(
+                    (0..8).contains(&n),
+                    tr!(settings.invalid_tubes_path_direction)
+                );
                 let (dx, dy) = [
                     (0, -1),
                     (1, -1),
@@ -570,7 +641,7 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
                 ];
                 points.push(at);
             }
-            ensure!(terminated, "Tubes 路径须以 -1 结束");
+            ensure!(terminated, tr!(settings.tubes_path_end_1));
             let [entry, exit] = [points[0], points[1]];
             let admits_exit = entry != exit && exit != [0, 0];
             old_tube_portals.insert(entry, admits_exit);
@@ -638,12 +709,21 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
         // belonging to clipped tubes instead of restoring unrelated cells.
         for (line, row) in raw.entries("TunnelPortalBackup") {
             let key = row.key.as_deref().unwrap();
-            let (owner, _) = key.rsplit_once('_').context("隧道洞口备份键无效")?;
-            let (owner, _) = owner.rsplit_once('_').context("隧道洞口备份键无效")?;
-            let owner = owner.strip_prefix('T').context("隧道洞口备份键无效")?;
+            let (owner, _) = key
+                .rsplit_once('_')
+                .context(tr!(settings.invalid_tunnel_entrance_backup_key))?;
+            let (owner, _) = owner
+                .rsplit_once('_')
+                .context(tr!(settings.invalid_tunnel_entrance_backup_key))?;
+            let owner = owner
+                .strip_prefix('T')
+                .context(tr!(settings.invalid_tunnel_entrance_backup_key))?;
             let bytes = raw.value(line);
             let fields: Vec<_> = bytes.split(|b| *b == b',').collect();
-            ensure!(matches!(fields.len(), 3 | 6 | 10), "隧道洞口备份字段无效");
+            ensure!(
+                matches!(fields.len(), 3 | 6 | 10),
+                tr!(settings.invalid_tunnel_entrance_backup_fields)
+            );
             let at = [
                 u16::try_from(number(fields[0])?)?,
                 u16::try_from(number(fields[1])?)?,
@@ -668,7 +748,10 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
                 .filter(|(_, l)| l.key.as_ref().is_some_and(|k| k.parse::<u32>().is_ok()))
             {
                 let f: Vec<_> = raw.value(line).split(|b| *b == b',').collect();
-                ensure!(f.len() == 2, "脚本 {script} 格式不明确");
+                ensure!(
+                    f.len() == 2,
+                    tr!(settings.format_script_script_ambiguous, script = script)
+                );
                 if number(f[0])? != 4 {
                     continue;
                 }
@@ -689,7 +772,11 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
                         format!("{script}/{}：脚本 4 旧 128 坐标", row.key.as_ref().unwrap()),
                         at,
                         true,
-                    );
+                    )
+                    .detail = Some(Box::new(AffectedDetail::ScriptCell {
+                        script: script.clone(),
+                        key: row.key.clone().unwrap(),
+                    }));
                 }
             }
         }
@@ -700,7 +787,7 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
                 count <= 40
                     && fields.len() == 1 + 8 * count
                     && fields.iter().all(|f| !f.trim_ascii().is_empty()),
-                "Actions 列表截断或含歧义字段"
+                tr!(settings.actions_list_truncated_contains_ambiguous)
             );
             let mut edits = Vec::new();
             let mut changed = false;
@@ -727,7 +814,10 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
                         format!("Actions/{}：动作 40 可视矩形", row.key.as_ref().unwrap()),
                         [0, 0],
                         true,
-                    );
+                    )
+                    .detail = Some(Box::new(AffectedDetail::Viewport {
+                        key: row.key.clone().unwrap(),
+                    }));
                 }
                 for (i, value) in rect.iter().enumerate() {
                     edits.push((1 + index * 8 + i + 3, *value));
@@ -748,7 +838,8 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
     } else {
         raw.patch(&patch.lines, &packs, &patch.append, true)
     };
-    let map = map_file::load_from_bytes(bytes.clone()).context("迁移后地图未通过生产解析")?;
+    let map = map_file::load_from_bytes(bytes.clone())
+        .context(tr!(settings.engine_could_not_parse_migrated_map))?;
     let bytes = if clipped_buildings.is_empty() {
         bytes
     } else {

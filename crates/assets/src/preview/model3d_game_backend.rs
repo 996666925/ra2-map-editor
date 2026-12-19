@@ -77,7 +77,7 @@ impl ArtReservations {
         self.temporary(
             budget,
             add(mul(bytes.len(), 128)?, 8192)?,
-            "GameModel ART source/parser reserve",
+            tr!(model.budget_game_art_parser),
         )?;
         if ares {
             self.inheritance.observe_source(bytes)?;
@@ -158,7 +158,7 @@ impl ArtReservations {
                     self.temporary(
                         budget,
                         INCLUDE_ENTRY_RESERVE,
-                        "GameModel ART include traversal",
+                        tr!(model.budget_game_include_traversal),
                     )?;
                 }
                 if ares {
@@ -185,7 +185,7 @@ impl ArtReservations {
             self.temporary(
                 budget,
                 prefix_reserve - self.inheritance_bytes,
-                "GameModel ART Ares header inheritance memory reserve",
+                tr!(model.budget_game_ares_inheritance),
             )?;
             self.inheritance_bytes = prefix_reserve;
         }
@@ -203,7 +203,7 @@ impl ArtReservations {
             self.temporary(
                 budget,
                 directive_reserve - self.directive_bytes,
-                "GameModel ART $Inherits memory reserve",
+                tr!(model.budget_game_inherits_memory),
             )?;
             self.directive_bytes = directive_reserve;
         }
@@ -237,7 +237,7 @@ impl Backend {
             limit: self.limits.max_cached_bytes,
             used: 0,
         };
-        budget.charge(4096, "GameModel request metadata")?;
+        budget.charge(4096, tr!(model.budget_game_request))?;
         let mut dependencies = Vec::new();
         let mut declaration = self.read_game_model_declaration(
             &selection.art_section,
@@ -270,14 +270,18 @@ impl Backend {
         let payload_mut = Arc::get_mut(&mut payload)
             .context("GameModel requires exclusive unpublished payload")?;
         if game.parts.iter().any(|part| part.clip.is_some()) {
-            payload_mut.warnings.push("Game animation framing uses per-instance conservative hierarchy envelopes for each named part clip, including between-key rotations; bounds can be loose. ModelSize and mounts apply separately.".into());
+            payload_mut
+                .warnings
+                .push(deferred!(model.game_animation_framing_uses_per_instance));
         }
         payload_mut.game = Some(game);
-        payload_mut.warnings.extend(art_warnings);
+        payload_mut
+            .warnings
+            .extend(art_warnings.into_iter().map(Message::Verbatim));
         payload_mut.warnings.extend(light_warnings);
-        payload_mut.warnings.push(
-            "ART Game inspection applies ModelSize, named part poses and a static bottom shadow projection. It does not model Rules admission, runtime object state, map atlas composition or terrain depth sorting.".into(),
-        );
+        payload_mut
+            .warnings
+            .push(deferred!(model.art_game_inspection_applies_model_size));
         payload_mut.memory_bytes = budget.used;
         wrap_model_scene3d(payload, self.limits, cancelled)
     }
@@ -337,7 +341,7 @@ impl Backend {
                             reserves.temporary(
                                 budget,
                                 bytes.len(),
-                                "GameModel ART include transport",
+                                tr!(model.budget_game_include_transport),
                             )?;
                             Ok(bytes.to_vec())
                         },
@@ -388,7 +392,7 @@ impl Backend {
                     warning_bytes,
                 )?,
             )?,
-            "GameModel retained ART declaration and diagnostics",
+            tr!(model.budget_game_art_diagnostics),
         )?;
         Ok(GameDeclaration {
             art_root,
@@ -404,7 +408,7 @@ impl Backend {
         budget: &mut Budget,
         dependencies: &mut Vec<scene3d::Dependency3d>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<([f32; 32], Vec<String>)> {
+    ) -> Result<([f32; 32], Vec<Message>)> {
         let vpl = self.scene3d_asset(
             "VOXELS.VPL",
             false,
@@ -419,7 +423,7 @@ impl Backend {
                 {
                     budget.charge(
                         add(mul(pages, 256)?, size_of::<VplFile>())?,
-                        "GameModel VPL parser pages",
+                        tr!(model.budget_game_vpl_pages),
                     )?;
                 }
                 Ok(VplFile::from_bytes(bytes))
@@ -432,7 +436,7 @@ impl Backend {
             dependencies,
             cancelled,
             |bytes, budget| {
-                budget.charge(4096, "GameModel unittem.pal parser")?;
+                budget.charge(4096, tr!(model.budget_game_unit_palette))?;
                 Ok(Palette::from_bytes(bytes))
             },
         )?;
@@ -441,7 +445,7 @@ impl Backend {
             if !vpl.pages_slice().is_empty() {
                 return true;
             }
-            warnings.push("GameModel lighting: VOXELS.VPL has no pages; using retail curve".into());
+            warnings.push(deferred!(model.game_model_lighting_voxels_vpl_no));
             false
         });
         let palette = light_resource(palette, "unittem.pal", &mut warnings).filter(|pal| {
@@ -451,7 +455,7 @@ impl Backend {
             }) {
                 return true;
             }
-            warnings.push("GameModel lighting: unittem.pal has no lightness in entries 32..239; using retail curve".into());
+            warnings.push(deferred!(model.game_model_lighting_unittem_pal_no));
             false
         });
         check(cancelled)?;
@@ -465,19 +469,22 @@ impl Backend {
 fn light_resource<T, E: std::fmt::Display>(
     source: Option<(std::result::Result<T, E>, String)>,
     name: &str,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Message>,
 ) -> Option<T> {
     match source {
         Some((Ok(value), _)) => Some(value),
         Some((Err(error), _)) => {
-            warnings.push(format!(
-                "GameModel lighting: invalid {name} ({error}); using retail curve"
+            warnings.push(deferred!(
+                model.game_model_lighting_invalid_name_error,
+                name = name,
+                error = error
             ));
             None
         }
         None => {
-            warnings.push(format!(
-                "GameModel lighting: missing {name}; using retail curve"
+            warnings.push(deferred!(
+                model.game_model_lighting_missing_name_using,
+                name = name
             ));
             None
         }
@@ -518,7 +525,7 @@ fn materialize_game(
     let layout =
         build_game_model_layout_with_limits(model, declaration.declaration.size, limits, cancelled)
             .context("GameModel named part layout / ModelSize")?;
-    budget.charge(layout.memory_bytes(), "GameModel layout/core scratch")?;
+    budget.charge(layout.memory_bytes(), tr!(model.budget_game_layout))?;
     let body_rest_bounds = layout.body_rest_bounds();
     let tilt_half_sizes = match declaration.declaration.voxels {
         // Match locked voxel_asset_catalog::tilt_half_sizes for ART sizes.
@@ -541,7 +548,7 @@ fn materialize_game(
                 mul(count, size_of::<GameModelInstance3d>())?,
             )?,
         )?,
-        "GameModel owned part/instance metadata",
+        tr!(model.budget_game_part_instances),
     )?;
     let largest_part = layout
         .parts()
@@ -554,7 +561,7 @@ fn materialize_game(
             size_of::<GamePartSample3d>(),
             mul(largest_part, size_of::<GamePrimitivePose3d>())?,
         )?,
-        "GameModel rest sample scratch",
+        tr!(model.budget_game_rest_sample),
     )?;
     let mut parts = Vec::with_capacity(layout.parts().len());
     let mut instances = Vec::with_capacity(count);
@@ -621,7 +628,7 @@ fn game_instance_envelopes(
             envelope_scratch_bytes(model.nodes.len())?,
             mul(instances.len(), 128)?,
         )?,
-        "GameModel animation hierarchy and primitive bounds scratch",
+        tr!(model.budget_game_animation_bounds),
     )?;
     let clips: std::collections::BTreeSet<_> = parts.iter().filter_map(|part| part.clip).collect();
     let work = clips
@@ -702,7 +709,7 @@ fn extract_declaration(
 ) -> Result<(String, ModelDecl, [i32; 3])> {
     check(cancelled)?;
     let reserve = registry_peak(ini, cancelled)?;
-    budget.charge(reserve, "GameModel production ArtRegistry reserve")?;
+    budget.charge(reserve, tr!(model.budget_game_art_registry))?;
     let registry = ArtRegistry::from_ini(ini);
     check(cancelled)?;
     let (actual, declaration) = registry.resolve_declared_model(section, section)

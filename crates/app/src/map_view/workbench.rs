@@ -252,21 +252,33 @@ impl MapView {
                 self.workbench.playtest = true;
             }
         }
-        ui.menu_button(tr!("文件"), |ui| {
-            if ui.button(tr!("新建地图…   Ctrl+N")).clicked() {
+        ui.menu_button(tr!(common.file), |ui| {
+            if ui.button(tr!(map.new_map_ctrl_n)).clicked() {
                 self.show_new_map();
                 ui.close();
             }
-            if ui.button(tr!("新建随机地图…")).clicked() {
+            if ui.button(tr!(common.new_random_map)).clicked() {
                 self.show_random_map();
                 ui.close();
             }
-            if ui.button(tr!("打开地图…   Ctrl+O")).clicked() {
+            if ui.button(tr!(map.open_map)).clicked() {
                 self.pick_map(directory);
                 ui.close();
             }
-            for (label, import) in [(tr!("多地图模式"), false), (tr!("导入地图到当前地图…"), true)] {
-                if ui.add_enabled(self.editor.document().is_some() && !self.loading && !self.editor.gesture_active() && !self.editing_blocked(), egui::Button::new(label)).clicked() {
+            for (label, import) in [
+                (tr!(common.multiple_maps), false),
+                (tr!(map.import_maps_into_current_map), true),
+            ] {
+                if ui
+                    .add_enabled(
+                        self.editor.document().is_some()
+                            && !self.loading
+                            && !self.editor.gesture_active()
+                            && !self.editing_blocked(),
+                        egui::Button::new(label),
+                    )
+                    .clicked()
+                {
                     self.open_map_management(ui.ctx(), import);
                     ui.close();
                 }
@@ -278,7 +290,7 @@ impl MapView {
                         && !self.editor.gesture_active()
                         && !self.workbench.mission.has_draft()
                         && !self.workbench.map_settings.open,
-                    egui::Button::new(tr!("另存为…   Ctrl+Shift+S")),
+                    egui::Button::new(tr!(map.save_ctrl_shift_s)),
                 )
                 .clicked()
             {
@@ -288,7 +300,7 @@ impl MapView {
             if ui
                 .add_enabled(
                     self.can_publish_map(),
-                    egui::Button::new(tr!("发布地图…")),
+                    egui::Button::new(tr!(map.publish_map)),
                 )
                 .on_hover_text(Self::publish_hint())
                 .clicked()
@@ -299,7 +311,7 @@ impl MapView {
             if ui
                 .add_enabled(
                     self.editor.reload_input().is_some(),
-                    egui::Button::new(tr!("重新加载地图")),
+                    egui::Button::new(tr!(map.reload_map)),
                 )
                 .clicked()
             {
@@ -317,11 +329,9 @@ impl MapView {
                         && !self.editor.gesture_active()
                         && !self.workbench.mission.has_draft()
                         && !self.workbench.map_settings.open,
-                    egui::Button::new(tr!("导出高清地图预览图 PNG…")),
+                    egui::Button::new(tr!(map.export_hd_map_preview_png)),
                 )
-                .on_hover_text(
-                    tr!("使用试玩设置中的 VERA20k 引擎生成高清地图预览，最长边 4096 像素。包含未保存的修改，使用游戏实际渲染器。"),
-                )
+                .on_hover_text(tr!(map.generate_hd_preview_vera20k_executable))
                 .clicked()
             {
                 self.editor.export_hd_preview_png();
@@ -329,17 +339,13 @@ impl MapView {
             }
             if ui
                 .add_enabled(
-                    self.scene.is_some()
-                        && !self.editor.exporting
-                        && !self.loading,
-                    egui::Button::new(tr!("导出内嵌预览原图 PNG…")),
+                    self.scene.is_some() && !self.editor.exporting && !self.loading,
+                    egui::Button::new(tr!(map.export_embedded_preview_png)),
                 )
-                .on_hover_text(
-                    tr!("导出当前加载地图内嵌的 PreviewPack 小图，保留原始尺寸和像素。未保存的修改不会更新此预览。"),
-                )
+                .on_hover_text(tr!(map.exports_loaded_map_embedded_preview))
                 .clicked()
             {
-                if let Some((_,bytes)) = self.editor.loaded_source() {
+                if let Some((_, bytes)) = self.editor.loaded_source() {
                     self.editor.export_preview_png(&bytes);
                 }
                 ui.close();
@@ -347,25 +353,25 @@ impl MapView {
             if ui
                 .add_enabled(
                     self.scene.is_some(),
-                    egui::Button::new(tr!("导出加载时的原文副本…")),
+                    egui::Button::new(tr!(map.export_original_map_source)),
                 )
-                .on_hover_text(tr!("不包含当前未保存的编辑"))
+                .on_hover_text(tr!(map.does_not_include_unsaved_changes))
                 .clicked()
             {
                 self.export_original();
                 ui.close();
             }
         });
-        ui.menu_button(tr!("设置"), |ui| {
+        ui.menu_button(tr!(common.settings), |ui| {
             crate::i18n::language_menu(ui);
             ui.separator();
             for (label, tab) in [
-                (tr!("地图信息…"), 3),
-                (tr!("地图尺寸与光照…"), 0),
-                (tr!("箱子设置…"), 2),
-                (tr!("生产限制…"), 4),
-                (tr!("房间初始值…"), 5),
-                (tr!("房间锁定值…"), 6),
+                (tr!(map.map_information), 3),
+                (tr!(map.map_size_lighting), 0),
+                (tr!(map.crate_settings), 2),
+                (tr!(map.production_restrictions), 4),
+                (tr!(map.room_defaults), 5),
+                (tr!(map.locked_room_options), 6),
             ] {
                 if ui
                     .add_enabled(
@@ -388,11 +394,11 @@ impl MapView {
                     ui.close();
                 }
             }
-            if ui.button(tr!("游戏资源与地图来源…")).clicked() {
+            if ui.button(tr!(map.game_assets_map_source)).clicked() {
                 self.show_project_settings();
                 ui.close();
             }
-            if ui.button(tr!("试玩配置…")).clicked() {
+            if ui.button(tr!(common.playtest_settings)).clicked() {
                 self.workbench.playtest = true;
                 ui.close();
             }
@@ -402,7 +408,7 @@ impl MapView {
                 self.editor.document().is_some()
                     && !self.editor.gesture_active()
                     && !self.workbench.map_settings.open,
-                egui::Button::new(tr!("任务制作")),
+                egui::Button::new(tr!(common.mission_editor)),
             )
             .clicked()
         {
@@ -414,7 +420,7 @@ impl MapView {
                 !self.editor.gesture_active()
                     && !self.workbench.mission.has_draft()
                     && !self.workbench.map_settings.open,
-                egui::Button::new(tr!("扩展系统")),
+                egui::Button::new(tr!(common.extension_system)),
             )
             .clicked()
             && self.editor.check_property_draft()
@@ -425,15 +431,15 @@ impl MapView {
         }
         if !self.editor.recoveries.is_empty()
             && ui
-                .button(tr!("恢复 {arg0}", arg0 = self.editor.recoveries.len()))
-                .on_hover_text(tr!("发现可恢复的地图快照"))
+                .button(tr!(map.recover, arg0 = self.editor.recoveries.len()))
+                .on_hover_text(tr!(map.recoverable_map_snapshot_found))
                 .clicked()
         {
             self.show_project_settings();
         }
         if ui
-            .button(tr!("帮助"))
-            .on_hover_text(tr!("操作说明与快捷键  F1"))
+            .button(tr!(common.help))
+            .on_hover_text(tr!(map.instructions_shortcuts_f1))
             .clicked()
         {
             self.workbench.help = true;
@@ -451,7 +457,7 @@ impl MapView {
     }
 
     fn publish_hint() -> &'static str {
-        tr!("将当前地图和附加素材打包为 ZIP，包含未保存的修改。")
+        tr!(map.package_current_map_additional_assets_zip)
     }
 
     pub fn action_bar(&mut self, ui: &mut egui::Ui, directory: &str) {
@@ -460,7 +466,7 @@ impl MapView {
         ui.spacing_mut().interact_size.y = toolbar_button_height;
         ui.horizontal(|ui| {
             if theme::button_with_height(ui, Icon::Folder, "", 28., toolbar_button_height, false)
-                .on_hover_text(tr!("打开地图文件  Ctrl+O"))
+                .on_hover_text(tr!(map.open_map_file_ctrl_o))
                 .clicked()
             {
                 self.pick_map(directory);
@@ -474,7 +480,7 @@ impl MapView {
                     },
                 )
                 .response
-                .on_disabled_hover_text(tr!("请先完成或取消当前任务输入。"));
+                .on_disabled_hover_text(tr!(map.finish_cancel_mission_input_first));
             } else {
                 ui.add_enabled_ui(false, |ui| {
                     theme::button_with_height(
@@ -488,8 +494,8 @@ impl MapView {
                 });
             }
             ui.separator();
-            let play_width = theme::icon_button_width(ui, tr!("试玩"), 62.);
-            let publish_width = theme::icon_button_width(ui, tr!("发布地图"), 88.);
+            let play_width = theme::icon_button_width(ui, tr!(common.playtest), 62.);
+            let publish_width = theme::icon_button_width(ui, tr!(common.publish_map), 88.);
             let actions_width = play_width + publish_width + ui.spacing().item_spacing.x;
             ui.add_enabled_ui(!self.editing_blocked(), |ui| {
                 ui.set_max_width((ui.available_width() - actions_width).max(0.));
@@ -501,7 +507,7 @@ impl MapView {
                         theme::button_with_height(
                             ui,
                             Icon::Publish,
-                            tr!("发布地图"),
+                            tr!(common.publish_map),
                             publish_width,
                             toolbar_button_height,
                             false,
@@ -520,7 +526,7 @@ impl MapView {
                             theme::button_with_height(
                                 ui,
                                 Icon::Play,
-                                tr!("试玩"),
+                                tr!(common.playtest),
                                 play_width,
                                 toolbar_button_height,
                                 false,
@@ -528,10 +534,8 @@ impl MapView {
                         },
                     )
                     .inner
-                    .on_hover_text(tr!(
-                        "设置电脑、游戏速度，并启动当前地图快照（选择模式下按 F5）"
-                    ))
-                    .on_disabled_hover_text(tr!("先打开地图，并完成当前一笔。"))
+                    .on_hover_text(tr!(map.configure_ai_game_speed_launch_current))
+                    .on_disabled_hover_text(tr!(map.open_map_finish_current_stroke_first))
                     .clicked()
                 {
                     self.workbench.playtest = true;
@@ -545,7 +549,7 @@ impl MapView {
         let name = target_name
             .as_deref()
             .or_else(|| self.scene.as_ref().map(|scene| scene.source.name.as_str()))
-            .unwrap_or(tr!("未打开地图"));
+            .unwrap_or(tr!(common.no_map_open));
         let filename = Path::new(name)
             .file_name()
             .unwrap_or_default()
@@ -572,7 +576,7 @@ impl MapView {
         egui::ScrollArea::vertical()
             .id_salt((
                 "tool-workspace-scroll",
-                self.editor.tool.name(),
+                std::mem::discriminant(&self.editor.tool),
                 self.editor.terrain_mode.name(),
             ))
             .show(ui, |ui| self.editor.toolbox(ui, self.scene.as_ref()));
@@ -675,10 +679,8 @@ impl MapView {
     }
     pub fn inspector(&mut self, ui: &mut egui::Ui) {
         if self.workbench.management.open {
-            theme::section(ui, tr!("多地图模式"), "");
-            ui.label(tr!(
-                "在左侧选择地图，在中央大地图上整体拖动。完成后点击“完成并返回编辑”。"
-            ));
+            theme::section(ui, tr!(common.multiple_maps), "");
+            ui.label(tr!(map.select_map_left_drag_whole_main));
             return;
         }
         if self.workbench.map_settings.open || self.editor.structural_refresh_pending() {
@@ -686,13 +688,13 @@ impl MapView {
         }
         self.overview(ui);
         let Some(scene) = &self.scene else {
-            theme::section(ui, tr!("属性检查"), "");
+            theme::section(ui, tr!(common.inspector), "");
             ui.add_space(16.);
-            ui.label(RichText::new(tr!("尚未选择内容")).color(theme::MUTED));
-            ui.small(tr!("打开地图后，可在这里导航、查看格子和编辑对象。"));
+            ui.label(RichText::new(tr!(map.nothing_selected)).color(theme::MUTED));
+            ui.small(tr!(map.open_map_navigate_inspect_cells_edit));
             return;
         };
-        theme::section(ui, tr!("当前选择"), "");
+        theme::section(ui, tr!(map.selection), "");
         if self.editor.selected.is_some() {
             self.editor.selection_properties(ui, scene);
         } else if let Some(cell) = self.selected.and_then(|i| scene.cells.get(i)) {
@@ -700,10 +702,14 @@ impl MapView {
                 .editor
                 .document()
                 .map(|doc| ra2_map_scene::terrain_tools::value(doc, scene, [cell.rx, cell.ry]));
-            theme::field(ui, tr!("格子坐标"), format!("{}, {}", cell.rx, cell.ry));
             theme::field(
                 ui,
-                tr!("地形子块"),
+                tr!(map.cell_coordinates),
+                format!("{}, {}", cell.rx, cell.ry),
+            );
+            theme::field(
+                ui,
+                tr!(map.terrain_subtile),
                 value.map_or_else(
                     || format!("{} : {}", cell.tile_id, cell.sub_tile),
                     |v| {
@@ -720,96 +726,93 @@ impl MapView {
                     },
                 ),
             );
-            theme::field(ui, tr!("高度"), value.map_or(cell.z, |v| v.level) as i8);
+            theme::field(
+                ui,
+                tr!(common.height),
+                value.map_or(cell.z, |v| v.level) as i8,
+            );
             theme::badge(
                 ui,
                 if scene.is_playable(cell) {
-                    tr!("可玩区域内")
+                    tr!(map.inside_playable_area)
                 } else {
-                    tr!("边界填充区域")
+                    tr!(map.border_fill_area)
                 },
                 theme::BLUE,
             );
         } else {
             ui.label(
-                RichText::new(tr!("在画布中选择格子或对象"))
+                RichText::new(tr!(map.select_cell_object_canvas))
                     .color(theme::MUTED)
                     .size(12.),
             );
         }
         ui.separator();
-        theme::section(ui, tr!("显示图层"), "");
+        theme::section(ui, tr!(map.visible_layers), "");
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 1.;
             ui.spacing_mut().interact_size.y = 23.;
-            theme::layer_visibility(ui, &mut self.editor.map_boundaries, tr!("地图边界线"))
-                .on_hover_text(tr!(
-                    "红线：完整地图范围（Size）；蓝线：可玩区域（LocalSize）。"
-                ));
+            theme::layer_visibility(ui, &mut self.editor.map_boundaries, tr!(map.map_boundaries))
+                .on_hover_text(tr!(map.red_full_map_bounds_size_blue));
             if self.editor.framework {
-                ui.small(tr!("框架与 2D 地形互斥；Ctrl+F 切换框架，F2 切换 2D。"));
+                ui.small(tr!(map.framework_2d_terrain_views_mutually));
             }
             if self.editor.flat_view {
                 theme::layer_visibility(
                     ui,
                     &mut self.workbench.flat_view.heights,
-                    tr!("2D 高度数字"),
+                    tr!(map.value_2d_height_numbers),
                 );
                 theme::layer_visibility(
                     ui,
                     &mut self.workbench.flat_view.templates,
-                    tr!("2D 完整模板边界 / 编号"),
+                    tr!(map.value_2d_template_boundaries_ids),
                 );
-                ui.small(tr!(
-                    "金线：高度变化；蓝线：模板外沿；红叉 / 红点：对象占地 / 覆盖物。"
-                ));
+                ui.small(tr!(map.gold_lines_height_changes_blue_lines));
             } else {
                 for (index, label) in [
-                    (0, tr!("矿石与覆盖物")),
-                    (1, tr!("对象预览与标记")),
-                    (2, tr!("航点与玩家起点")),
+                    (0, tr!(map.ore_overlays)),
+                    (1, tr!(map.object_previews_markers)),
+                    (2, tr!(map.waypoints_player_starts)),
                 ] {
                     theme::layer_visibility(ui, &mut self.editor.layers[index], label);
                 }
                 theme::layer_visibility(
                     ui,
                     &mut self.editor.task_labels,
-                    tr!("任务标签与格子触发点"),
+                    tr!(map.mission_tags_cell_triggers),
                 );
                 theme::layer_visibility(
                     ui,
                     &mut self.editor.base_nodes_visible,
-                    tr!("基地节点与建造顺序"),
+                    tr!(map.base_nodes_build_order),
                 );
             }
-            theme::layer_visibility(ui, &mut self.editor.tunnels_visible, tr!("隧道路径"));
+            theme::layer_visibility(ui, &mut self.editor.tunnels_visible, tr!(map.tunnel_paths));
             if !self.editor.flat_view {
                 ui.separator();
-                ui.checkbox(&mut self.editor.remap, tr!("所属方换色"));
-                ui.checkbox(&mut self.editor.lighting, tr!("地图基础光照"));
+                ui.checkbox(&mut self.editor.remap, tr!(map.house_colors));
+                ui.checkbox(&mut self.editor.lighting, tr!(map.base_map_lighting));
             }
         });
         ui.separator();
-        egui::CollapsingHeader::new(tr!("地图信息"))
+        egui::CollapsingHeader::new(tr!(common.map_information))
+            .id_salt("workbench-map-information")
             .default_open(true)
             .show(ui, |ui| {
                 let header = &scene.source.header;
-                let theater = crate::new_map::THEATERS
-                    .iter()
-                    .find(|(id, _)| *id == header.theater)
-                    .map_or(header.theater.as_str(), |(_, label)| *label);
-                theme::field(ui, tr!("环境"), crate::i18n::text(theater));
+                theme::field(ui, tr!(common.theater), theater_label(&header.theater));
                 theme::field(
                     ui,
-                    tr!("地图尺寸"),
+                    tr!(map.map_size),
                     format!("{} × {}", header.width, header.height),
                 );
                 theme::field(
                     ui,
-                    tr!("可玩尺寸"),
+                    tr!(map.playable_size),
                     format!("{} × {}", header.local_width, header.local_height),
                 );
-                theme::field(ui, tr!("地形格数"), scene.cells.len());
+                theme::field(ui, tr!(map.terrain_cells), scene.cells.len());
                 ui.add(
                     egui::Label::new(
                         RichText::new(&scene.source.title)
@@ -824,12 +827,12 @@ impl MapView {
             .iter()
             .filter(|d| d.code != "EDITOR_PREVIEW")
             .collect();
-        egui::CollapsingHeader::new(tr!("地图诊断  ·  {arg0}", arg0 = issues.len())).show(
-            ui,
-            |ui| {
+        egui::CollapsingHeader::new(tr!(map.map_diagnostics, arg0 = issues.len()))
+            .id_salt("workbench-map-diagnostics")
+            .show(ui, |ui| {
                 if issues.is_empty() {
                     ui.label(
-                        RichText::new(tr!("未发现资源或地图格式错误"))
+                        RichText::new(tr!(map.no_asset_map_format_errors_found))
                             .size(11.)
                             .color(theme::GREEN),
                     );
@@ -860,15 +863,12 @@ impl MapView {
                     ui.small(&diagnostic.message);
                 }
                 ui.add_space(6.);
-                ui.small(tr!(
-                    "静态场景使用共享像素深度；完整桥梁、动态效果与局部灯光仍需继续完善。"
-                ));
-            },
-        );
+                ui.small(tr!(map.static_scenes_use_shared_pixel_depth));
+            });
     }
     fn overview(&mut self, ui: &mut egui::Ui) {
         let Some(scene) = &self.scene else { return };
-        theme::section(ui, tr!("地图导航"), "");
+        theme::section(ui, tr!(common.navigator), "");
         if let Err(error) = self
             .workbench
             .update_overview(ui.ctx(), scene, &self.editor)
@@ -944,30 +944,30 @@ impl MapView {
                 egui::StrokeKind::Inside,
             );
         }
-        response.on_hover_text(tr!("点击或拖动，快速移动地图视角"));
+        response.on_hover_text(tr!(map.click_drag_navigate_map));
         ui.separator();
     }
     pub fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().interact_size.y = 20.;
         ui.horizontal(|ui| {
             let (color, text) = if self.loading {
-                (theme::ACCENT, crate::i18n::text(self.stage))
+                (theme::ACCENT, self.stage_label())
             } else if self.editor.saving {
-                (theme::ACCENT, tr!("正在保存…"))
+                (theme::ACCENT, tr!(map.saving))
             } else if self.error.is_some() {
-                (egui::Color32::LIGHT_RED, tr!("加载失败"))
+                (egui::Color32::LIGHT_RED, tr!(common.loading_failed))
             } else if self.workbench.mission.has_draft() {
-                (theme::WARNING, tr!("任务输入待完成"))
+                (theme::WARNING, tr!(map.finish_mission_input))
             } else if self.workbench.map_settings.dirty() {
-                (theme::WARNING, tr!("地图设置草稿未应用"))
+                (theme::WARNING, tr!(map.unapplied_map_settings))
             } else if self.editor.object_properties_dirty() {
-                (theme::WARNING, tr!("属性输入待完成"))
+                (theme::WARNING, tr!(map.finish_property_input))
             } else if self.editor.dirty() {
-                (theme::WARNING, tr!("有未保存修改"))
+                (theme::WARNING, tr!(map.unsaved_changes))
             } else if self.scene.is_some() {
-                (theme::MUTED, tr!("已保存"))
+                (theme::MUTED, tr!(common.saved))
             } else {
-                (theme::MUTED, tr!("就绪"))
+                (theme::MUTED, tr!(map.ready))
             };
 
             ui.label(RichText::new(text).size(11.).color(color));
@@ -993,7 +993,7 @@ impl MapView {
             }
             if ui
                 .small_button("F1")
-                .on_hover_text(tr!("操作帮助"))
+                .on_hover_text(tr!(common.controls_help))
                 .clicked()
             {
                 self.workbench.help = true;
@@ -1022,7 +1022,7 @@ impl MapView {
     }
     pub(super) fn pick_map(&mut self, directory: &str) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter(tr!("YR 地图"), &["map", "mpr", "yrm", "mmx", "yro"])
+            .add_filter(tr!(common.yr_map), &["map", "mpr", "yrm", "mmx", "yro"])
             .pick_file()
         {
             self.open(PathBuf::from(directory.trim()), path.display().to_string());
@@ -1042,8 +1042,8 @@ impl MapView {
             )
             .and_then(|prepared| prepared.apply())
             {
-                Ok(_) => tr!("已导出原文：{arg0}", arg0 = path.display()),
-                Err(e) => tr!("导出失败：{e}", e = format!("{:#}", e)),
+                Ok(_) => tr!(map.original_source_exported, arg0 = path.display()),
+                Err(e) => tr!(common.export_failed, error = format!("{:#}", e)),
             };
         }
     }
@@ -1054,22 +1054,22 @@ impl MapView {
         ui.add(
             egui::TextEdit::singleline(&mut workbench.resource_map)
                 .desired_width(f32::INFINITY)
-                .hint_text(tr!("例如 XMP03T4.MAP，或本地文件路径")),
+                .hint_text(tr!(map.example_xmp03t4_map_local_file_path)),
         );
         let mut browse_map = false;
         let mut load_map = false;
         ui.horizontal(|ui| {
-            browse_map = ui.button(tr!("浏览地图…")).clicked();
+            browse_map = ui.button(tr!(map.browse_maps)).clicked();
             load_map = ui
                 .add_enabled(
                     !workbench.resource_map.trim().is_empty() && !directory.trim().is_empty(),
-                    theme::primary(tr!("加载地图")),
+                    theme::primary(tr!(map.load_map)),
                 )
                 .clicked();
         });
         if browse_map
             && let Some(path) = rfd::FileDialog::new()
-                .add_filter(tr!("YR 地图"), &["map", "mpr", "yrm", "mmx", "yro"])
+                .add_filter(tr!(common.yr_map), &["map", "mpr", "yrm", "mmx", "yro"])
                 .pick_file()
         {
             workbench.resource_map = path.display().to_string();
@@ -1092,7 +1092,7 @@ impl MapView {
                 workbench.resource_config_saved = workbench.resource_config.clone();
             }
         }
-        theme::section(ui, tr!("地图附加素材"), "");
+        theme::section(ui, tr!(map.additional_map_assets), "");
         if local_map {
             if let Err(error) = crate::resource_settings::show(
                 ui,
@@ -1103,7 +1103,7 @@ impl MapView {
             }
             ui.horizontal_wrapped(|ui| {
                 let dirty = workbench.resource_config != workbench.resource_config_saved;
-                if ui.button(tr!("保存资源配置并刷新")).clicked() {
+                if ui.button(tr!(map.save_resources_refresh)).clicked() {
                     let result = ra2_map_io::prepared_resources::PreparedResourceConfig::prepare(
                         map,
                         std::path::Path::new(directory.trim()),
@@ -1115,23 +1115,21 @@ impl MapView {
                         Ok(()) => {
                             workbench.resource_error.clear();
                             workbench.resource_config_saved = workbench.resource_config.clone();
-                            self.status = tr!("已保存地图素材路径。").into();
+                            self.status = tr!(map.map_asset_path_saved).into();
                             refresh = map == std::path::Path::new(&self.name);
                         }
                         Err(error) => workbench.resource_error = format!("{error:#}"),
                     }
                 }
                 if dirty {
-                    ui.strong(tr!("有未保存的素材修改"));
+                    ui.strong(tr!(map.asset_changes_not_saved));
                 }
             });
             if !workbench.resource_error.is_empty() {
                 ui.label(&workbench.resource_error);
             }
         } else {
-            ui.small(tr!(
-                "附加素材配置保存在地图旁边的 .assets.json 文件中。请先选择本地地图文件，再添加和保存素材。"
-            ));
+            ui.small(tr!(map.additional_assets_stored_assets_json_file));
         }
         if refresh {
             let directory = PathBuf::from(directory.trim());
@@ -1188,7 +1186,7 @@ impl MapView {
         if self.workbench.help {
             theme::window(
                 ctx,
-                tr!("操作帮助与快捷键"),
+                tr!(map.instructions_shortcuts),
                 "interaction-help",
                 egui::vec2(570., 540.),
             )
@@ -1204,65 +1202,140 @@ impl MapView {
             let modal = theme::modal(ctx, "new-map", |ui| {
                 ui.set_width(440.0_f32.min(ctx.content_rect().width() - 64.));
                 ui.set_max_height((ctx.content_rect().height() - 64.).max(120.));
-                ui.heading(tr!("新建地图"));
+                ui.heading(tr!(map.new_map));
                 ui.separator();
                 let mut valid = false;
-                egui::ScrollArea::vertical().id_salt("new-map-form")
+                egui::ScrollArea::vertical()
+                    .id_salt("new-map-form")
                     .max_height((ctx.content_rect().height() - 185.).max(120.))
                     .show(ui, |ui| {
-                        ui.label(tr!("游戏资源目录"));
-                        if theme::path_entry(ui, directory, tr!("包含 ra2.mix 与 ra2md.mix 的目录"), tr!("浏览…"))
-                            && let Some(path) = rfd::FileDialog::new().pick_folder()
-                        { *directory = path.display().to_string(); }
-                        ui.label(tr!("地图名称"));
-                        ui.add(egui::TextEdit::singleline(&mut self.workbench.new_options.title).desired_width(f32::INFINITY)).accessible_name(tr!("地图名称"));
+                        ui.label(tr!(map.game_asset_directory));
+                        if theme::path_entry(
+                            ui,
+                            directory,
+                            tr!(map.directory_containing_ra2_mix_ra2md_mix),
+                            tr!(common.browse),
+                        ) && let Some(path) = rfd::FileDialog::new().pick_folder()
+                        {
+                            *directory = path.display().to_string();
+                        }
+                        ui.label(tr!(common.map_name));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.workbench.new_options.title)
+                                .desired_width(f32::INFINITY),
+                        )
+                        .accessible_name(tr!(common.map_name));
                         let options = &mut self.workbench.new_options;
-                        ui.label(tr!("作者署名（可留空）"));
-                        ui.add(egui::TextEdit::singleline(&mut options.author).desired_width(f32::INFINITY)).accessible_name(tr!("作者署名"));
-                        egui::Grid::new("new-map-fields").num_columns(2).spacing([20., 8.]).show(ui, |ui| {
-                            ui.label(tr!("地图环境"));
-                            egui::ComboBox::from_id_salt("new-map-theater")
-                                .width(210.)
-                                .selected_text(crate::new_map::THEATERS.iter().find(|(id,_)| *id == options.theater).map_or(options.theater.clone(), |(id,label)| format!("{} / {id}", crate::i18n::text(label))))
-                                .show_ui(ui, |ui| {
-                                    for (id, label) in crate::new_map::THEATERS {
-                                        ui.selectable_value(&mut options.theater, id.into(), format!("{} / {id}", crate::i18n::text(label)));
-                                    }
-                                });
-                            ui.end_row();
-                            ui.label(tr!("地图宽度"));
-                            crate::form_edit::number(ui, egui::DragValue::new(&mut options.width).range(MIN_MAP_DIMENSION..=MAX_MAP_DIMENSION).suffix(tr!(" 格")), tr!("地图宽度"));
-                            ui.end_row();
-                            ui.label(tr!("地图高度"));
-                            crate::form_edit::number(ui, egui::DragValue::new(&mut options.height).range(MIN_MAP_DIMENSION..=MAX_MAP_DIMENSION).suffix(tr!(" 格")), tr!("地图高度"));
-                            ui.end_row();
-                            ui.label(tr!("初始地面高度"));
-                            crate::form_edit::number(ui, egui::DragValue::new(&mut options.level).range(0..=127).suffix(tr!(" 层")), tr!("初始地面高度"));
-                            ui.end_row();
-                            ui.label(tr!("玩家起点"));
-                            crate::form_edit::number(ui, egui::DragValue::new(&mut options.players).range(2..=MAX_PLAYERS).suffix(tr!(" 个")), tr!("玩家起点"));
-                            ui.end_row();
-                        });
-                        ui.small(tr!("宽＋高 ≤ {MAX_MAP_SPAN}，例如 {arg0} × {arg1} 或 {MAX_MAP_DIMENSION} × {MIN_MAP_DIMENSION}。", MAX_MAP_SPAN = MAX_MAP_SPAN, arg0 = MAX_MAP_SPAN / 2, arg1 = MAX_MAP_SPAN / 2, MAX_MAP_DIMENSION = MAX_MAP_DIMENSION, MIN_MAP_DIMENSION = MIN_MAP_DIMENSION));
-                        theme::field(ui, tr!("可玩区域"), tr!("{arg0} × {arg1} 格", arg0 = options.width.saturating_sub(4), arg1 = options.height.saturating_sub(10)));
-                        ui.small(tr!("尺寸包含边界；初始不放置建筑、单位或矿石，起点可继续编辑。"));
+                        ui.label(tr!(common.author_optional));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut options.author)
+                                .desired_width(f32::INFINITY),
+                        )
+                        .accessible_name(tr!(common.author));
+                        egui::Grid::new("new-map-fields")
+                            .num_columns(2)
+                            .spacing([20., 8.])
+                            .show(ui, |ui| {
+                                ui.label(tr!(map.theater));
+                                egui::ComboBox::from_id_salt("new-map-theater")
+                                    .width(210.)
+                                    .selected_text(
+                                        crate::new_map::THEATERS
+                                            .iter()
+                                            .find(|(id, _)| *id == options.theater)
+                                            .map_or(options.theater.clone(), |(id, label)| {
+                                                format!("{} / {id}", crate::i18n::text(label))
+                                            }),
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        for (id, label) in crate::new_map::THEATERS {
+                                            ui.selectable_value(
+                                                &mut options.theater,
+                                                id.into(),
+                                                format!("{} / {id}", crate::i18n::text(label)),
+                                            );
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label(tr!(map.map_width));
+                                crate::form_edit::number(
+                                    ui,
+                                    egui::DragValue::new(&mut options.width)
+                                        .range(MIN_MAP_DIMENSION..=MAX_MAP_DIMENSION)
+                                        .suffix(tr!(map.cells)),
+                                    tr!(map.map_width),
+                                );
+                                ui.end_row();
+                                ui.label(tr!(map.map_height));
+                                crate::form_edit::number(
+                                    ui,
+                                    egui::DragValue::new(&mut options.height)
+                                        .range(MIN_MAP_DIMENSION..=MAX_MAP_DIMENSION)
+                                        .suffix(tr!(map.cells)),
+                                    tr!(map.map_height),
+                                );
+                                ui.end_row();
+                                ui.label(tr!(map.initial_ground_height));
+                                crate::form_edit::number(
+                                    ui,
+                                    egui::DragValue::new(&mut options.level)
+                                        .range(0..=127)
+                                        .suffix(tr!(map.levels)),
+                                    tr!(map.initial_ground_height),
+                                );
+                                ui.end_row();
+                                ui.label(tr!(common.player_starts));
+                                crate::form_edit::number(
+                                    ui,
+                                    egui::DragValue::new(&mut options.players)
+                                        .range(2..=MAX_PLAYERS)
+                                        .suffix(tr!(map.players)),
+                                    tr!(common.player_starts),
+                                );
+                                ui.end_row();
+                            });
+                        ui.small(tr!(
+                            map.width_height_max_map_span_e,
+                            max_map_span = MAX_MAP_SPAN,
+                            arg0 = MAX_MAP_SPAN / 2,
+                            arg1 = MAX_MAP_SPAN / 2,
+                            max_map_dimension = MAX_MAP_DIMENSION,
+                            min_map_dimension = MIN_MAP_DIMENSION
+                        ));
+                        theme::field(
+                            ui,
+                            tr!(map.playable_area),
+                            tr!(
+                                map.cell_dimensions,
+                                arg0 = options.width.saturating_sub(4),
+                                arg1 = options.height.saturating_sub(10)
+                            ),
+                        );
+                        ui.small(tr!(map.dimensions_include_borders_starts_no));
                         let result = options.validate();
                         valid = result.is_ok() && !directory.trim().is_empty();
-                        if let Err(e) = result { ui.colored_label(theme::WARNING, e.to_string()); }
-                        if directory.trim().is_empty() { ui.colored_label(theme::WARNING, tr!("请先选择游戏资源目录。")); }
+                        if let Err(e) = result {
+                            ui.colored_label(theme::WARNING, e.to_string());
+                        }
+                        if directory.trim().is_empty() {
+                            ui.colored_label(
+                                theme::WARNING,
+                                tr!(map.choose_game_asset_directory_first),
+                            );
+                        }
                     });
                 ui.separator();
                 theme::right_to_left(ui, |ui| {
                     create = ui
-                        .add_enabled(valid, theme::primary(tr!("创建地图")))
+                        .add_enabled(valid, theme::primary(tr!(map.create_map)))
                         .clicked();
-                    cancel = ui.button(tr!("取消")).clicked();
+                    cancel = ui.button(tr!(common.cancel)).clicked();
                 });
             });
             if create {
                 let options = self.workbench.new_options.clone();
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter(tr!("YR 地图"), &["yrm", "map"])
+                    .add_filter(tr!(common.yr_map), &["yrm", "map"])
                     .set_file_name(suggested_map_file_name(&options.title))
                     .save_file()
                 {
@@ -1277,69 +1350,89 @@ impl MapView {
             let mut open = true;
             theme::window(
                 ctx,
-                tr!("资源与地图来源"),
+                tr!(map.assets_map_source),
                 "project-settings",
                 egui::vec2(820., 660.),
             )
             .open(&mut open)
             .min_size(egui::vec2(640., 420.).min(
-                (ctx.content_rect().size() - egui::vec2(50., 78.))
-                    .max(egui::vec2(240., 160.)),
+                (ctx.content_rect().size() - egui::vec2(50., 78.)).max(egui::vec2(240., 160.)),
             ))
             .vscroll(true)
             .show(ctx, |ui| {
-                ui.label(tr!("游戏资源目录"));
-                if theme::path_entry(ui, directory, tr!("包含 ra2.mix 与 ra2md.mix 的目录"), tr!("浏览…"))
-                    && let Some(path) = rfd::FileDialog::new().pick_folder()
+                ui.label(tr!(map.game_asset_directory));
+                if theme::path_entry(
+                    ui,
+                    directory,
+                    tr!(map.directory_containing_ra2_mix_ra2md_mix),
+                    tr!(common.browse),
+                ) && let Some(path) = rfd::FileDialog::new().pick_folder()
                 {
                     *directory = path.display().to_string();
                 }
-                if ui.add_enabled(
-                    !self.name.trim().is_empty() && !directory.trim().is_empty(),
-                    egui::Button::new(tr!("应用并重载")),
-                ).clicked() {
+                if ui
+                    .add_enabled(
+                        !self.name.trim().is_empty() && !directory.trim().is_empty(),
+                        egui::Button::new(tr!(map.apply_reload)),
+                    )
+                    .clicked()
+                {
                     self.open(PathBuf::from(directory.trim()), self.name.clone());
                 }
-                ui.collapsing(tr!("游戏资源维护"), |ui| {
-                    if let Some(scene) = &self.scene {
-                        ui.label(tr!("数据结构版本：{arg0}", arg0 = scene.revision.schema));
-                        ui.label(tr!("资源版本：{arg0} · {arg1} 文件", arg0 = scene.revision.resources, arg1 = scene.revision.files));
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.add_enabled(!self.loading && self.editor.document().is_some(), egui::Button::new(tr!("刷新当前资源（保留地图）"))).clicked() {
-                            self.refresh_resources(PathBuf::from(directory.trim()));
+                egui::CollapsingHeader::new(tr!(map.game_resource_maintenance))
+                    .id_salt("game-resource-maintenance")
+                    .show(ui, |ui| {
+                        if let Some(scene) = &self.scene {
+                            ui.label(tr!(map.data_schema_version, arg0 = scene.revision.schema));
+                            ui.label(tr!(
+                                map.asset_version_files,
+                                arg0 = scene.revision.resources,
+                                arg1 = scene.revision.files
+                            ));
                         }
-                        if ui.button(tr!("载入模组配置…")).clicked()
-                            && let Some(path) = rfd::FileDialog::new().add_filter(tr!("模组配置"), &["json"]).pick_file()
-                        {
-                            match ra2_map_assets::profile::Profile::read(&path) {
-                                Ok(p) => {
-                                    *directory = p.game_dir.display().to_string();
-                                    self.apply_profile_preferences(&p);
-                                    self.refresh_resources(p.game_dir);
-                                }
-                                Err(e) => self.status = format!("{e:#}"),
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !self.loading && self.editor.document().is_some(),
+                                    egui::Button::new(tr!(map.refresh_assets_keep_map)),
+                                )
+                                .clicked()
+                            {
+                                self.refresh_resources(PathBuf::from(directory.trim()));
                             }
-                        }
+                            if ui.button(tr!(map.load_mod_profile)).clicked()
+                                && let Some(path) = rfd::FileDialog::new()
+                                    .add_filter(tr!(map.mod_profile), &["json"])
+                                    .pick_file()
+                            {
+                                match ra2_map_assets::profile::Profile::read(&path) {
+                                    Ok(p) => {
+                                        *directory = p.game_dir.display().to_string();
+                                        self.apply_profile_preferences(&p);
+                                        self.refresh_resources(p.game_dir);
+                                    }
+                                    Err(e) => self.status = format!("{e:#}"),
+                                }
+                            }
+                        });
+                        ui.small(tr!(map.refresh_rereads_archives_types_mission));
                     });
-                    ui.small(tr!("刷新重读归档、类型与任务资源；同环境跨模组剪贴板会按版本检查。保存和试玩记录资源与数据结构版本。"));
-                });
                 ui.separator();
-                theme::section(ui, tr!("地图路径或归档名称"), "");
+                theme::section(ui, tr!(map.map_path_archive_entry), "");
                 self.map_resource_settings(ui, directory);
                 if !self.editor.recoveries.is_empty() {
                     ui.separator();
-                    theme::section(ui, tr!("恢复未保存地图"), "");
+                    theme::section(ui, tr!(map.recover_unsaved_map), "");
                     let mut restore = None;
                     let mut discard = None;
                     for (index, entry) in self.editor.recoveries.iter().enumerate() {
                         ui.add(egui::Label::new(&entry.meta.name).truncate())
                             .on_hover_text(&entry.meta.name);
                         ui.horizontal(|ui| {
-                            if ui.button(tr!("恢复")).clicked() {
+                            if ui.button(tr!(common.reset)).clicked() {
                                 restore = Some(entry.path.clone());
                             }
-                            if ui.button(tr!("丢弃快照")).clicked() {
+                            if ui.button(tr!(map.discard_snapshot)).clicked() {
                                 discard = Some((index, entry.path.clone()));
                             }
                         });
@@ -1367,7 +1460,7 @@ impl MapView {
         if self.workbench.playtest {
             theme::window(
                 ctx,
-                tr!("VERA20k 试玩设置"),
+                tr!(map.vera20k_playtest_settings),
                 "playtest-settings",
                 egui::vec2(520., 600.),
             )
@@ -1379,7 +1472,7 @@ impl MapView {
                 if draft {
                     ui.colored_label(
                         theme::WARNING,
-                        tr!("请完成或取消任务输入。地图设置中的修改须先应用，或关闭地图设置放弃未生效的修改。"),
+                        tr!(map.finish_cancel_mission_input_apply_edits),
                     );
                 }
                 ui.add_enabled_ui(!draft, |ui| self.editor.playtest_controls(ui));

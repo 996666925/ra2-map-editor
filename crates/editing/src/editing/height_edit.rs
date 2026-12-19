@@ -32,6 +32,7 @@ impl From<StrokeSettings> for Settings {
 }
 #[derive(PartialEq)]
 struct Key {
+    language: crate::i18n::Language,
     document: u64,
     revision: u64,
     palette: usize,
@@ -58,6 +59,7 @@ impl HeightEdit {
         settings: Settings,
     ) -> std::result::Result<Arc<PlateauPlan>, String> {
         let key = Key {
+            language: crate::i18n::selected_language(),
             document: doc.id,
             revision: doc.edit_revision(),
             palette: Arc::as_ptr(&scene.palette) as usize,
@@ -215,9 +217,11 @@ impl HeightEdit {
                         };
                         anyhow::ensure!(
                             actual == expected,
-                            "{},{} 的目标高度与邻接坡面冲突；请缩小范围或关闭自动坡面，未修改地形",
-                            at[0],
-                            at[1]
+                            tr!(
+                                terrain.target_height_x_y_conflicts_neighboring,
+                                x = at[0],
+                                y = at[1]
+                            )
                         );
                     }
                 }
@@ -286,8 +290,8 @@ impl Editor {
                     self.gesture.feedback = cells.into_iter().collect();
                     self.commit(scene, mode.name());
                     self.status = tr!(
-                        "{arg0} · {arg1} 格",
-                        arg0 = mode.name(),
+                        common.cells,
+                        arg0 = crate::i18n::text(mode.name()),
                         arg1 = self.gesture.feedback.len()
                     );
                 }
@@ -319,7 +323,7 @@ impl Editor {
             .session
             .document
             .as_ref()
-            .ok_or_else(|| tr!("请先打开地图").to_owned())?;
+            .ok_or_else(|| tr!(terrain.open_map_first).to_owned())?;
         let (settings, cells) = if let Some(stroke) = self
             .gesture
             .stroke
@@ -465,8 +469,8 @@ impl Editor {
                     .map_or(self.terrain_mode, |stroke| stroke.settings().mode);
                 (
                     tr!(
-                        "{arg0} · {arg1} 格",
-                        arg0 = mode.name(),
+                        common.cells,
+                        arg0 = crate::i18n::text(mode.name()),
                         arg1 = plan.edits.len()
                     ),
                     Color32::LIGHT_GREEN,

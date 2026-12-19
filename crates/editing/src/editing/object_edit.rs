@@ -14,7 +14,7 @@ impl Editor {
             return true;
         }
         self.status = if self.property_error.is_empty() {
-            tr!("请先完成属性输入；无效值需修正或取消本次输入。").into()
+            tr!(editing.finish_property_input_first_correct_invalid).into()
         } else {
             self.property_error.clone()
         };
@@ -61,9 +61,10 @@ impl Editor {
                 .and_then(|id| self.records.get(&id).cloned().map(|r| (id, r)))
         {
             match self.apply_object_properties(scene, &record, id) {
-                Ok(()) => self.status = tr!("属性已自动生效，可撤销。").into(),
+                Ok(()) => self.status = tr!(editing.properties_applied_automatically_undone).into(),
                 Err(error) => {
-                    self.property_error = tr!("尚未生效：{error}", error = format!("{error:#}"));
+                    self.property_error =
+                        tr!(common.not_applied_error, error = format!("{error:#}"));
                     self.status = self.property_error.clone();
                 }
             }
@@ -108,7 +109,7 @@ impl Editor {
                 }
             })
             .response
-            .accessible_name(tr!("所属方"));
+            .accessible_name(tr!(common.house));
         let choices: Vec<_> = houses
             .iter()
             .map(|house| (house.clone(), house.clone()))
@@ -118,7 +119,7 @@ impl Editor {
             ui.make_persistent_id((id, "text")),
             value,
             &choices,
-            tr!("所属方 ID"),
+            tr!(editing.house_id),
             ui.available_width(),
         );
     }
@@ -132,9 +133,9 @@ impl Editor {
             self.session
                 .document
                 .as_mut()
-                .context(tr!("没有地图"))?
+                .context(tr!(common.no_map))?
                 .renumber_waypoint(id, self.property_draft.waypoint)?;
-            self.commit(scene, "修改航点编号");
+            self.commit(scene, crate::i18n::source!(editing.change_waypoint_number));
             self.select(Some(id));
             // Clicking a marker arms move mode; completing a property edit
             // ends that preview so Ctrl+Z immediately undoes the renumbering.
@@ -143,7 +144,7 @@ impl Editor {
             }
             return Ok(());
         }
-        let doc = self.session.document.as_mut().context(tr!("没有地图"))?;
+        let doc = self.session.document.as_mut().context(tr!(common.no_map))?;
         let plan = plan::Plan::prepare(
             doc,
             scene,
@@ -154,7 +155,10 @@ impl Editor {
             self.auto_walls,
         )?;
         plan.apply(doc, scene)?;
-        self.commit(scene, "修改对象属性");
+        self.commit(
+            scene,
+            crate::i18n::source!(editing.change_object_properties),
+        );
         self.select(Some(id));
         Ok(())
     }
@@ -166,7 +170,7 @@ impl Editor {
             && ui
                 .add_enabled(
                     !self.object_properties_dirty(),
-                    egui::Button::new(tr!("更新驻军脚本")),
+                    egui::Button::new(tr!(editing.update_garrison_script)),
                 )
                 .clicked()
         {
@@ -175,7 +179,9 @@ impl Editor {
                 record,
             );
             match result {
-                Ok(true) => self.commit(scene, tr!("更新驻军脚本")),
+                Ok(true) => {
+                    self.commit(scene, crate::i18n::source!(editing.update_garrison_script))
+                }
                 Ok(false) => {}
                 Err(error) => self.property_error = format!("{error:#}"),
             }
@@ -206,7 +212,7 @@ impl Editor {
         if ui
             .add_enabled(
                 enabled || can_enable,
-                egui::Checkbox::new(&mut enabled, tr!("开局派兵驻满")),
+                egui::Checkbox::new(&mut enabled, tr!(editing.fill_garrison_mission_start)),
             )
             .changed()
         {
@@ -239,10 +245,10 @@ impl Editor {
                     }
                 })
                 .response
-                .accessible_name(tr!("驻军步兵"));
+                .accessible_name(tr!(editing.garrison_infantry));
             if let Some(count) = count {
                 ui.small(tr!(
-                    "开局派出 {count} 名步兵，按原版规则进入附近可驻军建筑。",
+                    editing.dispatch_count_infantry_mission_start_they,
                     count = count
                 ));
             }
@@ -256,31 +262,33 @@ impl Editor {
         let type_id = r.type_id();
         crate::ui_theme::field(
             ui,
-            tr!("对象类型"),
+            tr!(editing.object_type),
             if r.section == "Waypoints" {
                 std::borrow::Cow::Borrowed(type_id.as_str())
             } else {
                 scene.catalog.object_label(&type_id)
             },
         );
-        crate::ui_theme::field(ui, tr!("记录编号"), &r.key);
+        crate::ui_theme::field(ui, tr!(editing.record_id), &r.key);
         if let Some(at) = r.cell() {
-            crate::ui_theme::field(ui, tr!("坐标"), format!("{}, {}", at[0], at[1]));
+            crate::ui_theme::field(
+                ui,
+                tr!(editing.coordinates),
+                format!("{}, {}", at[0], at[1]),
+            );
         }
-        ui.small(tr!(
-            "修改自动生效；文本按回车或移开焦点，数值拖动松手后生效。Ctrl+Z 撤销。"
-        ));
+        ui.small(tr!(editing.changes_apply_enter_focus_loss_text));
         if r.section == "Waypoints" {
             crate::form_edit::number(
                 ui,
                 egui::DragValue::new(&mut self.property_draft.waypoint)
                     .range(0..=ra2_map_document::mission::schema::MAX_WAYPOINT_INDEX)
-                    .prefix(tr!("航点编号  ")),
-                tr!("航点编号"),
+                    .prefix(tr!(editing.waypoint_number_field)),
+                tr!(editing.waypoint_number),
             );
-            ui.small(tr!("仅修改航点编号；请同步检查出生点和任务中的航点引用。"));
+            ui.small(tr!(editing.waypoint_number_changes_check_player_starts));
         } else {
-            ui.label(tr!("类型"));
+            ui.label(tr!(common.type_label));
             let types: Vec<_> = scene
                 .catalog
                 .object_types
@@ -294,60 +302,66 @@ impl Editor {
                 ui.make_persistent_id("object-type"),
                 &mut self.property_draft.type_id,
                 &types,
-                tr!("对象类型 ID"),
+                tr!(editing.object_type_id),
                 ui.available_width(),
             );
             ui.small(scene.catalog.object_name(&self.property_draft.type_id));
             if !matches!(r.section.as_str(), "Terrain" | "Smudge") {
                 let houses = self.houses(scene);
-                ui.label(tr!("所属方"));
+                ui.label(tr!(common.house));
                 ui.add_enabled_ui(self.property_draft.startup_owner.is_none(), |ui| {
                     Self::house_picker(ui, "object-owner", &mut self.property_draft.owner, &houses);
                 });
                 if let Some(doc) = &self.session.document {
-                    ui.label(tr!("开局交给"));
+                    ui.label(tr!(editing.starting_owner));
                     ui.add_enabled_ui(startup_owner::available(doc, &r), |ui| {
                         egui::ComboBox::from_id_salt("object-startup-owner")
                             .selected_text(self.property_draft.startup_owner.map_or_else(
-                                || tr!("保持所属方").into(),
-                                |slot| tr!("航点 {slot} 的玩家", slot = slot),
+                                || tr!(editing.keep_house).into(),
+                                |slot| tr!(editing.player_waypoint_slot, slot = slot),
                             ))
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(
                                     &mut self.property_draft.startup_owner,
                                     None,
-                                    tr!("保持所属方"),
+                                    tr!(editing.keep_house),
                                 );
                                 for slot in ra2_map_document::player_starts::from_document(doc) {
                                     ui.selectable_value(
                                         &mut self.property_draft.startup_owner,
                                         Some(slot),
-                                        tr!("航点 {slot} 的玩家", slot = slot),
+                                        tr!(editing.player_waypoint_slot, slot = slot),
                                     );
                                 }
                             })
                             .response
-                            .accessible_name(tr!("开局交给"));
+                            .accessible_name(tr!(editing.starting_owner));
                     });
                     if startup_owner::available(doc, &r) {
-                        ui.small(tr!("开局由中立方转交给该起点的玩家或电脑；无人使用时保持中立。支持航点 0～119；扩展起点需配置地图出生点数量。"));
+                        ui.small(tr!(editing.transfers_neutral_human_ai_start_remains));
                     } else {
-                        ui.small(tr!("对象已有关联标签，请通过任务触发器设置开局归属。"));
+                        ui.small(tr!(editing.object_tag_use_mission_triggers_set));
                     }
                 }
                 if r.section == "Structures" && self.property_draft.type_id == type_id {
                     self.garrison_properties(ui, scene, &r);
-                    ui.checkbox(&mut self.property_draft.derelict, tr!("VERA 废弃建筑"))
-                        .on_hover_text(tr!("保留随机地图废弃建筑身份，使占领后的兵营按 VERA 规则恢复生产；此标记不改变所属方或初始生命。"));
+                    ui.checkbox(
+                        &mut self.property_draft.derelict,
+                        tr!(editing.vera_derelict_building),
+                    )
+                    .on_hover_text(tr!(editing.retain_random_map_derelict_origin_so));
                 }
                 ui.add(
-                    egui::Slider::new(&mut self.property_draft.health, 0..=256).text(tr!("生命")),
+                    egui::Slider::new(&mut self.property_draft.health, 0..=256)
+                        .text(tr!(editing.health)),
                 );
                 ui.add(
-                    egui::Slider::new(&mut self.property_draft.facing, 0..=255).text(tr!("朝向")),
+                    egui::Slider::new(&mut self.property_draft.facing, 0..=255)
+                        .text(tr!(common.facing)),
                 );
-                egui::CollapsingHeader::new(tr!("分类属性"))
+                egui::CollapsingHeader::new(tr!(editing.type_specific_properties))
+                    .id_salt("object-type-properties")
                     .default_open(true)
                     .show(ui, |ui| {
                         for field in object_properties::fields(&r.section) {
@@ -358,7 +372,7 @@ impl Editor {
                                     .as_ref()
                                     .is_some_and(|doc| startup_owner::get(doc, &r).is_some())
                             {
-                                ui.label(tr!("关联标签：由开局归属自动管理"));
+                                ui.label(tr!(editing.tag_managed_automatically_starting_ownership));
                                 continue;
                             }
                             let Some(value) = self.property_draft.extra.get_mut(&field.index)
@@ -398,7 +412,10 @@ impl Editor {
                         }
                     });
             }
-            ui.checkbox(&mut self.allow_overlap, tr!("允许对象重叠"));
+            ui.checkbox(
+                &mut self.allow_overlap,
+                tr!(editing.allow_overlapping_objects),
+            );
         }
         self.finish_property_edit(ui.ctx(), scene);
         if !self.property_error.is_empty() {
@@ -408,14 +425,14 @@ impl Editor {
             && ui
                 .add_enabled(
                     !self.object_properties_dirty(),
-                    egui::Button::new(tr!("克隆对象  Ctrl+D")),
+                    egui::Button::new(tr!(editing.clone_object_ctrl_d)),
                 )
-                .on_disabled_hover_text(tr!("请先完成或取消当前属性输入。"))
+                .on_disabled_hover_text(tr!(editing.finish_cancel_property_input_first))
                 .clicked()
         {
             self.tool = Tool::Clone;
         }
-        if ui.button(tr!("删除选中对象 / 航点")).clicked() {
+        if ui.button(tr!(editing.delete_selection)).clicked() {
             self.delete(scene);
         }
     }

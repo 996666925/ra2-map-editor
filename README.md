@@ -116,6 +116,7 @@ Windows 可执行文件位于 `target/release/ra2-map-editor.exe`。也可通过
 | --- | --- |
 | 新建地图、随机生成、地形与对象编辑 | [使用指南](docs/user-guide.md) |
 | 地图设置、任务制作与表单输入 | [地图与任务设置](docs/user-guide.md#地图与任务设置) |
+| 切换界面语言、维护翻译和添加语言 | [界面语言与翻译](crates/i18n/README.md) |
 | 保存、备份、自动恢复和图片导出 | [保存与恢复](docs/user-guide.md#保存与恢复)、[预览与图片导出](docs/user-guide.md#预览与图片导出) |
 | 试玩参数、分辨率和多显示器 | [在 VERA20k 中试玩](docs/user-guide.md#在-vera20k-中试玩) |
 | 用 AssemblyScript 创建任务项目并查阅 API | [create-vera-app](crates/create-vera-app/README.md) · [引擎 TSSDK npm 包](crates/vera20k-sdk/README.md) |

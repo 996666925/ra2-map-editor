@@ -1,6 +1,7 @@
 //! Copy/rename known mission edges using byte-preserving, atomic transactions.
 use super::*;
 use crate::document::{Target, Value};
+use ra2_map_i18n::tr;
 use std::collections::BTreeMap;
 
 type Names = BTreeMap<(Kind, String), String>;
@@ -14,16 +15,19 @@ fn available(doc: &MapDocument, kind: Kind, id: &str) -> Result<()> {
     identifier(id)?;
     ensure!(
         id.len() >= 3,
-        "任务定义 ID 至少 3 字节，避免被原生解释为注册序号"
+        tr!(mission.mission_definition_ids_least_3_bytes)
     );
     ensure!(
         !Kind::ALL
             .into_iter()
             .any(|k| ids(doc, k).iter().any(|x| x.eq_ignore_ascii_case(id)))
             && doc.ini_entries(id).is_empty(),
-        "目标 ID 或 section 已存在"
+        tr!(mission.target_id_section_exists)
     );
-    ensure!(supported(kind), "该记录暂不支持复制或重命名");
+    ensure!(
+        supported(kind),
+        tr!(mission.record_cannot_copied_renamed_yet)
+    );
     Ok(())
 }
 fn preflight(doc: &MapDocument) -> Result<()> {
@@ -44,12 +48,15 @@ fn preflight(doc: &MapDocument) -> Result<()> {
             };
             ensure!(
                 seen.insert(id.to_ascii_uppercase()),
-                "存在重复或大小写冲突的定义，先消歧"
+                tr!(mission.resolve_duplicate_definitions_case_conflicts)
             );
             if kind.section_definition() {
                 let entries = doc.ini_entries(&id);
                 let keys: BTreeSet<_> = entries.iter().map(|r| &r.1).collect();
-                ensure!(keys.len() == entries.len(), "定义含重复字段，先消歧");
+                ensure!(
+                    keys.len() == entries.len(),
+                    tr!(mission.resolve_duplicate_fields_definition_first)
+                );
             }
         }
     }
@@ -78,18 +85,32 @@ fn preflight(doc: &MapDocument) -> Result<()> {
                         .starts_with(b"[")
             })
             .count();
-        ensure!(bodies <= 1, "存在重复 section {section}，请先消歧");
+        ensure!(
+            bodies <= 1,
+            tr!(
+                mission.resolve_duplicate_section_section_first,
+                section = section
+            )
+        );
         let entries = doc.ini_entries(&section);
         let keys: BTreeSet<_> = entries.iter().map(|r| r.1.as_str()).collect();
         ensure!(
             keys.len() == entries.len(),
-            "存在重复 key {section}，请先消歧"
+            tr!(
+                mission.resolve_duplicate_keys_section_first,
+                section = section
+            )
         );
     }
     for id in ids(doc, Kind::Trigger) {
         for (section, event) in [("Events", true), ("Actions", false)] {
-            let rows = decode_list(&doc.ini_text(section, &id), event)
-                .with_context(|| format!("{section}/{id} 不能安全解析"))?;
+            let rows = decode_list(&doc.ini_text(section, &id), event).with_context(|| {
+                tr!(
+                    mission.cannot_safely_parse_section_id,
+                    section = section,
+                    id = id
+                )
+            })?;
             for row in rows {
                 let reference = if event {
                     row[1] == "1"
@@ -98,7 +119,7 @@ fn preflight(doc: &MapDocument) -> Result<()> {
                 };
                 ensure!(
                     !reference || row[2].len() >= 3 || matches!(row[2].as_str(), "-1"),
-                    "存在短引用/注册序号；定义排序变化可能改变其目标，请先改用显式 ID"
+                    tr!(mission.short_references_registry_indexes_point)
                 );
             }
         }
@@ -112,7 +133,7 @@ fn preflight(doc: &MapDocument) -> Result<()> {
                     && v.split(|b| *b == b',')
                         .next()
                         .is_some_and(|s| s.trim_ascii() == b"17")),
-            "存在脚本切换注册序号（动作 17），请先核实并迁移为稳定图后操作"
+            tr!(mission.script_switching_uses_registry_index_action)
         );
     }
     Ok(())
@@ -143,7 +164,7 @@ fn rewrite(
     match section {
         "AITriggerTypes" => {
             crate::ai_triggers::decode(&String::from_utf8_lossy(bytes))
-                .context("AITriggerTypes 含未知格式，不能安全迁移小队引用")?;
+                .context(tr!(mission.unrecognized_aitrigger_types_format_team))?;
             column(bytes, 1, Kind::Team, names);
             column(bytes, 14, Kind::Team, names);
         }
@@ -215,7 +236,10 @@ fn copy_one(doc: &mut MapDocument, kind: Kind, id: &str, new: &str, names: &Name
             vec![kind.registry()]
         } {
             let Some(mut bytes) = doc.ini_value(section, id) else {
-                ensure!(section == "AITriggerTypesEnable", "源定义缺失");
+                ensure!(
+                    section == "AITriggerTypesEnable",
+                    tr!(mission.missing_source_definition)
+                );
                 continue;
             };
             rewrite(section, id, &mut bytes, names, Some(kind))?;
@@ -240,7 +264,10 @@ pub fn copy(
 ) -> Result<Vec<(Kind, String, String)>> {
     available(doc, kind, new)?;
     preflight(doc)?;
-    ensure!(ids(doc, kind).iter().any(|x| x == id), "源记录不存在");
+    ensure!(
+        ids(doc, kind).iter().any(|x| x == id),
+        tr!(mission.source_record_does_not_exist)
+    );
     doc.atomic(|doc| {
         let mut names = Names::from([((kind, id.to_owned()), new.to_owned())]);
         let mut queue = vec![(kind, id.to_owned())];
@@ -284,7 +311,7 @@ pub fn copy(
                         !names.values().any(|x| x.eq_ignore_ascii_case(candidate))
                             && available(doc, k, candidate).is_ok()
                     })
-                    .context("无法分配依赖 ID")?;
+                    .context(tr!(mission.could_not_allocate_dependency_id))?;
                 names.insert(target.clone(), next);
                 queue.push(target);
             }
@@ -302,7 +329,10 @@ pub fn copy(
 pub fn rename(doc: &mut MapDocument, kind: Kind, id: &str, new: &str) -> Result<()> {
     available(doc, kind, new)?;
     preflight(doc)?;
-    ensure!(ids(doc, kind).iter().any(|x| x == id), "源记录不存在");
+    ensure!(
+        ids(doc, kind).iter().any(|x| x == id),
+        tr!(mission.source_record_does_not_exist)
+    );
     doc.atomic(|doc| {
         let names = Names::from([((kind, id.to_owned()), new.to_owned())]);
         copy_one(doc, kind, id, new, &names)?;

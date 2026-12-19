@@ -53,9 +53,9 @@ impl Catalog {
                         .unwrap_or(0);
                     let name = header.get(2).filter(|s| !s.is_empty()).unwrap_or(&id);
                     let status = if header.get(3).is_some_and(|s| s != "0") {
-                        tr!("已禁用")
+                        tr!(triggers.disabled)
                     } else {
-                        tr!("已启用")
+                        tr!(triggers.enabled)
                     };
                     let warning = if issues > 0 {
                         format!(" · {issues} !")

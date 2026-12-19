@@ -44,7 +44,7 @@ impl State {
     pub fn save(&mut self, name: &str, package: &Package) -> anyhow::Result<()> {
         self.store.save(name, &package.to_bytes()?)?;
         self.scan();
-        self.message = tr!("已保存到个人模板库。").into();
+        self.message = tr!(triggers.saved_template_library).into();
         Ok(())
     }
 }
@@ -65,20 +65,21 @@ pub(super) fn show(
         state.scan();
     }
     let mut action = None;
-    ui.strong(tr!("跨地图复用与个人模板"));
-    ui.small(tr!(
-        "逻辑包包含本地图逻辑依赖，不包含地图对象或格子绑定。导入前必须确认外部引用。"
-    ));
+    ui.strong(tr!(triggers.cross_map_reuse_personal_templates));
+    ui.small(tr!(triggers.packages_contain_local_logic_dependencies));
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(has_current, egui::Button::new(tr!("导出当前逻辑包…")))
+            .add_enabled(
+                has_current,
+                egui::Button::new(tr!(triggers.export_current_logic_package)),
+            )
             .clicked()
         {
             action = Some(Action::Export);
         }
-        if ui.button(tr!("打开逻辑包…")).clicked()
+        if ui.button(tr!(triggers.open_logic_package)).clicked()
             && let Some(path) = rfd::FileDialog::new()
-                .add_filter(tr!("触发器逻辑包"), &["r2logic", "json"])
+                .add_filter(tr!(triggers.trigger_logic_package), &["r2logic", "json"])
                 .pick_file()
             && let Err(error) = library::read_limited(&path).and_then(|bytes| state.load(&bytes))
         {
@@ -86,25 +87,25 @@ pub(super) fn show(
         }
     });
     ui.horizontal_wrapped(|ui| {
-        ui.label(tr!("模板名称"));
+        ui.label(tr!(triggers.template_name));
         ui.text_edit_singleline(&mut state.name)
-            .accessible_name(tr!("模板名称"));
+            .accessible_name(tr!(triggers.template_name));
         if ui
             .add_enabled(
                 has_current && !state.name.trim().is_empty(),
-                egui::Button::new(tr!("保存当前逻辑为模板")),
+                egui::Button::new(tr!(triggers.save_current_logic_template)),
             )
             .clicked()
         {
             action = Some(Action::SaveTemplate(state.name.clone()));
         }
     });
-    ui.small(tr!("模板保存在本机用户数据目录，不写入地图。"));
+    ui.small(tr!(triggers.templates_stored_local_user_data_not));
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         ui.text_edit_singleline(&mut state.query)
-            .accessible_name(tr!("搜索个人模板"));
-        if ui.button(tr!("刷新模板库")).clicked() {
+            .accessible_name(tr!(triggers.search_personal_templates));
+        if ui.button(tr!(triggers.refresh_templates)).clicked() {
             state.scan();
         }
     });
@@ -112,7 +113,7 @@ pub(super) fn show(
         ui.colored_label(
             egui::Color32::YELLOW,
             tr!(
-                "已跳过 {count} 个损坏或不支持的模板文件。",
+                triggers.skipped_count_damaged_unsupported_template,
                 count = state.invalid
             ),
         );
@@ -133,17 +134,17 @@ pub(super) fn show(
                 ui.push_id(&entry.id, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(&entry.name);
-                        if ui.button(tr!("预览模板")).clicked() {
+                        if ui.button(tr!(triggers.preview_template)).clicked() {
                             load = Some(entry.id.clone());
                         }
-                        if ui.button(tr!("删除模板")).clicked() {
+                        if ui.button(tr!(triggers.delete_template)).clicked() {
                             state.deleting = Some(entry.id.clone());
                         }
                         if state.deleting.as_ref() == Some(&entry.id) {
-                            if ui.button(tr!("确认删除模板")).clicked() {
+                            if ui.button(tr!(triggers.confirm_template_deletion)).clicked() {
                                 remove = Some(entry.id.clone());
                             }
-                            if ui.button(tr!("取消")).clicked() {
+                            if ui.button(tr!(common.cancel)).clicked() {
                                 state.deleting = None;
                             }
                         }
@@ -161,7 +162,7 @@ pub(super) fn show(
             .entries
             .iter()
             .find(|entry| entry.id == id)
-            .ok_or_else(|| anyhow::anyhow!("Template list changed; refresh the library"))
+            .ok_or_else(|| anyhow::anyhow!(tr!(triggers.template_list_changed_refresh_library)))
             .and_then(|entry| state.store.remove_checked(&id, &entry.file_sha256));
         match result {
             Ok(()) => {
@@ -173,27 +174,31 @@ pub(super) fn show(
     }
     if let Some(package) = state.package.as_ref() {
         ui.separator();
-        ui.strong(format!("{} · {}", tr!("导入预览"), package.name()));
-        ui.small(tr!("只创建新定义，不覆盖目标地图的同名或同 ID 记录。"));
-        ui.small(tr!(
-            "规则类型、声音和文本等资源不随包复制，请确认目标安装资源兼容。"
+        ui.strong(format!(
+            "{} · {}",
+            tr!(triggers.import_preview),
+            package.name()
         ));
+        ui.small(tr!(triggers.creates_new_definitions_without_replacing));
+        ui.small(tr!(triggers.rule_types_sounds_text_resources_not));
         match package.preview(doc, &state.options) {
             Ok(preview) => {
                 ui.label(tr!(
-                    "将创建 {count} 个定义。",
+                    triggers.creates_count_definitions,
                     count = preview.allocations.len()
                 ));
-                egui::CollapsingHeader::new(tr!("查看 ID 分配")).show(ui, |ui| {
-                    for item in &preview.allocations {
-                        ui.label(format!(
-                            "{}: {} → {}",
-                            crate::i18n::text(Kind::from(item.kind).label()),
-                            item.source,
-                            item.target
-                        ));
-                    }
-                });
+                egui::CollapsingHeader::new(tr!(triggers.view_id_allocation))
+                    .id_salt("trigger-id-allocation")
+                    .show(ui, |ui| {
+                        for item in &preview.allocations {
+                            ui.label(format!(
+                                "{}: {} → {}",
+                                crate::i18n::text(Kind::from(item.kind).label()),
+                                item.source,
+                                item.target
+                            ));
+                        }
+                    });
                 for requirement in &preview.requirements {
                     mapping(
                         ui,
@@ -215,10 +220,10 @@ pub(super) fn show(
                     }
                 }
                 if !ready {
-                    ui.small(tr!("请逐项选择外部引用；有未解决项时不能导入。"));
+                    ui.small(tr!(triggers.map_each_external_reference_before_importing));
                 }
                 if ui
-                    .add_enabled(ready, egui::Button::new(tr!("导入为新触发器")))
+                    .add_enabled(ready, egui::Button::new(tr!(triggers.import_new_trigger)))
                     .clicked()
                 {
                     action = Some(Action::Import(
@@ -237,6 +242,19 @@ pub(super) fn show(
     }
     action
 }
+
+fn resource_label(name: &str) -> &str {
+    match name {
+        "csf" => tr!(campaign.csf_text),
+        "sound" => tr!(campaign.sound_effect),
+        "eva" => tr!(campaign.eva_voice),
+        "theme" => tr!(campaign.music),
+        "team_group" => tr!(mission.team_group),
+        "object_group" => tr!(mission.object_group),
+        _ => name,
+    }
+}
+
 fn mapping(
     ui: &mut egui::Ui,
     doc: &MapDocument,
@@ -263,7 +281,7 @@ fn mapping(
                 (crate::i18n::text(kind.label()).to_owned(), values)
             }
             ExternalKind::Waypoint { letters } => (
-                tr!("航点").into(),
+                tr!(common.waypoints).into(),
                 choices::get(
                     ui.ctx(),
                     mission::schema::ParameterKind::Waypoint { letters: *letters },
@@ -274,7 +292,7 @@ fn mapping(
                 .clone(),
             ),
             ExternalKind::Country => (
-                tr!("国家").into(),
+                tr!(triggers.country).into(),
                 choices::get(
                     ui.ctx(),
                     mission::schema::ParameterKind::Country,
@@ -297,9 +315,9 @@ fn mapping(
                     })
                     .flat_map(|(_, ids)| ids.iter().map(|id| (id.clone(), id.clone())))
                     .collect();
-                (tr!("成员类型").into(), values)
+                (tr!(common.member_type).into(), values)
             }
-            ExternalKind::Resource { name } => (name.clone(), Vec::new()),
+            ExternalKind::Resource { name } => (resource_label(name).to_owned(), Vec::new()),
         };
         ui.label(format!("{label}: {}", reference.id));
         let mut value = drafts
@@ -315,7 +333,7 @@ fn mapping(
                 ui.make_persistent_id("mapping"),
                 &mut value,
                 &candidates,
-                tr!("目标引用"),
+                tr!(triggers.destination_reference),
                 180.,
             );
             if value != previous {
@@ -323,7 +341,7 @@ fn mapping(
             }
             if !candidates.is_empty() {
                 egui::ComboBox::from_id_salt("mapping-choices")
-                    .selected_text(tr!("选择…"))
+                    .selected_text(tr!(common.choose))
                     .show_ui(ui, |ui| {
                         crate::mission_ui::picker_spacing(ui);
                         for (id, label) in &candidates {
@@ -337,11 +355,11 @@ fn mapping(
                         }
                     });
             }
-            if ui.button(tr!("沿用原值")).clicked() {
+            if ui.button(tr!(triggers.use_original_value)).clicked() {
                 value = reference.id.clone();
                 confirmed = true;
             }
-            if ui.button(tr!("确认映射")).clicked() {
+            if ui.button(tr!(triggers.confirm_mapping)).clicked() {
                 confirmed = true;
             }
         });
@@ -352,4 +370,13 @@ fn mapping(
             options.remaps.insert(reference.clone(), value);
         }
     });
+}
+
+#[test]
+fn portable_resource_labels_preserve_unknown_identifiers() {
+    assert_eq!(resource_label("team_group"), "小队分组");
+    let _language = crate::i18n::enter(crate::i18n::Language::English);
+    assert_eq!(resource_label("team_group"), "Team group");
+    assert_eq!(resource_label("sound"), "Sound effect");
+    assert_eq!(resource_label("设置"), "设置");
 }

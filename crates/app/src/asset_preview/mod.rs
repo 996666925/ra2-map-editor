@@ -485,13 +485,10 @@ impl Browser {
         self.camera.reset_fit();
         self.notice = Some(match preview::format_for_name(&name) {
             Some(format) => tr!(
-                "已识别 {format}；当前版本尚未提供该格式的预览。识别格式不等于支持预览。",
+                preview.recognized_format_preview_not_implemented,
                 format = format.label
             ),
-            None => {
-                tr!("未识别文件格式；请输入带扩展名的完整资源名，可在“格式支持”中查看当前能力。")
-                    .into()
-            }
+            None => tr!(preview.unrecognized_file_format_enter_full_resource).into(),
         });
         self.preferences.name = name;
     }
@@ -666,7 +663,7 @@ impl Browser {
                 self.playing = false;
             }
             Ok(_) => {
-                self.error = Some("Video request returned a non-video response".into());
+                self.error = Some(tr!(preview.video_request_returned_non_video_response).into());
                 self.playing = false;
             }
         }
@@ -764,8 +761,11 @@ impl Browser {
                             self.options3d.art_section = section;
                             self.request_game_model();
                         } else {
-                            self.error =
-                                Some(format!("{}: {}", id, tr!("Rules GLB 缺少 ART 区段身份。")));
+                            self.error = Some(format!(
+                                "{}: {}",
+                                id,
+                                tr!(preview.rules_glb_no_art_section_identity)
+                            ));
                         }
                     }
                 }
@@ -780,12 +780,12 @@ impl Browser {
                                 && height > 0
                                 && width as usize <= max
                                 && height as usize <= max,
-                            "图像尺寸超过纹理上限 {max}"
+                            tr!(preview.image_exceeds_texture_size_limit_max, max = max)
                         );
                         ensure!(
                             loaded.image.rgba.len() as u64
                                 == u64::from(width) * u64::from(height) * 4,
-                            "解码图像长度错误"
+                            tr!(common.invalid_decoded_image_length)
                         );
                         let color = egui::ColorImage::from_rgba_unmultiplied(
                             [width as usize, height as usize],
@@ -833,8 +833,8 @@ impl Browser {
         }
         if let Some(result) = self.exporter.poll() {
             self.export_status = Some(match result {
-                Ok(path) => tr!("已导出：{path}", path = path.display()),
-                Err(error) => tr!("导出失败：{error}", error = error),
+                Ok(path) => tr!(preview.exported_path, path = path.display()),
+                Err(error) => tr!(common.export_failed, error = error),
             });
         }
     }

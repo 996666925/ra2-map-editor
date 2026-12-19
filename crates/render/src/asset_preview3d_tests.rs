@@ -593,21 +593,36 @@ fn pending_readback_slot_is_released_only_after_all_leases_drop() {
 
 #[test]
 fn discarded_callback_fails_pending_capture_without_overwriting_terminal_state() {
+    use ra2_map_i18n::{Language, enter};
+    let _chinese = enter(Language::Chinese);
     let slots = Arc::new(AtomicUsize::new(1));
     let shared = ReadbackShared {
         state: Mutex::new(ReadbackState::Pending),
         slots: slots.clone(),
     };
     shared.callback_discarded();
-    assert!(
-        matches!(&*shared.state.lock().unwrap(), ReadbackState::Failed(e)
-        if e == "capture callback discarded before GPU submission")
-    );
+    {
+        let state = shared.state.lock().unwrap();
+        let ReadbackState::Failed(error) = &*state else {
+            panic!("discarded callback did not fail its readback");
+        };
+        let chinese = error.to_string();
+        assert_eq!(
+            chinese,
+            tr!(render.capture_callback_discarded_before_gpu_submission)
+        );
+        let _english = enter(Language::English);
+        assert_eq!(
+            error.to_string(),
+            tr!(render.capture_callback_discarded_before_gpu_submission)
+        );
+        assert_ne!(error.to_string(), chinese);
+    }
     shared.callback_discarded();
     *shared.state.lock().unwrap() = ReadbackState::Failed("original error".into());
     shared.callback_discarded();
     assert!(
-        matches!(&*shared.state.lock().unwrap(), ReadbackState::Failed(e) if e == "original error")
+        matches!(&*shared.state.lock().unwrap(), ReadbackState::Failed(e) if e.to_string() == "original error")
     );
     *shared.state.lock().unwrap() = ReadbackState::Consumed;
     shared.callback_discarded();
@@ -978,7 +993,7 @@ fn gpu_callback_drop_only_cancels_unsubmitted_pending_readback() {
     drop(retained);
     assert!(
         matches!(&*ticket.shared.state.lock().unwrap(), ReadbackState::Failed(e)
-        if e == "capture callback discarded before GPU submission")
+        if e.to_string() == tr!(render.capture_callback_discarded_before_gpu_submission))
     );
     drop(ticket);
     let (callback, ticket) = renderer

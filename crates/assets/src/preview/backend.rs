@@ -1,6 +1,7 @@
 use super::*;
 use crate::resource_view::ResourceView;
 use anyhow::{Context, ensure};
+use ra2_map_i18n::{deferred, tr};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -68,7 +69,7 @@ impl Backend {
         let view = ResourceView::open(&source.directory, source.resources.as_ref(), cancelled)?;
         ensure!(
             source.revision.is_empty() || view.revision.id() == source.revision,
-            "预览资源与当前已应用地图的资源版本不一致；请刷新地图资源后重试"
+            tr!(preview.preview_uses_different_resource_version)
         );
         let root = view.materialize(&source.theater, cancelled)?;
         check(cancelled)?;
@@ -121,7 +122,7 @@ impl Backend {
     ) -> Result<Loaded> {
         ensure!(
             !frame.candidates.is_empty() && frame.candidates.len() <= 64,
-            "对象的 SHP 候选列表为空或超过预览限额"
+            tr!(preview.object_shp_candidate_list_empty)
         );
         for name in &frame.candidates {
             check(cancelled)?;
@@ -131,7 +132,7 @@ impl Backend {
             .candidates
             .iter()
             .find(|name| self.manager.contains(name))
-            .context("已挂载资源中没有对象所需的 SHP")?;
+            .context(tr!(preview.mounted_assets_do_not_include_required))?;
         let fallback = if frame.fallback_iso_palette {
             PaletteSelection::Iso
         } else {
@@ -209,7 +210,7 @@ impl Backend {
         }
         ensure!(
             wanted.values().sum::<usize>() <= self.limits.max_cached_bytes,
-            "对象资源超过总预览缓存预算"
+            tr!(preview.object_assets_exceed_total_preview_cache)
         );
         let additional = wanted
             .iter()
@@ -227,43 +228,44 @@ impl Backend {
         let asset = self
             .manager
             .resolve_ref_bounded(name, self.limits.max_file_bytes)?
-            .with_context(|| format!("找不到资源：{name}（可手动输入目录以外的已知名称）"))?;
+            .with_context(|| tr!(preview.asset_not_found_name_enter_known, name = name))?;
         check(cancelled)?;
-        let (palette, palette_name, palette_source) = if selection.kind == AssetKind::Palette {
-            (
-                Palette::from_bytes(asset.bytes)?,
-                name,
-                asset.source_archive.to_owned(),
-            )
-        } else if depth_only {
-            // Z-byte inspection is independent of any art palette.
-            (
-                Palette::from_bytes(&[0; 768])?,
-                "Z bytes (no palette)",
-                String::new(),
-            )
-        } else {
-            let read = |name: &str| -> Result<(Palette, String)> {
-                let resolved = self
-                    .manager
-                    .resolve_ref_bounded(name, 768)?
-                    .with_context(|| format!("找不到调色板：{name}"))?;
-                let palette = Palette::from_bytes(resolved.bytes)
-                    .with_context(|| format!("解析调色板 {name} 失败"))?;
-                Ok((palette, resolved.source_archive.into()))
-            };
-            match read(palette_name) {
-                Ok((colors, source)) => (colors, palette_name, source),
-                Err(error) => {
-                    let Some(fallback) = fallback else {
-                        return Err(error);
-                    };
-                    check(cancelled)?;
-                    let (colors, source) = read(fallback)?;
-                    (colors, fallback, source)
+        let (palette, palette_name, palette_source): (_, LocalizedString, _) =
+            if selection.kind == AssetKind::Palette {
+                (
+                    Palette::from_bytes(asset.bytes)?,
+                    name.into(),
+                    asset.source_archive.to_owned(),
+                )
+            } else if depth_only {
+                // Z-byte inspection is independent of any art palette.
+                (
+                    Palette::from_bytes(&[0; 768])?,
+                    LocalizedString::new(|| tr!(preview.z_bytes_no_palette).to_owned()),
+                    String::new(),
+                )
+            } else {
+                let read = |name: &str| -> Result<(Palette, String)> {
+                    let resolved = self
+                        .manager
+                        .resolve_ref_bounded(name, 768)?
+                        .with_context(|| tr!(common.palette_not_found_name, name = name))?;
+                    let palette = Palette::from_bytes(resolved.bytes)
+                        .with_context(|| tr!(preview.failed_parse_palette_name, name = name))?;
+                    Ok((palette, resolved.source_archive.into()))
+                };
+                match read(palette_name) {
+                    Ok((colors, source)) => (colors, palette_name.into(), source),
+                    Err(error) => {
+                        let Some(fallback) = fallback else {
+                            return Err(error);
+                        };
+                        check(cancelled)?;
+                        let (colors, source) = read(fallback)?;
+                        (colors, fallback.into(), source)
+                    }
                 }
-            }
-        };
+            };
         let mut loaded = if selection.kind == AssetKind::Tmp
             && (selection.options.tmp_template || selection.options.tmp_depth)
         {
@@ -290,25 +292,26 @@ impl Backend {
             );
             loaded.metadata.offset = frame.offset;
             loaded.metadata.available_indices = frame.available;
-            loaded.metadata.view_note = if selection.options.tmp_depth {
-                "TMP depth (grayscale; color is not terrain art)"
-            } else {
-                "TMP complete template"
-            }
-            .into();
+            loaded.metadata.view_note = LocalizedString::new(|| {
+                if selection.options.tmp_depth {
+                    tr!(preview.tmp_depth_grayscale_values_indicate_depth)
+                } else {
+                    tr!(preview.tmp_complete_template)
+                }
+                .to_owned()
+            });
             loaded
         } else {
             decode::decode(asset.bytes, selection, &palette, self.limits, cancelled)
-                .with_context(|| format!("预览 {name} 失败"))?
+                .with_context(|| tr!(preview.could_not_preview_name, name = name))?
         };
         loaded.metadata.name = name.into();
         loaded.metadata.source = asset.source_archive.into();
-        loaded.metadata.palette = palette_name.into();
         loaded.metadata.palette_source = palette_source.clone();
         loaded.image.info = AssetInfo {
             name: name.into(),
             source: asset.source_archive.into(),
-            palette: palette_name.into(),
+            palette: palette_name.to_string(),
             palette_source,
             index: loaded.metadata.index,
             count: loaded.metadata.count,
@@ -320,6 +323,7 @@ impl Backend {
             width: loaded.image.width,
             height: loaded.image.height,
         };
+        loaded.metadata.palette = palette_name;
         loaded.catalog = self.catalog.clone();
         check(cancelled)?;
         Ok(loaded)
@@ -327,7 +331,12 @@ impl Backend {
 }
 
 fn definition(source: &PreviewSource) -> Result<&'static TheaterDef> {
-    theater_def(&source.theater).with_context(|| format!("未知资源环境：{}", source.theater))
+    theater_def(&source.theater).with_context(|| {
+        tr!(
+            preview.unknown_asset_theater_theater,
+            theater = source.theater
+        )
+    })
 }
 
 fn open_manager(source: &PreviewSource, view: &ResourceView, root: &Path) -> Result<AssetManager> {
@@ -339,7 +348,7 @@ fn open_manager(source: &PreviewSource, view: &ResourceView, root: &Path) -> Res
         view.ares,
         &Default::default(),
     )
-    .context("无法打开预览资源归档")?;
+    .context(tr!(preview.cannot_open_preview_archives))?;
     if let Some(config) = &source.resources {
         manager.set_npatch_setting(config.npatch.extension_setting());
         manager.set_kratos_setting(config.kratos.extension_setting());
@@ -357,7 +366,7 @@ fn open_manager(source: &PreviewSource, view: &ResourceView, root: &Path) -> Res
     if source.bundled_ice {
         ensure!(
             source.theater.eq_ignore_ascii_case("SNOW"),
-            "VERA 冰面资源只能挂载到雪地环境"
+            tr!(preview.vera_ice_assets_require_snow_theater)
         );
         vera20k_core::map::theater::load_theater_with_bundled_ice(
             &mut manager,
@@ -365,27 +374,27 @@ fn open_manager(source: &PreviewSource, view: &ResourceView, root: &Path) -> Res
             true,
             false,
         )?
-        .context("无法挂载地图使用的 VERA 冰面资源")?;
+        .context(tr!(preview.cannot_mount_vera_ice_assets_map))?;
     }
     Ok(manager)
 }
 
 pub(super) fn check(cancelled: &dyn Fn() -> bool) -> Result<()> {
-    ensure!(!cancelled(), "资源预览请求已取消");
+    ensure!(!cancelled(), tr!(preview.asset_preview_request_canceled));
     Ok(())
 }
 
 fn validate_name(name: &str) -> Result<()> {
     ensure!(
         !name.is_empty() && name.len() <= 512,
-        "资源名为空或超过 512 字节"
+        tr!(preview.asset_name_empty_exceeds_512_bytes)
     );
     ensure!(
         !name.chars().any(char::is_control)
             && !name.contains(':')
             && !name.starts_with(['/', '\\'])
             && !name.split(['/', '\\']).any(|part| part == ".."),
-        "无效资源名：{name}"
+        tr!(preview.invalid_asset_name_name, name = name)
     );
     Ok(())
 }
@@ -451,8 +460,7 @@ fn build_catalog(
         scanned: 0,
         truncated: false,
     };
-    let mut notes =
-        vec!["仅列出可解析的已知名称，不是完整 MIX 归档枚举；可手动输入文件名。".into()];
+    let mut notes = vec![deferred!(preview.catalog_lists_known_names_resolved_enter)];
     // Nonrecursive, like the engine's loose-file catalog. Materialized overlays
     // expose loadable relative names; original configured trees also recover
     // known TMP names packed into generated terrain archives.
@@ -479,7 +487,11 @@ fn build_catalog(
             let entries = match std::fs::read_dir(&directory) {
                 Ok(entries) => entries,
                 Err(error) => {
-                    notes.push(format!("无法枚举 {}：{error}", directory.display()));
+                    notes.push(deferred!(
+                        preview.cannot_list_path_error,
+                        path = directory.display(),
+                        error = error
+                    ));
                     continue;
                 }
             };
@@ -563,11 +575,18 @@ fn build_catalog(
         let bytes = match manager.resolve_ref_bounded(name, limits.max_file_bytes.min(2 << 20)) {
             Ok(Some(asset)) => asset.bytes,
             Ok(None) => {
-                notes.push(format!("缺少目录索引 {name}；仍可输入名称预览。"));
+                notes.push(deferred!(
+                    preview.catalog_index_name_missing_enter_name,
+                    name = name
+                ));
                 continue;
             }
             Err(error) => {
-                notes.push(format!("跳过目录索引 {name}：{error}"));
+                notes.push(deferred!(
+                    preview.skipping_catalog_index_name_error,
+                    name = name,
+                    error = error
+                ));
                 continue;
             }
         };
@@ -580,7 +599,7 @@ fn build_catalog(
                 Ok(mut ini) => {
                     if source.bundled_ice {
                         let (_, definitions) = vera20k_core::assets::ice_pack::load()
-                            .context("无法读取锁定版 VERA ICE tileset 名称")?;
+                            .context(tr!(preview.cannot_read_tileset_name_pinned_vera))?;
                         ini.merge(&IniFile::from_bytes(&definitions)?);
                     }
                     for ordinal in 0..limits.max_scan_entries {
@@ -614,7 +633,11 @@ fn build_catalog(
                         }
                     }
                 }
-                Err(error) => notes.push(format!("地形目录索引 {name} 无效：{error}")),
+                Err(error) => notes.push(deferred!(
+                    preview.invalid_terrain_catalog_index_name_error,
+                    name = name,
+                    error = error
+                )),
             }
         } else {
             let _dialect = vera20k_core::rules::ares_switch::read_ares_way(manager.ships_ares());
@@ -676,7 +699,11 @@ fn build_catalog(
                         }
                     }
                 }
-                Err(error) => notes.push(format!("对象目录索引 {name} 无效：{error}")),
+                Err(error) => notes.push(deferred!(
+                    preview.invalid_object_catalog_index_name_error,
+                    name = name,
+                    error = error
+                )),
             }
         }
     }
@@ -685,7 +712,7 @@ fn build_catalog(
         check(cancelled)?;
         if let Some(bytes) = archive.get_by_name("local mix database.dat") {
             if bytes.len() > limits.max_file_bytes {
-                notes.push("跳过过大的 MIX 本地名称表。".into());
+                notes.push(deferred!(preview.skipped_oversized_mix_local_name_table));
                 continue;
             }
             for token in bytes.split(|b| *b == 0) {
@@ -700,7 +727,7 @@ fn build_catalog(
         }
     }
     if builder.truncated {
-        notes.push("目录达到扫描或条目上限，仍可手动输入名称。".into());
+        notes.push(deferred!(preview.catalog_scan_entry_limit_reached_still));
     }
     Ok(PreviewCatalog {
         entries: builder

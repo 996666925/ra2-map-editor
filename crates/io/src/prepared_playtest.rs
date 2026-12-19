@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use ra2_map_document::document::Snapshot;
+use ra2_map_i18n::tr;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -38,22 +39,24 @@ pub struct PreparedPlaytest {
 }
 
 fn fingerprint(path: &Path, limit: u64) -> Result<(u64, String)> {
-    let file = fs::File::open(path).with_context(|| format!("Read {}", path.display()))?;
+    let file =
+        fs::File::open(path).with_context(|| tr!(playtest.read_path, path = path.display()))?;
     ensure!(
         file.metadata()?.is_file(),
-        "Expected a file: {}",
-        path.display()
+        tr!(playtest.expected_file_path, path = path.display())
     );
     ensure!(
         file.metadata()?.len() <= limit,
-        "File exceeds preparation limit: {}",
-        path.display()
+        tr!(
+            playtest.file_exceeds_preparation_limit_path,
+            path = path.display()
+        )
     );
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() as u64 <= limit,
-        "File grew beyond preparation limit"
+        tr!(playtest.file_grew_beyond_preparation_limit)
     );
     Ok((bytes.len() as u64, sha256_hex(&bytes)))
 }
@@ -83,7 +86,7 @@ pub fn prepare(
 ) -> Result<PreparedPlaytest> {
     ensure!(
         engine.is_absolute(),
-        "Game executable must be an absolute path"
+        tr!(playtest.game_executable_absolute_path)
     );
     let _dialect = vera20k_core::rules::ares_switch::read_ares_way(snapshot.base.reads_ares);
     let resources = SessionResources::read(
@@ -107,7 +110,7 @@ pub(crate) fn prepare_with_resources(
 ) -> Result<PreparedPlaytest> {
     let engine = engine
         .canonicalize()
-        .context("VERA20k executable does not exist")?;
+        .context(tr!(playtest.vera20k_executable_does_not_exist))?;
     let (_, engine_sha256) = fingerprint(&engine, ENGINE_LIMIT)?;
     fs::create_dir_all(root.join("playtest"))?;
     let folder = tempfile::Builder::new()
@@ -126,11 +129,11 @@ pub(crate) fn prepare_with_resources(
     let files = controls(folder.path())?;
     resources
         .recheck()
-        .context("Game resources changed during preparation")?;
+        .context(tr!(playtest.game_resources_changed_during_preparation))?;
     let staged_revision = ra2_map_assets::profile::Revision::scan(folder.path())?;
     ensure!(
         fingerprint(&engine, ENGINE_LIMIT)?.1 == engine_sha256,
-        "Game executable changed during preparation"
+        tr!(playtest.game_executable_changed_during_preparation)
     );
     let report = json!({"source":"map_bytes","folder":folder.path(),"engine_path":engine,"engine_sha256":engine_sha256,
         "snapshot_sha256":sha256_hex(bytes),"byte_length":bytes.len(),"resource_revision":resources.revision.id(),
@@ -156,20 +159,20 @@ impl PreparedPlaytest {
     pub fn verify(&self) -> Result<()> {
         ensure!(
             fingerprint(&self.engine, ENGINE_LIMIT)?.1 == self.engine_sha256,
-            "Prepared executable changed; prepare again"
+            tr!(playtest.prepared_executable_changed_prepare_again)
         );
         ensure!(
             controls(self.folder.path())? == self.files,
-            "Prepared launch files changed; prepare again"
+            tr!(playtest.prepared_launch_files_changed_prepare_again)
         );
         if let Some(resources) = &self.resources {
             resources
                 .recheck()
-                .context("Shared game resources changed; prepare again")?;
+                .context(tr!(playtest.shared_game_resources_changed_prepare_again))?;
         }
         ensure!(
             ra2_map_assets::profile::Revision::scan(self.folder.path())? == self.staged_revision,
-            "Prepared resources changed; prepare again"
+            tr!(playtest.prepared_resources_changed_prepare_again)
         );
         Ok(())
     }
@@ -207,7 +210,7 @@ impl PreparedPlaytest {
     ) -> Result<PlayProcess> {
         ensure!(
             saved.phase == "starting" && saved.runtime.is_none() && saved.inputs == *self.report(),
-            "Launch record differs from its preparation"
+            tr!(playtest.launch_record_differs_preparation)
         );
         let launch_id = saved.launch_id.clone();
         let mut tracking = crate::playtest_recovery::Tracking::begin(store, saved)?;
@@ -246,7 +249,9 @@ impl PreparedPlaytest {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
-        let mut child = command.spawn().context("启动 VERA20k 试玩失败")?;
+        let mut child = command
+            .spawn()
+            .context(tr!(playtest.failed_launch_vera20k_playtest))?;
         let mut runtime = match crate::playtest_runtime::Runtime::captured(
             &child,
             launch_id,
@@ -297,6 +302,7 @@ mod tests {
     }
     #[test]
     fn exact_inputs_detect_external_changes_and_drop_cleans_only_owned_directory() {
+        let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
         let prepared = staged();
         let folder = prepared.folder.path().to_owned();
         prepared.verify().unwrap();
@@ -331,6 +337,7 @@ mod tests {
     }
     #[test]
     fn shared_and_staged_resource_changes_require_preparation_again() {
+        let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
         let original = tempfile::tempdir().unwrap();
         fs::write(
             original.path().join("rulesmd.ini"),

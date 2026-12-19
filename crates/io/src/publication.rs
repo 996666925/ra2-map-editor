@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::assets::Install;
 use ra2_map_assets::map_resources::MapResources;
+use ra2_map_i18n::tr;
 use ra2_map_scene::{
     map::{MapScene, load_scene_bytes},
     visual::ViewOptions,
@@ -63,11 +64,14 @@ impl Publisher {
         let scene = load_scene_bytes(
             &mut self.cached.as_mut().unwrap().1,
             "publication.map",
-            "发布快照".into(),
+            tr!(files.publication_snapshot).into(),
             bytes,
             Instant::now(),
         )?;
-        ensure!(!scene.images.is_empty(), "缺少可渲染地形，不能生成地图预览");
+        ensure!(
+            !scene.images.is_empty(),
+            tr!(files.cannot_generate_map_preview_without)
+        );
         Ok(scene)
     }
     pub fn map_bytes(&mut self, bytes: Vec<u8>, directory: &Path) -> Result<Vec<u8>> {
@@ -105,7 +109,7 @@ pub fn scene_png_bytes(
     max_edge: u32,
     options: ViewOptions,
 ) -> Result<(Vec<u8>, [u32; 2])> {
-    ensure!(max_edge <= 16384, "PNG 边长上限必须是 0..16384");
+    ensure!(max_edge <= 16384, tr!(files.png_edge_limit_between_0_16384));
     let rect = scene.visual.bounds.unwrap_or(scene.bounds);
     let size = if max_edge == 0 {
         [rect.width().ceil() as u32, rect.height().ceil() as u32]
@@ -114,10 +118,11 @@ pub fn scene_png_bytes(
     };
     ensure!(
         size[0] > 0 && size[1] > 0 && u64::from(size[0]) * u64::from(size[1]) <= 64 * 1024 * 1024,
-        "PNG 超过 64 Mi 像素，请降低边长上限"
+        tr!(files.png_exceeds_64_mi_pixels_lower)
     );
     let rgba = scene.visual.raster(rect, size, options)?;
-    let img = image::RgbaImage::from_raw(size[0], size[1], rgba).context("导出图像尺寸无效")?;
+    let img = image::RgbaImage::from_raw(size[0], size[1], rgba)
+        .context(tr!(files.invalid_export_image_dimensions))?;
     let mut output = std::io::Cursor::new(Vec::new());
     img.write_to(&mut output, image::ImageFormat::Png)?;
     Ok((output.into_inner(), size))
@@ -133,7 +138,8 @@ pub fn render_preview(scene: &MapScene) -> Result<image::RgbaImage> {
         .iter()
         .flat_map(|pixel| pixel.to_array())
         .collect();
-    image::RgbaImage::from_raw(size[0] as u32, size[1] as u32, rgba).context("地图预览图像尺寸无效")
+    image::RgbaImage::from_raw(size[0] as u32, size[1] as u32, rgba)
+        .context(tr!(files.invalid_map_preview_dimensions))
 }
 
 pub fn embed_scene_preview(scene: &MapScene) -> Result<Vec<u8>> {
@@ -151,7 +157,7 @@ pub fn embed_scene_preview(scene: &MapScene) -> Result<Vec<u8>> {
 pub fn preview_png(bytes: &[u8], path: &Path) -> Result<[u32; 2]> {
     let (png, size) = preview_png_bytes(bytes)?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&temp, png).context("写入导出 PNG 失败")?;
+    std::fs::write(&temp, png).context(tr!(files.failed_write_exported_png))?;
     std::fs::rename(temp, path)?;
     Ok(size)
 }
@@ -159,13 +165,13 @@ pub fn preview_png(bytes: &[u8], path: &Path) -> Result<[u32; 2]> {
 /// Encode only the authored thumbnail, for both GUI and prepared file exports.
 pub fn preview_png_bytes(bytes: &[u8]) -> Result<(Vec<u8>, [u32; 2])> {
     let ini = vera20k_core::rules::ini_parser::IniFile::from_bytes(bytes)
-        .context("地图预览 INI 解析失败")?;
+        .context(tr!(files.failed_parse_map_preview_ini))?;
     let preview = vera20k_core::map::preview::decode_preview_image_from_ini(&ini)
-        .context("地图内嵌预览解码失败")?
-        .context("地图没有内嵌预览（PreviewPack）；请先保存地图生成预览，再重新加载后导出")?;
+        .context(tr!(files.failed_decode_embedded_map_preview))?
+        .context(tr!(files.map_no_embedded_preview_preview_pack))?;
     let size = [preview.width, preview.height];
     let img = image::RgbaImage::from_raw(size[0], size[1], preview.rgba)
-        .context("地图预览图像尺寸无效")?;
+        .context(tr!(files.invalid_map_preview_dimensions))?;
     let mut output = std::io::Cursor::new(Vec::new());
     img.write_to(&mut output, image::ImageFormat::Png)?;
     Ok((output.into_inner(), size))
@@ -174,7 +180,7 @@ pub fn preview_png_bytes(bytes: &[u8]) -> Result<(Vec<u8>, [u32; 2])> {
 pub(crate) fn write_png(img: &image::RgbaImage, path: &Path) -> Result<()> {
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     img.save_with_format(&temp, image::ImageFormat::Png)
-        .context("写入导出 PNG 失败")?;
+        .context(tr!(files.failed_write_exported_png))?;
     // Replace only a successfully encoded temporary output.
     std::fs::rename(temp, path)?;
     Ok(())

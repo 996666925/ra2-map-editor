@@ -81,7 +81,7 @@ pub(super) fn tab_ui(
             .interact(close_rect, id.with("close"), egui::Sense::click())
             .on_hover_cursor(egui::CursorIcon::Default);
         close.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Close")
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tr!(common.close))
         });
         if close.hovered() {
             ui.painter()

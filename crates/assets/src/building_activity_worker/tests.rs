@@ -394,6 +394,36 @@ fn open(source: WorkerSource) -> WorkerRequest {
 }
 
 #[test]
+fn reused_building_worker_switches_language_per_request() {
+    let source = codec_source();
+    let mut input = vec![];
+    let mut expected = vec![];
+    for (sequence, language) in [(1, Language::English), (2, Language::Chinese)] {
+        let _host = ra2_map_i18n::enter(language);
+        input.extend(request_wire(sequence, &open(source.clone())));
+        expected.push(ra2_map_i18n::tr!(
+            assets.game_directory_does_not_exist_path,
+            path = source.directory.display()
+        ));
+    }
+    let _child = ra2_map_i18n::enter(Language::English);
+    let mut output = vec![];
+    serve(&mut input.as_slice(), &mut output).unwrap();
+    assert_eq!(ra2_map_i18n::selected_language(), Language::English);
+    let mut reader = output.as_slice();
+    for expected in expected {
+        let frame = read_frame(&mut reader, MAX_RESPONSE_BYTES).unwrap();
+        let WorkerResponse::Error { message } = decode_response(&frame.payload).unwrap() else {
+            panic!("expected missing game directory error");
+        };
+        assert_eq!(message, expected);
+    }
+    let legacy = serde_json::json!({"version": PROTOCOL_VERSION, "request": {"kind": "close"}});
+    let (language, _) = decode_localized_request(&request_payload(&legacy, &[])).unwrap();
+    assert_eq!(language, Language::default());
+}
+
+#[test]
 fn actual_session_wire_samples_match_direct_native_samples_and_release_on_close() {
     let (_fixture, source, install) = actual_fixture();
     let direct = BuildingActivitySession::open(

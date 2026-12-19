@@ -2,6 +2,7 @@
 use crate::editor_io::Stamp;
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::map_resources::MapResources;
+use ra2_map_i18n::tr;
 use std::{
     fs,
     io::{Read, Write},
@@ -23,8 +24,8 @@ impl PreparedResourceConfig {
     pub fn prepare(map: &Path, game: &Path, config: MapResources) -> Result<Self> {
         let map = map
             .canonicalize()
-            .context("Save the map to a local file before changing its resource configuration")?;
-        let map_stamp = Stamp::file(&map)?.context("Map file is unavailable")?;
+            .context(tr!(files.save_map_local_file_before_changing))?;
+        let map_stamp = Stamp::file(&map)?.context(tr!(files.map_file_unavailable))?;
         let sidecar = MapResources::sidecar(&map);
         let sidecar_stamp = config_stamp(&sidecar)?;
         let config = config.for_map(&map)?;
@@ -48,7 +49,8 @@ impl PreparedResourceConfig {
     }
     pub fn import(map: &Path, game: &Path, source: &Path) -> Result<Self> {
         let source = source.canonicalize()?;
-        let stamp = config_stamp(&source)?.context("Imported configuration disappeared")?;
+        let stamp =
+            config_stamp(&source)?.context(tr!(files.imported_configuration_disappeared))?;
         let config = MapResources::import(&source)?;
         let mut prepared = Self::prepare(map, game, config)?;
         prepared.imported = Some((source, stamp));
@@ -58,16 +60,16 @@ impl PreparedResourceConfig {
     pub fn check(&self) -> Result<()> {
         ensure!(
             Stamp::file(&self.map)? == Some(self.map_stamp),
-            "Map file changed after resource preparation"
+            tr!(files.map_file_changed_after_resource_preparation)
         );
         ensure!(
             config_stamp(&self.sidecar)? == self.sidecar_stamp,
-            "Resource sidecar changed after preparation"
+            tr!(files.resource_sidecar_changed_after_preparation)
         );
         if let Some((path, stamp)) = &self.imported {
             ensure!(
                 config_stamp(path)? == Some(*stamp),
-                "Imported resource configuration changed after preparation"
+                tr!(files.imported_resource_configuration_changed)
             );
         }
         Ok(())
@@ -102,8 +104,12 @@ impl PreparedResourceConfig {
         if result.is_err() {
             let _ = fs::remove_file(&temp);
         }
-        result
-            .with_context(|| format!("Publish resource configuration: {}", self.sidecar.display()))
+        result.with_context(|| {
+            tr!(
+                files.publish_resource_configuration_path,
+                path = self.sidecar.display()
+            )
+        })
     }
 }
 fn config_stamp(path: &Path) -> Result<Option<Stamp>> {
@@ -116,7 +122,7 @@ fn config_stamp(path: &Path) -> Result<Option<Stamp>> {
     file.take(65537).read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() <= 65536,
-        "Resource configuration exceeds 64 KiB"
+        tr!(files.resource_configuration_exceeds_64_kib)
     );
     Ok(Some(Stamp::bytes(&bytes)))
 }

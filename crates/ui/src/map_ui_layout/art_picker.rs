@@ -106,7 +106,7 @@ fn paint_preview(
                 egui::WidgetInfo::labeled(
                     egui::accesskit::Role::Image,
                     ui.is_enabled(),
-                    format!("{} {name}", tr!("图像预览")),
+                    format!("{} {name}", tr!(layout.image_preview)),
                 )
             });
             Some(image.original_size)
@@ -122,7 +122,7 @@ fn paint_preview(
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                tr!("无法预览"),
+                tr!(layout.preview_unavailable),
                 egui::FontId::proportional(12.),
                 crate::ui_theme::MUTED,
             );
@@ -144,7 +144,7 @@ fn tile(
         egui::WidgetInfo::labeled(
             egui::accesskit::Role::Button,
             ui.is_enabled(),
-            format!("{} {name}", tr!("选择图像")),
+            format!("{} {name}", tr!(layout.select_image)),
         )
     });
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -211,7 +211,7 @@ pub(super) fn show(
     resources: Option<&MissionResources>,
 ) -> bool {
     ui.label(
-        egui::RichText::new(tr!("图像资源"))
+        egui::RichText::new(tr!(layout.image_asset))
             .small()
             .color(crate::ui_theme::MUTED),
     );
@@ -228,14 +228,14 @@ pub(super) fn show(
         .add_sized(
             [ui.available_width().max(0.), 32.],
             egui::Button::new(if current.is_empty() {
-                tr!("选择图像…")
+                tr!(layout.choose_image)
             } else {
                 current
             })
             .right_text("▾")
             .truncate(),
         )
-        .accessible_name(tr!("图像资源"))
+        .accessible_name(tr!(layout.image_asset))
         .on_hover_text(current);
     if !current.is_empty() {
         let (rect, _) =
@@ -274,11 +274,15 @@ pub(super) fn show(
             .show(&ctx, |ui| {
                 ui.set_width(width);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(tr!("选择图像")).strong().size(17.));
+                    ui.label(
+                        egui::RichText::new(tr!(layout.select_image))
+                            .strong()
+                            .size(17.),
+                    );
                     crate::ui_theme::right_to_left(ui, |ui| {
                         if ui
                             .add_sized([32., 32.], egui::Button::new("×"))
-                            .accessible_name(tr!("关闭素材选择"))
+                            .accessible_name(tr!(layout.close_asset_browser))
                             .clicked()
                         {
                             close = true;
@@ -292,9 +296,10 @@ pub(super) fn show(
                 let search = ui
                     .add_sized(
                         [ui.available_width(), 32.],
-                        egui::TextEdit::singleline(&mut query).hint_text(tr!("搜索文件名或来源")),
+                        egui::TextEdit::singleline(&mut query)
+                            .hint_text(tr!(layout.search_file_name_source)),
                     )
-                    .accessible_name(tr!("搜索图像资源"));
+                    .accessible_name(tr!(layout.search_image_assets));
                 if response.clicked() {
                     search.request_focus();
                 }
@@ -344,9 +349,9 @@ pub(super) fn show(
                     }
                     if matches.is_empty() {
                         ui.label(if choices.is_empty() {
-                            tr!("没有可选的图像资源")
+                            tr!(layout.no_image_assets_available)
                         } else {
-                            tr!("没有匹配的图像资源")
+                            tr!(layout.no_matching_image_assets)
                         });
                     }
                 });
@@ -356,7 +361,7 @@ pub(super) fn show(
                         close = true;
                     }
                     if ui
-                        .add_sized([96., 32.], egui::Button::new(tr!("手动输入…")))
+                        .add_sized([96., 32.], egui::Button::new(tr!(layout.enter_manually)))
                         .clicked()
                     {
                         manual = true;
@@ -366,7 +371,8 @@ pub(super) fn show(
                     if ui
                         .add_enabled(
                             !current.is_empty(),
-                            egui::Button::new(tr!("清除图像")).min_size(egui::vec2(88., 32.)),
+                            egui::Button::new(tr!(layout.clear_image))
+                                .min_size(egui::vec2(88., 32.)),
                         )
                         .clicked()
                     {
@@ -406,7 +412,7 @@ pub(super) fn show(
                     .desired_width(0.)
                     .hint_text("SHP / PCX"),
             )
-            .accessible_name(tr!("图像文件名"));
+            .accessible_name(tr!(layout.image_file_name));
         if focus_manual {
             if browser_was_open {
                 ui.ctx().data_mut(|data| data.insert_temp(focus_id, true));

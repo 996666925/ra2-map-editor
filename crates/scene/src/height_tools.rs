@@ -7,6 +7,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::terrain_library::TerrainCategory;
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
@@ -37,12 +38,12 @@ pub(crate) fn cliff_geometry(scene: &MapScene, v: TerrainValue) -> Result<Option
         .palette
         .templates
         .get(&(tile, 0))
-        .context("悬崖模板几何缺失")?;
+        .with_context(|| tr!(terrain.missing_cliff_template_geometry))?;
     let relative = t
         .cells
         .get(usize::from(v.sub))
         .and_then(|s| *s)
-        .context("悬崖子块编号无效")?
+        .with_context(|| tr!(terrain.invalid_cliff_subtile_id))?
         .height;
     let mut top = t
         .cells
@@ -50,7 +51,7 @@ pub(crate) fn cliff_geometry(scene: &MapScene, v: TerrainValue) -> Result<Option
         .flatten()
         .map(|s| s.height)
         .max()
-        .context("悬崖模板为空")?;
+        .with_context(|| tr!(terrain.cliff_template_empty))?;
     // Some standard cliff pieces contain only low-side cells. Their cliff top
     // is still four levels above the base, regardless of the local TMP maximum.
     if crate::coastal_cliffs::piece(scene, tile).is_some() {
@@ -82,14 +83,18 @@ fn cliff_cells(doc: &MapDocument, scene: &MapScene, at: Cell) -> Result<Option<C
         .palette
         .templates
         .get(&(tile, 0))
-        .context("悬崖模板几何缺失")?;
-    ensure!(t.width > 0, "悬崖模板宽度无效");
+        .with_context(|| tr!(terrain.missing_cliff_template_geometry))?;
+    ensure!(t.width > 0, tr!(terrain.invalid_cliff_template_width));
     let sub = usize::from(v.sub);
-    let s = t.cells.get(sub).and_then(|s| *s).context("悬崖子块无效")?;
+    let s = t
+        .cells
+        .get(sub)
+        .and_then(|s| *s)
+        .with_context(|| tr!(common.invalid_cliff_subtile))?;
     let base = v
         .level
         .checked_sub(s.height)
-        .context("悬崖子块高度不一致")?;
+        .with_context(|| tr!(terrain.inconsistent_cliff_subtile_heights))?;
     let x = i32::from(at[0]) - sub as i32 % i32::from(t.width);
     let y = i32::from(at[1]) - sub as i32 / i32::from(t.width);
     let mut cells = Vec::new();
@@ -110,9 +115,11 @@ fn cliff_cells(doc: &MapDocument, scene: &MapScene, at: Cell) -> Result<Option<C
             old.tile == v.tile
                 && usize::from(old.sub) == sub
                 && u16::from(old.level) == u16::from(base) + u16::from(s.height),
-            "{},{} 的悬崖模板不完整或高度不一致，请先修复子块",
-            p[0],
-            p[1]
+            tr!(
+                terrain.cliff_template_x_y_incomplete_inconsistent,
+                x = p[0],
+                y = p[1]
+            )
         );
         cells.push((p, old));
     }
@@ -245,11 +252,11 @@ pub fn sample(doc: &MapDocument, scene: &MapScene, at: Cell) -> Result<u8> {
         v.level
             .checked_sub(relative)
             .and_then(|base| base.checked_add(top))
-            .context("悬崖子块高度无效，请先使用修正悬崖高度工具")?
+            .with_context(|| tr!(terrain.invalid_cliff_subtile_height_use_cliff))?
     } else {
         v.level
     };
-    ensure!(level <= 127, "仅支持 0～127 层高度");
+    ensure!(level <= 127, tr!(terrain.levels_0_127_supported));
     Ok(level)
 }
 
@@ -261,7 +268,7 @@ pub fn repair(
     selected: &BTreeSet<Cell>,
     base: u8,
 ) -> Result<PlateauPlan> {
-    ensure!(base <= 127, "低地高度须在 0～127 层");
+    ensure!(base <= 127, tr!(terrain.low_ground_between_levels_0_127));
     let mut edits = BTreeMap::new();
     let mut found = false;
     for &at in selected {
@@ -274,19 +281,21 @@ pub fn repair(
         let level = base
             .checked_add(relative)
             .filter(|&level| level <= 127)
-            .context("修正后的悬崖高度越过 0～127，未修改地形")?;
+            .with_context(|| tr!(terrain.corrected_cliff_height_fall_outside_levels))?;
         if level == old.level {
             continue;
         }
         ensure!(
             doc.overlay(at).0 == NO_OVERLAY_ID,
-            "{},{} 有覆盖物占用，未修正悬崖",
-            at[0],
-            at[1]
+            tr!(
+                terrain.overlay_occupies_x_y_cliff_height,
+                x = at[0],
+                y = at[1]
+            )
         );
         edits.insert(at, TerrainValue { level, ..old });
     }
-    ensure!(found, "所选区域没有悬崖子块");
+    ensure!(found, tr!(terrain.selection_contains_no_cliff_subtiles));
     for (_, record) in doc
         .record_iter()
         .filter(|(_, r)| !matches!(r.section.as_str(), "Waypoints" | "Smudge"))
@@ -294,9 +303,11 @@ pub fn repair(
         for at in crate::placement::footprint(scene, record)? {
             ensure!(
                 !edits.contains_key(&at),
-                "{},{} 有对象或建筑占地，未修正悬崖",
-                at[0],
-                at[1]
+                tr!(
+                    terrain.object_building_occupies_x_y_cliff,
+                    x = at[0],
+                    y = at[1]
+                )
             );
         }
     }
@@ -347,19 +358,19 @@ pub(crate) fn raw(
             };
             ensure!(
                 (0..=127).contains(&(top + delta)),
-                "整块悬崖的崖顶将越过 0～127 层，未修改地形"
+                tr!(terrain.cliff_top_fall_outside_levels_0)
             );
             // A cropped toe may leave only high subtiles, but its implied
             // base still needs to fit the engine's height range.
             ensure!(
                 i16::from(stamp.base) + delta >= 0,
-                "整块悬崖升降将越过 0～127 层，未修改地形"
+                tr!(terrain.moving_entire_cliff_exceed_levels_0)
             );
             for (p, old) in stamp.cells {
                 let next = i16::from(old.level) + delta;
                 ensure!(
                     (0..=127).contains(&next),
-                    "整块悬崖升降将越过 0～127 层，未修改地形"
+                    tr!(terrain.moving_entire_cliff_exceed_levels_0)
                 );
                 edits.insert(
                     p,
@@ -417,11 +428,14 @@ fn ground(scene: &MapScene, v: TerrainValue) -> bool {
 /// nor ramps are rewritten, and an open contour cannot flood the map exterior.
 pub fn fill(doc: &MapDocument, scene: &MapScene, seed: Cell, target: u8) -> Result<PlateauPlan> {
     doc.check_cell(seed)?;
-    ensure!(target <= 127, "目标高度须在 0～127 层");
+    ensure!(
+        target <= 127,
+        tr!(terrain.target_height_between_levels_0_127)
+    );
     let source = value(doc, scene, seed);
     ensure!(
         ground(scene, source),
-        "请点击悬崖内侧的平坦地表；悬崖、坡道、道路和水面不会填高"
+        tr!(terrain.click_flat_ground_inside_cliffs_cliffs)
     );
     if source.level == target {
         return Ok(PlateauPlan {
@@ -442,7 +456,7 @@ pub fn fill(doc: &MapDocument, scene: &MapScene, seed: Cell, target: u8) -> Resu
         }
         ensure!(
             doc.check_cell(at).is_ok(),
-            "区域通向地图边缘，请先闭合悬崖或高度边界，未填高地形"
+            tr!(terrain.area_reaches_map_edge_close_cliff)
         );
         let old = value(doc, scene, at);
         if old.level != source.level || !ground(scene, old) {
@@ -452,9 +466,11 @@ pub fn fill(doc: &MapDocument, scene: &MapScene, seed: Cell, target: u8) -> Resu
         if old.level != target {
             ensure!(
                 crate::bridge_tools::height_editable_overlay(doc, scene, at),
-                "{},{} 有覆盖物占用，未填高地形",
-                at[0],
-                at[1]
+                tr!(
+                    terrain.overlay_occupies_x_y_terrain_left,
+                    x = at[0],
+                    y = at[1]
+                )
             );
             edits.insert(
                 at,
@@ -467,7 +483,7 @@ pub fn fill(doc: &MapDocument, scene: &MapScene, seed: Cell, target: u8) -> Resu
         let neighbors: Vec<_> = terrain_tools::neighbors(at).collect();
         ensure!(
             neighbors.len() == 4,
-            "区域通向地图边缘，请先闭合悬崖或高度边界，未填高地形"
+            tr!(terrain.area_reaches_map_edge_close_cliff)
         );
         queue.extend(neighbors);
     }
@@ -478,9 +494,11 @@ pub fn fill(doc: &MapDocument, scene: &MapScene, seed: Cell, target: u8) -> Resu
         for at in crate::placement::footprint(scene, record)? {
             ensure!(
                 !edits.contains_key(&at),
-                "{},{} 有对象或建筑占地，未填高地形",
-                at[0],
-                at[1]
+                tr!(
+                    terrain.object_building_occupies_x_y_terrain,
+                    x = at[0],
+                    y = at[1]
+                )
             );
         }
     }

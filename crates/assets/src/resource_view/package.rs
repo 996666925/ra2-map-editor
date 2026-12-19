@@ -2,6 +2,7 @@
 //! entire game folder, and generated MIXes may contain installation data.
 use super::*;
 use crate::assets::Install;
+use ra2_map_i18n::tr;
 use std::collections::HashSet;
 use vera20k_core::map::map_file::MapFile;
 
@@ -13,7 +14,10 @@ impl Install {
         map: &MapFile,
         scratch: &Path,
     ) -> Result<BTreeMap<String, PathBuf>> {
-        let view = self.view.as_ref().context("地图资源尚未加载")?;
+        let view = self
+            .view
+            .as_ref()
+            .context(tr!(common.map_resources_not_loaded))?;
         let theater = &map.header.theater;
         let mut files = BTreeMap::new();
         ensure!(
@@ -21,7 +25,7 @@ impl Install {
                 .paths
                 .directories()
                 .any(|(_, dir)| view.directory.starts_with(dir)),
-            "请将附加素材放入独立目录，不能发布整个游戏目录"
+            tr!(assets.put_additional_assets_separate_directory)
         );
         let root = view.materialize(theater, &|| false)?;
         if root != view.directory {
@@ -97,10 +101,12 @@ impl Install {
                 } else {
                     source.clone()
                 };
-            let data = self
-                .manager
-                .get_ref(&selected)
-                .with_context(|| format!("找不到发布所需的 INI：{selected}"))?;
+            let data = self.manager.get_ref(&selected).with_context(|| {
+                tr!(
+                    assets.required_ini_publishing_not_found_selected,
+                    selected = selected
+                )
+            })?;
             let target = scratch.join(default);
             fs::write(&target, data)?;
             if !INI_ENTRIES

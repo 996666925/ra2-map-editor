@@ -1,7 +1,7 @@
 //! Authoring tools and map object appearances with selection overlays.
 use crate::i18n::tr;
 use crate::{
-    document::{Cell, MapDocument, Record, Target, TerrainValue, Value, cell_line},
+    document::{Cell, HistoryName, MapDocument, Record, Target, TerrainValue, Value, cell_line},
     editor_io::{Done, EditorIo, Expected, Job, PlayProcess, RecoveryEntry, RecoveryMeta, Stamp},
     map::MapScene,
 };
@@ -46,22 +46,27 @@ pub enum Tool {
 mod tests;
 impl Tool {
     pub fn name(self) -> &'static str {
+        crate::i18n::text(self.name_key())
+    }
+
+    // History stores the source key so its label follows later language changes.
+    fn name_key(self) -> &'static str {
         match self {
-            Self::Select => tr!("选择"),
-            Self::Region => tr!("区域选择"),
-            Self::Paste => tr!("粘贴区域"),
-            Self::RegionMove => tr!("移动区域"),
-            Self::Clone => tr!("克隆对象"),
-            Self::Terrain => tr!("地形"),
-            Self::Ore => tr!("矿石"),
-            Self::Gems => tr!("宝石"),
-            Self::Overlay => tr!("覆盖物"),
-            Self::Erase => tr!("擦除"),
-            Self::Place => tr!("放置对象"),
-            Self::Move => tr!("移动选中对象"),
-            Self::Waypoint => tr!("起点 / 航点"),
-            Self::Pick => tr!("吸取地形"),
-            Self::Tunnel => tr!("隧道"),
+            Self::Select => crate::i18n::source!(common.select),
+            Self::Region => crate::i18n::source!(editing.select_region),
+            Self::Paste => crate::i18n::source!(editing.paste_region),
+            Self::RegionMove => crate::i18n::source!(editing.move_region),
+            Self::Clone => crate::i18n::source!(editing.clone_object),
+            Self::Terrain => crate::i18n::source!(common.terrain),
+            Self::Ore => crate::i18n::source!(common.ore),
+            Self::Gems => crate::i18n::source!(common.gems),
+            Self::Overlay => crate::i18n::source!(editing.overlay),
+            Self::Erase => crate::i18n::source!(common.erase),
+            Self::Place => crate::i18n::source!(editing.place_object),
+            Self::Move => crate::i18n::source!(editing.move_selected_object),
+            Self::Waypoint => crate::i18n::source!(editing.start_waypoint),
+            Self::Pick => crate::i18n::source!(editing.pick_terrain),
+            Self::Tunnel => crate::i18n::source!(common.tunnel),
         }
     }
     fn brush(self) -> bool {
@@ -509,7 +514,7 @@ impl Editor {
 
         self.refresh = true;
         self.session.lifecycle.edited();
-        self.status = tr!("已恢复快照；请确认后保存。恢复不包含崩溃前的撤销历史。").into();
+        self.status = tr!(editing.snapshot_restored_review_save_undo_history).into();
     }
     /// Activate a recovery only after its complete scene has been prepared successfully.
     pub fn restore_prepared(
@@ -537,7 +542,7 @@ impl Editor {
         self.session.input = None;
         self.session.expected = None;
         self.session.lifecycle.edited();
-        self.status = tr!("已新建地图；Ctrl+S 选择保存位置。").into();
+        self.status = tr!(editing.map_created_ctrl_choose_save).into();
     }
     pub fn cache(&mut self, scene: &MapScene) {
         self.gesture.region.invalidate_preview();
@@ -605,23 +610,23 @@ impl Editor {
     ) -> Result<()> {
         ensure!(
             !self.gesture_active(),
-            "Finish the active gesture before changing selection"
+            tr!(editing.finish_current_gesture_before_changing)
         );
         ensure!(
             !self.object_properties_dirty(),
-            "Finish the object property draft before changing selection"
+            tr!(editing.finish_editing_object_properties_before)
         );
-        let document = self.document().context("No editable map")?;
+        let document = self.document().context(tr!(common.no_editable_map))?;
         ensure!(
             cells.iter().all(|&cell| document.contains_cell(cell)),
-            "Selection contains cells outside the actual map"
+            tr!(editing.selection_includes_cells_outside_map)
         );
         ensure!(
             selected.is_none_or(|id| self
                 .records
                 .get(&id)
                 .is_some_and(|record| record.cell().is_some())),
-            "Selected object is missing or has no map position"
+            tr!(editing.selected_object_missing_no_map_position)
         );
         if self.gesture.region.cells != cells {
             self.gesture.region.cells = cells;
@@ -649,18 +654,18 @@ impl Editor {
     pub fn edit_document<R>(
         &mut self,
         scene: &MapScene,
-        name: &str,
+        name: impl Into<HistoryName>,
         edit: impl FnOnce(&mut MapDocument) -> Result<R>,
     ) -> Result<R> {
         anyhow::ensure!(
             !self.gesture_active(),
-            "请先完成或取消当前手势，再执行文档编辑"
+            tr!(editing.finish_cancel_current_gesture_before_editing)
         );
         let document = self
             .session
             .document
             .as_mut()
-            .context(tr!("没有可编辑地图"))?;
+            .context(tr!(common.no_editable_map))?;
         let value = document.atomic(edit)?;
         self.commit(scene, name);
         Ok(value)
@@ -674,14 +679,14 @@ impl Editor {
     ) -> Result<(bool, R)> {
         anyhow::ensure!(
             !self.gesture_active(),
-            "请先完成或取消当前手势，再替换文档状态"
+            tr!(editing.finish_cancel_current_gesture_before)
         );
         let (changed, value) = {
             let document = self
                 .session
                 .document
                 .as_mut()
-                .context(tr!("没有可编辑地图"))?;
+                .context(tr!(common.no_editable_map))?;
             replace(document)?
         };
         if changed {
@@ -757,7 +762,7 @@ impl Editor {
                     self.playtest_scan_error = Some(format!("{error:#}"));
                     self.update_playtest_recovery_warning();
                     self.status = tr!(
-                        "后台文件任务意外结束；请检查目标文件并重启编辑器后重试：{error}",
+                        editing.background_file_worker_ended_unexpectedly,
                         error = format!("{error:#}")
                     );
                     break;
@@ -768,28 +773,33 @@ impl Editor {
                     self.exporting = false;
                     self.status = match result {
                         Ok(count) => tr!(
-                            "已发布地图和 {count} 个资源文件到 {path}",
+                            editing.published_map_count_resource_files_path,
                             count = count,
                             path = path.display()
                         ),
-                        Err(e) => tr!("发布地图失败：{error}", error = format!("{e:#}")),
+                        Err(e) => tr!(editing.failed_publish_map_error, error = format!("{e:#}")),
                     };
                 }
                 Done::Export { path, result } => {
                     self.exporting = false;
                     self.status = match result {
                         Ok(size) => tr!(
-                            "已导出 {arg0}×{arg1}：{arg2}",
+                            editing.exported,
                             arg0 = size[0],
                             arg1 = size[1],
                             arg2 = path.display()
                         ),
-                        Err(e) => tr!("导出失败：{e}", e = format!("{:#}", e)),
+                        Err(e) => tr!(common.export_failed, error = format!("{:#}", e)),
                     };
                 }
                 Done::Scan(result) => match result {
                     Ok(entries) => self.recoveries = entries,
-                    Err(e) => self.status = tr!("扫描恢复快照失败：{e}", e = format!("{:#}", e)),
+                    Err(e) => {
+                        self.status = tr!(
+                            editing.recovery_snapshot_scan_failed_e,
+                            e = format!("{:#}", e)
+                        )
+                    }
                 },
                 Done::Save {
                     document,
@@ -820,16 +830,22 @@ impl Editor {
                     }
                     Err(e) => {
                         self.session.lifecycle.recovery_failed();
-                        self.status = tr!("自动恢复快照失败：{e}", e = format!("{:#}", e));
+                        self.status = tr!(
+                            editing.automatic_recovery_snapshot_failed_e,
+                            e = format!("{:#}", e)
+                        );
                     }
                 },
                 Done::Restore { path, result } => match result {
                     Ok((base, meta)) => self.restored = Some((base, meta, path)),
-                    Err(e) => self.status = tr!("恢复失败：{e}", e = format!("{:#}", e)),
+                    Err(e) => self.status = tr!(editing.recovery_failed_e, e = format!("{:#}", e)),
                 },
                 Done::Discard(result) => {
                     if let Err(e) = result {
-                        self.status = tr!("删除恢复快照失败：{e}", e = format!("{:#}", e));
+                        self.status = tr!(
+                            editing.failed_delete_recovery_snapshot_e,
+                            e = format!("{:#}", e)
+                        );
                     }
                 }
                 Done::Play(result) => {
@@ -883,7 +899,10 @@ impl Editor {
                             self.playtest_forgotten.push(launch_id);
                         }
                         Err(error) => {
-                            self.status = format!("清理试玩记录失败：{error:#}");
+                            self.status = tr!(
+                                editing.failed_clear_playtest_record_error,
+                                error = format!("{error:#}")
+                            );
                             self.playtest_forgetting
                                 .insert(launch_id, Some(format!("{error:#}")));
                         }
@@ -902,7 +921,7 @@ impl Editor {
                     self.last_playtest = Some(process.runtime.clone());
                     completed_playtest = Some(process.runtime.clone());
                     let message = tr!(
-                        "试玩退出 {code}；日志：{arg0}",
+                        editing.playtest_exited_code_log,
                         code = code,
                         arg0 = process.folder.display()
                     );
@@ -911,7 +930,10 @@ impl Editor {
                 }
                 Err(e) => {
                     process.runtime.last_error = Some(e.to_string());
-                    self.set_playtest_status(tr!("读取试玩进程状态失败：{e}", e = e));
+                    self.set_playtest_status(tr!(
+                        editing.failed_read_playtest_process_status_e,
+                        e = e
+                    ));
                 }
                 Ok(None) => {}
             }
@@ -989,7 +1011,7 @@ impl Editor {
         let ask = as_new || self.session.target.is_none();
         let path = if ask {
             rfd::FileDialog::new()
-                .add_filter(tr!("YR 地图"), &["yrm", "map"])
+                .add_filter(tr!(common.yr_map), &["yrm", "map"])
                 .set_file_name(
                     self.session
                         .target
@@ -1030,23 +1052,24 @@ impl Editor {
                     self.session.expected = Some(saved.stamp);
                     self.saved = true;
                     self.status = tr!(
-                        "已保存：{arg0}{arg1}",
+                        editing.saved,
                         arg0 = path.display(),
                         arg1 = if still_dirty {
-                            tr!("（仍有较新的修改）")
+                            tr!(editing.newer_changes_remain)
                         } else {
                             ""
                         }
                     );
                     if let Some(warning) = saved.warning {
-                        self.status.push_str(&tr!("；{warning}", warning = warning));
+                        self.status
+                            .push_str(&tr!(editing.warning, warning = warning));
                     }
                     if let Some(path) = &self.session.recovery {
                         let _ = self.io.send(Job::Discard(path.clone()));
                     }
                 }
             }
-            Err(e) => self.status = tr!("保存失败：{e}", e = format!("{:#}", e)),
+            Err(e) => self.status = tr!(editing.save_failed_e, e = format!("{:#}", e)),
         }
     }
     pub fn save_to(&mut self, path: PathBuf) {
@@ -1071,7 +1094,7 @@ impl Editor {
             Ok(()) => {
                 self.saving = true;
                 self.saved = false;
-                self.status = tr!("正在后台校验并保存…").into();
+                self.status = tr!(editing.validating_saving_background).into();
             }
             Err(e) => self.status = e.to_string(),
         }
@@ -1121,18 +1144,21 @@ impl Editor {
     pub fn reserve_playtest(&mut self) -> Result<()> {
         ensure!(
             self.playtest_tracking.len() < 200,
-            "Playtest record limit reached; clear finished records before starting another game"
+            tr!(editing.playtest_history_full_clear_finished_records)
         );
         ensure!(
             !self.playtest_recovery_pending,
-            "Wait for playtest recovery checks to finish"
+            tr!(editing.wait_playtest_recovery_check_finish)
         );
         if let Some(error) = &self.playtest_recovery_error {
-            anyhow::bail!("Playtest recovery needs attention: {error}");
+            anyhow::bail!(tr!(
+                editing.playtest_recovery_needs_attention_error,
+                error = error
+            ));
         }
         ensure!(
             !self.launching && !self.has_active_playtest(),
-            "A playtest is already preparing or running"
+            tr!(editing.playtest_starting_running)
         );
         self.launching = true;
         self.playtest_status.clear();
@@ -1147,14 +1173,14 @@ impl Editor {
                         .insert(process.runtime.launch_id.clone(), tracking);
                 }
                 self.set_playtest_status(tr!(
-                    "试玩已启动；日志：{arg0}",
+                    editing.playtest_launched_log,
                     arg0 = process.folder.display()
                 ));
                 self.last_playtest = Some(process.runtime.clone());
                 self.process = Some(process);
             }
             Err(error) => {
-                self.set_playtest_status(tr!("试玩失败：{e}", e = format!("{error:#}")));
+                self.set_playtest_status(tr!(editing.playtest_failed_e, e = format!("{error:#}")));
                 // A spawn failure can still leave a durable terminal record.
                 // Bring it back into the same GUI and MCP cleanup list.
                 if !self.playtest_recovery_pending
@@ -1232,21 +1258,21 @@ impl Editor {
     pub fn forget_playtest(&mut self, client: &str, launch_id: &str) -> Result<()> {
         ensure!(
             !self.playtest_recovery_pending,
-            "Wait for playtest recovery checks"
+            tr!(editing.wait_playtest_recovery_check_finish)
         );
         ensure!(
             !self.playtest_forget_status(launch_id).0,
-            "This record is already being cleared"
+            tr!(editing.playtest_record_being_cleared)
         );
         let tracking = self
             .playtest_tracking
             .get(launch_id)
             .filter(|tracking| tracking.saved().client == client)
-            .context("Unknown playtest record or it belongs to another client")?;
+            .context(tr!(editing.playtest_record_missing_belongs_another))?;
         ensure!(
             self.playtest_record_status(launch_id)
                 .is_some_and(|(saved, _)| saved),
-            "Wait for the current terminal observation to be saved"
+            tr!(editing.wait_final_playtest_status_saved)
         );
         let removal = tracking.removal()?;
         self.io.send(Job::PlaytestForget(removal))?;
@@ -1256,7 +1282,7 @@ impl Editor {
     pub fn dismiss_uncertain_playtest(&mut self, client: &str, launch_id: &str) -> Result<()> {
         ensure!(
             !self.playtest_recovery_pending && self.playtest_scan_error.is_none(),
-            "Finish recovery checks before resolving a record"
+            tr!(editing.finish_recovery_check_before_resolving)
         );
         let row = self
             .playtest_recovery_notices
@@ -1264,13 +1290,13 @@ impl Editor {
             .find(|(saved, status, _)| {
                 saved.client == client && saved.launch_id == launch_id && status == "uncertain"
             })
-            .context("No matching unresolved launch record")?;
+            .context(tr!(editing.no_matching_unresolved_launch_record))?;
         self.playtest_tracking
             .get_mut(launch_id)
-            .context("This editor does not hold the record lease")?
+            .context(tr!(editing.editor_does_not_hold_lock_record))?
             .dismiss_uncertain()?;
         row.1 = "resolving".into();
-        row.2 = Some("正在保存处理结果".into());
+        row.2 = Some(tr!(editing.saving_resolution).into());
         self.update_playtest_recovery_warning();
         Ok(())
     }
@@ -1281,7 +1307,11 @@ impl Editor {
                 .find(|(_, status, _)| {
                     matches!(status.as_str(), "uncertain" | "unavailable" | "resolving")
                 })
-                .map(|(_, _, error)| error.clone().unwrap_or_else(|| "上次试玩需要检查".into()))
+                .map(|(_, _, error)| {
+                    error
+                        .clone()
+                        .unwrap_or_else(|| tr!(editing.previous_playtest_needs_review).into())
+                })
         });
     }
     pub fn retry_playtest_records(&mut self) {
@@ -1301,18 +1331,18 @@ impl Editor {
     pub fn recheck_playtests(&mut self) -> Result<()> {
         ensure!(
             !self.playtest_forgetting.values().any(Option::is_none),
-            "Wait for record cleanup to finish"
+            tr!(editing.wait_playtest_record_cleanup_finish)
         );
         ensure!(
             !self.playtest_recovery_pending,
-            "Playtest recovery is already being checked"
+            tr!(editing.playtest_recovery_check_progress)
         );
         ensure!(
             !self
                 .playtest_recovery_notices
                 .iter()
                 .any(|(_, status, _)| status == "resolving"),
-            "Wait for the record resolution to be saved"
+            tr!(editing.wait_playtest_record_resolution_saved)
         );
         for (saved, status, _) in &self.playtest_recovery_notices {
             if matches!(status.as_str(), "uncertain" | "unavailable") {
@@ -1373,7 +1403,7 @@ impl Editor {
                 let revision = checkpoint.revision;
                 if let Err(error) = self.io.send(Job::PlaytestCheckpoint(checkpoint)) {
                     tracking.acknowledge(revision, Err(error));
-                    self.status = format!("保存试玩记录失败：{id}");
+                    self.status = tr!(editing.failed_save_playtest_record_id, id = id);
                 }
             }
             if !tracking.is_saved() && tracking.error().is_none() {
@@ -1413,14 +1443,14 @@ impl Editor {
     ) -> Result<()> {
         ensure!(
             self.recovered_playtests.len() < 24,
-            "Too many recovered playtest handles"
+            tr!(editing.too_many_recovered_playtest_process_handles)
         );
         ensure!(
             !self
                 .playtest_observations()
                 .iter()
                 .any(|other| other.launch_id == runtime.launch_id),
-            "This playtest is already tracked"
+            tr!(editing.playtest_being_tracked)
         );
         self.recovered_playtests.push((runtime, process));
         Ok(())
@@ -1450,7 +1480,7 @@ impl Editor {
                     .iter()
                     .chain(self.last_playtest.iter())
                     .any(|runtime| runtime.launch_id == launch_id && runtime.phase == "exited"),
-                "No matching editor-owned playtest"
+                tr!(editing.no_matching_playtest_launched_editor)
             );
             Ok(())
         }
@@ -1486,7 +1516,7 @@ impl Editor {
         self.terrain_placement_shortcuts(ctx, scene);
         if self.gesture_active() {
             if delete {
-                self.status = tr!("请先完成或取消当前一笔，再删除选择。").into();
+                self.status = tr!(editing.finish_cancel_current_stroke_before_deleting).into();
             }
             return;
         }
@@ -1544,17 +1574,15 @@ impl Editor {
         }
         if self.object_properties_dirty() {
             self.select(self.selected);
-            self.status = tr!("已取消当前属性输入；地图历史未改变。").into();
+            self.status = tr!(editing.property_input_canceled_map_history).into();
             return;
         }
         self.gesture.cancel();
         if let Some(doc) = &mut self.session.document {
-            let name = if redo {
-                doc.redo_name()
-            } else {
-                doc.undo_name()
-            }
-            .map(str::to_owned);
+            let action = doc
+                .history_display_name(redo)
+                .unwrap_or_default()
+                .to_owned();
             let spatial = doc
                 .pending_targets()
                 .chain(doc.history_targets(redo))
@@ -1574,16 +1602,18 @@ impl Editor {
                     self.changed(scene, spatial);
                 }
                 self.select(self.selected);
-                self.status = tr!(
-                    "已{arg0}：{arg1}",
-                    arg0 = if redo { tr!("重做") } else { tr!("撤销") },
-                    arg1 = name.unwrap_or_default()
-                );
+                self.status = if redo {
+                    tr!(editing.redone_action, action = action)
+                } else {
+                    tr!(editing.undone_action, action = action)
+                };
             } else {
-                self.status = tr!(
-                    "没有可{arg0}的操作。",
-                    arg0 = if redo { tr!("重做") } else { tr!("撤销") }
-                );
+                self.status = if redo {
+                    tr!(editing.nothing_redo)
+                } else {
+                    tr!(editing.nothing_undo)
+                }
+                .into();
             }
         }
     }
@@ -1607,7 +1637,7 @@ impl Editor {
         self.refresh = true;
         self.session.lifecycle.edited();
     }
-    pub fn commit(&mut self, scene: &MapScene, name: &str) {
+    pub fn commit(&mut self, scene: &MapScene, name: impl Into<HistoryName>) {
         self.apply_pending_symmetry(scene);
         if let Some(doc) = &mut self.session.document {
             let spatial = doc.pending_targets().any(|target| {
@@ -1635,7 +1665,7 @@ impl Editor {
             match result {
                 Ok(()) => {
                     self.selected = None;
-                    self.commit(scene, "删除对象 / 航点");
+                    self.commit(scene, crate::i18n::source!(editing.delete_object_waypoint));
                 }
                 Err(e) => {
                     self.gesture.pending_symmetry = None;
@@ -1660,8 +1690,8 @@ impl Editor {
             .and_then(|name| name.to_str())
             .unwrap_or("map");
         let Some(mut path) = rfd::FileDialog::new()
-            .set_title(tr!("发布地图"))
-            .add_filter(tr!("ZIP 压缩包"), &["zip"])
+            .set_title(tr!(common.publish_map))
+            .add_filter(tr!(editing.zip_archive), &["zip"])
             .set_file_name(format!("{stem}.zip"))
             .save_file()
         else {
@@ -1670,7 +1700,7 @@ impl Editor {
         if path.extension().is_none() {
             path.set_extension("zip");
             if path.exists() {
-                self.status = tr!("目标 ZIP 已存在，请重新选择完整文件名。").into();
+                self.status = tr!(editing.zip_exists_select_full_filename_replace).into();
                 return;
             }
         }
@@ -1682,7 +1712,7 @@ impl Editor {
         }) {
             Ok(()) => {
                 self.exporting = true;
-                self.status = tr!("正在打包地图和附加素材…").into();
+                self.status = tr!(editing.packaging_map_additional_assets).into();
             }
             Err(error) => self.status = error.to_string(),
         }
@@ -1692,7 +1722,7 @@ impl Editor {
             return;
         }
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter(tr!("PNG 图像"), &["png"])
+            .add_filter(tr!(editing.png_image), &["png"])
             .set_file_name("map-preview.png")
             .save_file()
         {
@@ -1702,7 +1732,7 @@ impl Editor {
             }) {
                 Ok(()) => {
                     self.exporting = true;
-                    self.status = tr!("正在后台导出地图预览小图…").into();
+                    self.status = tr!(editing.exporting_map_thumbnail_background).into();
                 }
                 Err(e) => self.status = e.to_string(),
             }
@@ -1719,7 +1749,7 @@ impl Editor {
             return;
         };
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter(tr!("PNG 图像"), &["png"])
+            .add_filter(tr!(editing.png_image), &["png"])
             .set_file_name("map-preview-hd.png")
             .save_file()
         {
@@ -1732,7 +1762,7 @@ impl Editor {
             }) {
                 Ok(()) => {
                     self.exporting = true;
-                    self.status = tr!("正在后台渲染完整地图…").into();
+                    self.status = tr!(editing.rendering_full_map_background).into();
                 }
                 Err(e) => self.status = e.to_string(),
             }

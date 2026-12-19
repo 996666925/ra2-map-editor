@@ -7,6 +7,7 @@ use super::{
 };
 use crate::building_activity_worker::{Frame, read_frame, write_frame};
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::{io, ops::Range};
 
@@ -124,6 +125,8 @@ impl Header {
 enum RequestHeader {
     Open {
         version: u32,
+        #[serde(default)]
+        language: Language,
         token: u64,
         limits: Limits,
         main_len: usize,
@@ -131,12 +134,19 @@ enum RequestHeader {
     },
     Sample {
         version: u32,
+        #[serde(default)]
+        language: Language,
         token: u64,
         index: usize,
         channel: u8,
     },
 }
 impl RequestHeader {
+    fn language(&self) -> Language {
+        match *self {
+            Self::Open { language, .. } | Self::Sample { language, .. } => language,
+        }
+    }
     fn token(&self) -> u64 {
         match *self {
             Self::Open { token, .. } | Self::Sample { token, .. } => token,
@@ -261,6 +271,7 @@ pub fn encode_open(
     );
     let header = RequestHeader::Open {
         version: VERSION,
+        language: ra2_map_i18n::selected_language(),
         token,
         limits,
         main_len: main.len(),
@@ -280,6 +291,7 @@ pub fn encode_sample(token: u64, index: usize, view: PictureView) -> Result<Vec<
     pack(
         &RequestHeader::Sample {
             version: VERSION,
+            language: ra2_map_i18n::selected_language(),
             token,
             index,
             channel,
@@ -582,7 +594,10 @@ struct Worker {
 impl Worker {
     fn handle(&mut self, packet: Vec<u8>) -> Result<Vec<u8>> {
         let parsed = metadata::<RequestHeader>(&packet, MAX_REQUEST_BYTES);
-        let token = parsed.as_ref().map_or(0, |(h, _)| h.token());
+        let (token, language) = parsed
+            .as_ref()
+            .map_or((0, Language::default()), |(h, _)| (h.token(), h.language()));
+        let _language = ra2_map_i18n::enter(language);
         let result = (|| {
             let (request, body) = parsed?;
             ensure!(

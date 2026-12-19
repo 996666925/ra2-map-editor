@@ -9,6 +9,7 @@ pub use formats::{RESOURCE_FORMATS, ResourceFormat, format_for_name};
 
 use crate::{assets::AssetInfo, map_resources::MapResources};
 use anyhow::Result;
+use ra2_map_i18n::LocalizedString;
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,11 +151,11 @@ pub struct PreviewImage {
 pub struct PreviewMetadata {
     pub resolved_name: String,
     pub frame_duration_ms: Option<u32>,
-    pub view_note: String,
+    pub view_note: LocalizedString,
     pub name: String,
     pub kind: AssetKind,
     pub source: String,
-    pub palette: String,
+    pub palette: LocalizedString,
     pub palette_source: String,
     pub index: usize,
     pub count: usize,
@@ -177,7 +178,7 @@ pub struct PreviewCatalog {
     /// Known names only: MIX hashes cannot in general be reversed to filenames.
     pub entries: Vec<CatalogEntry>,
     pub truncated: bool,
-    pub notes: Vec<String>,
+    pub notes: Vec<ra2_map_i18n::Message>,
 }
 
 impl PreviewCatalog {

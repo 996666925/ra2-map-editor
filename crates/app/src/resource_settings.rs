@@ -9,72 +9,110 @@ pub(crate) fn show(
     config: &mut MapResources,
     error: &mut String,
 ) -> anyhow::Result<()> {
-    source_list(ui, tr!("素材文件夹"), &mut config.directories, false);
-    source_list(ui, tr!("MIX 资源包"), &mut config.archives, true);
+    source_list(
+        ui,
+        tr!(settings.asset_folders),
+        &mut config.directories,
+        false,
+    );
+    source_list(ui, tr!(settings.mix_archives), &mut config.archives, true);
 
-    ui.collapsing(tr!("INI 文件"), |ui| {
-        for (key, default) in INI_ENTRIES {
-            ini_entry(ui, config, key, default);
-        }
-    });
-
-    ui.collapsing(tr!("高级设置"), |ui| {
-        ui.collapsing(tr!("覆盖顺序与回退目录"), |ui| {
-            list(ui, tr!("高优先级目录"), &mut config.high_priority, false);
-            list(ui, tr!("低优先级目录"), &mut config.low_priority, false);
+    egui::CollapsingHeader::new(tr!(settings.ini_files))
+        .id_salt("resource-ini-files")
+        .show(ui, |ui| {
+            for (key, default) in INI_ENTRIES {
+                ini_entry(ui, config, key, default);
+            }
         });
-        for (id, label, selected) in [
-            ("resource-ares", tr!("Ares 模式"), &mut config.ares),
-            ("resource-npatch", tr!("NPatch 模式"), &mut config.npatch),
-            ("resource-kratos", tr!("Kratos 模式"), &mut config.kratos),
-            ("resource-phobos", tr!("Phobos 模式"), &mut config.phobos),
-        ] {
-            ui.horizontal(|ui| {
-                let label = ui.label(label);
-                egui::ComboBox::from_id_salt(id)
-                    .selected_text(mode(*selected))
-                    .show_ui(ui, |ui| {
-                        for value in [AresMode::Auto, AresMode::On, AresMode::Off] {
-                            ui.selectable_value(selected, value, mode(value));
+
+    egui::CollapsingHeader::new(tr!(settings.advanced_settings))
+        .id_salt("resource-advanced-settings")
+        .show(ui, |ui| {
+            egui::CollapsingHeader::new(tr!(settings.override_order_fallback_folders))
+                .id_salt("resource-override-order")
+                .show(ui, |ui| {
+                    list(
+                        ui,
+                        tr!(settings.high_priority_directories),
+                        &mut config.high_priority,
+                        false,
+                    );
+                    list(
+                        ui,
+                        tr!(settings.low_priority_directories),
+                        &mut config.low_priority,
+                        false,
+                    );
+                });
+            for (id, label, selected) in [
+                ("resource-ares", tr!(settings.ares_mode), &mut config.ares),
+                (
+                    "resource-npatch",
+                    tr!(settings.npatch_mode),
+                    &mut config.npatch,
+                ),
+                (
+                    "resource-kratos",
+                    tr!(settings.kratos_mode),
+                    &mut config.kratos,
+                ),
+                (
+                    "resource-phobos",
+                    tr!(settings.phobos_mode),
+                    &mut config.phobos,
+                ),
+            ] {
+                ui.horizontal(|ui| {
+                    let label = ui.label(label);
+                    egui::ComboBox::from_id_salt(id)
+                        .selected_text(mode(*selected))
+                        .show_ui(ui, |ui| {
+                            for value in [AresMode::Auto, AresMode::On, AresMode::Off] {
+                                ui.selectable_value(selected, value, mode(value));
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id);
+                });
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(tr!(settings.import_resource_configuration))
+                    .clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter(tr!(settings.resource_configuration), &["json"])
+                        .pick_file()
+                {
+                    match MapResources::import(&path) {
+                        Ok(imported) => {
+                            *config = imported;
+                            error.clear();
                         }
-                    })
-                    .response
-                    .labelled_by(label.id);
-            });
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ui.button(tr!("导入资源配置…")).clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .add_filter(tr!("资源配置"), &["json"])
-                    .pick_file()
-            {
-                match MapResources::import(&path) {
-                    Ok(imported) => {
-                        *config = imported;
-                        error.clear();
+                        Err(cause) => *error = format!("{cause:#}"),
                     }
-                    Err(cause) => *error = format!("{cause:#}"),
                 }
-            }
-            if ui.button(tr!("清空资源配置")).clicked() {
-                *config = MapResources::default();
-                error.clear();
-            }
+                if ui
+                    .button(tr!(settings.clear_resource_configuration))
+                    .clicked()
+                {
+                    *config = MapResources::default();
+                    error.clear();
+                }
+            });
         });
-    });
     Ok(())
 }
 
 /// Keep the common workflow to adding, prioritizing, and removing sources.
 /// Less common path editing stays collapsed per source.
 fn source_list(ui: &mut egui::Ui, title: &str, items: &mut Vec<ResourcePath>, mix: bool) {
-    ui.push_id(title, |ui| {
+    ui.push_id(("resource-sources", mix), |ui| {
         ui.strong(title);
         if ui
             .button(if mix {
-                tr!("添加 MIX 资源包…")
+                tr!(settings.add_mix_archive)
             } else {
-                tr!("添加素材文件夹…")
+                tr!(settings.add_asset_folder)
             })
             .clicked()
         {
@@ -102,50 +140,55 @@ fn source_list(ui: &mut egui::Ui, title: &str, items: &mut Vec<ResourcePath>, mi
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(name);
                         if ui
-                            .add_enabled(index > 0, egui::Button::new(tr!("上移")))
+                            .add_enabled(index > 0, egui::Button::new(tr!(common.move_up)))
                             .clicked()
                         {
                             action = Some((index, -1));
                         }
                         if ui
-                            .add_enabled(index + 1 < count, egui::Button::new(tr!("下移")))
+                            .add_enabled(
+                                index + 1 < count,
+                                egui::Button::new(tr!(common.move_down)),
+                            )
                             .clicked()
                         {
                             action = Some((index, 1));
                         }
-                        if ui.button(tr!("移除")).clicked() {
+                        if ui.button(tr!(common.remove)).clicked() {
                             action = Some((index, 0));
                         }
                     });
                     let path = item.path.display().to_string();
                     ui.add(egui::Label::new(&path).wrap()).on_hover_text(&path);
-                    ui.collapsing(tr!("路径高级选项"), |ui| {
-                        let mut edited_path = item.path.display().to_string();
-                        if ui
-                            .add_sized(
-                                [ui.available_width(), ui.spacing().interact_size.y],
-                                egui::TextEdit::singleline(&mut edited_path)
-                                    .hint_text(tr!("素材路径")),
-                            )
-                            .changed()
-                        {
-                            item.path = PathBuf::from(edited_path);
-                        }
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button(tr!("浏览…")).clicked() {
-                                let dialog = rfd::FileDialog::new();
-                                let selected = if mix {
-                                    dialog.add_filter("MIX", &["mix"]).pick_file()
-                                } else {
-                                    dialog.pick_folder()
-                                };
-                                if let Some(path) = selected {
-                                    item.path = path;
-                                    item.base = PathBase::Map;
-                                }
+                    egui::CollapsingHeader::new(tr!(settings.advanced_path_options))
+                        .id_salt("resource-path-options")
+                        .show(ui, |ui| {
+                            let mut edited_path = item.path.display().to_string();
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), ui.spacing().interact_size.y],
+                                    egui::TextEdit::singleline(&mut edited_path)
+                                        .hint_text(tr!(settings.asset_path)),
+                                )
+                                .changed()
+                            {
+                                item.path = PathBuf::from(edited_path);
                             }
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.button(tr!(common.browse)).clicked() {
+                                    let dialog = rfd::FileDialog::new();
+                                    let selected = if mix {
+                                        dialog.add_filter("MIX", &["mix"]).pick_file()
+                                    } else {
+                                        dialog.pick_folder()
+                                    };
+                                    if let Some(path) = selected {
+                                        item.path = path;
+                                        item.base = PathBase::Map;
+                                    }
+                                }
+                            });
                         });
-                    });
                 });
             });
         }
@@ -185,7 +228,7 @@ fn ini_entry(ui: &mut egui::Ui, config: &mut MapResources, key: &str, default: &
                 set_incremental_ini(config, key, false);
             }
         }
-        if ui.button(tr!("选择文件…")).clicked()
+        if ui.button(tr!(settings.choose_file)).clicked()
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("INI", &["ini"])
                 .pick_file()
@@ -196,7 +239,7 @@ fn ini_entry(ui: &mut egui::Ui, config: &mut MapResources, key: &str, default: &
         if ui
             .add_enabled(
                 !name.trim().is_empty(),
-                egui::Checkbox::new(&mut incremental, tr!("增量 INI")),
+                egui::Checkbox::new(&mut incremental, tr!(settings.incremental_ini)),
             )
             .changed()
         {
@@ -262,28 +305,28 @@ fn same_path(left: &Path, right: &Path) -> bool {
 
 fn entry_label(key: &str) -> &'static str {
     match key {
-        "rules" => tr!("规则 INI"),
-        "art" => tr!("美术 INI"),
-        "ai" => tr!("AI INI"),
-        "sound" => tr!("音效 INI"),
-        "eva" => tr!("语音 INI"),
-        "theme" => tr!("音乐 INI"),
-        "modes" => tr!("游戏模式 INI"),
-        "temperate" => tr!("温带 INI"),
-        "snow" => tr!("雪地 INI"),
-        "urban" => tr!("城市 INI"),
-        "newurban" => tr!("新城市 INI"),
-        "desert" => tr!("沙漠 INI"),
-        "lunar" => tr!("月球 INI"),
+        "rules" => tr!(settings.rules_ini),
+        "art" => tr!(settings.art_ini),
+        "ai" => tr!(settings.ai_ini),
+        "sound" => tr!(settings.sound_ini),
+        "eva" => tr!(settings.eva_ini),
+        "theme" => tr!(settings.music_ini),
+        "modes" => tr!(settings.game_modes_ini),
+        "temperate" => tr!(settings.temperate_ini),
+        "snow" => tr!(settings.snow_ini),
+        "urban" => tr!(settings.urban_ini),
+        "newurban" => tr!(settings.new_urban_ini),
+        "desert" => tr!(settings.desert_ini),
+        "lunar" => tr!(settings.lunar_ini),
         _ => unreachable!("unknown resource entry"),
     }
 }
 
 fn mode(value: AresMode) -> &'static str {
     match value {
-        AresMode::Auto => tr!("自动"),
-        AresMode::On => tr!("启用"),
-        AresMode::Off => tr!("关闭"),
+        AresMode::Auto => tr!(common.auto),
+        AresMode::On => tr!(common.enable),
+        AresMode::Off => tr!(common.off),
     }
 }
 
@@ -293,9 +336,9 @@ fn list(ui: &mut egui::Ui, title: &str, items: &mut Vec<ResourcePath>, mix: bool
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button(if mix {
-                    tr!("添加 MIX…")
+                    tr!(settings.add_mix)
                 } else {
-                    tr!("添加目录…")
+                    tr!(settings.add_directory)
                 })
                 .clicked()
             {
@@ -309,7 +352,7 @@ fn list(ui: &mut egui::Ui, title: &str, items: &mut Vec<ResourcePath>, mix: bool
                     items.push(ResourcePath::map(path));
                 }
             }
-            if ui.button(tr!("手动输入路径")).clicked() {
+            if ui.button(tr!(settings.enter_path_manually)).clicked() {
                 items.push(ResourcePath::default());
             }
         });
@@ -324,14 +367,14 @@ fn list(ui: &mut egui::Ui, title: &str, items: &mut Vec<ResourcePath>, mix: bool
                             [ui.available_width(), ui.spacing().interact_size.y],
                             egui::TextEdit::singleline(&mut path)
                                 .id_salt("path")
-                                .hint_text(tr!("素材路径")),
+                                .hint_text(tr!(settings.asset_path)),
                         )
                         .changed()
                     {
                         item.path = PathBuf::from(path);
                     }
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button(tr!("浏览…")).clicked() {
+                        if ui.button(tr!(common.browse)).clicked() {
                             let dialog = rfd::FileDialog::new();
                             let selected = if mix {
                                 dialog.add_filter("MIX", &["mix"]).pick_file()
@@ -344,18 +387,21 @@ fn list(ui: &mut egui::Ui, title: &str, items: &mut Vec<ResourcePath>, mix: bool
                             }
                         }
                         if ui
-                            .add_enabled(index > 0, egui::Button::new(tr!("上移")))
+                            .add_enabled(index > 0, egui::Button::new(tr!(common.move_up)))
                             .clicked()
                         {
                             action = Some((index, -1));
                         }
                         if ui
-                            .add_enabled(index + 1 < count, egui::Button::new(tr!("下移")))
+                            .add_enabled(
+                                index + 1 < count,
+                                egui::Button::new(tr!(common.move_down)),
+                            )
                             .clicked()
                         {
                             action = Some((index, 1));
                         }
-                        if ui.button(tr!("移除")).clicked() {
+                        if ui.button(tr!(common.remove)).clicked() {
                             action = Some((index, 0));
                         }
                     });

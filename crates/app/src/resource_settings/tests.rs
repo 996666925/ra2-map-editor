@@ -83,7 +83,7 @@ fn ini_rows_and_controls_fit_the_490px_layout() {
             config,
         );
     harness.run();
-    harness.get_by_label(tr!("INI 文件")).click();
+    harness.get_by_label(tr!(settings.ini_files)).click();
     harness.run();
 
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(490., 900.));
@@ -101,10 +101,10 @@ fn ini_rows_and_controls_fit_the_490px_layout() {
         }
     }
     let file_buttons = harness
-        .get_all_by_label(tr!("选择文件…"))
+        .get_all_by_label(tr!(settings.choose_file))
         .collect::<Vec<_>>();
     let incremental_checks = harness
-        .get_all_by_label(tr!("增量 INI"))
+        .get_all_by_label(tr!(settings.incremental_ini))
         .collect::<Vec<_>>();
     assert_eq!(file_buttons.len(), INI_ENTRIES.len());
     assert_eq!(incremental_checks.len(), INI_ENTRIES.len());
@@ -129,7 +129,7 @@ fn ini_rows_and_controls_fit_the_490px_layout() {
     assert!(harness.state().is_incremental_ini(INI_ENTRIES[0].0));
     assert!(!harness.state().is_incremental_ini(INI_ENTRIES[1].0));
     harness
-        .get_all_by_label(tr!("增量 INI"))
+        .get_all_by_label(tr!(settings.incremental_ini))
         .nth(1)
         .unwrap()
         .click();
@@ -160,11 +160,11 @@ fn incremental_checkbox_is_inert_without_an_ini_filename() {
             MapResources::default(),
         );
     harness.run();
-    harness.get_by_label(tr!("INI 文件")).click();
+    harness.get_by_label(tr!(settings.ini_files)).click();
     harness.run();
 
     let checks = harness
-        .get_all_by_label(tr!("增量 INI"))
+        .get_all_by_label(tr!(settings.incremental_ini))
         .collect::<Vec<_>>();
     assert_eq!(checks.len(), INI_ENTRIES.len());
     checks[0].click();
@@ -197,16 +197,23 @@ fn common_sources_reorder_and_clear_without_touching_files() {
     harness.run();
     assert!(harness.query_by_label("路径基准").is_none());
     harness
-        .get_all_by_label(tr!("路径高级选项"))
+        .get_all_by_label(tr!(settings.advanced_path_options))
         .next()
         .unwrap()
         .click();
     harness.run();
     assert!(harness.query_by_label("路径基准").is_none());
-    let add = harness.get_by_label(tr!("添加素材文件夹…")).rect();
+    // Switching languages must keep only the first source expanded.
+    {
+        let _english = crate::i18n::enter(crate::i18n::Language::English);
+        harness.run();
+        assert_eq!(harness.get_all_by_label(tr!(common.browse)).count(), 1);
+    }
+    harness.run();
+    let add = harness.get_by_label(tr!(settings.add_asset_folder)).rect();
     assert!(
         harness
-            .get_all_by_label(tr!("添加 MIX 资源包…"))
+            .get_all_by_label(tr!(settings.add_mix_archive))
             .next()
             .is_some()
     );
@@ -216,7 +223,11 @@ fn common_sources_reorder_and_clear_without_touching_files() {
         "add button below source rows: {add:?} / {first:?}"
     );
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(490., 900.));
-    for label in [tr!("上移"), tr!("下移"), tr!("移除")] {
+    for label in [
+        tr!(common.move_up),
+        tr!(common.move_down),
+        tr!(common.remove),
+    ] {
         for button in harness.get_all_by_label(label) {
             assert!(
                 bounds.contains_rect(button.rect()),
@@ -226,24 +237,33 @@ fn common_sources_reorder_and_clear_without_touching_files() {
         }
     }
     harness
-        .get_all_by_label(tr!("下移"))
+        .get_all_by_label(tr!(common.move_down))
         .next()
         .unwrap()
         .click();
     harness.run();
     assert_eq!(harness.state().directories[0].path, Path::new("second"));
     harness
-        .get_all_by_label(tr!("移除"))
+        .get_all_by_label(tr!(common.remove))
         .next()
         .unwrap()
         .click();
     harness.run();
     assert_eq!(harness.state().directories.len(), 1);
     assert_eq!(harness.state().directories[0].path, Path::new("first"));
-    harness.get_by_label(tr!("高级设置")).click();
+    harness
+        .get_by_label(tr!(settings.advanced_settings))
+        .click();
     harness.run();
-    assert!(harness.get_all_by_label(tr!("Ares 模式")).next().is_some());
-    harness.get_by_label(tr!("清空资源配置")).click();
+    assert!(
+        harness
+            .get_all_by_label(tr!(settings.ares_mode))
+            .next()
+            .is_some()
+    );
+    harness
+        .get_by_label(tr!(settings.clear_resource_configuration))
+        .click();
     harness.run();
     assert!(harness.state().is_empty());
 }
@@ -266,21 +286,23 @@ fn extension_switches_have_independent_accessible_controls() {
             },
             MapResources::default(),
         );
-    harness.get_by_label(tr!("高级设置")).click();
+    harness
+        .get_by_label(tr!(settings.advanced_settings))
+        .click();
     harness.run();
     for label in [
-        tr!("Ares 模式"),
-        tr!("NPatch 模式"),
-        tr!("Kratos 模式"),
-        tr!("Phobos 模式"),
+        tr!(settings.ares_mode),
+        tr!(settings.npatch_mode),
+        tr!(settings.kratos_mode),
+        tr!(settings.phobos_mode),
     ] {
         harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, label);
     }
     harness
-        .get_by_role_and_label(egui::accesskit::Role::ComboBox, tr!("Phobos 模式"))
+        .get_by_role_and_label(egui::accesskit::Role::ComboBox, tr!(settings.phobos_mode))
         .click();
     harness.run();
-    harness.get_by_label(tr!("启用")).click();
+    harness.get_by_label(tr!(common.enable)).click();
     harness.run();
     assert_eq!(harness.state().phobos, AresMode::On);
     assert_eq!(harness.state().npatch, AresMode::Auto);

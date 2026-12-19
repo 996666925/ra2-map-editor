@@ -73,30 +73,26 @@ impl Tool {
     }
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Select => tr!(
-                "点击对象或航点后拖动或再点击目标格移动；Esc / 右键取消，Ctrl+D 克隆，Delete 删除"
-            ),
-            Self::Region => tr!("拖动框选；Shift 添加，Alt 减选；Ctrl+C/X/V 复制、剪切、粘贴"),
-            Self::Paste => tr!("单击放置区域，可连续粘贴；Esc 或右键退出"),
-            Self::RegionMove => tr!("单击目标位置移动整个区域；Esc 或右键取消"),
-            Self::Clone => tr!("单击克隆完整对象，可连续放置；Esc 或右键退出"),
-            Self::Move => tr!("拖到目标格松手，或单击目标格放下所选对象 / 航点；Esc 或右键取消"),
+            Self::Select => tr!(editing.click_object_waypoint_drag_click_destination),
+            Self::Region => tr!(editing.drag_select_shift_adds_alt_subtracts),
+            Self::Paste => tr!(editing.click_paste_repeatedly_esc_right_click),
+            Self::RegionMove => tr!(editing.click_destination_move_region_esc_right),
+            Self::Clone => tr!(editing.click_clone_whole_object_repeatedly_esc),
+            Self::Move => tr!(editing.drag_release_click_destination_place),
             Self::Place => {
-                tr!("单击放置，拖动连刷；按住 Shift 锁定地图轴向，松手提交，Esc 或右键取消")
+                tr!(editing.click_drag_place_shift_locks_map)
             }
-            Self::Pick => tr!("单击吸取地形，随后回到地形画笔"),
-            Self::Waypoint => tr!("单击设置当前航点；编号已存在时会移动该航点"),
-            Self::Tunnel => tr!("点击或拖动依次绘制隧道路径；完成后在左侧保存"),
+            Self::Pick => tr!(editing.click_pick_terrain_return_terrain_brush),
+            Self::Waypoint => tr!(editing.click_set_waypoint_existing_number_moves),
+            Self::Tunnel => tr!(editing.click_drag_draw_tunnel_route_save),
             Self::Erase => {
-                tr!("勾选要擦除的内容后拖动；按住 Shift 锁定地图轴向，Ctrl+Z 撤销整笔")
+                tr!(editing.check_what_erase_drag_hold_shift)
             }
             Self::Terrain => {
-                tr!(
-                    "选择地形模式后绘制；放置画笔 Shift 锁轴，连续坡面 Shift 陡坡；松开提交，Esc 取消"
-                )
+                tr!(editing.choose_terrain_mode_shift_constrains)
             }
             Self::Ore | Self::Gems | Self::Overlay => {
-                tr!("拖动绘制；按住 Shift 锁定地图轴向，[ / ] 调整笔刷，松开提交，Esc 取消")
+                tr!(editing.drag_paint_shift_locks_map_axis)
             }
         }
     }
@@ -146,27 +142,30 @@ impl Editor {
         region_empty: bool,
         clipboard_present: bool,
     ) -> Result<()> {
-        ensure!(!self.gesture_active(), tr!("请先完成当前操作"));
+        ensure!(
+            !self.gesture_active(),
+            tr!(editing.finish_current_operation_first)
+        );
         ensure!(
             !matches!(tool, Tool::Move | Tool::Clone) || selected.is_some(),
-            tr!("请先单击选择对象或航点。")
+            tr!(editing.click_select_object_waypoint_first)
         );
         if tool == Tool::Clone
             && selected
                 .and_then(|id| self.records.get(&id))
                 .is_some_and(|r| r.section == "Waypoints")
         {
-            anyhow::bail!(tr!("航点请使用航点工具新建，或随区域复制。"));
+            anyhow::bail!(tr!(editing.create_waypoints_waypoint_tool_copy_them));
         }
         if tool == Tool::Paste && !clipboard_present {
-            anyhow::bail!(tr!("请先框选区域，再按 Ctrl+C 复制。"));
+            anyhow::bail!(tr!(editing.select_region_press_ctrl_c_copy));
         }
         if tool == Tool::RegionMove && region_empty {
-            anyhow::bail!(tr!("请先框选需要移动的区域。"));
+            anyhow::bail!(tr!(editing.select_region_move_first));
         }
         if matches!(tool, Tool::Move | Tool::Clone | Tool::Place) && self.object_properties_dirty()
         {
-            anyhow::bail!(tr!("请先完成或取消当前对象的属性输入。"));
+            anyhow::bail!(tr!(editing.finish_cancel_current_object_property_input));
         }
         Ok(())
     }
@@ -203,13 +202,13 @@ impl Editor {
                 doc.cancel();
             }
             self.cache(scene);
-            self.status = tr!("已取消当前操作；之前完成的修改已保留。").into();
+            self.status = tr!(editing.operation_canceled_completed_changes_kept).into();
             return true;
         }
         if self.tool == Tool::Move {
             self.gesture.cancel();
             self.tool = Tool::Select;
-            self.status = tr!("已取消当前操作；之前完成的修改已保留。").into();
+            self.status = tr!(editing.operation_canceled_completed_changes_kept).into();
             return true;
         }
         false
@@ -221,7 +220,7 @@ impl Editor {
         }
         self.gesture.cancel();
         self.tool = Tool::Select;
-        self.status = tr!("已返回选择工具。").into();
+        self.status = tr!(editing.returned_selection_tool).into();
     }
 
     pub(crate) fn tool_shortcuts(&mut self, ctx: &egui::Context) {
@@ -285,13 +284,13 @@ impl Editor {
     }
 
     pub fn context_actions(&mut self, ui: &mut egui::Ui, scene: &MapScene) {
-        if ui.button(tr!("选择工具   V")).clicked() {
+        if ui.button(tr!(editing.selection_tool_v)).clicked() {
             self.activate_tool(Tool::Select);
             ui.close();
         }
         for (tool, label) in [
-            (Tool::Move, tr!("移动所选对象   M")),
-            (Tool::Clone, tr!("克隆所选对象   Ctrl+D")),
+            (Tool::Move, tr!(editing.move_selected_object_m)),
+            (Tool::Clone, tr!(editing.clone_selected_object_ctrl_d)),
         ] {
             let available = self
                 .selected
@@ -308,7 +307,7 @@ impl Editor {
         if ui
             .add_enabled(
                 self.selected.is_some(),
-                egui::Button::new(tr!("删除所选对象 / 航点")),
+                egui::Button::new(tr!(editing.delete_selected_object_waypoint)),
             )
             .clicked()
         {
@@ -319,22 +318,22 @@ impl Editor {
         for (action, label, available) in [
             (
                 super::region_edit::Action::Copy,
-                tr!("复制所选区域   Ctrl+C"),
+                tr!(editing.copy_selected_region_ctrl_c),
                 !self.gesture.region.cells.is_empty(),
             ),
             (
                 super::region_edit::Action::Cut,
-                tr!("剪切所选区域   Ctrl+X"),
+                tr!(editing.cut_selected_region_ctrl_x),
                 !self.gesture.region.cells.is_empty(),
             ),
             (
                 super::region_edit::Action::Move,
-                tr!("移动所选区域"),
+                tr!(editing.move_selected_region),
                 !self.gesture.region.cells.is_empty(),
             ),
             (
                 super::region_edit::Action::Paste,
-                tr!("粘贴已复制区域   Ctrl+V"),
+                tr!(editing.paste_copied_region_ctrl_v),
                 self.gesture.region.clipboard.is_some(),
             ),
         ] {

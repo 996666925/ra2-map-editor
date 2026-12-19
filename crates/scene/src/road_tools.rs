@@ -9,6 +9,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::{catalog::TerrainTemplate, terrain_library::TerrainCategory};
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue, cell_line};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const DIRS: [(i32, i32, u8); 4] = [(0, -1, 1), (1, 0, 2), (0, 1, 4), (-1, 0, 8)];
@@ -21,11 +22,12 @@ pub struct RoadConflict {
 }
 impl std::fmt::Display for RoadConflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}; cell={:?}, template_origin={:?}",
-            self.message, self.cell, self.origin
-        )
+        f.write_str(&tr!(
+            landscape.message_cell_cell_template_origin_origin,
+            message = self.message,
+            cell = format!("{:?}", self.cell),
+            origin = format!("{:?}", self.origin)
+        ))
     }
 }
 impl std::error::Error for RoadConflict {}
@@ -62,14 +64,14 @@ fn stamp_origin(at: Cell, v: TerrainValue, template: &TerrainTemplate) -> Result
                 .cells
                 .get(usize::from(v.sub))
                 .is_some_and(Option::is_some),
-        "道路子块编号无效"
+        tr!(landscape.invalid_road_subtile_id)
     );
     offset(
         at,
         -(i32::from(v.sub) % i32::from(template.width)),
         -(i32::from(v.sub) / i32::from(template.width)),
     )
-    .context("道路模板越界")
+    .with_context(|| tr!(landscape.road_template_out_bounds))
 }
 
 fn existing_stamp(
@@ -83,9 +85,11 @@ fn existing_stamp(
     for (&at, &expected) in &cells {
         ensure!(
             value(doc, scene, at) == expected,
-            "{},{} 的道路模板不完整，请先修复该完整模板",
-            at[0],
-            at[1]
+            tr!(
+                landscape.road_template_x_y_incomplete_repair,
+                x = at[0],
+                y = at[1]
+            )
         );
     }
     Ok(cells)
@@ -167,7 +171,7 @@ impl HeightRoads {
             let base = old
                 .level
                 .checked_sub(geometry.height)
-                .context("道路子块高度无效")?;
+                .with_context(|| tr!(landscape.invalid_road_subtile_height))?;
             let delta = i16::from(next.level) - i16::from(old.level);
             if checked.insert((tile, origin)) {
                 for (p, original) in existing_stamp(doc, scene, tile, origin, base)? {
@@ -175,19 +179,19 @@ impl HeightRoads {
                         edits.get(&p).is_some_and(|v| i16::from(v.level)
                             - i16::from(original.level)
                             == delta),
-                        "整块公路必须一起升降，请用笔刷覆盖整个模板"
+                        tr!(landscape.raise_lower_whole_road_once_cover)
                     );
                 }
             }
 
             let pattern = RAMPS
                 .get(usize::from(geometry.slope))
-                .context("道路坡面无效")?;
+                .with_context(|| tr!(landscape.invalid_road_slope))?;
             ensure!(
                 pattern
                     .iter()
                     .all(|&h| next.level.checked_add(h).is_some_and(|l| l <= 127)),
-                "道路坡面将越过 127 层"
+                tr!(landscape.road_slope_exceed_level_127)
             );
             for (dx, dy, edge, opposite) in [
                 (-1, 0, [0, 3], [1, 2]),
@@ -207,13 +211,13 @@ impl HeightRoads {
                 let (_, geometry) = road_subtile(scene, tile, neighbor.sub)?;
                 let other = RAMPS
                     .get(usize::from(geometry.slope))
-                    .context("相邻公路坡面无效")?;
+                    .with_context(|| tr!(common.invalid_slope_adjacent_road))?;
                 let was_joined = edge.map(|i| u16::from(old.level) + u16::from(pattern[i]))
                     == opposite.map(|i| u16::from(neighbor.level) + u16::from(other[i]));
                 let neighbor_level = edits.get(&p).unwrap_or(&neighbor).level;
                 ensure!(
                     !was_joined || i16::from(neighbor_level) - i16::from(neighbor.level) == delta,
-                    "升降会断开相连公路，请一起升降相连路段或开启自动生成连续坡面"
+                    tr!(landscape.height_change_disconnect_road_adjust_all)
                 );
             }
         }
@@ -230,51 +234,63 @@ impl HeightRoads {
         let mut seen = BTreeSet::new();
         for (&at, &(level, slope)) in goals {
             let old = value(doc, scene, at);
-            let tile = id(scene, old).context("道路编号无效")?;
+            let tile = id(scene, old).with_context(|| tr!(landscape.invalid_road_id))?;
             let t = &scene.palette.templates[&(tile, 0)];
             let origin = stamp_origin(at, old, t)?;
             if !seen.insert((tile, origin)) {
                 continue;
             }
-            let ids = scene.palette.tile_ids.context("缺少道路配置")?;
+            let ids = scene
+                .palette
+                .tile_ids
+                .with_context(|| tr!(landscape.missing_road_configuration))?;
             let straight = (ids.paved_roads >= 0
                 && (ids.paved_roads..ids.paved_roads + 2).contains(&i32::from(tile)))
                 || self.slope_tiles.contains(&tile);
             let new_tile = if slope == 0 {
                 if self.slope_tiles.contains(&tile) {
-                    ensure!(ids.paved_roads >= 0, "缺少平直公路模板");
+                    ensure!(
+                        ids.paved_roads >= 0,
+                        tr!(landscape.missing_straight_flat_road_template)
+                    );
                     let offset = match (t.width, t.height) {
                         (1, 3) => 0,
                         (3, 1) => 1,
-                        _ => anyhow::bail!("道路坡面尺寸无效"),
+                        _ => anyhow::bail!(tr!(landscape.invalid_road_slope_dimensions)),
                     };
                     u16::try_from(ids.paved_roads + offset)?
                 } else {
                     tile
                 }
             } else {
-                ensure!(straight, "公路弯道、路口和端头必须保持平坦");
+                ensure!(
+                    straight,
+                    tr!(landscape.road_turns_junctions_ends_remain_flat)
+                );
                 self.slopes
                     .get(usize::from(slope - 1))
                     .copied()
                     .flatten()
-                    .context("当前地形集没有匹配的公路坡面")?
+                    .with_context(|| tr!(landscape.tileset_no_matching_road_slope))?
             };
             let new = scene
                 .palette
                 .templates
                 .get(&(new_tile, 0))
-                .context("道路模板缺失")?;
+                .with_context(|| tr!(landscape.missing_road_template))?;
             ensure!(
                 (t.width, t.height) == (new.width, new.height),
-                "公路坡面须沿直路方向衔接"
+                tr!(landscape.align_road_slope_straight_road)
             );
-            ensure!(t.cells.len() == new.cells.len(), "公路模板尺寸不一致");
+            ensure!(
+                t.cells.len() == new.cells.len(),
+                tr!(landscape.road_template_sizes_do_not_match)
+            );
             let raw = *scene
                 .catalog
                 .raw_tiles
                 .get(&new_tile)
-                .context("道路编号无法保存")?;
+                .with_context(|| tr!(landscape.road_id_cannot_saved))?;
             let mut changed = false;
             for (sub, geometry) in t.cells.iter().enumerate() {
                 let Some(g) = geometry else { continue };
@@ -292,11 +308,11 @@ impl HeightRoads {
                         && usize::from(prev.sub) == sub
                         && prev.level == old.level
                         && g.height == 0,
-                    "公路模板不完整，请先修复该路段"
+                    tr!(landscape.road_template_incomplete_repair_section)
                 );
                 ensure!(
                     goals.get(&p).copied().unwrap_or((prev.level, g.slope)) == (level, slope),
-                    "整块公路需要相同的高度和坡向，请用笔刷覆盖整个路宽"
+                    tr!(landscape.entire_road_needs_same_height_slope)
                 );
                 ensure!(
                     new.cells[sub].is_some_and(|c| c.height == 0 && c.slope == slope)
@@ -307,7 +323,7 @@ impl HeightRoads {
                                 variant: 0
                             }
                         ),
-                    "道路模板缺少匹配的子块"
+                    tr!(landscape.road_template_no_matching_subtile)
                 );
                 let next = TerrainValue {
                     tile: raw,
@@ -340,13 +356,13 @@ fn road_subtile(
         .palette
         .templates
         .get(&(tile, 0))
-        .context("道路模板缺失")?;
+        .with_context(|| tr!(landscape.missing_road_template))?;
     let geometry = template
         .cells
         .get(usize::from(sub))
         .copied()
         .flatten()
-        .context("道路子块编号无效")?;
+        .with_context(|| tr!(landscape.invalid_road_subtile_id))?;
     Ok((template, geometry))
 }
 
@@ -668,7 +684,8 @@ fn plan_selected(
     grades: bool,
     mirror: RoadMirror<'_>,
 ) -> Result<PlateauPlan> {
-    let kit = RoadKit::load(scene, style).context("当前环境没有这种道路的完整连接模板")?;
+    let kit = RoadKit::load(scene, style)
+        .with_context(|| tr!(landscape.theater_lacks_connection_templates_road_type))?;
     cliff_tools::validate_polyline_coords(doc, &[a, b])?;
     let a = snap_endpoint(doc, scene, &kit, a)?;
     let mut b = if doc.contains_cell(b) {
@@ -679,7 +696,7 @@ fn plan_selected(
     if axis_lock {
         b = axis_endpoint(a, b);
     }
-    ensure!(a != b, "拖动一段距离以生成道路");
+    ensure!(a != b, tr!(landscape.drag_line_lay_road));
     let (a, b) = (a.min(b), a.max(b));
     let span = [a[0].abs_diff(b[0]), a[1].abs_diff(b[1])];
     if span.contains(&0) {
@@ -813,7 +830,8 @@ fn plan_route_with_prefix(
     prefix: &[Cell],
     mirror: RoadMirror<'_>,
 ) -> Result<(RoadRoute, PlateauPlan)> {
-    let kit = RoadKit::load(scene, style).context("当前环境没有这种道路的完整连接模板")?;
+    let kit = RoadKit::load(scene, style)
+        .with_context(|| tr!(landscape.theater_lacks_connection_templates_road_type))?;
     let mut vertices = Vec::with_capacity(ends.len() + 1);
     vertices.extend(prefix.last().copied());
     if prefix.is_empty() {
@@ -831,7 +849,7 @@ fn plan_route_with_prefix(
     vertices.dedup();
     ensure!(
         prefix.len() + vertices.len() >= 2,
-        "连续道路至少需要两个不同的点"
+        tr!(terrain.road_route_needs_least_two_distinct)
     );
     // Canonical traversal gives an initial line the same bends in either
     // direction. Extensions always start at the accepted drawing endpoint.
@@ -951,17 +969,20 @@ fn build_segment(
     let &first = path
         .iter()
         .find(|&&at| on_map(at))
-        .context("拖动一段距离以生成道路")?;
+        .with_context(|| tr!(landscape.drag_line_lay_road))?;
     let base = value(doc, scene, first).level;
     let mut queue = VecDeque::new();
     for &at in &selected {
         let g = grade(scene, value(doc, scene, at));
         ensure!(
             g.slope == 0 || (grades && !cut && g.slope <= 4 && g.level < 127),
-            "道路坡面须为可衔接的一层直坡"
+            tr!(landscape.roads_require_straight_slope_rises_one)
         );
         if !grades || cut {
-            ensure!(g.level == base, "平路绘制和切除需要相同高度");
+            ensure!(
+                g.level == base,
+                tr!(landscape.flat_road_operations_require_single)
+            );
         }
         // Only pull in complete existing stamps touched by the proposed
         // centerline or its approaches, at the corresponding elevation.
@@ -983,14 +1004,14 @@ fn build_segment(
             let port = DIRS
                 .iter()
                 .find(|&&(dx, dy, _)| offset(a, dx, dy) == Some(b))
-                .context("对称道路无法映射为连续的格网路线")?
+                .with_context(|| tr!(landscape.mirrored_road_cannot_form_continuous_path))?
                 .2;
             let a = grade(scene, value(doc, scene, a));
             let b = grade(scene, value(doc, scene, b));
             let edge = edge_height(a.level, a.slope, port);
             ensure!(
                 edge.is_some() && edge == edge_height(b.level, b.slope, opposite(port)),
-                "高低路段需要沿同方向的一层坡道连接"
+                tr!(landscape.roads_different_heights_need_one_level)
             );
         }
     }
@@ -1032,7 +1053,7 @@ fn build_segment(
     if cut {
         ensure!(
             selected.iter().any(|p| points.contains_key(p)),
-            "没有选中道路中心线"
+            tr!(landscape.no_road_centerline_selected)
         );
         points.retain(|p, _| !selected.contains(p));
     } else {
@@ -1078,7 +1099,7 @@ fn build_segment(
         if g.slope != 0 {
             ensure!(
                 mask == slope_ports(g.slope),
-                "坡道两端需要直路衔接，请将线段延伸至平地"
+                tr!(landscape.extend_line_onto_flat_ground_connect)
             );
         }
         masks.insert(p, mask);
@@ -1117,7 +1138,7 @@ fn build_segment(
                 piece.tile = id(scene, v)
                     .filter(|tile| kit.slopes.get(tile) == Some(&g.slope))
                     .or(kit.slope_choices[usize::from(g.slope - 1)])
-                    .context("当前道路类型缺少匹配方向的坡道素材")?;
+                    .with_context(|| tr!(landscape.road_type_lacks_slope_template_direction))?;
             } else if !cut && mask.is_power_of_two() && old.contains(&at) {
                 // The terrain eraser can leave a straight open at one end.
                 // Refitting the network while drawing must not cap that end.
@@ -1129,7 +1150,8 @@ fn build_segment(
                     piece = straight;
                 }
             }
-            let origin = offset(at, -piece.anchor[0], -piece.anchor[1]).context("道路模板越界")?;
+            let origin = offset(at, -piece.anchor[0], -piece.anchor[1])
+                .with_context(|| tr!(landscape.road_template_out_bounds))?;
             let cells = cliff_authoring::stamp_clipped(doc, scene, piece.tile, origin, g.level)?;
             let covered: BTreeSet<_> = stamp_points(origin, piece).collect();
             for &p in cells.keys() {
@@ -1137,7 +1159,7 @@ fn build_segment(
                     return Err(RoadConflict {
                         cell: p,
                         origin,
-                        message: "道路转角或路口相距过近，请拉开直道间距",
+                        message: tr!(landscape.leave_more_straight_road_between_turns),
                     }
                     .into());
                 }
@@ -1149,16 +1171,14 @@ fn build_segment(
                         } else {
                             road_slope_surface(doc, scene, kit, p, previous, g.slope, origin)?
                         }),
-                    "{},{} 的地形与道路宽度、高度或坡向不匹配",
-                    p[0],
-                    p[1]
+                    tr!(landscape.terrain_x_y_does_not_match, x = p[0], y = p[1])
                 );
                 if let Some(&other_mask) = masks.get(&p) {
                     if !covered.contains(&p) || points[&p].slope != g.slope {
                         return Err(RoadConflict {
                             cell: p,
                             origin,
-                            message: "道路模板会覆盖相邻路线，请拉开间距",
+                            message: tr!(landscape.road_templates_overlap_nearby_routes_leave),
                         }
                         .into());
                     }
@@ -1171,7 +1191,7 @@ fn build_segment(
                             return Err(RoadConflict {
                                 cell: p,
                                 origin,
-                                message: "道路转角内出现额外分支，请加大路口间距",
+                                message: tr!(landscape.extra_branch_appears_inside_road_turn),
                             }
                             .into());
                         }

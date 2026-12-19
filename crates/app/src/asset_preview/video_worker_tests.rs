@@ -389,20 +389,26 @@ fn panic_returns_current_error_and_explicitly_closes_the_service() {
     let id = service.request(0, VideoAudioMode::Discard, false).unwrap();
     let failure = receive(&service);
     assert_eq!(failure.id, id);
-    assert!(failure.result.unwrap_err().to_string().contains("panicked"));
+    assert!(
+        failure
+            .result
+            .unwrap_err()
+            .to_string()
+            .contains(tr!(media.video_preview_worker_panicked_recreate))
+    );
     assert!(
         service
             .try_recv()
             .unwrap_err()
             .to_string()
-            .contains("panicked")
+            .contains(tr!(media.video_preview_worker_panicked_recreate))
     );
     assert!(
         service
             .request(0, VideoAudioMode::Discard, true)
             .unwrap_err()
             .to_string()
-            .contains("panicked")
+            .contains(tr!(media.video_preview_worker_panicked_recreate))
     );
 }
 
@@ -430,7 +436,7 @@ fn panic_in_replaced_work_reports_exit_without_publishing_a_stale_id() {
             .try_recv()
             .unwrap_err()
             .to_string()
-            .contains("panicked")
+            .contains(tr!(media.video_preview_worker_panicked_recreate))
     );
     assert!(service.shared.state.lock().unwrap().pending.is_none());
 }

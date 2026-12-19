@@ -306,7 +306,7 @@ impl Browser {
             "model_provenance":model_provenance, "style":format!("{:?}",view.style),
             "game_active":active, "raw_instances":model.instances.len(), "rect_points":[rect.width(),rect.height()],
             "camera":{"target":view.camera.target,"eye":view.camera.position(),"distance":view.camera.distance},
-            "raw_clip":view.model_clip, "raw_seconds":view.model_seconds, "warnings":model.warnings});
+            "raw_clip":view.model_clip, "raw_seconds":view.model_seconds, "warnings":model.warnings.iter().map(ToString::to_string).collect::<Vec<_>>()});
         if stage == 62 {
             ensure!(
                 model.game.is_none(),

@@ -26,7 +26,7 @@ struct NativeRasterInput<'a> {
     vxl: &'a VxlFile,
     source: &'a str,
     hva_ref: Option<&'a HvaFile>,
-    hva_name: &'a str,
+    hva_name: Option<&'a str>,
     frame_count: usize,
 }
 
@@ -150,7 +150,7 @@ impl Backend {
             limit: limits.max_cached_bytes,
             used: 0,
         };
-        budget.charge(8192, "native metadata")?;
+        budget.charge(8192, tr!(model.budget_native_metadata))?;
         let mut dependencies = Vec::new();
         let def = definition(&self.source)?;
         let palette_name = match &selection.palette {
@@ -166,7 +166,7 @@ impl Backend {
                 &mut dependencies,
                 cancelled,
                 |bytes, budget| {
-                    budget.charge(4096, "native palette")?;
+                    budget.charge(4096, tr!(model.budget_native_palette))?;
                     Ok(Palette::from_bytes(bytes)?)
                 },
             )?
@@ -190,7 +190,10 @@ impl Backend {
                         add(784, page_bytes)? <= bytes.len(),
                         "native VPL truncated pages"
                     );
-                    budget.charge(add(page_bytes, size_of::<VplFile>())?, "native VPL pages")?;
+                    budget.charge(
+                        add(page_bytes, size_of::<VplFile>())?,
+                        tr!(model.budget_native_vpl_pages),
+                    )?;
                     Ok(VplFile::from_bytes(bytes)?)
                 },
             )?
@@ -208,11 +211,11 @@ impl Backend {
                         limits.max_pixels.min(GeometryLimits::default().max_voxels),
                         cancelled,
                     )?;
-                    budget.charge(parser_bytes, "native VXL parser peak")?;
+                    budget.charge(parser_bytes, tr!(model.budget_native_vxl_parser))?;
                     let limbs = word(bytes, 20)?;
                     budget.charge(
                         native_peak(grids, limbs, request.use_buffer)?,
-                        "native draw peak",
+                        tr!(model.budget_native_draw),
                     )?;
                     let model = VxlFile::from_bytes(bytes)?;
                     preflight_native_work(&model, grids, cancelled)?;
@@ -221,9 +224,7 @@ impl Backend {
             )?
             .context("missing primary VXL")?;
         let hva_request = hva_request(selection, name, scene3d::PartRole3d::Body)?;
-        let hva_name = hva_request
-            .as_ref()
-            .map_or("rigid (no HVA bound/available)", |(name, _)| name.as_str());
+        let hva_name = hva_request.as_ref().map(|(name, _)| name.as_str());
         let hva = if let Some((hva_name, required)) = &hva_request {
             self.scene3d_asset(
                 hva_name,
@@ -234,7 +235,7 @@ impl Backend {
                 |bytes, budget| {
                     let (_, bytes_needed) = preflight_hva(bytes, &vxl, limits, cancelled)
                         .with_context(|| format!("native HVA {hva_name}"))?;
-                    budget.charge(bytes_needed, "native HVA")?;
+                    budget.charge(bytes_needed, tr!(model.budget_native_hva))?;
                     Ok(HvaFile::from_bytes(bytes)?)
                 },
             )?
@@ -249,11 +250,11 @@ impl Backend {
         );
         budget.charge(
             pose_bytes(vxl.limbs.len(), 1)?,
-            "native pose validation scratch",
+            tr!(model.budget_native_pose_validation),
         )?;
         budget.charge(
             mul(frame_count, size_of::<usize>())?,
-            "native frame metadata",
+            tr!(model.budget_native_frame_metadata),
         )?;
         let hva_ref = hva.as_ref().map(|(hva, _)| hva);
         // Validate every actual pose, even when only frame zero is requested.
@@ -302,7 +303,7 @@ impl Backend {
             vpl_name,
             &vpl_source,
             &source,
-            hva_name,
+            hva_name.unwrap_or_default(),
         ]
         .into_iter()
         .try_fold(0usize, |sum, text| add(sum, text.len()))?;
@@ -312,7 +313,7 @@ impl Backend {
         )?;
         budget.charge(
             add(mul(2 * 256 * 256, 5)?, metadata)?,
-            "aircraft body and shadow retained pages",
+            tr!(model.budget_aircraft_pages),
         )?;
         let body = self.render_native_page(request, &input, limits, false, cancelled)?;
         check(cancelled)?;
@@ -361,17 +362,17 @@ impl Backend {
         check(cancelled)?;
         let rendered_frame = if shadow_only { 0 } else { request.frame };
         let params = native_raster_params_for_page(request, shadow_only);
-        let mut shadow_status = None;
+        let mut missing_shadow: Option<fn() -> &'static str> = None;
         let (sprite, rect) = if let Some(aircraft) =
             request.aircraft.as_ref().filter(|_| shadow_only)
         {
-            let reason = if aircraft.no_shadow {
-                Some("NoShadow")
+            let reason: Option<fn() -> &'static str> = if aircraft.no_shadow {
+                Some(|| "NoShadow")
             } else if aircraft.shadow_index < 0 || aircraft.shadow_index as usize >= vxl.limbs.len()
             {
-                Some("invalid ShadowIndex")
+                Some(|| tr!(model.invalid_shadow_index))
             } else if aircraft.shadow_slope >= 17 {
-                Some("unsupported shadow slope")
+                Some(|| tr!(model.unsupported_shadow_slope))
             } else {
                 None
             };
@@ -389,7 +390,6 @@ impl Backend {
             check(cancelled)?;
             match shadow.filter(|s| s.palette_indices.iter().any(|&index| index != 0)) {
                 Some(sprite) => {
-                    shadow_status = Some("shadow=present");
                     let rect = [
                         sprite.offset_x as i32,
                         sprite.offset_y as i32,
@@ -401,7 +401,7 @@ impl Backend {
                     (sprite, rect)
                 }
                 None => {
-                    shadow_status = Some(reason.unwrap_or("empty native shadow"));
+                    missing_shadow = Some(reason.unwrap_or(|| tr!(model.empty_native_shadow)));
                     (
                         vxl_raster::VxlSprite {
                             palette_indices: vec![0],
@@ -478,51 +478,69 @@ impl Backend {
         }
         let offset = [rect[0], rect[1]];
         let size = [width, height];
-        let mut view_note = format!(
-            "fixed native CPU rawprimary={name}; primary only, no companions / ART; facing={} step={}; requested UseBuffer={}; actual native buffer/direct choice is engine-owned; HVA={} frame={}/{}; VPL={vpl_name} source={vpl_source} remap_range={}..={}; HSV={:?}; native offset={offset:?} rect={rect:?}",
-            request.facing,
-            vxl_raster::voxel_facing_step(request.facing),
-            request.use_buffer,
-            hva_name,
-            request.frame,
-            frame_count,
-            vpl.first_remap,
-            vpl.last_remap,
-            request.remap,
-        );
-        if let Some(aircraft) = &request.aircraft {
-            view_note = format!(
-                "fixed native CPU aircraft static pose (not runtime); rawprimary={name}; kind={:?}; primary={} secondary={}; canonical facing={} step={}; pitch={} roll={}; body slope=0; shadow_only={} shadow frame=0 slope={} ShadowIndex={} ConsideredAircraft={} NoShadow={}; {}; requested body frame={} rendered frame={}; HVA={hva_name}; VPL={vpl_name}; no fallback; native offset={offset:?} crop_size={size:?}",
-                aircraft.kind,
-                aircraft.primary_facing,
-                aircraft.secondary_facing,
-                params.facing,
-                vxl_raster::voxel_facing_step(params.facing),
-                aircraft.pitch_radians,
-                aircraft.roll_radians,
-                shadow_only,
-                aircraft.shadow_slope,
-                aircraft.shadow_index,
-                aircraft.considered_aircraft,
-                aircraft.no_shadow,
-                match shadow_status {
-                    Some("shadow=present") => "shadow=present".to_owned(),
-                    Some(reason) => format!("shadow=none ({reason})"),
-                    None => "body only".to_owned(),
-                },
-                request.frame,
-                rendered_frame,
-            );
-        }
-        if let Some(hva) = hva_ref
-            && hva
-                .section_names
-                .iter()
-                .zip(&vxl.limbs)
-                .any(|(a, b)| !a.eq_ignore_ascii_case(&b.name))
-        {
-            view_note.push_str("; HVA section names differ; native pairs by section index");
-        }
+        let view_note = LocalizedString::new(|| {
+            let hva_name = hva_ref
+                .and(hva_name)
+                .unwrap_or_else(|| tr!(model.rigid_no_hva_bound_available));
+            let mut view_note = if let Some(aircraft) = &request.aircraft {
+                let status = match missing_shadow {
+                    Some(reason) => tr!(model.shadow_none_reason, reason = reason()),
+                    None if shadow_only => tr!(model.shadow_present).to_owned(),
+                    None => tr!(model.body).to_owned(),
+                };
+                tr!(
+                    model.fixed_native_cpu_aircraft_static_pose,
+                    name = name,
+                    kind = format!("{:?}", aircraft.kind),
+                    primary = aircraft.primary_facing,
+                    secondary = aircraft.secondary_facing,
+                    facing = params.facing,
+                    step = vxl_raster::voxel_facing_step(params.facing),
+                    pitch = aircraft.pitch_radians,
+                    roll = aircraft.roll_radians,
+                    shadow_only = shadow_only,
+                    slope = aircraft.shadow_slope,
+                    index = aircraft.shadow_index,
+                    considered = aircraft.considered_aircraft,
+                    no_shadow = aircraft.no_shadow,
+                    status = status,
+                    frame = request.frame,
+                    rendered = rendered_frame,
+                    hva = hva_name,
+                    vpl = vpl_name,
+                    offset = format!("{offset:?}"),
+                    size = format!("{size:?}")
+                )
+            } else {
+                tr!(
+                    model.fixed_native_cpu_rawprimary_name_primary,
+                    name = name,
+                    facing = request.facing,
+                    step = vxl_raster::voxel_facing_step(request.facing),
+                    use_buffer = request.use_buffer,
+                    hva = hva_name,
+                    frame = request.frame,
+                    frames = frame_count,
+                    vpl = vpl_name,
+                    source = vpl_source,
+                    first = vpl.first_remap,
+                    last = vpl.last_remap,
+                    hsv = format!("{:?}", request.remap),
+                    offset = format!("{offset:?}"),
+                    rect = format!("{rect:?}")
+                )
+            };
+            if let Some(hva) = hva_ref
+                && hva
+                    .section_names
+                    .iter()
+                    .zip(&vxl.limbs)
+                    .any(|(a, b)| !a.eq_ignore_ascii_case(&b.name))
+            {
+                view_note = tr!(model.note_hva_section_names_differ_native, note = view_note);
+            }
+            view_note
+        });
         let empty = sprite.palette_indices.iter().all(|&index| index == 0);
         let info = AssetInfo {
             name: name.into(),

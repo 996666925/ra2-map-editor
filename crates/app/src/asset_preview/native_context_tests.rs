@@ -536,11 +536,11 @@ fn context_inspector_busy_error_and_long_export_paths_do_not_reflow_controls() {
         seed_image(h.state_mut(), &ctx, 31);
         h.run();
         let buttons = [
-            tr!("生成地图快照"),
-            tr!("取消"),
-            tr!("适应视图"),
+            tr!(model.generate_map_snapshot),
+            tr!(common.cancel),
+            tr!(common.fit_view),
             "1:1",
-            tr!("导出 PNG…"),
+            tr!(common.export_png),
         ];
         let rects: Vec<_> = buttons
             .iter()

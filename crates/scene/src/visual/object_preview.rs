@@ -2,6 +2,7 @@
 use super::{DepthStyle, Draw, Surface, ViewOptions, VisualScene};
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::{assets::DecodedImage, map_sprites::HouseBlackoutSprite};
+use ra2_map_i18n::tr;
 use std::{collections::HashMap, sync::Arc};
 use vera20k_core::assets::{pal_file::Color, shp_file::ShpFile};
 
@@ -118,7 +119,7 @@ impl VisualScene {
         let template = self
             .building_activities
             .get(&owner)
-            .context("Building activity pose is unavailable for this record")?;
+            .with_context(|| tr!(placement.building_activity_pose_unavailable_record))?;
         // Bound caller-provided art before allocating remap/depth surfaces.
         for image in std::iter::once(&sprite.body).chain(sprite.shadow.iter()) {
             validate_activity_image(image)?;
@@ -144,7 +145,7 @@ impl VisualScene {
         let blackout = self
             .house_blackouts
             .get(&owner)
-            .context("House blackout pose is unavailable for this record")?;
+            .with_context(|| tr!(placement.house_blackout_pose_unavailable_record))?;
         self.preview_object(owner, Some(blackout), cancelled)
     }
 
@@ -165,7 +166,7 @@ impl VisualScene {
         crate::work::checkpoint(cancelled)?;
         ensure!(
             self.owners.contains_key(&owner),
-            "Object record is no longer present"
+            tr!(placement.object_record_no_longer_present)
         );
         // Shadows intentionally have no picking owner. The map cache records
         // every published pass for the body and separately sorted turret.
@@ -178,16 +179,19 @@ impl VisualScene {
             ranges
                 .iter()
                 .all(|range| range.start <= range.end && range.end <= self.draws.len()),
-            "Invalid object draw range"
+            tr!(placement.invalid_object_draw_range)
         );
         let mut visual = VisualScene::default();
         let alternate = if let Some(pose) = replacement {
             let record = self
                 .records
                 .get(&(owner, false))
-                .context("Missing replacement building record")?;
+                .with_context(|| tr!(placement.missing_replacement_building_record))?;
             let [_, shadow_pass, body_pass] = &record.passes;
-            ensure!(!body_pass.is_empty(), "Missing replacement building draw");
+            ensure!(
+                !body_pass.is_empty(),
+                tr!(placement.missing_replacement_building_draw)
+            );
             let (shadow, body) = pose.build(&mut visual, owner);
             Some((shadow_pass.clone(), body_pass.start, shadow, body))
         } else {
@@ -218,7 +222,7 @@ impl VisualScene {
             let source = self
                 .surfaces
                 .get(draw.surface)
-                .context("Invalid object surface")?;
+                .with_context(|| tr!(placement.invalid_object_surface))?;
             let surface = *surfaces.entry(draw.surface).or_insert_with(|| {
                 let slot = visual.surfaces.len();
                 visual.surfaces.push(Arc::clone(source));
@@ -231,7 +235,7 @@ impl VisualScene {
         }
         ensure!(
             !visual.draws.is_empty(),
-            "This record has no published appearance"
+            tr!(placement.record_no_published_appearance)
         );
         let mut bounds = egui::Rect::NOTHING;
         for draw in &visual.draws {
@@ -239,7 +243,7 @@ impl VisualScene {
             validate_surface(source)?;
             ensure!(
                 draw.position.iter().all(|value| value.is_finite()),
-                "Invalid object position"
+                tr!(placement.invalid_object_position)
             );
             bounds = bounds.union(egui::Rect::from_min_size(
                 draw.position.into(),
@@ -253,12 +257,12 @@ impl VisualScene {
                 && rect.height() > 0.
                 && rect.width() <= MAX_SIDE
                 && rect.height() <= MAX_SIDE,
-            "Object preview exceeds the 8192-pixel side limit"
+            tr!(placement.object_preview_exceeds_8192_pixel_side)
         );
         let size = [rect.width() as u32, rect.height() as u32];
         ensure!(
             u64::from(size[0]) * u64::from(size[1]) <= MAX_PIXELS,
-            "Object preview exceeds the 16-megapixel budget"
+            tr!(placement.object_preview_exceeds_16_megapixel_budget)
         );
         crate::work::checkpoint(cancelled)?;
         Ok(ObjectPreviewScene { visual, rect, size })
@@ -302,16 +306,16 @@ fn validate_surface(surface: &Surface) -> Result<()> {
     let pixels = u64::from(surface.size[0]) * u64::from(surface.size[1]);
     ensure!(
         pixels > 0 && pixels <= MAX_PIXELS,
-        "Invalid object surface dimensions"
+        tr!(placement.invalid_object_surface_dimensions)
     );
     let pixels = usize::try_from(pixels)?;
     ensure!(
         surface.rgba.len() == pixels * 4 && surface.depth.len() == pixels,
-        "Invalid object surface buffers"
+        tr!(placement.invalid_object_surface_buffers)
     );
     ensure!(
         surface.original.is_empty() || surface.original.len() == pixels * 4,
-        "Invalid object remap buffer"
+        tr!(placement.invalid_object_remap_buffer)
     );
     Ok(())
 }
@@ -325,7 +329,7 @@ fn validate_activity_image(image: &DecodedImage) -> Result<()> {
             && image.info.width <= MAX_SIDE as u32
             && image.info.height <= MAX_SIDE as u32
             && pixels <= MAX_PIXELS,
-        "Building activity image exceeds the object preview limits"
+        tr!(placement.building_activity_image_exceeds_object)
     );
     ensure!(
         image.rgba.len() as u64 == pixels * 4
@@ -334,7 +338,7 @@ fn validate_activity_image(image: &DecodedImage) -> Result<()> {
                 .model_remap_gain
                 .as_ref()
                 .is_none_or(|gain| gain.len() as u64 == pixels),
-        "Invalid building activity image buffer"
+        tr!(placement.invalid_building_activity_image_buffer)
     );
     Ok(())
 }

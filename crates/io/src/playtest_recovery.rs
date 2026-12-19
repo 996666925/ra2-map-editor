@@ -1,6 +1,7 @@
 //! Durable launch identities and exclusive controller leases.
 use crate::playtest_runtime::Runtime;
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -34,13 +35,13 @@ impl SavedLaunch {
     fn validate(&self) -> Result<()> {
         ensure!(
             self.version == 1,
-            "Unsupported playtest recovery record version"
+            tr!(playtest.unsupported_playtest_recovery_record_version)
         );
         ensure!(
             [&self.client, &self.launch_id, &self.job_id]
                 .iter()
                 .all(|value| !value.is_empty() && value.len() <= 256),
-            "Invalid saved playtest identity"
+            tr!(playtest.invalid_saved_playtest_identity)
         );
         ensure!(
             self.report_sha256.len() == 64
@@ -48,14 +49,14 @@ impl SavedLaunch {
                     .report_sha256
                     .bytes()
                     .all(|byte| byte.is_ascii_hexdigit()),
-            "Invalid saved preparation digest"
+            tr!(playtest.invalid_saved_preparation_digest)
         );
         ensure!(
             matches!(
                 self.phase.as_str(),
                 "starting" | "running" | "exited" | "failed" | "uncertain" | "unavailable"
             ),
-            "Invalid saved playtest phase"
+            tr!(playtest.invalid_saved_playtest_phase)
         );
         let agent_request = self.request["client"] == self.client
             && self.request["tool"] == "editor_playtest_launch"
@@ -71,7 +72,7 @@ impl SavedLaunch {
             && self.request["report_sha256"] == self.report_sha256;
         ensure!(
             agent_request || gui_request,
-            "Saved playtest request does not match its launch identity"
+            tr!(playtest.saved_playtest_request_does_not_match)
         );
         if let Some(runtime) = &self.runtime {
             ensure!(
@@ -79,12 +80,12 @@ impl SavedLaunch {
                     && runtime.pid > 0
                     && runtime.folder.is_absolute()
                     && runtime.engine_path.is_absolute(),
-                "Saved process identity differs from its launch"
+                tr!(playtest.saved_process_identity_differs_launch)
             );
             ensure!(
                 self.inputs["engine_sha256"] == runtime.engine_sha256
                     && self.inputs["snapshot_sha256"] == runtime.snapshot_sha256,
-                "Saved process input hashes differ from its preparation"
+                tr!(playtest.saved_process_input_hashes_differ)
             );
         }
         Ok(())
@@ -146,14 +147,14 @@ impl Tracking {
     pub fn begin(store: Store, saved: SavedLaunch) -> Result<Self> {
         ensure!(
             store.scan()?.len() < 200,
-            "Playtest record limit reached; clear finished records and check recovery before starting another game"
+            tr!(playtest.playtest_record_limit_reached_clear_finished)
         );
         let lease = store
             .try_lease(&saved.client, &saved.launch_id)?
-            .context("Another editor controls this playtest")?;
+            .context(tr!(playtest.another_editor_controls_playtest))?;
         ensure!(
             store.load(&saved.client, &saved.launch_id)?.is_none(),
-            "This launch already has a recovery record"
+            tr!(playtest.launch_recovery_record)
         );
         store.save(&lease, &saved)?;
         Ok(Self::from_saved(store, lease, saved))
@@ -181,18 +182,18 @@ impl Tracking {
     pub fn removal(&self) -> Result<Removal> {
         ensure!(
             self.is_saved(),
-            "Wait for the final playtest record to be saved"
+            tr!(playtest.wait_final_playtest_record_saved)
         );
         ensure!(
             matches!(self.saved.phase.as_str(), "exited" | "failed"),
-            "Only a finished playtest record can be cleared"
+            tr!(playtest.finished_playtest_record_cleared)
         );
         ensure!(
             self.saved
                 .runtime
                 .as_ref()
                 .is_none_or(|runtime| matches!(runtime.phase.as_str(), "exited" | "failed")),
-            "The saved process has not reached a terminal state"
+            tr!(playtest.saved_process_not_reached_terminal_state)
         );
         Ok(Removal {
             store: self.store.clone(),
@@ -215,13 +216,14 @@ impl Tracking {
         ensure!(
             self.saved.runtime.is_none()
                 && matches!(self.saved.phase.as_str(), "starting" | "uncertain"),
-            "Only an unresolved launch without a process identity can be dismissed"
+            tr!(playtest.unresolved_launch_without_process_identity)
         );
-        ensure!(self.pending.is_none(), "Wait for the pending record save");
+        ensure!(
+            self.pending.is_none(),
+            tr!(playtest.wait_pending_record_save)
+        );
         self.saved.phase = "failed".into();
-        self.saved.last_error = Some(
-            "Unresolved launch record dismissed after inspection; no process was controlled".into(),
-        );
+        self.saved.last_error = Some(tr!(playtest.unresolved_launch_record_dismissed_after).into());
         self.error = None;
         self.revision += 1;
         Ok(())
@@ -277,14 +279,14 @@ fn regular(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
         meta.is_file() && !meta.file_type().is_symlink(),
-        "Recovery path is not a regular file"
+        tr!(playtest.recovery_path_not_regular_file)
     );
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         ensure!(
             meta.file_attributes() & 0x400 == 0,
-            "Recovery path is a link"
+            tr!(playtest.recovery_path_link)
         );
     }
     Ok(())
@@ -339,10 +341,8 @@ impl Store {
                         Ok(crate::playtest_runtime::Recovery::Missing) => {
                             runtime.phase = "exited".into();
                             runtime.exit_code = None;
-                            runtime.last_error = Some(
-                                "The saved process is no longer present; exit code is unknown"
-                                    .into(),
-                            );
+                            runtime.last_error =
+                                Some(tr!(playtest.saved_process_no_longer_present_exit).into());
                             status = "exited".into();
                         }
                         Err(problem) => {
@@ -354,16 +354,16 @@ impl Store {
                     {
                         let _ = runtime;
                         status = "unavailable".into();
-                        error = Some("Process recovery is not supported on this platform".into());
+                        error = Some(tr!(playtest.process_recovery_not_supported_platform).into());
                     }
                 } else {
                     status = "uncertain".into();
-                    error = Some("The editor stopped before a process identity was saved; inspect this launch before starting another".into());
+                    error = Some(tr!(playtest.editor_stopped_before_process_identity_saved).into());
                 }
             }
             let original = self
                 .load(&saved.client, &saved.launch_id)?
-                .context("Saved launch disappeared while leased")?;
+                .context(tr!(playtest.saved_launch_disappeared_leased))?;
             let mut tracking = Tracking::from_saved(self.clone(), lease, original);
             if let Some(runtime) = &saved.runtime
                 && status != "unavailable"
@@ -415,14 +415,14 @@ impl Store {
             .read_to_end(&mut bytes)?;
         ensure!(
             bytes.len() as u64 <= RECORD_LIMIT,
-            "Playtest recovery record exceeds 8 MiB"
+            tr!(playtest.playtest_recovery_record_exceeds_8_mi)
         );
         let saved: SavedLaunch =
-            serde_json::from_slice(&bytes).context("Read playtest recovery record")?;
+            serde_json::from_slice(&bytes).context(tr!(playtest.read_playtest_recovery_record))?;
         saved.validate()?;
         ensure!(
             path == self.path(&saved.client, &saved.launch_id),
-            "Recovery file name differs from its saved identity"
+            tr!(playtest.recovery_file_name_differs_saved_identity)
         );
         Ok((saved, bytes.len() as u64))
     }
@@ -439,19 +439,19 @@ impl Store {
         ensure!(
             lease.key == key(&saved.client, &saved.launch_id)
                 && lease.root == self.root.canonicalize()?,
-            "Controller lease belongs to another launch/store"
+            tr!(playtest.controller_lease_belongs_another_launch)
         );
         if let Some(previous) = self.load(&saved.client, &saved.launch_id)? {
             ensure!(
                 previous.request == saved.request && previous.inputs == saved.inputs,
-                "Saved launch inputs or original request changed"
+                tr!(playtest.saved_launch_inputs_original_request_changed)
             );
         }
         fs::create_dir_all(&self.root)?;
         let bytes = serde_json::to_vec(saved)?;
         ensure!(
             bytes.len() as u64 <= RECORD_LIMIT,
-            "Playtest recovery record exceeds 8 MiB"
+            tr!(playtest.playtest_recovery_record_exceeds_8_mi)
         );
         let mut temporary = tempfile::NamedTempFile::new_in(&self.root)?;
         temporary.write_all(&bytes)?;
@@ -474,7 +474,7 @@ impl Store {
         for entry in entries {
             ensure!(
                 started.elapsed() < Duration::from_secs(8),
-                "Playtest recovery scan exceeded 8 seconds"
+                tr!(playtest.playtest_recovery_scan_exceeded_8_seconds)
             );
             let path = entry?.path();
             if path.extension().is_none_or(|value| value != "json") {
@@ -482,15 +482,15 @@ impl Store {
             }
             ensure!(
                 result.len() < 256,
-                "More than 256 playtest recovery records require inspection"
+                tr!(playtest.more_than_256_playtest_recovery_records)
             );
-            let (saved, size) = self
-                .read_path(&path)
-                .with_context(|| format!("Inspect playtest record {}", path.display()))?;
+            let (saved, size) = self.read_path(&path).with_context(|| {
+                tr!(playtest.inspect_playtest_record_path, path = path.display())
+            })?;
             bytes += size;
             ensure!(
                 bytes <= SCAN_LIMIT,
-                "Playtest recovery records exceed 32 MiB"
+                tr!(playtest.playtest_recovery_records_exceed_32_mi)
             );
             result.push(saved);
         }
@@ -501,18 +501,18 @@ impl Store {
         ensure!(
             lease.key == key(&saved.client, &saved.launch_id)
                 && lease.root == self.root.canonicalize()?,
-            "Controller lease belongs to another launch/store"
+            tr!(playtest.controller_lease_belongs_another_launch)
         );
         let actual = self
             .load(&saved.client, &saved.launch_id)?
-            .context("Saved launch no longer exists")?;
+            .context(tr!(playtest.saved_launch_no_longer_exists))?;
         ensure!(
             matches!(actual.phase.as_str(), "exited" | "failed"),
-            "A running or unresolved launch cannot be removed"
+            tr!(playtest.running_unresolved_launch_cannot_removed)
         );
         ensure!(
             serde_json::to_value(&actual)? == serde_json::to_value(saved)?,
-            "The saved playtest record changed before cleanup"
+            tr!(playtest.saved_playtest_record_changed_before_cleanup)
         );
         fs::remove_file(self.path(&saved.client, &saved.launch_id))?;
         // Keep the lease inode so another controller can never lock a replacement

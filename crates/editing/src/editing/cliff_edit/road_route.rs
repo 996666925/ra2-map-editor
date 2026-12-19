@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Eq)]
 struct Key {
+    language: crate::i18n::Language,
     document: u64,
     palette: usize,
     state: u64,
@@ -93,6 +94,7 @@ impl Draft {
         mirror: road_tools::RoadMirror<'_>,
     ) -> std::result::Result<Arc<PlateauPlan>, String> {
         let key = Key {
+            language: crate::i18n::selected_language(),
             document: doc.id,
             palette: Arc::as_ptr(&scene.palette) as usize,
             state: doc.edit_revision(),
@@ -120,7 +122,7 @@ impl Draft {
         let result = if vertices.last() == Some(&end) {
             self.confirmed
                 .last()
-                .ok_or_else(|| tr!("连续道路至少需要两个不同的点").to_owned())?
+                .ok_or_else(|| tr!(terrain.road_route_needs_least_two_distinct).to_owned())?
         } else {
             if self.hover.as_ref().is_none_or(|(at, _)| *at != end) {
                 self.hover = Some((

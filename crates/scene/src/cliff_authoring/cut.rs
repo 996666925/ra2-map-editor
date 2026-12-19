@@ -8,6 +8,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue};
+use ra2_map_i18n::tr;
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
@@ -20,7 +21,10 @@ pub(super) fn rectangle(
     selection: BTreeSet<Cell>,
     base: u8,
 ) -> Result<PlateauPlan> {
-    ensure!(!selection.is_empty(), "请先绘制高台区域");
+    ensure!(
+        !selection.is_empty(),
+        tr!(landscape.draw_plateau_area_first)
+    );
 
     // A rectangular cut is deliberately limited to the picked tier. Cutting
     // through an upper terrace would leave its wall unsupported, so reject the
@@ -32,9 +36,11 @@ pub(super) fn rectangle(
             .or_else(|| terrain.level.checked_sub(4));
         ensure!(
             !tier.is_some_and(|tier| tier > base),
-            "一次只能切除一层；选区包含上层悬崖或高台（{},{}），请缩小选区",
-            at[0],
-            at[1]
+            tr!(
+                landscape.one_level_cut_time_reduce_selection,
+                x = at[0],
+                y = at[1]
+            )
         );
     }
 
@@ -75,7 +81,7 @@ fn validate_output(doc: &MapDocument, scene: &MapScene, plan: &PlateauPlan) -> R
                     base,
                     &mut BTreeSet::new(),
                 )
-                .context("切割会留下不完整的悬崖模板")?;
+                .with_context(|| tr!(landscape.cutting_here_leave_incomplete_cliff_template))?;
             }
             if cell != at {
                 continue;
@@ -98,11 +104,13 @@ fn validate_output(doc: &MapDocument, scene: &MapScene, plan: &PlateauPlan) -> R
                 let old_other = value(doc, scene, next);
                 ensure!(
                     old == terrain && old_other == other,
-                    "切割会留下未封闭的高度断层（{},{} 至 {},{}）",
-                    cell[0],
-                    cell[1],
-                    next[0],
-                    next[1]
+                    tr!(
+                        landscape.cutting_here_leave_gap_cliff_between,
+                        x = cell[0],
+                        y = cell[1],
+                        next_x = next[0],
+                        next_y = next[1]
+                    )
                 );
             }
         }
@@ -143,7 +151,10 @@ impl CliffCut {
     /// Find the first wall crossed by the segment between the two cell centers.
     pub fn first_wall(doc: &MapDocument, scene: &MapScene, start: Cell, end: Cell) -> Result<Cell> {
         cliff_tools::validate_polyline_coords(doc, &[start, end])?;
-        ensure!(start != end, "切线需要两个不同的点");
+        ensure!(
+            start != end,
+            tr!(landscape.cut_line_needs_two_different_points)
+        );
         let [dx, dy] = [0, 1].map(|axis| i32::from(end[axis]) - i32::from(start[axis]));
         let (mut next_x, mut next_y) = (1, 1);
         let mut at = start;
@@ -166,13 +177,13 @@ impl CliffCut {
                 next_y += 2;
             }
         }
-        anyhow::bail!("切线尚未穿过悬崖，请把第二点往高台方向移")
+        anyhow::bail!(tr!(landscape.move_second_point_toward_plateau_until))
     }
 
     pub fn select(doc: &MapDocument, scene: &MapScene, start: Cell) -> Result<Self> {
         doc.check_cell(start)?;
         let picked = value(doc, scene, start);
-        let message = "未找到可削切的连通高台";
+        let message = tr!(landscape.no_connected_plateau_cut_found);
         let base = cliff(scene, picked, start)
             .map(|(_, _, base)| base)
             .or_else(|| picked.level.checked_sub(4))
@@ -222,12 +233,15 @@ impl CliffCut {
         target: Option<u8>,
     ) -> Result<PlateauPlan> {
         cliff_tools::validate_polyline_coords(doc, &[start, end])?;
-        ensure!(start != end, "切线需要两个不同的点");
+        ensure!(
+            start != end,
+            tr!(landscape.cut_line_needs_two_different_points)
+        );
         let base = self.base;
         let target = target.unwrap_or(base);
         ensure!(
             (base..base + 4).contains(&target),
-            "目标高度须在崖脚与崖顶之间，并低于崖顶"
+            tr!(landscape.target_above_cliff_base_below_top)
         );
         let removed: BTreeSet<_> = self
             .core
@@ -235,10 +249,13 @@ impl CliffCut {
             .copied()
             .filter(|&at| side.contains(start, end, at))
             .collect();
-        ensure!(!removed.is_empty(), "切线选中一侧没有可削切的高地");
+        ensure!(
+            !removed.is_empty(),
+            tr!(landscape.there_no_plateau_cut_side_line)
+        );
         ensure!(
             self.entrance.is_disjoint(&removed),
-            "削切区域触及已有坡道或桥头，请移开切线"
+            tr!(landscape.cut_reaches_existing_ramp_bridgehead_move)
         );
         let kept = self.core.difference(&removed).copied().collect();
         let blocked: BTreeMap<_, _> = self
@@ -269,11 +286,11 @@ impl CliffCut {
                 tile(scene, old.tile)
                     .and_then(|id| crate::coastal_cliffs::piece(scene, id))
                     .is_none(),
-                "削切会触及另一组悬崖，请移开切线"
+                tr!(landscape.cut_reaches_another_cliff_move_cut)
             );
             ensure!(
                 geometry(scene, old).is_none_or(|slope| slope == 0),
-                "削切区域触及已有坡道，请移开切线"
+                tr!(landscape.cut_reaches_existing_slope_move_cut)
             );
         }
         if target > base {
@@ -414,7 +431,10 @@ fn grade_floor(
     plan: &mut PlateauPlan,
     target: u8,
 ) -> Result<()> {
-    let ids = scene.palette.tile_ids.context("当前环境没有地形配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.no_terrain_configuration_theater))?;
     let base = plan.base;
     let after = |at| {
         plan.edits
@@ -430,7 +450,7 @@ fn grade_floor(
             v.level == base && cliff(scene, v, at).is_none()
         })
         .collect();
-    let narrow = "削切区域过窄，无法衔接中间高度，请移动切线或削到崖脚";
+    let narrow = tr!(landscape.cut_too_narrow_intermediate_height_move);
     let first = *domain.first().context(narrow)?;
     let (min, max) = domain.iter().fold((first, first), |(lo, hi), &[x, y]| {
         ([lo[0].min(x), lo[1].min(y)], [hi[0].max(x), hi[1].max(y)])
@@ -475,7 +495,7 @@ fn grade_floor(
                 let height = level.saturating_add(pattern[j]);
                 ensure!(
                     (base..=base + 4).contains(&height),
-                    "削切无法衔接周围的不同高度地形"
+                    tr!(landscape.cut_cannot_connect_different_heights)
                 );
                 let vertex = cell + corner_offsets[i];
                 if bounds[vertex][0] == bounds[vertex][1] {
@@ -523,16 +543,19 @@ fn grade_floor(
             has_floor |= level == target;
             TerrainValue { level, ..floor }
         } else {
-            ensure!(ids.ramp_base >= 0, "当前环境没有可用的坡面模板");
+            ensure!(
+                ids.ramp_base >= 0,
+                tr!(landscape.theater_no_usable_slope_templates)
+            );
             let id = u16::try_from(ids.ramp_base + slope as i32 - 1)?;
             let patch = stamp(doc, scene, id, at, level)?;
             let next = *patch
                 .get(&at)
                 .filter(|_| patch.len() == 1)
-                .context("坡面资源缺失，未修改地图")?;
+                .with_context(|| tr!(landscape.slope_assets_missing_map_left_intact))?;
             ensure!(
                 geometry(scene, next) == Some(slope as u8),
-                "坡面资源缺失，未修改地图"
+                tr!(landscape.slope_assets_missing_map_left_intact)
             );
             next
         };

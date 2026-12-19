@@ -704,7 +704,7 @@ fn game_dollar_include_prefix_reserves_copy_growth_before_core_load() {
     let error = reserves
         .source("child.ini", child, true, &mut budget, &|| false)
         .unwrap_err();
-    assert!(format!("{error:#}").contains("GameModel ART $Inherits memory reserve"));
+    assert!(format!("{error:#}").contains(tr!(model.budget_game_inherits_memory)));
     assert_eq!(reserves.directive_bytes, first);
     let mut fresh = ArtReservations::default();
     let mut fresh_budget = test_budget();
@@ -940,7 +940,7 @@ fn game_ares_header_memory_reserve_grows_at_each_prefix() {
         .unwrap_err();
     let diagnostic = format!("{error:#}");
     assert!(
-        diagnostic.contains("Ares header inheritance memory reserve"),
+        diagnostic.contains(tr!(model.budget_game_ares_inheritance)),
         "{diagnostic}"
     );
     assert_eq!(
@@ -1446,6 +1446,7 @@ fn game_animation_envelopes_stay_raw_when_modelsize_changes() {
 
 #[test]
 fn game_bad_light_input_falls_back_locally_but_source_budget_aborts() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture(b"[Tank]\nModel=unit.glb\nModelSize=256\n");
     write(&fixture, "VOXELS.VPL", [0u8; 2]);
     fs::remove_file(fixture.0.join("unittem.pal")).unwrap();
@@ -1462,13 +1463,13 @@ fn game_bad_light_input_falls_back_locally_but_source_budget_aborts() {
         model
             .warnings
             .iter()
-            .any(|w| w.contains("invalid VOXELS.VPL"))
+            .any(|w| w.to_string().contains("invalid VOXELS.VPL"))
     );
     assert!(
         model
             .warnings
             .iter()
-            .any(|w| w.contains("missing unittem.pal"))
+            .any(|w| w.to_string().contains("missing unittem.pal"))
     );
     assert!(
         model
@@ -1505,7 +1506,7 @@ fn game_mid_art_cancel_and_cumulative_budget_refusal_allow_clean_retry() {
     let error = backend
         .decode_game_model_scene3d(&selection(None), &|| false)
         .unwrap_err();
-    assert!(format!("{error:#}").contains("GameModel production ArtRegistry reserve"));
+    assert!(format!("{error:#}").contains(tr!(model.budget_game_art_registry)));
     backend.limits = original_limits;
     let scene = backend
         .decode_game_model_scene3d(&selection(None), &|| false)
@@ -1526,6 +1527,7 @@ fn game_mid_art_cancel_and_cumulative_budget_refusal_allow_clean_retry() {
 
 #[test]
 fn game_ares_missing_include_warns_and_later_include_still_applies() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture(b"[#include]\n0=missing.ini\n1=present.ini\n");
     write(
         &fixture,
@@ -1537,16 +1539,31 @@ fn game_ares_missing_include_warns_and_later_include_still_applies() {
         .unwrap();
     let model = scene.model.as_ref().unwrap();
     assert_eq!(model.game.as_ref().unwrap().declaration.size, 339);
-    assert!(scene.warnings.iter().any(|warning| {
-        warning.contains("static bottom shadow projection")
-            && warning.contains("terrain depth sorting")
-    }));
     assert!(
         scene
             .warnings
             .iter()
-            .any(|warning| warning.contains("IncludeMissing") && warning.contains("missing.ini"))
+            .map(ToString::to_string)
+            .any(|warning| {
+                warning.contains("static bottom shadow projection")
+                    && warning.contains("terrain depth sorting")
+            })
     );
+    let diagnostic = scene
+        .warnings
+        .iter()
+        .find(|warning| warning.to_string().contains("IncludeMissing"))
+        .unwrap();
+    let original = diagnostic.to_string();
+    assert!(original.contains("missing.ini"));
+    let _chinese = ra2_map_i18n::enter(ra2_map_i18n::Language::Chinese);
+    assert!(
+        scene
+            .warnings
+            .iter()
+            .any(|warning| warning.to_string().contains("静态底部阴影投影"))
+    );
+    assert_eq!(diagnostic.to_string(), original);
     assert!(
         scene
             .dependencies
@@ -1836,7 +1853,7 @@ fn game_model_sidecar_open_shares_art_and_model_budget_with_raw_glb() {
         .decode_game_model_scene3d(&selection(None), &|| false)
         .unwrap_err();
     assert!(
-        format!("{error:#}").contains("isolated Open peak"),
+        format!("{error:#}").contains(tr!(model.budget_glb_sidecar_open)),
         "{error:#}"
     );
     assert_eq!(factory.counts(), [1, 1, 1]);

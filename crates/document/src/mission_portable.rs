@@ -4,6 +4,7 @@
 //! in the destination. Import leaves one pending transaction for the caller to commit.
 use super::{Kind, MapDocument, identifier, ids, schema};
 use anyhow::{Context, Result, bail, ensure};
+use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -159,7 +160,7 @@ fn normalized(kind: PortableKind, id: &str) -> String {
 }
 fn token(bytes: &[u8]) -> Result<&str> {
     Ok(std::str::from_utf8(bytes)
-        .context("reference is not UTF-8")?
+        .context(tr!(mission.reference_not_utf_8))?
         .trim())
 }
 fn absent(value: &str) -> bool {
@@ -186,13 +187,13 @@ fn add(
         if k == PortableKind::Variable {
             ensure!(
                 id.parse::<u32>().is_ok_and(|n| n < 100),
-                "invalid local variable"
+                tr!(mission.invalid_local_variable)
             );
         } else if local(k) {
             identifier(id)?;
             ensure!(
                 id.len() >= 3,
-                "ordinal/short local references cannot be exported"
+                tr!(mission.ordinal_short_local_references_cannot)
             );
         }
     }
@@ -229,19 +230,27 @@ fn parameter(
         P::Theme => Some(ExternalKind::Resource {
             name: "theme".into(),
         }),
-        P::Cell128 => bail!("absolute cell operands are not portable; use a waypoint"),
-        P::Integer { min, max, unit } => {
-            // These schemas explicitly describe engine-array ordinals, sometimes packed
-            // with flags. Treating them as ordinary numbers silently binds another type.
+        P::Cell128 => bail!(tr!(mission.absolute_cell_operands_not_portable_use)),
+        P::Integer {
+            min,
+            max,
+            unit,
+            portable,
+        } => {
             ensure!(
-                !unit.contains("序号")
-                    && !unit.contains("索引")
-                    && !unit.contains("打包")
-                    && !unit.contains("数组"),
-                "opaque engine-array operand cannot be safely remapped: {unit}"
+                portable,
+                tr!(
+                    mission.opaque_engine_array_operand_cannot_safely,
+                    unit = ra2_map_i18n::text(unit)
+                )
             );
-            let n: i32 = token(value)?.parse().context("invalid integer operand")?;
-            ensure!((min..=max).contains(&n), "integer operand out of range");
+            let n: i32 = token(value)?
+                .parse()
+                .context(tr!(mission.invalid_integer_operand))?;
+            ensure!(
+                (min..=max).contains(&n),
+                tr!(mission.integer_operand_out_range)
+            );
             None
         }
     };
@@ -265,14 +274,14 @@ fn edges(node: &Node) -> Result<Vec<Edge>> {
                 "Triggers" => {
                     ensure!(
                         c.len() == 8 && c.iter().all(|v| !v.trim_ascii().is_empty()),
-                        "unsupported trigger header"
+                        tr!(mission.unsupported_trigger_header)
                     );
                     add(&mut out, i, 0, c[0], mission(PortableKind::House))?;
                     add(&mut out, i, 1, c[1], mission(PortableKind::Trigger))?;
                     for value in &c[3..] {
                         token(value)?
                             .parse::<i32>()
-                            .context("invalid trigger flag")?;
+                            .context(tr!(mission.invalid_trigger_flag))?;
                     }
                 }
                 "Events" | "Actions" => {
@@ -284,17 +293,17 @@ fn edges(node: &Node) -> Result<Vec<Edge>> {
                     for row in rows {
                         let opcode: i32 = row[0].parse()?;
                         let s = schema::opcode(event, opcode)
-                            .context("unknown/opaque trigger opcode")?;
+                            .context(tr!(mission.unknown_opaque_trigger_opcode))?;
                         ensure!(
                             !(matches!(opcode, 40 | 148) && !event),
-                            "absolute rectangle/opaque EVA ordinal cannot be exported"
+                            tr!(mission.absolute_rectangle_opaque_eva_ordinal_cannot)
                         );
                         ensure!(
                             row[1].parse::<i32>()? == s.parameter_type,
-                            "unsupported parameter type"
+                            tr!(mission.unsupported_parameter_type)
                         );
                         for p in s.parameters {
-                            ensure!(p.index < row.len(), "missing operand");
+                            ensure!(p.index < row.len(), tr!(mission.missing_operand));
                             if !event && matches!(opcode, 84 | 149) && p.index == 2 {
                                 add(
                                     &mut out,
@@ -318,29 +327,29 @@ fn edges(node: &Node) -> Result<Vec<Edge>> {
                         start += row.len();
                     }
                 }
-                _ => bail!("invalid trigger field"),
+                _ => bail!(tr!(mission.invalid_trigger_field)),
             },
             PortableKind::Tag => {
                 ensure!(
                     field.name == "Tags"
                         && c.len() == 3
                         && c.iter().all(|v| !v.trim_ascii().is_empty()),
-                    "invalid tag"
+                    tr!(mission.invalid_tag)
                 );
                 token(c[0])?
                     .parse::<u32>()
-                    .context("invalid tag repeat mode")?;
+                    .context(tr!(mission.invalid_tag_repeat_mode))?;
                 add(&mut out, i, 2, c[2], mission(PortableKind::Trigger))?;
-                ensure!(!absent(token(c[2])?), "tag is missing its trigger");
+                ensure!(!absent(token(c[2])?), tr!(mission.tag_missing_trigger));
             }
             PortableKind::Variable => {
                 ensure!(
                     field.name == "VariableNames" && c.len() == 2,
-                    "invalid variable"
+                    tr!(mission.invalid_variable)
                 );
                 token(c[1])?
                     .parse::<i32>()
-                    .context("invalid variable value")?;
+                    .context(tr!(mission.invalid_variable_value))?;
             }
             PortableKind::Team => {
                 let target = match field.name.as_str() {
@@ -381,10 +390,13 @@ fn edges(node: &Node) -> Result<Vec<Edge>> {
                     | "IonImmune"
                     | "TransportsReturnOnUnload"
                     | "Loadable" => None,
-                    _ => bail!("opaque TeamType field: {}", field.name),
+                    _ => bail!(tr!(
+                        mission.opaque_team_type_field_field,
+                        field = field.name
+                    )),
                 };
                 if let Some(target) = target {
-                    ensure!(c.len() == 1, "invalid team reference");
+                    ensure!(c.len() == 1, tr!(mission.invalid_team_reference));
                     add(&mut out, i, 0, c[0], target)?;
                 }
             }
@@ -406,16 +418,16 @@ fn edges(node: &Node) -> Result<Vec<Edge>> {
                 let index: usize = field
                     .name
                     .parse()
-                    .context("opaque script/taskforce field")?;
+                    .context(tr!(mission.opaque_script_taskforce_field))?;
                 let limit = if kind == PortableKind::Script { 50 } else { 6 };
                 ensure!(
                     index < limit && field.name == index.to_string() && c.len() == 2,
-                    "invalid script/taskforce row"
+                    tr!(mission.invalid_script_taskforce_row)
                 );
                 if kind == PortableKind::TaskForce {
                     ensure!(
                         token(c[0])?.parse::<i32>().is_ok_and(|n| n > 0),
-                        "invalid unit count"
+                        tr!(mission.invalid_unit_count)
                     );
                     add(
                         &mut out,
@@ -428,7 +440,8 @@ fn edges(node: &Node) -> Result<Vec<Edge>> {
                     )?;
                 } else {
                     let opcode: i32 = token(c[0])?.parse()?;
-                    let s = schema::scripts::opcode(opcode).context("opaque script opcode")?;
+                    let s = schema::scripts::opcode(opcode)
+                        .context(tr!(mission.opaque_script_opcode))?;
                     for p in s.parameters {
                         // The shared Script schema exposes 39/40 as integers, but these
                         // operands are local-variable slots, not scalar quantities.
@@ -441,7 +454,7 @@ fn edges(node: &Node) -> Result<Vec<Edge>> {
                     }
                 }
             }
-            _ => bail!("nonportable node kind"),
+            _ => bail!(tr!(mission.nonportable_node_kind)),
         }
     }
     Ok(out)
@@ -467,8 +480,8 @@ impl Package {
         self.version
     }
     pub fn export(doc: &MapDocument, trigger: &str) -> Result<Self> {
-        let root =
-            find_source(doc, PortableKind::Trigger, trigger)?.context("root trigger missing")?;
+        let root = find_source(doc, PortableKind::Trigger, trigger)?
+            .context(tr!(mission.root_trigger_missing))?;
         let mut package = Self {
             version: VERSION,
             ares: doc.base.reads_ares,
@@ -481,7 +494,7 @@ impl Package {
             if !seen.insert((kind, normalized(kind, &id))) {
                 continue;
             }
-            ensure!(seen.len() <= MAX_NODES, "too many package nodes");
+            ensure!(seen.len() <= MAX_NODES, tr!(mission.too_many_package_nodes));
             let node = read_node(doc, kind, &id)?;
             for edge in edges(&node)? {
                 if let ExternalKind::Mission(k) = edge.target.kind
@@ -492,7 +505,7 @@ impl Package {
                     } else {
                         ensure!(
                             k != PortableKind::Variable,
-                            "referenced local variable missing"
+                            tr!(mission.referenced_local_variable_missing)
                         );
                     }
                 }
@@ -517,56 +530,66 @@ impl Package {
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         self.validate()?;
         let bytes = serde_json::to_vec(self)?;
-        ensure!(bytes.len() <= MAX_BYTES, "package exceeds size limit");
+        ensure!(
+            bytes.len() <= MAX_BYTES,
+            tr!(mission.package_exceeds_size_limit)
+        );
         Ok(bytes)
     }
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        ensure!(bytes.len() <= MAX_BYTES, "package exceeds size limit");
-        let package: Self = serde_json::from_slice(bytes).context("invalid portable JSON")?;
+        ensure!(
+            bytes.len() <= MAX_BYTES,
+            tr!(mission.package_exceeds_size_limit)
+        );
+        let package: Self =
+            serde_json::from_slice(bytes).context(tr!(mission.invalid_portable_json))?;
         package.validate()?;
         Ok(package)
     }
     fn validate(&self) -> Result<()> {
-        ensure!(self.version == VERSION, "unsupported package version");
+        ensure!(
+            self.version == VERSION,
+            tr!(mission.unsupported_package_version)
+        );
         ensure!(
             !self.nodes.is_empty() && self.nodes.len() <= MAX_NODES,
-            "invalid node count"
+            tr!(mission.invalid_node_count)
         );
         let mut seen = BTreeSet::new();
         let mut size = 0usize;
         for node in &self.nodes {
-            ensure!(local(node.kind), "nonportable node kind");
+            ensure!(local(node.kind), tr!(mission.nonportable_node_kind));
             identifier(&node.id)?;
             if node.kind == PortableKind::Variable {
                 ensure!(
                     node.id.parse::<u32>().is_ok_and(|n| n < 100),
-                    "invalid variable slot"
+                    tr!(mission.invalid_variable_slot)
                 );
             } else {
-                ensure!(node.id.len() >= 3, "invalid node ID");
+                ensure!(node.id.len() >= 3, tr!(mission.invalid_node_id));
             }
             ensure!(
                 seen.insert((node.kind, normalized(node.kind, &node.id))),
-                "duplicate node ID"
+                tr!(mission.duplicate_node_id)
             );
             ensure!(
                 !node.fields.is_empty() && node.fields.len() <= MAX_FIELDS,
-                "invalid field count"
+                tr!(mission.invalid_field_count)
             );
             let mut names = BTreeSet::new();
             for field in &node.fields {
                 ensure!(
                     names.insert(field.name.to_ascii_lowercase()),
-                    "duplicate field"
+                    tr!(mission.duplicate_field)
                 );
                 crate::ini_edit::validate_target("PORTABLE", &field.name)?;
                 ensure!(
                     field.value.len() <= MAX_VALUE
                         && !field.value.iter().any(|b| matches!(b, 0 | b'\n' | b'\r')),
-                    "unsafe/oversized field bytes"
+                    tr!(mission.unsafe_oversized_field_bytes)
                 );
                 size += field.value.len() + field.name.len();
-                ensure!(size <= MAX_BYTES, "package exceeds size limit");
+                ensure!(size <= MAX_BYTES, tr!(mission.package_exceeds_size_limit));
             }
             let required: &[&str] = match node.kind {
                 PortableKind::Trigger => &["Triggers", "Events", "Actions"],
@@ -580,7 +603,7 @@ impl Package {
                 required
                     .iter()
                     .all(|k| node.fields.iter().any(|f| f.name == *k)),
-                "required field missing"
+                tr!(mission.required_field_missing)
             );
             edges(node)?;
             if matches!(node.kind, PortableKind::Script | PortableKind::TaskForce) {
@@ -591,7 +614,7 @@ impl Package {
                     .collect();
                 ensure!(
                     rows.iter().copied().eq(0..rows.len()),
-                    "noncontiguous script/taskforce rows"
+                    tr!(mission.noncontiguous_script_taskforce_rows)
                 );
             }
         }
@@ -600,7 +623,7 @@ impl Package {
                 PortableKind::Trigger,
                 normalized(PortableKind::Trigger, &self.root)
             )),
-            "root missing"
+            tr!(mission.root_missing)
         );
         // A malicious payload cannot smuggle disconnected records into a legitimate package.
         let mut reached = BTreeSet::new();
@@ -625,7 +648,7 @@ impl Package {
                     } else {
                         ensure!(
                             k != PortableKind::Variable,
-                            "local variable definition missing"
+                            tr!(mission.local_variable_definition_missing)
                         );
                     }
                 }
@@ -641,14 +664,17 @@ impl Package {
                 }
             }
         }
-        ensure!(reached.len() == seen.len(), "disconnected package records");
+        ensure!(
+            reached.len() == seen.len(),
+            tr!(mission.disconnected_package_records)
+        );
         Ok(())
     }
     pub fn preview(&self, doc: &MapDocument, options: &Options) -> Result<Preview> {
         self.validate()?;
         ensure!(
             self.ares == doc.base.reads_ares,
-            "source/destination INI dialect differs"
+            tr!(mission.source_destination_ini_dialect_differs)
         );
         let mut reserved = occupied(doc);
         for kind in [Kind::Team, Kind::Script, Kind::TaskForce, Kind::AiTrigger] {
@@ -666,14 +692,14 @@ impl Package {
             let target = if node.kind == PortableKind::Variable {
                 let slot = (0..100)
                     .find(|n| !variables.contains(n))
-                    .context("no free local variable slots")?;
+                    .context(tr!(mission.no_free_local_variable_slots))?;
                 variables.insert(slot);
                 slot.to_string()
             } else {
                 let target = (1u32..=1_000_000)
                     .map(|n| format!("PKG{n:07}"))
                     .find(|id| !reserved.contains(&id.to_ascii_uppercase()))
-                    .context("no free package IDs")?;
+                    .context(tr!(mission.no_free_package_ids))?;
                 reserved.insert(target.to_ascii_uppercase());
                 target
             };
@@ -722,10 +748,9 @@ impl Package {
             .map(|requirement| RequirementIssue {
                 requirement: requirement.clone(),
                 message: if options.remaps.contains_key(requirement) {
-                    "Selected target is invalid or missing in the destination".into()
+                    tr!(mission.selected_target_invalid_missing_destination).into()
                 } else {
-                    "Explicit target selection is required (same-name objects are not trusted)"
-                        .into()
+                    tr!(mission.explicit_target_selection_required_same_name).into()
                 },
             })
             .collect();
@@ -741,8 +766,10 @@ impl Package {
         let preview = self.preview(doc, options)?;
         ensure!(
             preview.unresolved.is_empty(),
-            "unresolved external requirements: {:?}",
-            preview.unresolved
+            tr!(
+                mission.unresolved_external_requirements,
+                requirements = format!("{:?}", preview.unresolved)
+            )
         );
         doc.atomic(|doc| {
             for (node, allocation) in self.nodes.iter().zip(&preview.allocations) {
@@ -758,7 +785,7 @@ impl Package {
                     let replacement = internal
                         .map(|a| &a.target)
                         .or_else(|| options.remaps.get(&edge.target))
-                        .context("missing remap")?;
+                        .context(tr!(mission.missing_remap))?;
                     let field = &mut fields[edge.field];
                     let mut c: Vec<Vec<u8>> = columns(&field.value)
                         .into_iter()
@@ -797,7 +824,7 @@ fn find_source(doc: &MapDocument, kind: PortableKind, id: &str) -> Result<Option
             found.push(candidate);
         }
     }
-    ensure!(found.len() <= 1, "ambiguous source ID");
+    ensure!(found.len() <= 1, tr!(mission.ambiguous_source_id));
     Ok(found.into_iter().next())
 }
 fn read_node(doc: &MapDocument, kind: PortableKind, id: &str) -> Result<Node> {
@@ -823,7 +850,7 @@ fn read_node(doc: &MapDocument, kind: PortableKind, id: &str) -> Result<Node> {
                         .starts_with(b"[")
             })
             .count();
-        ensure!(bodies <= 1, "duplicate source section");
+        ensure!(bodies <= 1, tr!(mission.duplicate_source_section));
         let entries = doc.physical_ini_entries(section);
         let mut seen = BTreeSet::new();
         for (_, key, value) in entries {
@@ -832,7 +859,7 @@ fn read_node(doc: &MapDocument, kind: PortableKind, id: &str) -> Result<Node> {
             }
             ensure!(
                 seen.insert(key.to_ascii_uppercase()),
-                "duplicate source field"
+                tr!(mission.duplicate_source_field)
             );
             fields.push(Field {
                 name: if k.section_definition() {
@@ -871,37 +898,46 @@ fn occupied(doc: &MapDocument) -> BTreeSet<String> {
 fn variable_slots(doc: &MapDocument) -> Result<BTreeSet<u32>> {
     let mut out = BTreeSet::new();
     for (_, key, _) in doc.ini_entries("VariableNames") {
-        let n: u32 = key.parse().context("ambiguous destination variable slot")?;
-        ensure!(n < 100 && out.insert(n), "ambiguous destination variables");
+        let n: u32 = key
+            .parse()
+            .context(tr!(mission.ambiguous_destination_variable_slot))?;
+        ensure!(
+            n < 100 && out.insert(n),
+            tr!(mission.ambiguous_destination_variables)
+        );
     }
     // Reserve referenced-but-undefined slots too: importing must not give existing
     // destination logic a new meaning merely by filling a formerly empty slot.
     for id in ids(doc, Kind::Trigger) {
         for (section, event) in [("Events", true), ("Actions", false)] {
             let rows = super::decode_list(&doc.ini_text(section, &id), event)
-                .context("cannot establish destination variable usage")?;
+                .context(tr!(mission.cannot_establish_destination_variable_usage))?;
             for row in rows {
-                let opcode =
-                    schema::opcode(event, row[0].parse()?).context("opaque destination opcode")?;
+                let opcode = schema::opcode(event, row[0].parse()?)
+                    .context(tr!(mission.opaque_destination_opcode))?;
                 ensure!(
                     row[1].parse::<i32>()? == opcode.parameter_type,
-                    "opaque destination parameter type"
+                    tr!(mission.opaque_destination_parameter_type)
                 );
                 for p in opcode.parameters {
                     if let schema::ParameterKind::Reference(k) = p.kind
                         && matches!(k, Kind::Team | Kind::Tag | Kind::Trigger)
                     {
-                        let value = row.get(p.index).context("missing destination reference")?;
+                        let value = row
+                            .get(p.index)
+                            .context(tr!(mission.missing_destination_reference))?;
                         ensure!(
                             absent(value) || value.len() >= 3,
-                            "destination has ordinal mission references"
+                            tr!(mission.destination_ordinal_mission_references)
                         );
                     }
                     if p.kind == schema::ParameterKind::Reference(Kind::Variable) {
-                        let value = row.get(p.index).context("missing destination variable")?;
+                        let value = row
+                            .get(p.index)
+                            .context(tr!(mission.missing_destination_variable))?;
                         if !absent(value) {
                             let n: u32 = value.parse()?;
-                            ensure!(n < 100, "invalid destination variable slot");
+                            ensure!(n < 100, tr!(mission.invalid_destination_variable_slot));
                             out.insert(n);
                         }
                     }
@@ -915,19 +951,19 @@ fn variable_slots(doc: &MapDocument) -> Result<BTreeSet<u32>> {
                 continue;
             }
             let c = columns(&value);
-            ensure!(c.len() == 2, "opaque destination script row");
+            ensure!(c.len() == 2, tr!(mission.opaque_destination_script_row));
             let opcode: i32 = token(c[0])?.parse()?;
             ensure!(
                 schema::scripts::opcode(opcode).is_some(),
-                "opaque destination script opcode"
+                tr!(mission.opaque_destination_script_opcode)
             );
             ensure!(
                 !matches!(opcode, 17 | 18),
-                "destination script uses a registry ordinal"
+                tr!(mission.destination_script_uses_registry_ordinal)
             );
             if matches!(opcode, 39 | 40) {
                 let n: u32 = token(c[1])?.parse()?;
-                ensure!(n < 100, "invalid destination script variable");
+                ensure!(n < 100, tr!(mission.invalid_destination_script_variable));
                 out.insert(n);
             }
         }

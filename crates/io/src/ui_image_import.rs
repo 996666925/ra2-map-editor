@@ -1,6 +1,7 @@
 //! Map-local PNG imports. Source images and game/Mod installations are never edited.
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::map_resources::{MapResources, ResourcePath};
+use ra2_map_i18n::tr;
 use std::{
     collections::BTreeSet,
     fs::{self, File},
@@ -26,7 +27,10 @@ pub struct ConvertedImage {
 /// PCX has binary magenta transparency, not alpha. Preserve opaque colours
 /// (including nearly-magenta) and explicitly report quantized partial alpha.
 pub fn convert_png(bytes: &[u8]) -> Result<ConvertedImage> {
-    ensure!(bytes.len() as u64 <= MAX_BYTES, "PNG 文件超过 64 MiB");
+    ensure!(
+        bytes.len() as u64 <= MAX_BYTES,
+        tr!(files.png_exceeds_64_mib)
+    );
     let mut reader =
         image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png);
     let mut limits = image::Limits::default();
@@ -36,12 +40,12 @@ pub fn convert_png(bytes: &[u8]) -> Result<ConvertedImage> {
     reader.limits(limits);
     let rgba = reader
         .decode()
-        .context("读取 PNG 失败（最大 4096 × 4096）")?
+        .context(tr!(files.failed_read_png_maximum_4096_4096))?
         .to_rgba8();
     let (width, height) = rgba.dimensions();
     ensure!(
         width > 0 && height > 0 && width <= MAX_EDGE && height <= MAX_EDGE,
-        "图片尺寸须在 1～4096 像素之间"
+        tr!(files.image_dimensions_between_1_4096_pixels)
     );
     let mut partial_alpha = false;
     let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
@@ -59,7 +63,10 @@ pub fn convert_png(bytes: &[u8]) -> Result<ConvertedImage> {
         rgb.extend(color);
     }
     let bytes = encode_direct_rgb(width as u16, height as u16, &rgb)?;
-    ensure!(bytes.len() as u64 <= MAX_BYTES, "转换后的 PCX 超过 64 MiB");
+    ensure!(
+        bytes.len() as u64 <= MAX_BYTES,
+        tr!(files.converted_pcx_exceeds_64_mib)
+    );
     Ok(ConvertedImage {
         bytes,
         partial_alpha,
@@ -97,7 +104,7 @@ fn bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
     File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() as u64 <= limit,
-        "Import input exceeds byte budget"
+        tr!(files.import_input_exceeds_byte_budget)
     );
     Ok(bytes)
 }
@@ -106,7 +113,7 @@ fn optional_digest(path: &Path, limit: u64) -> Result<Option<String>> {
         Ok(metadata) => {
             ensure!(
                 metadata.is_file() && !metadata.file_type().is_symlink(),
-                "Import path must be a regular file"
+                tr!(files.import_path_regular_file)
             );
             Ok(Some(digest(&bounded(path, limit)?)))
         }
@@ -116,10 +123,10 @@ fn optional_digest(path: &Path, limit: u64) -> Result<Option<String>> {
 }
 // Existing directories must remain inside the selected map; absent ones stay absent in prepare.
 fn local_folder(map: &Path) -> Result<PathBuf> {
-    let parent = map.parent().context("Map has no parent")?;
+    let parent = map.parent().context(tr!(files.map_no_parent))?;
     let mut name = map
         .file_name()
-        .context("Map has no filename")?
+        .context(tr!(files.map_no_filename))?
         .to_os_string();
     name.push(".assets");
     let assets = parent.join(name);
@@ -127,7 +134,7 @@ fn local_folder(map: &Path) -> Result<PathBuf> {
         let actual = assets.canonicalize()?;
         ensure!(
             actual.starts_with(parent) && actual != parent && actual.is_dir(),
-            "Map assets directory escapes map directory"
+            tr!(files.map_assets_directory_escapes_map_directory)
         );
         actual
     } else {
@@ -138,7 +145,7 @@ fn local_folder(map: &Path) -> Result<PathBuf> {
         let actual = folder.canonicalize()?;
         ensure!(
             actual.starts_with(&assets) && actual != assets && actual.is_dir(),
-            "UI directory escapes map assets"
+            tr!(files.ui_directory_escapes_map_assets)
         );
         Ok(actual)
     } else {
@@ -147,7 +154,7 @@ fn local_folder(map: &Path) -> Result<PathBuf> {
 }
 impl PreparedImageImport {
     pub fn prepare(source: &Path, map: &Path, reserved: &[String]) -> Result<Self> {
-        ensure!(map.is_file(), "请先保存地图，再导入图片");
+        ensure!(map.is_file(), tr!(files.save_map_before_importing_images));
         let map = map.canonicalize()?;
         let source = source.canonicalize()?;
         let input = bounded(&source, MAX_BYTES)?;
@@ -160,7 +167,7 @@ impl PreparedImageImport {
         let mut config = MapResources::read(&map)?.unwrap_or_default();
         ensure!(
             optional_digest(&sidecar, 65536)? == sidecar_digest,
-            "Resource sidecar changed while preparing"
+            tr!(files.resource_sidecar_changed_preparing)
         );
         let folder = local_folder(&map)?;
         let stem: String = source
@@ -204,10 +211,12 @@ impl PreparedImageImport {
             selected = Some((name, path, None));
             break;
         }
-        let (name, path, target_digest) = selected.context("无法为导入图片分配不冲突的文件名")?;
+        let (name, path, target_digest) =
+            selected.context(tr!(files.could_not_find_unused_filename_imported))?;
         attach_folder(&mut config, &folder);
         let sidecar_bytes = config.stored_bytes_with_pending_directory(&map, &folder)?;
-        let map_digest = optional_digest(&map, 256 * 1024 * 1024)?.context("Map disappeared")?;
+        let map_digest =
+            optional_digest(&map, 256 * 1024 * 1024)?.context(tr!(files.map_disappeared))?;
         let prepared = Self {
             name,
             folder,
@@ -235,23 +244,23 @@ impl PreparedImageImport {
     pub fn check(&self) -> Result<()> {
         ensure!(
             optional_digest(&self.source, MAX_BYTES)?.as_ref() == Some(&self.source_digest),
-            "PNG source changed after preparation"
+            tr!(files.png_source_changed_after_preparation)
         );
         ensure!(
             optional_digest(&self.map, 256 * 1024 * 1024)?.as_ref() == Some(&self.map_digest),
-            "Map file changed after preparation"
+            tr!(files.map_file_changed_after_preparation)
         );
         ensure!(
             optional_digest(&self.sidecar(), 65536)? == self.sidecar_digest,
-            "Resource sidecar changed after preparation"
+            tr!(files.resource_sidecar_changed_after_preparation)
         );
         ensure!(
             local_folder(&self.map)? == self.folder,
-            "UI import folder changed after preparation"
+            tr!(files.ui_import_folder_changed_after_preparation)
         );
         ensure!(
             optional_digest(&self.path, MAX_BYTES)? == self.target_digest,
-            "PCX destination changed after preparation"
+            tr!(files.pcx_destination_changed_after_preparation)
         );
         Ok(())
     }
@@ -260,7 +269,7 @@ impl PreparedImageImport {
         fs::create_dir_all(&self.folder)?;
         ensure!(
             local_folder(&self.map)? == self.folder,
-            "UI import folder changed during publication"
+            tr!(files.ui_import_folder_changed_during_publication)
         );
         let created = self.target_digest.is_none();
         if created {
@@ -273,20 +282,20 @@ impl PreparedImageImport {
         let result = (|| -> Result<()> {
             ensure!(
                 optional_digest(&self.source, MAX_BYTES)?.as_ref() == Some(&self.source_digest),
-                "PNG source changed during publication"
+                tr!(files.png_source_changed_during_publication)
             );
             ensure!(
                 optional_digest(&self.map, 256 * 1024 * 1024)?.as_ref() == Some(&self.map_digest),
-                "Map file changed during publication"
+                tr!(files.map_file_changed_during_publication)
             );
             ensure!(
                 optional_digest(&self.sidecar(), 65536)? == self.sidecar_digest,
-                "Resource sidecar changed during publication"
+                tr!(files.resource_sidecar_changed_during_publication)
             );
             ensure!(
                 optional_digest(&self.path, MAX_BYTES)?.as_deref()
                     == Some(digest(&self.bytes).as_str()),
-                "Published PCX changed during publication"
+                tr!(files.published_pcx_changed_during_publication)
             );
             let parent = self.map.parent().unwrap();
             let mut temp = tempfile::NamedTempFile::new_in(parent)?;
@@ -294,20 +303,20 @@ impl PreparedImageImport {
             temp.as_file().sync_all()?;
             ensure!(
                 optional_digest(&self.sidecar(), 65536)? == self.sidecar_digest,
-                "Resource sidecar changed before publication"
+                tr!(files.resource_sidecar_changed_before_publication)
             );
             ensure!(
                 local_folder(&self.map)? == self.folder,
-                "UI folder changed before sidecar publication"
+                tr!(files.ui_folder_changed_before_sidecar_publication)
             );
             ensure!(
                 optional_digest(&self.map, 256 * 1024 * 1024)?.as_ref() == Some(&self.map_digest),
-                "Map changed before sidecar publication"
+                tr!(files.map_changed_before_sidecar_publication)
             );
             ensure!(
                 optional_digest(&self.path, MAX_BYTES)?.as_deref()
                     == Some(digest(&self.bytes).as_str()),
-                "PCX changed before sidecar publication"
+                tr!(files.pcx_changed_before_sidecar_publication)
             );
             temp.persist(self.sidecar()).map_err(|e| e.error)?;
             Ok(())

@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use fnv::FnvHasher;
 use lru::LruCache;
+use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::{
     hash::Hasher,
@@ -193,8 +194,7 @@ pub(super) fn file_hash_with_stamp_controlled(
     let mut file = std::fs::File::open(path)?;
     ensure!(
         FileStamp::read(path)? == stamp,
-        "素材在读取时发生变化：{}",
-        path.display()
+        tr!(assets.asset_changed_being_read_path, path = path.display())
     );
     let mut buffer = [0; 65536];
     let mut hasher = FnvHasher::default();
@@ -362,7 +362,7 @@ impl Revision {
     pub fn check(&self, expected: Option<&str>) -> Result<()> {
         ensure!(
             expected.is_none_or(|id| id == self.id()),
-            "资源或 schema 已变化，请先在地图设置中刷新资源并检查地图"
+            tr!(assets.resources_schema_changed_refresh_resources)
         );
         Ok(())
     }
@@ -387,20 +387,22 @@ impl Profile {
         std::fs::File::open(path)?
             .take(65537)
             .read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= 65536, "Profile 文件过大");
+        ensure!(bytes.len() <= 65536, tr!(assets.profile_file_too_large));
         let digest = format!("{:016x}:{}", hash(&bytes), bytes.len());
         Ok((Self::from_bytes(path, &bytes)?, digest))
     }
     /// Parse the exact bytes already captured by a file preparation command.
     pub fn from_bytes(path: &Path, bytes: &[u8]) -> Result<Self> {
-        ensure!(bytes.len() <= 65536, "Profile 文件过大");
+        ensure!(bytes.len() <= 65536, tr!(assets.profile_file_too_large));
         let mut p: Self = serde_json::from_slice(bytes)?;
         ensure!(
             p.version == 1 && matches!(p.schema.as_str(), SCHEMA | "vera20k-pinned-ares-v1"),
-            "不支持的 profile/schema；不会把未知引擎能力当作 VERA20k"
+            tr!(assets.unsupported_profile_schema_unknown_engine)
         );
-        ensure!(!p.name.trim().is_empty(), "Profile 名称为空");
-        let parent = path.parent().context("Profile 路径无父目录")?;
+        ensure!(!p.name.trim().is_empty(), tr!(assets.profile_name_empty));
+        let parent = path
+            .parent()
+            .context(tr!(assets.profile_path_no_parent_directory))?;
         if p.game_dir.is_relative() {
             p.game_dir = parent.join(&p.game_dir);
         }
@@ -409,7 +411,10 @@ impl Profile {
         {
             *exe = parent.join(&*exe);
         }
-        ensure!(p.game_dir.is_dir(), "Profile 资源目录不存在");
+        ensure!(
+            p.game_dir.is_dir(),
+            tr!(assets.profile_asset_directory_does_not_exist)
+        );
         Ok(p)
     }
 }

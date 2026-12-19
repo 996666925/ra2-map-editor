@@ -1,6 +1,7 @@
 //! Static terrain/SHP/VXL scene pages; all primitives test the same Z attachment.
 use crate::visibility::VisibilityIndex;
 use anyhow::{Result, ensure};
+use ra2_map_i18n::tr;
 use ra2_map_scene::visual::{TerrainPreview, ViewOptions, VisualScene};
 use std::sync::atomic::{AtomicU64, Ordering};
 use wgpu::util::DeviceExt;
@@ -209,7 +210,10 @@ impl WorldGpu {
         let mut heights = Vec::new();
         for s in &scene.surfaces {
             let [w, h] = s.size;
-            ensure!(w <= width && h <= limit, "对象图像超过 GPU 图集尺寸");
+            ensure!(
+                w <= width && h <= limit,
+                tr!(render.object_image_exceeds_gpu_atlas_size)
+            );
             if x + w > width {
                 x = 0;
                 y += row;
@@ -222,7 +226,7 @@ impl WorldGpu {
                 y = 0;
                 row = 0;
             }
-            ensure!(page < 32, "静态场景图集超过 32 页预算");
+            ensure!(page < 32, tr!(render.static_scene_exceeds_32_page_atlas));
             placements.push((page, [x, y]));
             x += w;
             row = row.max(h);

@@ -39,7 +39,13 @@ impl Budget {
     }
     /// Check storage that coexists with the current ledger for one phase.
     fn check_phase(&self, bytes: usize, what: &str) -> Result<()> {
-        ensure!(bytes <= self.available(), "3D {what} 超过累计内存预算");
+        ensure!(
+            bytes <= self.available(),
+            tr!(
+                model.value_3d_what_exceeds_cumulative_memory_budget,
+                what = what
+            )
+        );
         Ok(())
     }
     fn charge(&mut self, bytes: usize, what: &str) -> Result<()> {
@@ -169,7 +175,7 @@ impl Backend {
         };
         budget.charge(
             size_of::<scene3d::Scene3d>() + 8192,
-            "scene / dependency metadata",
+            tr!(model.budget_scene_dependencies),
         )?;
         let mut dependencies = Vec::new();
         let mut warnings = Vec::new();
@@ -211,7 +217,7 @@ impl Backend {
                 let page_bytes = mul(pages, 256)?;
                 ensure!(add(784, page_bytes)? <= bytes.len(), "VPL truncated pages");
                 // The core parser owns pages; DTO copying briefly owns a second set.
-                budget.charge(mul(page_bytes, 2)?, "VPL pages")?;
+                budget.charge(mul(page_bytes, 2)?, tr!(model.budget_vpl_pages))?;
                 let parsed = VplFile::from_bytes(bytes)?;
                 let remap = (parsed.first_remap, parsed.last_remap);
                 let pages = parsed.pages_slice().to_vec();
@@ -223,19 +229,23 @@ impl Backend {
         let vpl = match vpl {
             Some(((pages, (first, last)), _)) => {
                 if (first, last) != (16, 31) {
-                    warnings.push(format!(
-                        "VPL {vpl_name}: remap range {first}..{last} is not the standard 16..31; source lookup pages are preserved"
+                    warnings.push(deferred!(
+                        model.vpl_vpl_name_remap_range_first,
+                        vpl_name = vpl_name,
+                        first = first,
+                        last = last
                     ));
                 }
                 if pages.is_empty() {
-                    warnings.push(format!("VPL {vpl_name} has zero lighting pages; only studio/unlit inspection is available"));
+                    warnings.push(deferred!(
+                        model.vpl_vpl_name_zero_lighting_pages,
+                        vpl_name = vpl_name
+                    ));
                 }
                 pages
             }
             None => {
-                warnings.push(
-                    "voxels.vpl is missing; only studio/unlit inspection is available".into(),
-                );
+                warnings.push(deferred!(model.voxels_vpl_missing_studio_unlit_inspection));
                 Vec::new()
             }
         };
@@ -252,7 +262,7 @@ impl Backend {
                 }
             }
             if requested.len() > 1 {
-                warnings.push("Rules-bound VXL parts are combined at their origins; ART attachment offsets are not applied".into());
+                warnings.push(deferred!(model.rules_bound_vxl_parts_combined_their));
             }
         } else {
             let lower_stem = stem.to_ascii_lowercase();
@@ -266,7 +276,7 @@ impl Backend {
                     scene3d::PartRole3d::Barrel,
                     false,
                 ));
-                warnings.push("Same-name companions are combined at their origins; ART attachment points are NOT applied (logical-object attachments belong to P5)".into());
+                warnings.push(deferred!(model.same_name_companions_combined_their_origins));
             }
         }
         let defaults = GeometryLimits::default();
@@ -294,7 +304,7 @@ impl Backend {
                 |bytes, budget| {
                     let (grids, allocation) =
                         preflight_vxl_budgeted(bytes, grid_limit, voxel_limit, cancelled)?;
-                    budget.charge(allocation, "VXL grid expansion")?;
+                    budget.charge(allocation, tr!(model.budget_vxl_grid))?;
                     // Preflight included native body copy + Vec growth/reallocation.
                     let vxl = VxlFile::from_bytes(bytes)?;
                     check(cancelled)?;
@@ -323,7 +333,7 @@ impl Backend {
                         let (frames, allocation) = preflight_hva(bytes, &vxl, limits, cancelled)?;
                         let poses = pose_bytes(vxl.limbs.len(), frames)?;
                         // Account parser and final poses before either allocation.
-                        budget.charge(add(allocation, poses)?, "HVA matrices / total poses")?;
+                        budget.charge(add(allocation, poses)?, tr!(model.budget_hva_poses))?;
                         Ok((HvaFile::from_bytes(bytes)?, allocation, frames))
                     },
                 )?
@@ -333,17 +343,23 @@ impl Backend {
             let (hva, hva_allocation, frames) = if let Some(((hva, allocation, frames), _)) = hva {
                 (Some(hva), allocation, frames)
             } else {
-                budget.charge(pose_bytes(vxl.limbs.len(), 1)?, "rigid poses")?;
+                budget.charge(
+                    pose_bytes(vxl.limbs.len(), 1)?,
+                    tr!(model.budget_rigid_poses),
+                )?;
                 (None, 0, 1)
             };
             if let Some(hva) = &hva {
                 for (index, (limb, section)) in vxl.limbs.iter().zip(&hva.section_names).enumerate()
                 {
                     if !limb.name.eq_ignore_ascii_case(section) {
-                        budget.charge(1024, "section diagnostics")?;
-                        warnings.push(format!(
-                            "HVA {hva_name} section {index}: name {section:?} differs from VXL {:?}; paired by native section index",
-                            limb.name
+                        budget.charge(1024, tr!(model.budget_section_diagnostics))?;
+                        warnings.push(deferred!(
+                            model.hva_hva_name_section_index_name,
+                            hva_name = hva_name,
+                            index = index,
+                            section = format!("{section:?}"),
+                            limb = format!("{:?}", limb.name)
                         ));
                     }
                 }
@@ -351,13 +367,13 @@ impl Backend {
             frame_count = frame_count.max(frames);
             budget.charge(
                 mul(vxl.limbs.len(), 2 * size_of::<scene3d::Part3d>() + 48)?,
-                "part metadata / growth",
+                tr!(model.budget_part_metadata),
             )?;
             parts
                 .try_reserve_exact(vxl.limbs.len())
                 .context("3D part allocation failed")?;
             let temporary_pose = mul(vxl.limbs.len(), size_of::<Matrix>())?;
-            budget.charge(temporary_pose, "pose frame workspace")?;
+            budget.charge(temporary_pose, tr!(model.budget_pose_workspace))?;
             // build's byte limit includes its workspace. During DTO conversion
             // both source and destination vertex allocations can coexist.
             let mesh_allowance =
@@ -387,7 +403,7 @@ impl Backend {
                 output_bytes <= mesh_allowance,
                 "3D mesh conversion exceeds byte budget"
             );
-            budget.charge(output_bytes, "mesh output")?;
+            budget.charge(output_bytes, tr!(model.budget_mesh_output))?;
             voxel_count = add(voxel_count, geometry.voxel_count)?;
             geometry_bytes = add(geometry_bytes, geometry.bytes)?;
             let first_part = parts.len();
@@ -501,11 +517,14 @@ impl Backend {
             .resolve_ref_bounded(name, self.limits.max_file_bytes.min(available))
             .with_context(|| format!("3D source {name}: file / cumulative budget"))?;
         let Some(asset) = asset else {
-            ensure!(!required, "找不到 3D 资源：{name}");
+            ensure!(
+                !required,
+                tr!(model.value_3d_asset_name_not_found, name = name)
+            );
             return Ok(None);
         };
         if known.is_none() {
-            budget.charge(asset.bytes.len(), "source snapshots")?;
+            budget.charge(asset.bytes.len(), tr!(model.budget_source_snapshots))?;
             self.retained.insert(key, asset.bytes.len());
             dependencies.push(scene3d::Dependency3d {
                 name: name.into(),

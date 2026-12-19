@@ -517,7 +517,10 @@ fn product(a: usize, b: usize) -> Result<usize> {
     a.checked_mul(b).context("Game model size overflow")
 }
 fn check(cancelled: &dyn Fn() -> bool) -> Result<()> {
-    ensure!(!cancelled(), "Game model helper cancelled / 已取消");
+    ensure!(
+        !cancelled(),
+        ra2_map_i18n::tr!(model.game_model_helper_cancelled)
+    );
     Ok(())
 }
 

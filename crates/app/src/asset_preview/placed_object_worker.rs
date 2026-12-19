@@ -1,6 +1,7 @@
 //! Latest-only raster work for one object's published visual-scene snapshot.
 //! All native activity sessions and their cleanup remain on this worker.
 use super::building_activity_executor::{self as activity, Executor};
+use crate::i18n::tr;
 use anyhow::{Context, Result, bail, ensure};
 use eframe::egui;
 use ra2_map_scene::visual::{ObjectPreviewImage, ViewOptions, VisualScene};
@@ -24,6 +25,7 @@ pub(super) struct Response {
 }
 
 struct Job {
+    language: crate::i18n::Language,
     id: u64,
     scene: Arc<VisualScene>,
     owner: u64,
@@ -112,6 +114,7 @@ impl Service {
                     let Some(job) = job else {
                         continue;
                     };
+                    let _language = crate::i18n::enter(job.language);
                     let cancelled = || {
                         let state = worker.state.lock().unwrap_or_else(|e| e.into_inner());
                         state.stopped || state.current != Some(job.id)
@@ -139,7 +142,7 @@ impl Service {
                     }
                 }
             })
-            .context("无法启动地图对象预览线程")?;
+            .context(tr!(object_preview.unable_start_map_object_preview_worker))?;
         Ok(Self { shared })
     }
 
@@ -179,14 +182,18 @@ impl Service {
         pose: Pose,
     ) -> Result<u64> {
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        ensure!(!state.stopped, "地图对象预览线程已退出");
+        ensure!(
+            !state.stopped,
+            tr!(object_preview.map_object_preview_worker_stopped)
+        );
         let id = state
             .last_id
             .checked_add(1)
-            .context("地图对象预览请求 ID 已耗尽")?;
+            .context(tr!(object_preview.map_object_preview_request_ids_exhausted))?;
         state.last_id = id;
         state.current = Some(id);
         state.pending = Some(Job {
+            language: crate::i18n::selected_language(),
             id,
             scene,
             owner,
@@ -208,7 +215,7 @@ impl Service {
             return Ok(response);
         }
         if state.stopped {
-            bail!("地图对象预览线程已退出");
+            bail!(tr!(object_preview.map_object_preview_worker_stopped));
         }
         Ok(None)
     }
@@ -293,21 +300,27 @@ impl<E: Executor> ProductionRenderer<E> {
 }
 impl<E: Executor> Renderer for ProductionRenderer<E> {
     fn render(&mut self, job: &Job, cancelled: &dyn Fn() -> bool) -> Result<Rendered> {
-        ensure!(!cancelled(), "Object preview cancelled before sampling");
+        ensure!(
+            !cancelled(),
+            tr!(object_preview.object_preview_cancelled_before_sampling)
+        );
         let mut activity_frame = None;
         let mut reference = None;
         let preview = match &job.pose {
             Pose::Activity(request) => {
                 ensure!(
                     job.scene.has_building_activity_pose(job.owner),
-                    "Building activity pose is unavailable for this record"
+                    tr!(object_preview.building_activity_pose_unavailable_record)
                 );
                 reference = Some(self.reference(job, cancelled)?);
                 let sample = self.activity.sample(request, cancelled)?;
-                ensure!(!cancelled(), "Building activity composition cancelled");
+                ensure!(
+                    !cancelled(),
+                    tr!(object_preview.building_activity_composition_cancelled)
+                );
                 ensure!(
                     sample.tick == request.tick,
-                    "Building activity returned a stale tick"
+                    tr!(object_preview.building_activity_returned_stale_tick)
                 );
                 activity_frame = Some(activity::Frame::from_sample(&sample));
                 job.scene.object_preview_building_activity_controlled(

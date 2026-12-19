@@ -4,6 +4,7 @@
 //! existing bounded state machine; painting and texture uploads stay on the UI
 //! thread. Never hold a state guard while waiting for the pump to make progress.
 use super::VideoState;
+use crate::i18n::tr;
 use anyhow::{Context, Result};
 use eframe::egui;
 use ra2_map_assets::preview::VideoResource;
@@ -119,9 +120,11 @@ impl VideoView {
         }));
         let worker = Arc::clone(&shared);
         let ctx = ctx.clone();
+        let language = crate::i18n::selected_language();
         std::thread::Builder::new()
             .name("resource-video-transport".into())
             .spawn(move || {
+                let _language = crate::i18n::enter(language);
                 // The device suppression flag is thread-local. Enter it here,
                 // not on the UI/test thread that constructed the handle.
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -137,9 +140,9 @@ impl VideoView {
                         // Do not leave a decoder job or an audible output alive
                         // if advance unwound while holding the transport lock.
                         state.fail();
-                        worker.record_error(format!(
-                            "Video transport worker panicked; recreate the preview: {}",
-                            panic_message(payload.as_ref())
+                        worker.record_error(tr!(
+                            media.video_playback_worker_panicked_reopen,
+                            error = panic_message(payload.as_ref())
                         ));
                     }
                     worker.wake.notify_all();
@@ -148,7 +151,7 @@ impl VideoView {
                 // No strong reference is held by a closure stored in Shared.
                 // Owner shutdown wakes pump, then this last worker Arc drops.
             })
-            .context("Unable to start video transport worker")?;
+            .context(tr!(media.unable_start_video_transport_worker))?;
         Ok(Self { shared })
     }
 
@@ -276,7 +279,7 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
     } else if let Some(message) = payload.downcast_ref::<&'static str>() {
         message
     } else {
-        "non-string panic payload"
+        tr!(media.non_string_panic_payload)
     }
 }
 

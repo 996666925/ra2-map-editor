@@ -54,7 +54,7 @@ impl CampaignUi {
                     .assets
                     .iter()
                     .all(|asset| Path::new(&asset.source).is_absolute()),
-            "Save this campaign project first so relative mission and asset paths have a stable base"
+            tr!(campaign.save_campaign_project_first_resolve_relative)
         );
         Ok(std::env::current_dir()?)
     }

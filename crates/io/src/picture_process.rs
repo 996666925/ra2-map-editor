@@ -7,6 +7,7 @@ use ra2_map_assets::preview::{
     picture_session::{self, PictureSample, PictureSession, PictureSessionFactory},
     picture_worker::{self as wire, Header, Limits, Response},
 };
+use ra2_map_i18n::tr;
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -73,16 +74,16 @@ impl PictureProcess {
         limits: Limits,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self> {
-        ensure!(!cancelled(), "Picture opening cancelled");
+        ensure!(!cancelled(), tr!(files.picture_opening_cancelled));
         let limits = limits.validate()?;
         let source_bytes = main
             .len()
             .checked_add(mask.map_or(0, <[u8]>::len))
-            .context("Picture source length overflow")?;
+            .context(tr!(files.picture_source_length_overflow))?;
         picture_session::admit_open(source_bytes, limits)?;
         let token = NEXT_TOKEN
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-            .map_err(|_| anyhow::anyhow!("Picture session token exhausted"))?;
+            .map_err(|_| anyhow::anyhow!(tr!(files.picture_session_token_exhausted)))?;
         let packet = wire::encode_open(token, limits, main, mask)?;
         let mut process =
             PreviewProcess::start_for_worker(editor, PreviewWorkerKind::Picture, process_limits)?;
@@ -92,7 +93,7 @@ impl PictureProcess {
         )?;
         let header = validate_open(response, token)?;
         picture_session::admit_sample(source_bytes, header, limits)?;
-        ensure!(!cancelled(), "Picture opening cancelled");
+        ensure!(!cancelled(), tr!(files.picture_opening_cancelled));
         Ok(Self {
             process: Some(process),
             token,
@@ -111,18 +112,21 @@ impl PictureProcess {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<PictureSample> {
         picture_session::admit_sample(self.source_bytes, self.header, self.limits)?;
-        ensure!(index < self.header.frames, "Picture frame out of range");
+        ensure!(
+            index < self.header.frames,
+            tr!(files.picture_frame_out_range)
+        );
         let max_response = self
             .header
             .validate(self.limits)?
             .checked_add(wire::MAX_METADATA_BYTES + 4)
-            .context("Picture response limit overflow")?;
+            .context(tr!(files.picture_response_limit_overflow))?;
         let packet = wire::encode_sample(self.token, index, view)?;
         let response = wire::decode_response(
             &self
                 .process
                 .as_mut()
-                .context("Picture process is closed")?
+                .context(tr!(files.picture_process_closed))?
                 .exchange_limited(packet, max_response, cancelled)?,
             self.limits,
         )?;
@@ -152,11 +156,13 @@ fn validate_open(response: Response, token: u64) -> Result<Header> {
             token: actual,
             header,
         } => {
-            ensure!(token == actual, "Picture Open token mismatch");
+            ensure!(token == actual, tr!(files.picture_open_token_mismatch));
             Ok(header)
         }
-        Response::Error { message, .. } => bail!("Picture worker: {message}"),
-        _ => bail!("Unexpected Picture Open response"),
+        Response::Error { message, .. } => {
+            bail!(tr!(files.picture_worker_message, message = message))
+        }
+        _ => bail!(tr!(files.unexpected_picture_open_response)),
     }
 }
 fn validate_sample(
@@ -176,7 +182,7 @@ fn validate_sample(
         } => {
             ensure!(
                 actual == token && actual_header == header && actual_index == index,
-                "Picture response identity mismatch"
+                tr!(files.picture_response_identity_mismatch)
             );
             Ok(PictureSample {
                 header,
@@ -186,8 +192,10 @@ fn validate_sample(
                 rgba,
             })
         }
-        Response::Error { message, .. } => bail!("Picture worker: {message}"),
-        _ => bail!("Unexpected Picture Sample response"),
+        Response::Error { message, .. } => {
+            bail!(tr!(files.picture_worker_message, message = message))
+        }
+        _ => bail!(tr!(files.unexpected_picture_sample_response)),
     }
 }
 

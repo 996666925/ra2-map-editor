@@ -1,5 +1,6 @@
 //! Editor terrain adapter: shared Device, TMP RGBA/Z atlas, instanced depth pass.
 use anyhow::{Result, ensure};
+use ra2_map_i18n::tr;
 use ra2_map_scene::map::{MapScene, pixel_depth};
 
 pub use crate::world_gpu::{TerrainPreviewGpu, ViewportStats};
@@ -22,12 +23,12 @@ fn pack_pixels(
         let image = &images[key];
         ensure!(
             pos[0] + image.width <= width && pos[1] + image.height <= height,
-            "TMP 图集坐标越界"
+            tr!(render.tmp_atlas_coordinates_out_range)
         );
         ensure!(
             image.rgba.len() == image.width as usize * image.height as usize * 4
                 && image.depth.len() == image.width as usize * image.height as usize,
-            "TMP 图像/深度长度错误"
+            tr!(render.invalid_tmp_image_depth_data_length)
         );
         for row in 0..image.height as usize {
             let src = row * image.width as usize;
@@ -340,7 +341,12 @@ impl TerrainGpu {
                     atlas_layout(&scene.images, &keys, width, limit)
                         .map(|(placements, height)| (width, placements, height))
                 })
-                .ok_or_else(|| anyhow::anyhow!("地形图集超过 {limit}×{limit} 预算"))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!(tr!(
+                        render.terrain_atlas_exceeds_limit_limit_budget,
+                        limit = limit
+                    ))
+                })?;
             let atlas_layout_ms = layout.elapsed().as_secs_f64() * 1000.;
             let texture = |label, format| {
                 device.create_texture(&wgpu::TextureDescriptor {

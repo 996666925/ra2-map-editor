@@ -2,251 +2,302 @@
 //! Only builds using the engine's Ares parser expose these schemas in forms.
 use super::*;
 
-const HOUSE_INDEX: Parameter = int(2, "来源 House 数组索引", 0, i32::MAX, "原生 House 数组索引");
+const HOUSE_INDEX: Parameter = opaque_int(
+    2,
+    source!(mission.source_house_array_index),
+    0,
+    i32::MAX,
+    source!(mission.native_house_array_index),
+);
 const TYPE_NAME: Parameter = Parameter {
     index: 3,
-    label: "科技类型",
+    label: source!(schema.techno_type),
     kind: ParameterKind::Type("TechnoTypes"),
 };
-const SUPER_INDEX: Parameter = int(2, "超武类型序号", 0, i32::MAX, "原生类型序号");
-const COUNT: Parameter = int(2, "数量", 0, i32::MAX - 1, "个");
+const SUPER_INDEX: Parameter = opaque_int(
+    2,
+    source!(mission.superweapon_type_index),
+    0,
+    i32::MAX,
+    source!(schema.native_type_index),
+);
+const COUNT: Parameter = int(
+    2,
+    source!(common.count),
+    0,
+    i32::MAX - 1,
+    source!(mission.items),
+);
 
 pub const EVENTS: &[Opcode] = &[
     opcode!(
         62,
-        "处于 EMP 状态",
+        source!(mission.under_emp),
         0,
         [],
-        "Ares：附着对象收到 EMP 通知且当前 EMP 计时大于零。"
+        source!(mission.emp_active)
     ),
     opcode!(
         63,
-        "被指定 House EMP",
+        source!(mission.under_emp_house),
         0,
         [HOUSE_INDEX],
-        "Ares：附着对象收到指定来源 House 的 EMP 通知。"
+        source!(mission.ares_attached_object_receives_emp)
     ),
     opcode!(
         64,
-        "EMP 状态结束",
+        source!(mission.emp_ended),
         0,
         [],
-        "Ares：附着对象收到 EMP 结束通知。"
+        source!(mission.ares_attached_object_receives_emp_ended)
     ),
     opcode!(
         65,
-        "指定 House 的 EMP 结束",
+        source!(mission.emp_house_ended),
         0,
         [HOUSE_INDEX],
-        "Ares：附着对象收到指定来源 House 的 EMP 结束通知。"
+        source!(mission.emp_ended_by_house)
     ),
     opcode!(
         67,
-        "驾驶员被击杀",
+        source!(mission.driver_killed),
         0,
         [],
-        "Ares：附着对象收到驾驶员击杀通知。"
+        source!(mission.ares_attached_object_receives_driver_killed)
     ),
     opcode!(
         68,
-        "驾驶员被指定 House 击杀",
+        source!(mission.driver_killed_house),
         0,
         [HOUSE_INDEX],
-        "Ares：驾驶员击杀通知的来源 House 数组索引。"
+        source!(mission.ares_source_house_array_index_driver)
     ),
-    opcode!(69, "车辆被接管", 0, [], "Ares：附着对象收到车辆接管通知。"),
+    opcode!(
+        69,
+        source!(mission.vehicle_taken),
+        0,
+        [],
+        source!(mission.ares_attached_object_receives_vehicle_taken)
+    ),
     opcode!(
         70,
-        "车辆被指定 House 接管",
+        source!(mission.vehicle_taken_house),
         0,
         [HOUSE_INDEX],
-        "Ares：接管通知的来源 House 数组索引。"
+        source!(mission.ares_source_house_array_index_vehicle)
     ),
-    opcode!(71, "对象被劫持", 0, [], "Ares：附着对象收到被劫持通知。"),
+    opcode!(
+        71,
+        source!(mission.object_abducted),
+        0,
+        [],
+        source!(mission.ares_attached_object_receives_abduction)
+    ),
     opcode!(
         72,
-        "对象被指定 House 劫持",
+        source!(mission.object_abducted_house),
         0,
         [HOUSE_INDEX],
-        "Ares：劫持者所属 House 数组索引。"
+        source!(mission.ares_house_array_index_abductor)
     ),
     opcode!(
         73,
-        "对象劫持其他对象",
+        source!(mission.object_abducts_another_object),
         0,
         [],
-        "Ares：附着对象收到劫持成功通知。"
+        source!(mission.abduction_succeeded)
     ),
     opcode!(
         74,
-        "对象劫持指定 House 的对象",
+        source!(mission.object_abducts_house),
         0,
         [HOUSE_INDEX],
-        "Ares：被劫持者原所属 House 数组索引。"
+        source!(mission.ares_previous_house_array_index_abducted)
     ),
     opcode!(
         75,
-        "超武激活",
+        source!(mission.superweapon_activated),
         0,
         [SUPER_INDEX],
-        "Ares：所属 House 收到指定超武类型激活通知。"
+        source!(mission.ares_owning_house_receives_activation)
     ),
     opcode!(
         76,
-        "超武停用",
+        source!(mission.superweapon_deactivated),
         0,
         [SUPER_INDEX],
-        "Ares：所属 House 收到指定超武类型停用通知。"
+        source!(mission.ares_owning_house_receives_deactivation)
     ),
     opcode!(
         77,
-        "超武在航点附近发射",
+        source!(mission.superweapon_fired_near_waypoint),
         2,
         [
             wp(2, false),
             Parameter {
                 index: 3,
-                label: "超武类型",
+                label: source!(mission.superweapon_type),
                 kind: ParameterKind::Type("SuperWeaponTypes")
             }
         ],
-        "Ares：指定超武发射目标距离航点不超过五格。"
+        source!(mission.ares_specified_superweapon_fires_target)
     ),
     opcode!(
         78,
-        "已逆向工程科技类型",
+        source!(mission.type_reverse_engineered),
         2,
         [TYPE_NAME],
-        "Ares：所属 House 的逆向工程列表包含指定类型。"
+        source!(mission.ares_owning_house_reverse_engineered)
     ),
     opcode!(
         79,
-        "对象完成逆向工程",
+        source!(mission.object_reverse_engineers),
         0,
         [],
-        "Ares：附着对象收到逆向工程通知。"
+        source!(mission.ares_attached_object_receives_reverse)
     ),
     opcode!(
         80,
-        "对象逆向工程指定类型",
+        source!(mission.object_reverse_engineers_type),
         2,
         [TYPE_NAME],
-        "Ares：附着对象收到指定科技类型的逆向工程通知。"
+        source!(mission.reverse_engineered_type)
     ),
     opcode!(
         81,
-        "所属 House 拥有至少指定数量",
+        source!(mission.house_owns_least_count),
         2,
         [COUNT, TYPE_NAME],
-        "Ares：所属 House 当前拥有指定科技类型至少给定数量。"
+        source!(mission.ares_owning_house_currently_owns_least)
     ),
     opcode!(
         82,
-        "所属 House 拥有至多指定数量",
+        source!(mission.house_owns_most_count),
         2,
         [COUNT, TYPE_NAME],
-        "Ares：所属 House 当前拥有指定科技类型至多给定数量。"
+        source!(mission.ares_owning_house_currently_owns_most)
     ),
     opcode!(
         83,
-        "对象被攻击或摧毁",
+        source!(mission.object_attacked_destroyed),
         0,
         [],
-        "Ares：附着对象收到攻击或摧毁通知，不限制伤害来源。"
+        source!(mission.ares_attached_object_receives_attack)
     ),
     opcode!(
         84,
-        "对象被指定 House 攻击或摧毁",
+        source!(mission.object_attacked_destroyed_house),
         0,
         [HOUSE_INDEX],
-        "Ares：攻击或摧毁通知的来源 House 数组索引。"
+        source!(mission.ares_source_house_array_index_attack)
     ),
     opcode!(
         85,
-        "所属 House 的对象被指定 House 摧毁",
+        source!(mission.house_object_destroyed_house),
         0,
         [HOUSE_INDEX],
-        "Ares：所属 House 收到对象被指定 House 摧毁的通知。"
+        source!(mission.ares_owning_house_notified_object_destroyed)
     ),
     opcode!(
         86,
-        "全图科技类型至多指定数量",
+        source!(mission.global_type_count_most),
         2,
         [COUNT, TYPE_NAME],
-        "Ares：全图当前存在指定科技类型至多给定数量。"
+        source!(mission.ares_most_many_specified_techno_type)
     ),
     opcode!(
         87,
-        "指定 House 无存续对象",
+        source!(mission.house_no_keep_alive_objects),
         0,
         [COUNTRY],
-        "Ares：Country 或 Player@X 选择的 House 已无 KeepAlive 对象；8997 不适用。"
+        source!(mission.ares_house_selected_country_player_x)
     ),
     opcode!(
         88,
-        "指定 House 无存续建筑",
+        source!(mission.house_no_keep_alive_buildings),
         0,
         [COUNTRY],
-        "Ares：Country 或 Player@X 选择的 House 已无 KeepAlive 建筑；8997 不适用。"
+        source!(mission.house_without_keep_alive_buildings)
     ),
 ];
 pub const ACTIONS: &[Opcode] = &[
     opcode!(
         92,
-        "启用火风暴",
+        source!(mission.activate_firestorm),
         0,
         [],
-        "Ares：启用触发器所属 House 的火风暴。"
+        source!(mission.ares_activate_firestorm_trigger_owner)
     ),
     opcode!(
         93,
-        "停用火风暴",
+        source!(mission.deactivate_firestorm),
         0,
         [],
-        "Ares：停用触发器所属 House 的火风暴。"
+        source!(mission.ares_deactivate_firestorm_trigger_owner)
     ),
     opcode!(
         146,
-        "增加辅助电力",
+        source!(mission.add_auxiliary_power),
         11,
-        [COUNTRY, int(7, "电力变化", i32::MIN, i32::MAX, "电力")],
-        "Ares：为选定 House 增加带符号辅助电力；参数类型须为 11。"
+        [
+            COUNTRY,
+            int(
+                7,
+                source!(mission.power_adjustment),
+                i32::MIN,
+                i32::MAX,
+                source!(layout.power)
+            )
+        ],
+        source!(mission.ares_add_signed_auxiliary_power_selected)
     ),
     opcode!(
         147,
-        "击杀附着对象驾驶员",
+        source!(mission.kill_attached_drivers),
         0,
         [COUNTRY],
-        "Ares：击杀本触发器附着 Foot 的驾驶员，转交给选定 House 或 Special。"
+        source!(mission.ares_kill_drivers_foot_objects_attached)
     ),
     opcode!(
         148,
-        "选择 EVA 语音",
+        source!(mission.select_eva_voice),
         0,
-        [int(2, "语音序号", -1, i32::MAX, "编号")],
-        "Ares：设置 EVA 语音序号；-1 禁用，客户端按实际语音数量检查。"
+        [int(
+            2,
+            source!(mission.voice_index),
+            -1,
+            i32::MAX,
+            source!(mission.id)
+        )],
+        source!(mission.ares_set_eva_voice_index_1)
     ),
     opcode!(
         149,
-        "设置附着对象分组",
+        source!(mission.set_attached_object_group),
         0,
-        [int(2, "分组", i32::MIN, i32::MAX, "编号")],
-        "Ares：设置触发本动作且仍存活对象的 Group。"
+        [int(
+            2,
+            source!(common.group),
+            i32::MIN,
+            i32::MAX,
+            source!(mission.id)
+        )],
+        source!(mission.ares_set_group_surviving_object_triggered)
     ),
 ];
 pub const ORDERS: &[Opcode] = &[
     opcode!(
         67,
-        "进入可占据建筑（车辆优先）",
+        source!(mission.enter_occupiable_building_using_vehicle),
         0,
         [],
-        "Ares：使用车辆搜寻方式寻找可占据建筑。"
+        source!(mission.ares_find_occupiable_building_using_vehicle)
     ),
     opcode!(
         68,
-        "按 Convert.Script 转换类型",
+        source!(mission.convert_using_convert_script),
         0,
         [],
-        "Ares：将成员转换为其当前类型的 Convert.Script，参数忽略。"
+        source!(mission.ares_convert_members_convert_script_type)
     ),
 ];

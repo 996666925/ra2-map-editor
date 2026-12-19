@@ -126,25 +126,25 @@ impl View3d {
         let mut operations = Vec::new();
         let mut selected = self.model_clip;
         ui.horizontal_wrapped(|ui| {
-            let clip_label = ui.label(tr!("动画"));
+            let clip_label = ui.label(tr!(common.animations));
             egui::ComboBox::from_id_salt("model-clip")
                 .selected_text(selected.and_then(|i| scene.clips.get(i)).map_or(
-                    tr!("静止姿态").to_owned(),
+                    tr!(model.rest_pose).to_owned(),
                     |clip| {
                         clip.name
                             .clone()
-                            .unwrap_or_else(|| format!("Clip {}", clip.animation + 1))
+                            .unwrap_or_else(|| tr!(model.clip_index, index = clip.animation + 1))
                     },
                 ))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut selected, None, tr!("静止姿态"));
+                    ui.selectable_value(&mut selected, None, tr!(model.rest_pose));
                     for (index, clip) in scene.clips.iter().enumerate() {
                         ui.selectable_value(
                             &mut selected,
                             Some(index),
                             clip.name
                                 .clone()
-                                .unwrap_or_else(|| format!("Clip {}", index + 1)),
+                                .unwrap_or_else(|| tr!(model.clip_index, index = index + 1)),
                         );
                     }
                 })
@@ -157,9 +157,9 @@ impl View3d {
                 .add_enabled(
                     available,
                     egui::Button::new(if *playing {
-                        tr!("暂停")
+                        tr!(common.pause)
                     } else {
-                        tr!("播放")
+                        tr!(common.play)
                     }),
                 )
                 .clicked()
@@ -198,7 +198,10 @@ impl View3d {
         let mut seek = None;
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(self.frame > 0, egui::Button::new(tr!("上一帧")))
+                .add_enabled(
+                    self.frame > 0,
+                    egui::Button::new(tr!(common.previous_frame)),
+                )
                 .clicked()
             {
                 seek = Some(self.frame - 1);
@@ -206,7 +209,7 @@ impl View3d {
             if ui
                 .add_enabled(
                     self.frame + 1 < clip.frame_times.len(),
-                    egui::Button::new(tr!("下一帧")),
+                    egui::Button::new(tr!(common.next_frame)),
                 )
                 .clicked()
             {

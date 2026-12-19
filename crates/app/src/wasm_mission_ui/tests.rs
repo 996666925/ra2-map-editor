@@ -803,15 +803,21 @@ fn create_form_keeps_fields_aligned_and_paths_within_the_window() {
                     .build_ui(|ui| state.borrow_mut().show(ui.ctx(), &mut editor, None));
                 harness.run();
                 let language_rect = harness
-                    .get_by_role_and_label(egui::accesskit::Role::ComboBox, tr!("项目语言"))
+                    .get_by_role_and_label(
+                        egui::accesskit::Role::ComboBox,
+                        tr!(scripting.project_language),
+                    )
                     .rect();
                 let name_rect = harness
-                    .get_by_role_and_label(egui::accesskit::Role::TextInput, tr!("项目名称"))
+                    .get_by_role_and_label(
+                        egui::accesskit::Role::TextInput,
+                        tr!(scripting.project_name),
+                    )
                     .rect();
-                let location_rect = harness.get_by_label(tr!("选择位置…")).rect();
-                let create = harness.get_by_label(tr!("创建项目"));
+                let location_rect = harness.get_by_label(tr!(scripting.choose_location)).rect();
+                let create = harness.get_by_label(tr!(scripting.create_project));
                 let create_rect = create.rect();
-                let cancel_rect = harness.get_by_label(tr!("取消")).rect();
+                let cancel_rect = harness.get_by_label(tr!(common.cancel)).rect();
                 assert_eq!(create.accesskit_node().is_disabled(), !selected);
                 assert!(
                     (language_rect.left() - name_rect.left()).abs() < 1.,

@@ -1,6 +1,7 @@
 //! Physical INI fields participate in the same history as spatial edits.
 use crate::document::{MapDocument, Target, Value};
 use anyhow::{Result, ensure};
+use ra2_map_i18n::tr;
 use std::collections::BTreeMap;
 
 pub fn validate_target(section: &str, key: &str) -> Result<()> {
@@ -11,7 +12,7 @@ pub fn validate_target(section: &str, key: &str) -> Result<()> {
             && !section
                 .bytes()
                 .any(|b| b.is_ascii_control() || matches!(b, b'[' | b']' | b';' | b'=')),
-        "INI section 名称无效"
+        tr!(document.invalid_ini_section_name)
     );
     ensure!(
         !key.is_empty()
@@ -20,7 +21,7 @@ pub fn validate_target(section: &str, key: &str) -> Result<()> {
             && !key
                 .bytes()
                 .any(|b| b.is_ascii_control() || matches!(b, b'[' | b']' | b';' | b'=')),
-        "INI key 无效"
+        tr!(document.invalid_ini_key)
     );
     ensure!(
         !matches!(
@@ -40,7 +41,7 @@ pub fn validate_target(section: &str, key: &str) -> Result<()> {
                 | "Digest"
         ) && !(section == "Basic" && key == "NewINIFormat")
             && (section != "Map" || key == "VeraIce"),
-        "此字段须通过专用地图工具修改"
+        tr!(document.use_dedicated_map_tool_change_field)
     );
     Ok(())
 }
@@ -122,10 +123,13 @@ impl MapDocument {
         expected: &[u8],
         value: Option<Vec<u8>>,
     ) -> Result<()> {
-        let (_, _, bytes) = self.ini_entry(&target).ok_or_else(|| {
-            anyhow::anyhow!("INI physical entry does not exist in this document/candidate")
-        })?;
-        ensure!(bytes == expected, "INI expected raw bytes do not match");
+        let (_, _, bytes) = self
+            .ini_entry(&target)
+            .ok_or_else(|| anyhow::anyhow!(tr!(document.ini_physical_entry_does_not_exist)))?;
+        ensure!(
+            bytes == expected,
+            tr!(document.ini_expected_raw_bytes_do_not)
+        );
         self.set(target, value.map(Value::Ini))
     }
     pub fn ini_value(&self, section: &str, key: &str) -> Option<Vec<u8>> {
@@ -176,7 +180,7 @@ impl MapDocument {
                 .count();
             ensure!(
                 bodies <= 1 && (entries.len() <= 1 || self.base.reads_ares),
-                "存在重复 section/key，表单无法确定原生 CRC 查找命中的物理行；请先用文本工具消歧（其他原文保持不变）"
+                tr!(document.duplicate_section_key_makes_engine_s)
             );
         }
         let effective = if self.base.reads_ares {

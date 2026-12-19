@@ -1,4 +1,5 @@
 //! Audio-device ownership and callback-safe cancellation for the resource browser.
+use crate::i18n::tr;
 use anyhow::{Context, Result, ensure};
 use eframe::egui;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player, Source};
@@ -115,7 +116,7 @@ impl Playback {
         let worker = std::thread::Builder::new()
             .name("resource-audio-output".into())
             .spawn(move || output_loop(worker, ctx))
-            .context("无法启动音频输出线程")?;
+            .context(tr!(media.unable_start_audio_output_worker))?;
         Ok(Self {
             shared,
             worker: Some(worker),
@@ -130,10 +131,10 @@ impl Playback {
                     .samples
                     .len()
                     .is_multiple_of(usize::from(pcm.channels.get())),
-            "Invalid audio sample layout"
+            tr!(media.invalid_audio_sample_layout)
         );
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        ensure!(!state.stopped, "音频输出线程已退出");
+        ensure!(!state.stopped, tr!(media.audio_output_worker_stopped));
         revoke(&mut state);
         state.track = Some(Arc::new(Track {
             pcm,

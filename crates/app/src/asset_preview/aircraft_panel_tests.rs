@@ -30,7 +30,7 @@ fn panel_fixture() -> (Fixture, Arc<Catalog>, PreviewSource) {
 
 fn choose_aircraft(h: &mut Harness<'_, ObjectUi>, catalog: &Catalog, id: &str) {
     // Reuse the parent's localized display-name logic; Aircraft adds a source suffix.
-    let label = format!("{} · {}", infantry_label(catalog, id), tr!("GLB"));
+    let label = format!("{} · {}", infantry_label(catalog, id), tr!(object_preview.glb));
     click(h, &label);
     assert_eq!(h.state().browser.aircraft_view.as_ref().unwrap().id, id);
     assert!(
@@ -42,9 +42,9 @@ fn choose_aircraft(h: &mut Harness<'_, ObjectUi>, catalog: &Catalog, id: &str) {
 }
 
 fn open_aircraft(h: &mut Harness<'_, ObjectUi>, catalog: &Catalog, id: &str) {
-    click(h, tr!("飞机模型"));
+    click(h, tr!(object_preview.aircraft_models));
     choose_aircraft(h, catalog, id);
-    click(h, tr!("游戏光照"));
+    click(h, tr!(model.game_lighting));
     assert!(view3d::aircraft_game_active(
         h.state().browser.view3d.as_ref()
     ));
@@ -151,16 +151,16 @@ fn aircraft_panel_is_first_open_right_inspector_and_scrollable_at_both_sizes_and
                 open_aircraft(&mut h, &catalog, "TESTAIR");
                 assert!((h.ctx.pixels_per_point() - ppp).abs() < 0.001);
                 assert_eq!(
-                    h.get_all_by_label(tr!("手动飞机姿态检视")).count(),
+                    h.get_all_by_label(tr!(object_preview.manual_aircraft_pose_inspection)).count(),
                     1,
                     "no duplicate sidebar controls"
                 );
-                h.get_by_label(tr!("手动飞机姿态检视")).scroll_to_me();
+                h.get_by_label(tr!(object_preview.manual_aircraft_pose_inspection)).scroll_to_me();
                 h.run();
-                let header = h.get_by_label(tr!("手动飞机姿态检视")).rect();
-                let dependencies = h.get_by_label(tr!("模型依赖")).rect();
+                let header = h.get_by_label(tr!(object_preview.manual_aircraft_pose_inspection)).rect();
+                let dependencies = h.get_by_label(tr!(model.model_dependencies)).rect();
                 let canvas = h.state().browser.canvas_rect.unwrap();
-                let back = h.get_by_label(tr!("资源文件")).rect();
+                let back = h.get_by_label(tr!(common.resource_files)).rect();
                 assert!(h.ctx.content_rect().contains_rect(header));
                 assert!(header.left() >= canvas.right() && header.right() <= h.ctx.content_rect().right());
                 assert!(
@@ -173,38 +173,38 @@ fn aircraft_panel_is_first_open_right_inspector_and_scrollable_at_both_sizes_and
                 );
                 assert!(header.left() >= canvas.right());
                 assert_canvas_budget(&h);
-                assert!(h.query_by_label(tr!("地面单位姿态")).is_none());
-                assert!(h.query_by_label(tr!("Primary Facing")).is_none());
+                assert!(h.query_by_label(tr!(model.ground_unit_pose)).is_none());
+                assert!(h.query_by_label(tr!(common.primary_facing)).is_none());
                 // Existence before opening anything proves default expansion.
                 for label in [
-                    tr!("Secondary Facing"),
-                    tr!("机身俯仰（度）"),
-                    tr!("机身横滚（度）"),
-                    tr!("阴影检视坡面 ID"),
+                    tr!(common.secondary_facing),
+                    tr!(common.body_pitch_degrees),
+                    tr!(common.body_roll_degrees),
+                    tr!(object_preview.shadow_inspection_slope_id),
                 ] {
                     assert_labelled_number(&h, label, false);
                 }
-                edit_number(&mut h, tr!("Secondary Facing"), "12345");
-                edit_number(&mut h, tr!("机身俯仰（度）"), "12.5");
-                edit_number(&mut h, tr!("机身横滚（度）"), "-8.5");
-                edit_number(&mut h, tr!("阴影检视坡面 ID"), "3");
+                edit_number(&mut h, tr!(common.secondary_facing), "12345");
+                edit_number(&mut h, tr!(common.body_pitch_degrees), "12.5");
+                edit_number(&mut h, tr!(common.body_roll_degrees), "-8.5");
+                edit_number(&mut h, tr!(object_preview.shadow_inspection_slope_id), "3");
                 assert_eq!(pose_values(&h), (0, 12345, 12.5, -8.5, 3));
                 assert_canvas_budget(&h);
-                h.get_by_label(tr!("重置飞机姿态")).scroll_to_me();
+                h.get_by_label(tr!(object_preview.reset_aircraft_pose)).scroll_to_me();
                 h.run();
-                let reset = h.get_by_label(tr!("重置飞机姿态")).rect();
+                let reset = h.get_by_label(tr!(object_preview.reset_aircraft_pose)).rect();
                 let canvas = h.state().browser.canvas_rect.unwrap();
                 assert!(h.ctx.content_rect().contains_rect(reset));
                 assert!(reset.left() >= canvas.right() && reset.right() <= h.ctx.content_rect().right());
                 assert!(reset.left() >= canvas.right() && reset.bottom() <= canvas.bottom());
-                click(&mut h, tr!("重置飞机姿态"));
+                click(&mut h, tr!(object_preview.reset_aircraft_pose));
                 assert_default_pose(&h);
                 assert_canvas_budget(&h);
                 // It is a real collapsing section, not a strong label imitating one.
-                click(&mut h, tr!("手动飞机姿态检视"));
-                assert!(h.query_by_label(tr!("Secondary Facing")).is_none());
-                click(&mut h, tr!("手动飞机姿态检视"));
-                assert_labelled_number(&h, tr!("Secondary Facing"), false);
+                click(&mut h, tr!(object_preview.manual_aircraft_pose_inspection));
+                assert!(h.query_by_label(tr!(common.secondary_facing)).is_none());
+                click(&mut h, tr!(object_preview.manual_aircraft_pose_inspection));
+                assert_labelled_number(&h, tr!(common.secondary_facing), false);
             }
         }
     }
@@ -217,20 +217,20 @@ fn aircraft_panel_filters_fly_rocket_and_no_shadow_controls() {
     for (id, facing, absent, no_shadow) in [
         (
             "TESTAIR",
-            tr!("Secondary Facing"),
-            tr!("Primary Facing"),
+            tr!(common.secondary_facing),
+            tr!(common.primary_facing),
             false,
         ),
         (
             "ROCKETAIR",
-            tr!("Primary Facing"),
-            tr!("Secondary Facing"),
+            tr!(common.primary_facing),
+            tr!(common.secondary_facing),
             false,
         ),
         (
             "NOSHADOWAIR",
-            tr!("Secondary Facing"),
-            tr!("Primary Facing"),
+            tr!(common.secondary_facing),
+            tr!(common.primary_facing),
             true,
         ),
     ] {
@@ -240,33 +240,33 @@ fn aircraft_panel_filters_fly_rocket_and_no_shadow_controls() {
             h.query_by_label(absent).is_none(),
             "{id}: irrelevant facing leaked"
         );
-        assert!(h.query_by_label(tr!("地面单位姿态")).is_none());
+        assert!(h.query_by_label(tr!(model.ground_unit_pose)).is_none());
         assert_labelled_number(&h, facing, false);
-        assert_labelled_number(&h, tr!("机身俯仰（度）"), false);
+        assert_labelled_number(&h, tr!(common.body_pitch_degrees), false);
         if id == "ROCKETAIR" {
-            assert!(h.query_by_label(tr!("机身横滚（度）")).is_none());
+            assert!(h.query_by_label(tr!(common.body_roll_degrees)).is_none());
         } else {
-            assert_labelled_number(&h, tr!("机身横滚（度）"), false);
+            assert_labelled_number(&h, tr!(common.body_roll_degrees), false);
         }
         if no_shadow {
-            assert!(h.query_by_label(tr!("阴影检视坡面 ID")).is_none());
-            h.get_by_label(tr!("Rules NoShadow=yes：不绘制飞机阴影。"))
+            assert!(h.query_by_label(tr!(object_preview.shadow_inspection_slope_id)).is_none());
+            h.get_by_label(tr!(object_preview.rules_no_shadow_yes_aircraft_shadows))
                 .scroll_to_me();
             h.run();
             assert!(
                 h.ctx.content_rect().contains_rect(
-                    h.get_by_label(tr!("Rules NoShadow=yes：不绘制飞机阴影。"))
+                    h.get_by_label(tr!(object_preview.rules_no_shadow_yes_aircraft_shadows))
                         .rect()
                 )
             );
             assert!(!h.state().browser.aircraft_frame_state().1);
         } else {
-            assert_labelled_number(&h, tr!("阴影检视坡面 ID"), false);
-            edit_number(&mut h, tr!("阴影检视坡面 ID"), "4");
+            assert_labelled_number(&h, tr!(object_preview.shadow_inspection_slope_id), false);
+            edit_number(&mut h, tr!(object_preview.shadow_inspection_slope_id), "4");
             assert!(h.state().browser.aircraft_frame_state().1);
         }
         edit_number(&mut h, facing, "23456");
-        edit_number(&mut h, tr!("机身俯仰（度）"), "15");
+        edit_number(&mut h, tr!(common.body_pitch_degrees), "15");
         let pose = pose_values(&h);
         assert_eq!(if id == "ROCKETAIR" { pose.0 } else { pose.1 }, 23456);
         assert_eq!(pose.2, 15.);
@@ -280,19 +280,19 @@ fn aircraft_panel_retries_keep_pose_but_different_rules_identity_resets_it() {
     let (_fixture, catalog, source) = panel_fixture();
     let mut h = object_harness(&source, &catalog, [1100., 800.], 1.);
     open_aircraft(&mut h, &catalog, "TESTAIR");
-    edit_number(&mut h, tr!("Secondary Facing"), "30000");
-    edit_number(&mut h, tr!("机身俯仰（度）"), "21");
-    edit_number(&mut h, tr!("机身横滚（度）"), "-13");
-    edit_number(&mut h, tr!("阴影检视坡面 ID"), "7");
+    edit_number(&mut h, tr!(common.secondary_facing), "30000");
+    edit_number(&mut h, tr!(common.body_pitch_degrees), "21");
+    edit_number(&mut h, tr!(common.body_roll_degrees), "-13");
+    edit_number(&mut h, tr!(object_preview.shadow_inspection_slope_id), "7");
     let saved = pose_values(&h);
     choose_aircraft(&mut h, &catalog, "TESTAIR");
     assert_eq!(pose_values(&h), saved, "same-ID retry must not reset pose");
     // Same model bytes/ART section, different Rules id: identity, not filename, resets.
     choose_aircraft(&mut h, &catalog, "ROCKETAIR");
     assert_default_pose(&h);
-    click(&mut h, tr!("游戏光照"));
-    edit_number(&mut h, tr!("Primary Facing"), "4321");
-    edit_number(&mut h, tr!("机身俯仰（度）"), "-17");
+    click(&mut h, tr!(model.game_lighting));
+    edit_number(&mut h, tr!(common.primary_facing), "4321");
+    edit_number(&mut h, tr!(common.body_pitch_degrees), "-17");
     choose_aircraft(&mut h, &catalog, "TESTAIR");
     assert_default_pose(&h);
 }
@@ -303,12 +303,12 @@ fn aircraft_panel_restores_game_and_art_revokes_on_source_change_and_clears_hidd
     let (_fixture, catalog, source) = panel_fixture();
     let mut h = object_harness(&source, &catalog, [800., 600.], 2.);
     open_aircraft(&mut h, &catalog, "TESTAIR");
-    edit_number(&mut h, tr!("Secondary Facing"), "24680");
-    edit_number(&mut h, tr!("机身俯仰（度）"), "11");
-    edit_number(&mut h, tr!("机身横滚（度）"), "-6");
-    edit_number(&mut h, tr!("阴影检视坡面 ID"), "5");
+    edit_number(&mut h, tr!(common.secondary_facing), "24680");
+    edit_number(&mut h, tr!(common.body_pitch_degrees), "11");
+    edit_number(&mut h, tr!(common.body_roll_degrees), "-6");
+    edit_number(&mut h, tr!(object_preview.shadow_inspection_slope_id), "5");
     let saved = pose_values(&h);
-    click(&mut h, tr!("工作室"));
+    click(&mut h, tr!(model.studio));
     assert!(
         h.state()
             .browser
@@ -343,15 +343,15 @@ fn aircraft_panel_restores_game_and_art_revokes_on_source_change_and_clears_hidd
     );
     assert!(h.state().browser.aircraft_frame_state().0.is_none());
     for label in [
-        tr!("Secondary Facing"),
-        tr!("机身俯仰（度）"),
-        tr!("机身横滚（度）"),
-        tr!("阴影检视坡面 ID"),
+        tr!(common.secondary_facing),
+        tr!(common.body_pitch_degrees),
+        tr!(common.body_roll_degrees),
+        tr!(object_preview.shadow_inspection_slope_id),
     ] {
         assert_labelled_number(&h, label, true);
     }
-    assert!(h.query_by_label(tr!("地面单位姿态")).is_none());
-    click(&mut h, tr!("应用飞机姿态"));
+    assert!(h.query_by_label(tr!(model.ground_unit_pose)).is_none());
+    click(&mut h, tr!(object_preview.apply_aircraft_pose));
     assert_eq!(
         h.state().browser.view3d.as_ref().unwrap().style,
         Style3d::Game
@@ -361,8 +361,8 @@ fn aircraft_panel_restores_game_and_art_revokes_on_source_change_and_clears_hidd
     ));
     assert_eq!(pose_values(&h), saved);
     // Raw GLB turns ART off; Apply must restore BOTH ART activation and Game style.
-    click(&mut h, tr!("模型依赖"));
-    click(&mut h, tr!("原始 GLB"));
+    click(&mut h, tr!(model.model_dependencies));
+    click(&mut h, tr!(model.raw_glb));
     assert!(
         h.state()
             .browser
@@ -372,8 +372,8 @@ fn aircraft_panel_restores_game_and_art_revokes_on_source_change_and_clears_hidd
             .active_game()
             .is_none()
     );
-    assert_labelled_number(&h, tr!("Secondary Facing"), true);
-    click(&mut h, tr!("应用飞机姿态"));
+    assert_labelled_number(&h, tr!(common.secondary_facing), true);
+    click(&mut h, tr!(object_preview.apply_aircraft_pose));
     assert!(view3d::aircraft_game_active(
         h.state().browser.view3d.as_ref()
     ));
@@ -383,7 +383,7 @@ fn aircraft_panel_restores_game_and_art_revokes_on_source_change_and_clears_hidd
     );
     assert_eq!(pose_values(&h), saved);
     assert_canvas_budget(&h);
-    click(&mut h, tr!("重置飞机姿态"));
+    click(&mut h, tr!(object_preview.reset_aircraft_pose));
     assert_default_pose(&h);
     // Revoke a pending same-ID decode too, not only an already displayed model.
     h.state_mut().browser.select_aircraft("TESTAIR");
@@ -408,8 +408,8 @@ fn aircraft_panel_restores_game_and_art_revokes_on_source_change_and_clears_hidd
     assert!(browser.selection3d.is_none());
     assert!(browser.request_id.is_none());
     assert!(!browser.game_model_pending);
-    assert!(h.query_by_label(tr!("手动飞机姿态检视")).is_none());
-    assert!(h.query_by_label(tr!("应用飞机姿态")).is_none());
+    assert!(h.query_by_label(tr!(object_preview.manual_aircraft_pose_inspection)).is_none());
+    assert!(h.query_by_label(tr!(object_preview.apply_aircraft_pose)).is_none());
 }
 
 #[test]
@@ -422,9 +422,9 @@ fn aircraft_panel_cannot_mix_another_art_section_with_the_same_glb() {
     std::fs::write(path, art).unwrap();
     let mut h = object_harness(&source, &catalog, [1100., 800.], 1.);
     open_aircraft(&mut h, &catalog, "TESTAIR");
-    click(&mut h, tr!("模型依赖"));
+    click(&mut h, tr!(model.model_dependencies));
     assert!(
-        h.get_by_role_and_label(egui::accesskit::Role::TextInput, tr!("ART 段名"))
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, tr!(model.art_section))
             .accesskit_node()
             .is_disabled()
     );
@@ -447,7 +447,7 @@ fn aircraft_panel_cannot_mix_another_art_section_with_the_same_glb() {
         "binding mismatch must be explained"
     );
     // Returning to raw resources intentionally restores free ART inspection.
-    click(&mut h, tr!("资源文件"));
+    click(&mut h, tr!(common.resource_files));
     h.state_mut().browser.open_name("aircraft.glb".into(), 0);
     finish(&mut h.state_mut().browser, &ctx);
     assert!(h.state().browser.aircraft_view.is_none());
@@ -471,7 +471,7 @@ fn aircraft_panel_cannot_mix_another_art_section_with_the_same_glb() {
         "OtherAircraft"
     );
     let other_scene = h.state().browser.view3d.as_ref().unwrap().scene.clone();
-    click(&mut h, tr!("飞机模型"));
+    click(&mut h, tr!(object_preview.aircraft_models));
     choose_aircraft(&mut h, &catalog, "TESTAIR");
     let bound_scene = h.state().browser.view3d.as_ref().unwrap().scene.clone();
     h.state_mut().browser.publish_game_model(other_scene);
@@ -506,20 +506,20 @@ fn aircraft_explicit_camera_actions_restore_native_view_without_forcing_style_sw
             "explicit restore must face the native plane"
         );
     };
-    click(&mut h, tr!("工作室"));
+    click(&mut h, tr!(model.studio));
     let view = h.state_mut().browser.view3d.as_mut().unwrap();
     view.camera.yaw = 0.12;
     view.camera.pitch = -0.34;
     view.camera.set_projection(Projection::Orthographic);
-    click(&mut h, tr!("游戏光照"));
+    click(&mut h, tr!(model.game_lighting));
     let camera = &h.state().browser.view3d.as_ref().unwrap().camera;
     assert_eq!(
         (camera.yaw, camera.pitch),
         (0.12, -0.34),
         "changing shading must not force an orbit reset"
     );
-    click(&mut h, tr!("工作室"));
-    click(&mut h, tr!("应用飞机姿态"));
+    click(&mut h, tr!(model.studio));
+    click(&mut h, tr!(object_preview.apply_aircraft_pose));
     assert_native(&h);
     assert_eq!(
         h.state()
@@ -532,8 +532,8 @@ fn aircraft_explicit_camera_actions_restore_native_view_without_forcing_style_sw
         Projection::Orthographic
     );
     // Explicit camera buttons work in Aircraft Studio without enabling pose.
-    click(&mut h, tr!("工作室"));
-    for label in [tr!("游戏视角"), tr!("重置镜头")] {
+    click(&mut h, tr!(model.studio));
+    for label in [tr!(model.game_view), tr!(model.reset_camera)] {
         h.state_mut().browser.view3d.as_mut().unwrap().camera.yaw = 0.12;
         click(&mut h, label);
         assert_native(&h);
@@ -543,10 +543,10 @@ fn aircraft_explicit_camera_actions_restore_native_view_without_forcing_style_sw
         );
         assert!(h.state().browser.aircraft_frame_state().0.is_none());
     }
-    click(&mut h, tr!("模型依赖"));
-    click(&mut h, tr!("原始 GLB"));
+    click(&mut h, tr!(model.model_dependencies));
+    click(&mut h, tr!(model.raw_glb));
     h.state_mut().browser.view3d.as_mut().unwrap().camera.yaw = 0.12;
-    click(&mut h, tr!("应用飞机姿态"));
+    click(&mut h, tr!(object_preview.apply_aircraft_pose));
     assert_native(&h);
     assert!(view3d::aircraft_game_active(
         h.state().browser.view3d.as_ref()
@@ -560,11 +560,11 @@ fn task_tabs_keep_the_active_aircraft_and_return_to_files_in_one_click() {
     let mut h = object_harness(&source, &catalog, [900., 600.], 1.);
     open_aircraft(&mut h, &catalog, "TESTAIR");
     let scene = h.state().browser.view3d.as_ref().unwrap().scene.clone();
-    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!("飞机模型")).click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!(object_preview.aircraft_models)).click();
     h.run();
     assert_eq!(h.state().browser.aircraft_view.as_ref().unwrap().id, "TESTAIR");
     assert!(Arc::ptr_eq(&scene, &h.state().browser.view3d.as_ref().unwrap().scene));
-    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!("文件预览")).click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!(preview.file_preview)).click();
     h.run_steps(2);
     let ctx = h.ctx.clone();
     finish(&mut h.state_mut().browser, &ctx);
@@ -573,10 +573,10 @@ fn task_tabs_keep_the_active_aircraft_and_return_to_files_in_one_click() {
     assert!(h.state().browser.object_view.is_none());
     assert!(h.state().browser.placed_view.is_none());
     assert!(h.state().browser.selection.is_some());
-    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!("步兵动作")).click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!(object_preview.infantry_actions)).click();
     h.run();
     assert!(h.state().browser.object_view.is_some());
-    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!("文件预览")).click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, tr!(preview.file_preview)).click();
     h.run_steps(2);
     let ctx = h.ctx.clone();
     finish(&mut h.state_mut().browser, &ctx);

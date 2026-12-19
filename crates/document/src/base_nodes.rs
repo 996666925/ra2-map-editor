@@ -4,6 +4,7 @@ use crate::{
     mission::{self, Kind},
 };
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const SUPPRESSED: &str = "YRMapEditorProductionBaseNodes";
@@ -20,24 +21,29 @@ pub struct Node {
 impl Node {
     pub fn parse(raw: Vec<u8>) -> Result<Self> {
         let f: Vec<_> = raw.split(|b| *b == b',').collect();
-        ensure!(f.len() >= 3, "节点须为 类型,X,Y");
+        ensure!(f.len() >= 3, tr!(document.enter_node_type_x_y));
         let building = std::str::from_utf8(f[0])?.trim().to_owned();
-        ensure!(!building.is_empty() && building.is_ascii(), "节点类型无效");
+        ensure!(
+            !building.is_empty() && building.is_ascii(),
+            tr!(document.invalid_node_type)
+        );
         // Negative controls are planner instructions, never building IDs.
         if building.starts_with('-') {
-            building.parse::<i32>().context("控制节点无效")?;
+            building
+                .parse::<i32>()
+                .context(tr!(document.invalid_control_node))?;
         }
         let x = std::str::from_utf8(f[1])?
             .trim()
             .parse::<u16>()
-            .context("节点 X 无效")?;
+            .context(tr!(document.invalid_node_x_coordinate))?;
         let y = std::str::from_utf8(f[2])?
             .trim()
             .parse::<u16>()
-            .context("节点 Y 无效")?;
+            .context(tr!(document.invalid_node_y_coordinate))?;
         ensure!(
             x <= i16::MAX as u16 && y <= i16::MAX as u16,
-            "节点坐标超出有符号 16 位范围"
+            tr!(document.node_coordinates_exceed_signed_16_bit)
         );
         Ok(Self {
             raw,
@@ -63,11 +69,14 @@ impl Node {
 fn read_active(doc: &MapDocument, house: &str) -> Result<Vec<Node>> {
     ensure!(
         mission::ids(doc, Kind::House).iter().any(|id| id == house),
-        "House 未注册"
+        tr!(document.house_not_registered)
     );
     let fields = doc.ini_entries(house);
     let keys: BTreeSet<_> = fields.iter().map(|(_, k, _)| k).collect();
-    ensure!(keys.len() == fields.len(), "House 含重复字段，请先消歧");
+    ensure!(
+        keys.len() == fields.len(),
+        tr!(document.house_duplicate_fields_resolve_them_first)
+    );
     let bodies = doc
         .base
         .raw
@@ -80,25 +89,34 @@ fn read_active(doc: &MapDocument, house: &str) -> Result<Vec<Node>> {
                     .starts_with(b"[")
         })
         .count();
-    ensure!(bodies <= 1, "House 含重复 section，请先消歧");
+    ensure!(
+        bodies <= 1,
+        tr!(document.house_duplicate_sections_resolve_them_first)
+    );
     let count = doc
         .ini_value(house, "NodeCount")
         .map(|v| {
             std::str::from_utf8(&v)?
                 .trim()
                 .parse::<usize>()
-                .context("NodeCount 无效")
+                .context(tr!(document.invalid_node_count))
         })
         .transpose()?
         .unwrap_or(0);
-    ensure!(count <= MAX_NODES, "节点数量超过编辑上限 {MAX_NODES}");
+    ensure!(
+        count <= MAX_NODES,
+        tr!(
+            document.node_count_exceeds_editor_limit_max,
+            max = MAX_NODES
+        )
+    );
     (0..count)
         .map(|i| {
             Node::parse(
                 doc.ini_value(house, &format!("{i:03}"))
-                    .with_context(|| format!("缺少节点 {i:03}"))?,
+                    .with_context(|| tr!(document.missing_node_i, i = format!("{i:03}")))?,
             )
-            .with_context(|| format!("节点 {i:03}"))
+            .with_context(|| tr!(document.node_i, i = format!("{i:03}")))
         })
         .collect()
 }
@@ -114,11 +132,14 @@ fn suppressed_nodes(doc: &MapDocument, house: &str) -> Result<BTreeMap<usize, No
         }
         let index = index
             .parse::<usize>()
-            .context("生产限制的基地节点索引无效")?;
-        ensure!(index < MAX_NODES, "生产限制的基地节点索引超出范围");
+            .context(tr!(document.invalid_base_node_index_production))?;
+        ensure!(
+            index < MAX_NODES,
+            tr!(document.base_node_index_production_restrictions_out)
+        );
         ensure!(
             nodes.insert(index, Node::parse(raw)?).is_none(),
-            "生产限制的基地节点备份重复"
+            tr!(document.duplicate_base_node_backup_production)
         );
     }
     Ok(nodes)
@@ -131,7 +152,7 @@ pub fn read(doc: &MapDocument, house: &str) -> Result<Vec<Node>> {
     let suppressed = suppressed_nodes(doc, house)?;
     ensure!(
         nodes.len() + suppressed.len() <= MAX_NODES,
-        "节点数量超过编辑上限"
+        tr!(document.node_count_exceeds_editor_limit)
     );
     for (index, node) in suppressed {
         nodes.insert(index.min(nodes.len()), node);
@@ -191,7 +212,10 @@ pub(crate) fn plan_updates(
     nodes: &[Node],
 ) -> Result<Vec<PlanUpdate>> {
     let old = read_active(doc, house)?;
-    ensure!(nodes.len() <= MAX_NODES, "节点数量超过编辑上限");
+    ensure!(
+        nodes.len() <= MAX_NODES,
+        tr!(document.node_count_exceeds_editor_limit)
+    );
     let blocked = crate::production_settings::blocked_ai_buildings(doc);
     let mut active = Vec::new();
     let mut suppressed = BTreeMap::new();
@@ -211,7 +235,7 @@ pub(crate) fn plan_updates(
                 existing
                     .iter()
                     .all(|(_, existing_key, _)| *existing_key != key),
-                "{key} 位于 NodeCount 之外，不能覆盖孤立节点，请先消歧"
+                tr!(document.key_outside_node_count_resolve_orphan, key = key)
             );
         }
     }
@@ -258,28 +282,39 @@ pub fn write(doc: &mut MapDocument, house: &str, nodes: &[Node]) -> Result<()> {
 }
 
 pub fn append(doc: &mut MapDocument, house: &str, building: &str, at: Cell) -> Result<usize> {
-    ensure!(doc.terrain(at).is_some(), "节点在地图格网之外");
+    ensure!(
+        doc.terrain(at).is_some(),
+        tr!(document.node_outside_map_grid)
+    );
     let mut nodes = read(doc, house)?;
     nodes.push(Node::new(building, at)?);
     write(doc, house, &nodes)?;
     Ok(nodes.len() - 1)
 }
 pub fn move_node(doc: &mut MapDocument, house: &str, index: usize, at: Cell) -> Result<()> {
-    ensure!(doc.terrain(at).is_some(), "节点在地图格网之外");
+    ensure!(
+        doc.terrain(at).is_some(),
+        tr!(document.node_outside_map_grid)
+    );
     let mut nodes = read(doc, house)?;
-    let node = nodes.get_mut(index).context("节点已不存在")?;
+    let node = nodes
+        .get_mut(index)
+        .context(tr!(document.node_no_longer_exists))?;
     *node = node.moved(at)?;
     write(doc, house, &nodes)
 }
 pub fn remove(doc: &mut MapDocument, house: &str, index: usize) -> Result<()> {
     let mut nodes = read(doc, house)?;
-    ensure!(index < nodes.len(), "节点已不存在");
+    ensure!(index < nodes.len(), tr!(document.node_no_longer_exists));
     nodes.remove(index);
     write(doc, house, &nodes)
 }
 pub fn reorder(doc: &mut MapDocument, house: &str, from: usize, to: usize) -> Result<()> {
     let mut nodes = read(doc, house)?;
-    ensure!(from < nodes.len() && to < nodes.len(), "节点已不存在");
+    ensure!(
+        from < nodes.len() && to < nodes.len(),
+        tr!(document.node_no_longer_exists)
+    );
     let node = nodes.remove(from);
     nodes.insert(to, node);
     write(doc, house, &nodes)
@@ -300,11 +335,13 @@ pub fn matching_structures(doc: &MapDocument, house: &str, node: &Node) -> Vec<u
 /// Only the selected, matching placed building is changed. Node order is independent.
 pub fn set_rebuild(doc: &mut MapDocument, house: &str, index: usize, rebuild: bool) -> Result<()> {
     let nodes = read(doc, house)?;
-    let node = nodes.get(index).context("节点已不存在")?;
+    let node = nodes
+        .get(index)
+        .context(tr!(document.node_no_longer_exists))?;
     let ids = matching_structures(doc, house, node);
     ensure!(
         ids.len() == 1,
-        "此节点须对应唯一的同 House、同类型、同坐标建筑"
+        tr!(document.exactly_one_building_match_node_s)
     );
     let record = doc.records()[&ids[0]].patched(&[(8, u8::from(rebuild).to_string())])?;
     doc.set(Target::Record(ids[0]), Some(Value::Record(record)))
@@ -317,12 +354,17 @@ pub fn import_structures(doc: &mut MapDocument, house: &str) -> Result<usize> {
     for r in doc.records().values().filter(|r| {
         r.section == "Structures" && r.fields().first().is_some_and(|owner| owner == house)
     }) {
-        let cell = r.cell().context("建筑坐标无效")?;
+        let cell = r
+            .cell()
+            .context(tr!(document.invalid_building_coordinates))?;
         if !nodes
             .iter()
             .any(|n| n.cell == cell && n.building.eq_ignore_ascii_case(&r.type_id()))
         {
-            ensure!(doc.terrain(cell).is_some(), "建筑位于地图之外");
+            ensure!(
+                doc.terrain(cell).is_some(),
+                tr!(document.building_outside_map)
+            );
             nodes.push(Node::new(&r.type_id(), cell)?);
         }
     }

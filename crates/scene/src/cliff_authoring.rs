@@ -6,6 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use ra2_map_document::document::{Cell, MapDocument, TerrainValue, cell_line};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 
@@ -26,12 +27,16 @@ fn offset(at: Cell, dx: i32, dy: i32) -> Option<Cell> {
 }
 
 pub(crate) fn clear(scene: &MapScene, old: TerrainValue, level: u8) -> Result<TerrainValue> {
-    let id = scene.palette.tile_ids.context("缺少地形配置")?.clear;
+    let id = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?
+        .clear;
     let raw = scene
         .catalog
         .raw_tiles
         .get(&(id as u16))
-        .context("缺少平地模板")?;
+        .with_context(|| tr!(landscape.missing_flat_ground_template))?;
     Ok(TerrainValue {
         tile: *raw,
         sub: 0,
@@ -198,9 +203,11 @@ fn collect_existing_cliff(
         let v = value(doc, scene, at);
         ensure!(
             v.tile == raw && usize::from(v.sub) == sub && v.level == base + s.height,
-            "{},{} 的已有悬崖模板不完整，请先修复手工覆盖的子块",
-            at[0],
-            at[1]
+            tr!(
+                landscape.cliff_template_x_y_incomplete_repair,
+                x = at[0],
+                y = at[1]
+            )
         );
         old.insert(at);
     }
@@ -365,7 +372,10 @@ fn portals(
     selection: &BTreeSet<Cell>,
     base: u8,
 ) -> Result<BTreeSet<Cell>> {
-    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?;
     let mut seen = BTreeSet::new();
     let mut protected = BTreeSet::new();
     let mut nearby = BTreeSet::new();
@@ -418,7 +428,7 @@ fn portals(
             .cells
             .get(sub)
             .and_then(|s| *s)
-            .context("已有入口子块无效")?
+            .with_context(|| tr!(landscape.invalid_subtile_existing_entrance))?
             .height;
         if v.level.checked_sub(h) != Some(base) {
             continue;
@@ -428,7 +438,7 @@ fn portals(
             -(sub as i32 % i32::from(t.width)),
             -(sub as i32 / i32::from(t.width)),
         )
-        .context("入口越界")?;
+        .with_context(|| tr!(landscape.entrance_out_bounds))?;
         if !seen.insert((id, origin)) {
             continue;
         }
@@ -439,15 +449,15 @@ fn portals(
                     i as i32 % i32::from(t.width),
                     i as i32 / i32::from(t.width),
                 )
-                .context("入口越界")?;
+                .with_context(|| tr!(landscape.entrance_out_bounds))?;
                 let old = value(doc, scene, p);
                 ensure!(
                     old.tile == v.tile && usize::from(old.sub) == i && old.level == base + c.height,
-                    "已有坡道或桥头模板不完整"
+                    tr!(landscape.existing_ramp_bridgehead_template_incomplete)
                 );
                 ensure!(
                     !selection.contains(&p),
-                    "所选区域触及已有坡道或桥头，请避开完整入口模板"
+                    tr!(landscape.selection_touches_ramp_bridgehead_keep)
                 );
                 core.remove(&p);
                 let relative = i32::from(p[axis]) - i32::from(origin[axis]);
@@ -465,7 +475,7 @@ fn portals(
     for at in ramp_join::slope_cells(doc, scene, nearby.iter().copied(), base)? {
         ensure!(
             !selection.contains(&at),
-            "所选区域触及已有坡道，请调整高台区域以保留完整坡道"
+            tr!(landscape.selection_touches_ramp_adjust_plateau_keep)
         );
         core.remove(&at);
         protected.insert(at);
@@ -514,7 +524,10 @@ fn reject_selected_ramp_slopes(
     selected: &BTreeSet<Cell>,
     base: u8,
 ) -> Result<()> {
-    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?;
     let end_base = u16::try_from(ids.slope_set_pieces)
         .ok()
         .or(ids.cliffs.cliff_ramps);
@@ -530,7 +543,7 @@ fn reject_selected_ramp_slopes(
         let endpoint = end_base.is_some_and(|base| id.checked_sub(base).is_some_and(|n| n < 10));
         ensure!(
             !endpoint,
-            "所选区域触及已有坡道，请调整高台区域以保留完整坡道"
+            tr!(landscape.selection_touches_ramp_adjust_plateau_keep)
         );
     }
 
@@ -540,7 +553,7 @@ fn reject_selected_ramp_slopes(
     let slopes = ramp_join::slope_cells(doc, scene, selected.iter().copied(), base)?;
     ensure!(
         selected.is_disjoint(&slopes),
-        "所选区域触及已有坡道，请调整高台区域以保留完整坡道"
+        tr!(landscape.selection_touches_ramp_adjust_plateau_keep)
     );
     Ok(())
 }
@@ -556,8 +569,10 @@ pub fn reshape(
 ) -> Result<PlateauPlan> {
     ensure!(
         base <= cliff_tools::MAX_CLIFF_BASE,
-        "低地高度须在 0～{} 层",
-        cliff_tools::MAX_CLIFF_BASE
+        tr!(
+            landscape.low_ground_between_levels_0_max,
+            max = cliff_tools::MAX_CLIFF_BASE
+        )
     );
     if cut {
         return cut::rectangle(doc, scene, selection, base);
@@ -576,7 +591,10 @@ fn reshape_tier(
     let mut topology = existing(doc, scene, &selection, base, 2)?;
     let protected = portals(doc, scene, &mut topology.core, &selection, base)?;
     if cut {
-        ensure!(!topology.core.is_empty(), "所选区域没有可切除的同层高台");
+        ensure!(
+            !topology.core.is_empty(),
+            tr!(landscape.selection_contains_no_plateau_level_cut)
+        );
         for at in &selection {
             topology.core.remove(at);
         }
@@ -692,15 +710,18 @@ pub fn polyline(
 ) -> Result<PlateauPlan> {
     let mut path = path.to_vec();
     path.dedup();
-    ensure!(path.len() >= 2, "请点击至少两个不同的悬崖折点");
+    ensure!(
+        path.len() >= 2,
+        tr!(landscape.click_least_two_different_points_along)
+    );
     // The full path can start outside Size. The geometry planners crop
     // the generated faces and interior before validating terrain edits.
     cliff_tools::validate_virtual_coords(&path)?;
     let closed = path.first() == path.last();
     cliff_tools::validate_polyline_path(
         &path,
-        "悬崖折线不能回折重叠，请撤回折点",
-        "悬崖折线不能自交或重复经过折点，请撤回折点",
+        tr!(landscape.cliff_path_doubles_back_itself_undo),
+        tr!(landscape.cliff_path_crosses_itself_revisits_point),
     )?;
     let pit = polyline_is_pit(&path, high_left);
     ensure!(
@@ -709,10 +730,13 @@ pub fn polyline(
         } else {
             cliff_tools::MAX_CLIFF_BASE
         },
-        "基准高度超出悬崖范围"
+        tr!(landscape.base_height_outside_cliff_range)
     );
     let mut p = if closed {
-        ensure!(path.len() >= 4, "闭合悬崖需要至少三个不同的折点");
+        ensure!(
+            path.len() >= 4,
+            tr!(landscape.closed_cliff_needs_least_three_different)
+        );
         let interior = cliff_tools::enclose(&path)?;
         for at in interior
             .iter()
@@ -721,14 +745,17 @@ pub fn polyline(
             if !interior.contains(&at) && doc.contains_cell(at) {
                 ensure!(
                     value(doc, scene, at).level == base,
-                    "轮廓外侧地面须统一为基准 {base} 层；请先调整地面高度"
+                    tr!(
+                        landscape.adjust_ground_outside_outline_match_base,
+                        base = base
+                    )
                 );
             }
         }
         if pit {
             let floor = base
                 .checked_sub(4)
-                .context("生成坑需要至少 4 层的外侧地面；请先抬高地面再绘制")?;
+                .with_context(|| tr!(landscape.pit_needs_surrounding_ground_level_4))?;
             // The drawn contour is the high rim. Keep it on the same side
             // as an open stroke and lower only the area strictly inside it.
             let rim: BTreeSet<_> = path
@@ -811,7 +838,10 @@ pub fn polyline(
         high.extend(path.windows(2).flat_map(|ab| cell_line(ab[0], ab[1])));
         cliff_tools::open_geometry(doc, scene, high, base, &edge)?
     };
-    ensure!(!p.edits.is_empty(), "地图内没有可生成的悬崖地形");
+    ensure!(
+        !p.edits.is_empty(),
+        tr!(landscape.polyline_produces_no_cliff_terrain_inside)
+    );
     style_clipped_cliffs(doc, scene, &mut p)?;
     if closed {
         cliff_tools::validate_polyline(doc, scene, &p.edits, p.base)?;
@@ -868,8 +898,12 @@ fn stamp_impl(
         .palette
         .templates
         .get(&(id, 0))
-        .context("缺少完整地形模板")?;
-    let raw = *scene.catalog.raw_tiles.get(&id).context("模板无法保存")?;
+        .with_context(|| tr!(landscape.missing_complete_terrain_template))?;
+    let raw = *scene
+        .catalog
+        .raw_tiles
+        .get(&id)
+        .with_context(|| tr!(landscape.template_cannot_saved))?;
     let mut edits = BTreeMap::new();
     for (sub, c) in t.cells.iter().enumerate() {
         if let Some(c) = c {
@@ -881,7 +915,7 @@ fn stamp_impl(
             if clip && at.is_none_or(|at| !doc.contains_cell(at)) {
                 continue;
             }
-            let at = at.context("模板越界")?;
+            let at = at.with_context(|| tr!(landscape.template_out_bounds))?;
             if !clip {
                 doc.check_cell(at)?;
             }
@@ -894,12 +928,12 @@ fn stamp_impl(
                         sub_tile: sub as u8,
                         variant: 0
                     }),
-                "模板图像缺失"
+                tr!(landscape.missing_template_image)
             );
             let level = base
                 .checked_add(c.height)
                 .filter(|&v| v <= cliff_tools::MAX_CLIFF_LEVEL)
-                .context("模板高度超出引擎正高度范围")?;
+                .with_context(|| tr!(landscape.template_height_exceeds_engine_positive))?;
             edits.insert(
                 at,
                 TerrainValue {
@@ -921,7 +955,10 @@ pub(crate) fn complete_replacement(
     scene: &MapScene,
     plan: &mut PlateauPlan,
 ) -> Result<()> {
-    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?;
     let mut seen = BTreeSet::new();
     let mut remainders = Vec::new();
     for &at in plan.edits.keys() {
@@ -936,13 +973,13 @@ pub(crate) fn complete_replacement(
             .palette
             .templates
             .get(&(id, 0))
-            .context("原地形模板缺失")?;
+            .with_context(|| tr!(landscape.missing_original_terrain_template))?;
         let origin = offset(
             at,
             -(i32::from(v.sub) % i32::from(t.width)),
             -(i32::from(v.sub) / i32::from(t.width)),
         )
-        .context("原模板越界")?;
+        .with_context(|| tr!(landscape.original_template_out_bounds))?;
         if !seen.insert((id, origin)) {
             continue;
         }
@@ -963,7 +1000,7 @@ pub(crate) fn complete_replacement(
                 let old = value(doc, scene, p);
                 ensure!(
                     old.tile == v.tile && old.sub == sub as u8,
-                    "原有地形模板不完整"
+                    tr!(landscape.existing_terrain_template_incomplete)
                 );
             }
         }
@@ -974,9 +1011,10 @@ pub(crate) fn complete_replacement(
                 .transpose()?
                 .flatten()
                 .with_context(|| {
-                    format!(
-                        "请避开拐角或加宽区域：操作将切断 {},{} 的完整模板",
-                        p[0], p[1]
+                    tr!(
+                        landscape.split_template_x_y_avoid_corners,
+                        x = p[0],
+                        y = p[1]
                     )
                 })?;
             remainders.push(remainder);
@@ -1001,7 +1039,7 @@ pub fn ramp(
 ) -> Result<PlateauPlan> {
     ensure!(
         base <= cliff_tools::MAX_CLIFF_BASE,
-        "坡道高度超出引擎正高度范围"
+        tr!(landscape.ramp_height_exceeds_engine_positive)
     );
     if start == end
         && let Some(plan) = ramp_join::repair_shore(doc, scene, start, base)?
@@ -1098,17 +1136,24 @@ pub(super) fn corner_geometry(
         (-1, 1) => (8, &[(7, -3, -3 - ey), (1, 1 + ex, 0)]),
         _ => (7, &[(0, -3 - ex, 0), (3, 0, -3 - ey)]),
     };
-    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?;
     let end_base = u16::try_from(ids.slope_set_pieces)
         .ok()
         .or(ids.cliffs.cliff_ramps)
-        .context("当前环境没有高台坡道端块")?;
-    let ramp_base = u16::try_from(ids.ramp_base).context("当前环境没有拐角坡面模板")?;
+        .with_context(|| tr!(landscape.theater_no_plateau_ramp_end_pieces))?;
+    let ramp_base = u16::try_from(ids.ramp_base)
+        .with_context(|| tr!(landscape.theater_no_corner_slope_template))?;
     let mut edits = BTreeMap::new();
     let mut cliffs = Vec::new();
     let mut add = |id, p, level| -> Result<()> {
         for (at, v) in stamp(doc, scene, id, p, level)? {
-            ensure!(edits.insert(at, v).is_none(), "拐角坡道模板重叠");
+            ensure!(
+                edits.insert(at, v).is_none(),
+                tr!(landscape.corner_ramp_templates_overlap)
+            );
         }
         cliffs.push(cliff_tools::CliffStamp {
             tile: id,
@@ -1119,25 +1164,29 @@ pub(super) fn corner_geometry(
     };
     for &(n, x, y) in caps {
         add(
-            end_base.checked_add(n).context("坡道编号溢出")?,
-            offset(center, x, y).context("拐角坡道越界")?,
+            end_base
+                .checked_add(n)
+                .with_context(|| tr!(landscape.ramp_id_overflow))?,
+            offset(center, x, y).with_context(|| tr!(landscape.corner_ramp_out_bounds))?,
             base,
         )?;
     }
     let slope_x = if ox < 0 { 1 } else { 3 };
     let slope_y = if oy < 0 { 2 } else { 4 };
     for shape in [slope, slope_x, slope_y] {
-        let id = ramp_base.checked_add(shape - 1).context("坡面编号溢出")?;
+        let id = ramp_base
+            .checked_add(shape - 1)
+            .with_context(|| tr!(landscape.slope_id_overflow))?;
         let t = scene
             .palette
             .templates
             .get(&(id, 0))
-            .context("缺少拐角坡面模板")?;
+            .with_context(|| tr!(landscape.missing_corner_slope_template))?;
         ensure!(
             t.width == 1
                 && t.cells.len() == 1
                 && t.cells[0].is_some_and(|s| s.height == 0 && u16::from(s.slope) == shape),
-            "拐角坡道需要单格标准坡面模板"
+            tr!(landscape.corner_ramps_require_standard_single_cell)
         );
     }
     for k in 0..4 {
@@ -1145,20 +1194,22 @@ pub(super) fn corner_geometry(
         let (x, y) = (ox * k, oy * k);
         add(
             ramp_base + slope - 1,
-            offset(center, x, y).context("拐角坡道越界")?,
+            offset(center, x, y).with_context(|| tr!(landscape.corner_ramp_out_bounds))?,
             level,
         )?;
         for j in 1..=k + ex {
             add(
                 ramp_base + slope_y - 1,
-                offset(center, x - ox * j, y).context("拐角坡道越界")?,
+                offset(center, x - ox * j, y)
+                    .with_context(|| tr!(landscape.corner_ramp_out_bounds))?,
                 level,
             )?;
         }
         for j in 1..=k + ey {
             add(
                 ramp_base + slope_x - 1,
-                offset(center, x, y - oy * j).context("拐角坡道越界")?,
+                offset(center, x, y - oy * j)
+                    .with_context(|| tr!(landscape.corner_ramp_out_bounds))?,
                 level,
             )?;
         }
@@ -1225,17 +1276,15 @@ fn ramp_straight(
                 if across_x { shift } else { 0 },
                 if across_x { 0 } else { shift },
             )
-            .context("坡道越界")?;
+            .with_context(|| tr!(landscape.ramp_out_bounds))?;
             // Once the starting edge is found, an obstructed wider entrance
             // must fail as a whole instead of silently choosing another edge.
             let ramp = ramp_candidate(doc, scene, start, origin, base, direction, extra)
-                .context("无法加宽坡道：请沿同一直线悬崖拖动，并避开对象、覆盖物与拐角")?;
+                .with_context(|| tr!(landscape.cannot_widen_ramp_here_drag_along))?;
             return ramp_join::finish_shore(doc, scene, ramp);
         }
     }
-    anyhow::bail!(
-        "此处无法衔接坡道：请在足够宽的直线悬崖边缘按住，沿边缘拖动加宽，并避开对象、覆盖物与拐角"
-    )
+    anyhow::bail!(tr!(landscape.cannot_connect_ramp_here_press_wide))
 }
 
 fn ramp_candidate(
@@ -1268,11 +1317,14 @@ pub(super) fn straight_geometry(
     direction: u8,
     extra: i32,
 ) -> Result<PlateauPlan> {
-    let ids = scene.palette.tile_ids.context("缺少地形配置")?;
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.missing_terrain_configuration))?;
     let end_base = u16::try_from(ids.slope_set_pieces)
         .ok()
         .or(ids.cliffs.cliff_ramps)
-        .context("当前环境没有高台坡道端块")?;
+        .with_context(|| tr!(landscape.theater_no_plateau_ramp_end_pieces))?;
     // North and west ends are sparse pairs completed by a separate corner TMP.
     let patterns: &[(u16, i32, i32)] = match direction {
         0 => &[(0, 0, 0), (1, 3 + extra, 0)],
@@ -1284,7 +1336,10 @@ pub(super) fn straight_geometry(
     let mut cliffs = Vec::new();
     let mut add = |id, p, level| -> Result<()> {
         for (at, v) in stamp(doc, scene, id, p, level)? {
-            ensure!(edits.insert(at, v).is_none(), "坡道模板重叠");
+            ensure!(
+                edits.insert(at, v).is_none(),
+                tr!(landscape.ramp_templates_overlap)
+            );
         }
         cliffs.push(cliff_tools::CliffStamp {
             tile: id,
@@ -1294,25 +1349,31 @@ pub(super) fn straight_geometry(
         Ok(())
     };
     for &(n, x, y) in patterns {
-        let p = offset(origin, x, y).context("坡道越界")?;
-        add(end_base.checked_add(n).context("坡道编号溢出")?, p, base)?;
+        let p = offset(origin, x, y).with_context(|| tr!(landscape.ramp_out_bounds))?;
+        add(
+            end_base
+                .checked_add(n)
+                .with_context(|| tr!(landscape.ramp_id_overflow))?,
+            p,
+            base,
+        )?;
     }
     if extra > 0 {
         let slope = [4, 3, 2, 1][usize::from(direction)];
         let id = u16::try_from(ids.ramp_base)
             .ok()
             .and_then(|id| id.checked_add(slope - 1))
-            .context("当前环境没有可用于加宽的坡面模板")?;
+            .with_context(|| tr!(landscape.theater_no_slope_template_widening_ramps))?;
         let t = scene
             .palette
             .templates
             .get(&(id, 0))
-            .context("缺少坡面模板")?;
+            .with_context(|| tr!(landscape.missing_slope_template))?;
         ensure!(
             t.width == 1
                 && t.cells.len() == 1
                 && t.cells[0].is_some_and(|s| s.height == 0 && u16::from(s.slope) == slope),
-            "加宽坡道需要单格直坡模板"
+            tr!(landscape.widening_ramp_requires_straight_single_cell)
         );
         for across in 3..3 + extra {
             for along in 0..4 {
@@ -1324,7 +1385,7 @@ pub(super) fn straight_geometry(
                 let height = if direction < 2 { 3 - along } else { along };
                 add(
                     id,
-                    offset(origin, x, y).context("坡道越界")?,
+                    offset(origin, x, y).with_context(|| tr!(landscape.ramp_out_bounds))?,
                     base + height as u8,
                 )?;
             }

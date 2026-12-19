@@ -209,6 +209,7 @@ fn missing_dependencies_show_install_directory_and_do_not_fall_back_to_checkout(
 
 #[test]
 fn missing_or_unsupported_node_reports_installation_without_running_compiler() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let temp = tempfile::tempdir().unwrap();
     let error = compile_using(temp.path(), &temp.path().join("out.wasm"), |_| {
         Err(io::Error::new(io::ErrorKind::NotFound, "node missing"))

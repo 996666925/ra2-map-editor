@@ -49,39 +49,96 @@ impl TerrainPage {
         use TerrainMode::*;
         match self {
             Self::Ground => &[
-                (Subtile, "地表画笔"),
-                (Fill, "铺地 G"),
-                (Template, "手工模板"),
-                (Raise, "升高"),
-                (Lower, "降低"),
-                (Flatten, "平整高度"),
+                (Subtile, crate::i18n::source!(terrain.surface_brush)),
+                (Fill, crate::i18n::source!(terrain.fill_g)),
+                (Template, crate::i18n::source!(terrain.manual_templates)),
+                (Raise, crate::i18n::source!(terrain.raise)),
+                (Lower, crate::i18n::source!(terrain.lower)),
+                (Flatten, crate::i18n::source!(terrain.flatten_height)),
             ],
             Self::Cliffs => &[
-                (HeightFill, "填高地"),
-                (CliffHeightRepair, "修正悬崖高度"),
-                (CliffRepair, "修复悬崖线"),
-                (CliffOutline, "围合悬崖 C"),
-                (CliffPolyline, "折线悬崖"),
-                (Plateau, "矩形高台 H"),
-                (RampEntrance, "坡道入口"),
-                (PlateauCut, "切除高台"),
+                (HeightFill, crate::i18n::source!(terrain.fill_high_ground)),
+                (
+                    CliffHeightRepair,
+                    crate::i18n::source!(workspace.repair_cliff_heights),
+                ),
+                (CliffRepair, crate::i18n::source!(terrain.repair_cliff_line)),
+                (CliffOutline, crate::i18n::source!(terrain.cliff_outline_c)),
+                (CliffPolyline, crate::i18n::source!(terrain.cliff_polyline)),
+                (Plateau, crate::i18n::source!(terrain.plateau_h)),
+                (RampEntrance, crate::i18n::source!(terrain.ramp_entrance)),
+                (PlateauCut, crate::i18n::source!(terrain.cut_plateau)),
             ],
             Self::Water => &[
-                (WaterOutline, "围合水域"),
-                (WaterPolyline, "折线水域"),
-                (Water, "矩形水域"),
-                (LandFill, "回填陆地"),
-                (ShoreRepair, "修复岸线"),
-                (CoastalCliff, "临水悬崖"),
-                (IceFill, "可破裂冰面"),
+                (WaterOutline, crate::i18n::source!(terrain.water_outline)),
+                (WaterPolyline, crate::i18n::source!(terrain.water_polyline)),
+                (Water, crate::i18n::source!(terrain.water_rectangle)),
+                (LandFill, crate::i18n::source!(terrain.reclaim_land)),
+                (ShoreRepair, crate::i18n::source!(terrain.repair_shore)),
+                (CoastalCliff, crate::i18n::source!(terrain.coastal_cliffs)),
+                (IceFill, crate::i18n::source!(terrain.breakable_ice)),
             ],
             Self::Roads => &[
-                (Road, "绘制道路"),
-                (RoadPolyline, "连续画路"),
-                (RoadCut, "切除道路"),
-                (Bridge, "架设桥梁"),
+                (Road, crate::i18n::source!(terrain.draw_roads)),
+                (RoadPolyline, crate::i18n::source!(terrain.draw_road_route)),
+                (RoadCut, crate::i18n::source!(terrain.remove_roads)),
+                (Bridge, crate::i18n::source!(terrain.build_bridge)),
             ],
         }
+    }
+}
+
+#[test]
+fn dynamic_tool_and_history_labels_have_translations() {
+    let check = |key: &str| {
+        assert!(crate::i18n::has_source(key), "{key}");
+    };
+    for tool in interaction::TOOL_KEYS
+        .map(|(_, tool, _)| tool)
+        .into_iter()
+        .chain([
+            Tool::Paste,
+            Tool::RegionMove,
+            Tool::Clone,
+            Tool::Gems,
+            Tool::Overlay,
+        ])
+    {
+        check(tool.name_key());
+    }
+    for mode in TerrainMode::ALL {
+        check(mode.name());
+        let &(_, label) = TerrainPage::for_mode(mode)
+            .modes()
+            .iter()
+            .find(|(candidate, _)| *candidate == mode)
+            .unwrap();
+        check(label);
+    }
+    for category in ra2_map_assets::terrain_library::TerrainCategory::ALL {
+        check(category.name());
+    }
+    for kind in ra2_map_scene::bridge_tools::BridgeKind::ALL {
+        check(kind.name());
+    }
+    for key in [
+        crate::i18n::source!(editing.paint_objects),
+        crate::i18n::source!(editing.change_object_properties),
+        crate::i18n::source!(editing.change_waypoint_number),
+        crate::i18n::source!(editing.update_garrison_script),
+        crate::i18n::source!(editing.delete_object_waypoint),
+        crate::i18n::source!(terrain.delete_tunnel),
+        crate::i18n::source!(terrain.change_tunnel_exit_direction),
+        crate::i18n::source!(terrain.draw_tunnel),
+        crate::i18n::source!(editing.cut_region),
+        crate::i18n::source!(editing.delete_region),
+        crate::i18n::source!(terrain.paint_breakable_ice),
+        crate::i18n::source!(terrain.fill_brush),
+        crate::i18n::source!(terrain.fill_rectangle),
+        crate::i18n::source!(editing.mark_ice_growth),
+        crate::i18n::source!(editing.clear_ice_growth_marks),
+    ] {
+        check(key);
     }
 }
 
@@ -110,7 +167,7 @@ impl Editor {
         self.terrain_mode = mode;
         self.ui_state.terrain_page = TerrainPage::for_mode(mode);
         self.status = tr!(
-            "{arg0}；在左侧调整参数，Esc 取消当前操作。",
+            terrain.adjust_options_left_esc_cancels,
             arg0 = crate::i18n::text(mode.name())
         );
     }
@@ -136,20 +193,20 @@ impl Editor {
             self.session.document.is_some() && !self.gesture_active(),
             |ui| {
                 let tools = [
-                    (Tool::Select, Icon::Select, tr!("选择")),
-                    (Tool::Region, Icon::Region, tr!("框选")),
-                    (Tool::Move, Icon::Move, tr!("移动")),
-                    (Tool::Terrain, Icon::Terrain, tr!("地形")),
-                    (Tool::Pick, Icon::Pick, tr!("吸管")),
-                    (Tool::Place, Icon::Building, tr!("对象")),
-                    (Tool::Ore, Icon::Ore, tr!("矿石")),
-                    (Tool::Gems, Icon::Gem, tr!("宝石")),
-                    (Tool::Waypoint, Icon::Flag, tr!("航点")),
-                    (Tool::Tunnel, Icon::Tunnel, tr!("隧道")),
-                    (Tool::Erase, Icon::Erase, tr!("擦除")),
+                    (Tool::Select, Icon::Select, tr!(common.select)),
+                    (Tool::Region, Icon::Region, tr!(common.region)),
+                    (Tool::Move, Icon::Move, tr!(common.move_label)),
+                    (Tool::Terrain, Icon::Terrain, tr!(common.terrain)),
+                    (Tool::Pick, Icon::Pick, tr!(common.picker)),
+                    (Tool::Place, Icon::Building, tr!(common.objects)),
+                    (Tool::Ore, Icon::Ore, tr!(common.ore)),
+                    (Tool::Gems, Icon::Gem, tr!(common.gems)),
+                    (Tool::Waypoint, Icon::Flag, tr!(common.waypoints)),
+                    (Tool::Tunnel, Icon::Tunnel, tr!(common.tunnel)),
+                    (Tool::Erase, Icon::Erase, tr!(common.erase)),
                 ];
                 // Measure the translated tools and their trailing menu.
-                let menu = tr!("地形工具 ▾");
+                let menu = tr!(terrain.terrain_tools);
                 let spacing = ui.spacing().item_spacing.x;
                 let labels: f32 = tools
                     .iter()
@@ -206,17 +263,17 @@ impl Editor {
                 ui.add(egui::Separator::default().spacing(SEPARATOR_WIDTH));
                 ui.menu_button(menu, |ui| {
                     for (mode, label) in [
-                        (TerrainMode::Subtile, tr!("画笔")),
-                        (TerrainMode::Fill, tr!("铺地 G")),
-                        (TerrainMode::CliffOutline, tr!("围合悬崖 C")),
-                        (TerrainMode::CliffPolyline, tr!("折线悬崖")),
-                        (TerrainMode::Plateau, tr!("高台 H")),
-                        (TerrainMode::PlateauCut, tr!("切除高台")),
-                        (TerrainMode::HeightFill, tr!("填高地")),
-                        (TerrainMode::RampEntrance, tr!("坡道")),
-                        (TerrainMode::WaterOutline, tr!("水域")),
-                        (TerrainMode::WaterPolyline, tr!("折线水域")),
-                        (TerrainMode::Road, tr!("道路")),
+                        (TerrainMode::Subtile, tr!(terrain.brush)),
+                        (TerrainMode::Fill, tr!(terrain.fill_g)),
+                        (TerrainMode::CliffOutline, tr!(terrain.cliff_outline_c)),
+                        (TerrainMode::CliffPolyline, tr!(terrain.cliff_polyline)),
+                        (TerrainMode::Plateau, tr!(terrain.plateau_short)),
+                        (TerrainMode::PlateauCut, tr!(terrain.cut_plateau)),
+                        (TerrainMode::HeightFill, tr!(terrain.fill_high_ground)),
+                        (TerrainMode::RampEntrance, tr!(terrain.ramps)),
+                        (TerrainMode::WaterOutline, tr!(terrain.water)),
+                        (TerrainMode::WaterPolyline, tr!(terrain.water_polyline)),
+                        (TerrainMode::Road, tr!(terrain.roads)),
                     ] {
                         if ui
                             .add(
@@ -239,10 +296,10 @@ impl Editor {
     pub(super) fn terrain_tools(&mut self, ui: &mut egui::Ui, ice_available: bool) {
         ui.horizontal_wrapped(|ui| {
             for (page, label) in [
-                (TerrainPage::Ground, tr!("地表")),
-                (TerrainPage::Cliffs, tr!("悬崖")),
-                (TerrainPage::Water, tr!("水域")),
-                (TerrainPage::Roads, tr!("道路 / 桥")),
+                (TerrainPage::Ground, tr!(terrain.ground)),
+                (TerrainPage::Cliffs, tr!(terrain.cliffs)),
+                (TerrainPage::Water, tr!(terrain.water)),
+                (TerrainPage::Roads, tr!(terrain.roads_bridges)),
             ] {
                 ui.selectable_value(&mut self.ui_state.terrain_page, page, label);
             }
@@ -305,7 +362,7 @@ impl Editor {
                             if ui
                                 .add_sized([width, 26.], button.wrap().selected(selected))
                                 .on_hover_text(if mode == TerrainMode::IceFill {
-                                    tr!("框选或涂抹冻结平坦水面，自动拼接冰缘。橙色格会保留。")
+                                    tr!(terrain.freeze_flat_water_rectangle_brush_ice)
                                 } else {
                                     crate::i18n::text(mode.name())
                                 })

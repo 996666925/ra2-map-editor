@@ -149,21 +149,21 @@ fn ai_shares_the_module_list_and_removal_preserves_embedded_modules() {
             harness.run();
             let rules = harness.get_by_label("rules.wasm").rect();
             let ui_module = harness.get_by_label("ui.wasm").rect();
-            let ai = harness.get_by_label(tr!("AI 扩展")).rect();
+            let ai = harness.get_by_label(tr!(scripting.ai_extension)).rect();
             assert!(rules.top() < ui_module.top() && ui_module.top() < ai.top());
             assert!(
                 (rules.left() - ai.left()).abs() < 1.,
                 "all modules share one list"
             );
-            let imports: Vec<_> = harness.get_all_by_label(tr!("导入…")).collect();
+            let imports: Vec<_> = harness.get_all_by_label(tr!(scripting.import)).collect();
             assert_eq!(imports.len(), 3);
             assert!(
                 imports
                     .iter()
                     .all(|node| !node.accesskit_node().is_disabled())
             );
-            assert_eq!(harness.get_all_by_label(tr!("导出…")).count(), 2);
-            let removes: Vec<_> = harness.get_all_by_label(tr!("移除")).collect();
+            assert_eq!(harness.get_all_by_label(tr!(scripting.export)).count(), 2);
+            let removes: Vec<_> = harness.get_all_by_label(tr!(common.remove)).collect();
             assert_eq!(removes.len(), 3);
             let ai_remove = removes[2].rect();
             let window = harness
@@ -187,7 +187,7 @@ fn ai_shares_the_module_list_and_removal_preserves_embedded_modules() {
                     .unwrap();
             }
             harness
-                .get_all_by_label(tr!("移除"))
+                .get_all_by_label(tr!(common.remove))
                 .nth(2)
                 .unwrap()
                 .click();
@@ -211,7 +211,7 @@ fn ai_shares_the_module_list_and_removal_preserves_embedded_modules() {
                 before
             );
             assert_eq!(std::fs::read(&file).unwrap(), module);
-            assert_eq!(harness.get_all_by_label(tr!("移除")).count(), 2);
+            assert_eq!(harness.get_all_by_label(tr!(common.remove)).count(), 2);
             drop(harness);
             std::fs::remove_dir_all(editor_root).unwrap();
         }

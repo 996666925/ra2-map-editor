@@ -213,17 +213,25 @@ fn sparse_parser_peak_stays_grid_based_and_is_charged_before_decode() {
     );
     let fixture = Fixture::with_startup_archives();
     fs::write(fixture.0.join("tank.vxl"), bytes).unwrap();
-    let error = decode_error(
-        &fixture,
-        PreviewLimits {
-            max_cached_bytes: allocation - 1,
-            ..Default::default()
-        },
-        false,
-    );
-    assert!(error.contains("VXL grid expansion"), "{error}");
-    assert!(error.contains("累计内存预算"), "{error}");
-    assert!(!error.contains("Column offset tables"), "{error}");
+    let limits = PreviewLimits {
+        max_cached_bytes: allocation - 1,
+        ..Default::default()
+    };
+    for (language, expected) in [
+        (
+            ra2_map_i18n::Language::Chinese,
+            "3D 预览超过累计内存预算（VXL 体素网格展开）",
+        ),
+        (
+            ra2_map_i18n::Language::English,
+            "3D VXL grid expansion exceeds the cumulative memory budget.",
+        ),
+    ] {
+        let _language = ra2_map_i18n::enter(language);
+        let error = decode_error(&fixture, limits, false);
+        assert!(error.contains(expected), "{error}");
+        assert!(!error.contains("Column offset tables"), "{error}");
+    }
 }
 
 #[test]

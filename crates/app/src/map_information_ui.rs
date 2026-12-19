@@ -25,24 +25,26 @@ pub(crate) fn show(
     let label_width = (ui.available_width() * 0.28).clamp(140., 210.);
     for group in Group::ALL {
         crate::ui_theme::section_frame().show(ui, |ui| {
-                // Frame has already subtracted padding AND border strokes.
-                // Using the parent's width minus padding grows the outer frame
-                // by its border each pass, and Resize then grows the window.
-                ui.set_min_width(ui.available_width());
-                let help = match group {
-                    Group::Listing => tr!("说明可分行输入，适用模式可多选；出生点数量同时决定地图的最大玩家人数。"),
-                    Group::Environment => tr!("冰层生长作用于具备冰面素材的雪地地图。变异体选项仅在 Ares 生效。"),
-                    Group::Special => tr!("单人任务与地图编辑加载读取特殊规则；遭遇战和多人游戏的部分规则由房间设置接管。矿车免于自动索敌不等于免疫伤害。"),
-                    Group::Campaign => tr!("适用于单人任务和战役。所属方和航点可从当前地图选择；继承比例按百分比调整，资金上限可选择不限。"),
-                    Group::Media => tr!("从当前游戏或 Mod 的音乐、影片目录选择；地图文字说明在“基本信息”中编辑。自定义资源可手动输入。"),
-                    Group::Multiplayer => tr!("地图内的多人开局默认值；启动器、房间和试玩设置可能覆盖。"),
-                };
-                let section = egui::CollapsingHeader::new(
-                    egui::RichText::new(crate::i18n::text(group.label())).strong().size(13.),
-                )
-                    .id_salt(("map-information-section-v2", group as u8))
-                    .default_open(group == Group::Listing)
-                    .show(ui, |ui| {
+            // Frame has already subtracted padding AND border strokes.
+            // Using the parent's width minus padding grows the outer frame
+            // by its border each pass, and Resize then grows the window.
+            ui.set_min_width(ui.available_width());
+            let help = match group {
+                Group::Listing => tr!(settings.descriptions_support_multiple_lines_game),
+                Group::Environment => tr!(settings.ice_growth_applies_snowy_maps_ice),
+                Group::Special => tr!(settings.special_rules_apply_campaign_editor_loads),
+                Group::Campaign => tr!(settings.missions_campaigns_select_house_waypoints),
+                Group::Media => tr!(settings.select_themes_movies_current_game_mod),
+                Group::Multiplayer => tr!(settings.multiplayer_defaults_stored_map_launcher),
+            };
+            let section = egui::CollapsingHeader::new(
+                egui::RichText::new(crate::i18n::text(group.label()))
+                    .strong()
+                    .size(13.),
+            )
+            .id_salt(("map-information-section-v2", group as u8))
+            .default_open(group == Group::Listing)
+            .show(ui, |ui| {
                 egui::Grid::new(("map-information-fields", group as u8))
                     .num_columns(2)
                     .spacing([16., 8.])
@@ -51,68 +53,115 @@ pub(crate) fn show(
                             identity_fields(ui, &mut identity, label_width);
                         }
                         for field in FIELDS.iter().filter(|f| {
-                            f.group == group && (f.key != "VeraIce" || doc.base.header.theater.eq_ignore_ascii_case("SNOW"))
+                            f.group == group
+                                && (f.key != "VeraIce"
+                                    || doc.base.header.theater.eq_ignore_ascii_case("SNOW"))
                         }) {
                             let label = crate::i18n::text(field.label);
-                            field_label(ui, label, label_width).on_hover_text(format!("[{}] {}", field.section, field.key));
+                            field_label(ui, label, label_width)
+                                .on_hover_text(format!("[{}] {}", field.section, field.key));
                             let value = draft.values.get_mut(&(field.section, field.key)).unwrap();
                             match field.kind {
                                 Kind::Boolean => {
-                                    let parsed = vera20k_core::rules::ini_parser::IniFile::from_str(
-                                        &format!("[Value]\nKey={value}\n"),
-                                    ).section_or_empty("Value").read_bool_value("Key");
+                                    let parsed =
+                                        vera20k_core::rules::ini_parser::IniFile::from_str(
+                                            &format!("[Value]\nKey={value}\n"),
+                                        )
+                                        .section_or_empty("Value")
+                                        .read_bool_value("Key");
                                     let selected = if value.trim().is_empty() {
-                                        tr!("使用默认值")
+                                        tr!(common.use_default)
                                     } else {
                                         match parsed {
-                                            Some(true) => tr!("开启"),
-                                            Some(false) => tr!("关闭"),
-                                            None => tr!("保留原值"),
+                                            Some(true) => tr!(settings.enabled),
+                                            Some(false) => tr!(common.off),
+                                            None => tr!(settings.keep_original_value),
                                         }
                                     };
                                     egui::ComboBox::from_id_salt((field.section, field.key))
                                         .width(235.)
                                         .selected_text(selected)
                                         .show_ui(ui, |ui| {
-                                            for (raw, text) in [("", tr!("使用默认值")), ("yes", tr!("开启")), ("no", tr!("关闭"))] {
+                                            for (raw, text) in [
+                                                ("", tr!(common.use_default)),
+                                                ("yes", tr!(settings.enabled)),
+                                                ("no", tr!(common.off)),
+                                            ] {
                                                 ui.selectable_value(value, raw.to_owned(), text);
                                             }
-                                        }).response.accessible_name(label);
+                                        })
+                                        .response
+                                        .accessible_name(label);
                                 }
                                 Kind::Briefing => {
-                                    ui.add(egui::TextEdit::multiline(value)
-                                        .desired_rows(3).desired_width(320.)
-                                        .hint_text(tr!("地图列表显示的文字说明")))
-                                        .accessible_name(label);
+                                    ui.add(
+                                        egui::TextEdit::multiline(value)
+                                            .desired_rows(3)
+                                            .desired_width(320.)
+                                            .hint_text(
+                                                tr!(settings.description_displayed_map_list),
+                                            ),
+                                    )
+                                    .accessible_name(label);
                                 }
                                 Kind::Speed => speed(ui, value, label),
                                 _ if field.key == "GameMode" => modes(ui, value, scene, label),
                                 _ if matches!(field.key, "Player" | "HomeCell" | "AltHomeCell") => {
-                                    let kind = if field.key == "Player" { ParameterKind::Reference(mission::Kind::House) }
-                                        else { ParameterKind::Waypoint { letters: false } };
-                                    let choices = crate::mission_ui::choices::get(ui.ctx(), kind, doc, scene);
-                                    crate::completion::picker(ui, ui.make_persistent_id((field.section,field.key)), value, &choices, label);
+                                    let kind = if field.key == "Player" {
+                                        ParameterKind::Reference(mission::Kind::House)
+                                    } else {
+                                        ParameterKind::Waypoint { letters: false }
+                                    };
+                                    let choices =
+                                        crate::mission_ui::choices::get(ui.ctx(), kind, doc, scene);
+                                    crate::completion::picker(
+                                        ui,
+                                        ui.make_persistent_id((field.section, field.key)),
+                                        value,
+                                        &choices,
+                                        label,
+                                    );
                                 }
                                 _ if field.group == Group::Media => {
-                                    let resource = if field.key == "Theme" { "Theme" } else { "Movie" };
-                                    let choices = scene.mission_resources.choices.get(resource).map_or(&[][..], Vec::as_slice);
-                                    crate::completion::picker(ui, ui.make_persistent_id((field.section,field.key)), value, choices, label);
+                                    let resource = if field.key == "Theme" {
+                                        "Theme"
+                                    } else {
+                                        "Movie"
+                                    };
+                                    let choices = scene
+                                        .mission_resources
+                                        .choices
+                                        .get(resource)
+                                        .map_or(&[][..], Vec::as_slice);
+                                    crate::completion::picker(
+                                        ui,
+                                        ui.make_persistent_id((field.section, field.key)),
+                                        value,
+                                        choices,
+                                        label,
+                                    );
                                 }
-                                Kind::Integer(min, max) => integer(ui, field.key, value, label, min, max),
+                                Kind::Integer(min, max) => {
+                                    integer(ui, field.key, value, label, min, max)
+                                }
                                 Kind::Fraction => fraction(ui, value, label),
                                 _ => {
-                                        if map_file(ui, value, label)
-                                            && let Some(path) = rfd::FileDialog::new().add_filter(tr!("地图"), &["map", "yrm", "mpr"]).pick_file()
-                                            && let Some(name) = path.file_name()
-                                        { *value = name.to_string_lossy().into_owned(); }
+                                    if map_file(ui, value, label)
+                                        && let Some(path) = rfd::FileDialog::new()
+                                            .add_filter(tr!(common.map), &["map", "yrm", "mpr"])
+                                            .pick_file()
+                                        && let Some(name) = path.file_name()
+                                    {
+                                        *value = name.to_string_lossy().into_owned();
+                                    }
                                 }
                             }
                             ui.end_row();
                         }
                     });
-                });
-                section.header_response.on_hover_text(help);
             });
+            section.header_response.on_hover_text(help);
+        });
         ui.add_space(8.);
     }
     let starts = ra2_map_document::player_starts::from_document(doc);
@@ -133,7 +182,7 @@ pub(crate) fn show(
         ui.colored_label(
             egui::Color32::YELLOW,
             tr!(
-                "航点 {ids} 将成为玩家出生点，仍可用于任务；若需保留为普通任务航点，请先重新编号。",
+                settings.waypoints_ids_become_player_starts_still,
                 ids = reused
                     .iter()
                     .map(u8::to_string)
@@ -157,43 +206,43 @@ fn field_label(ui: &mut egui::Ui, label: &str, width: f32) -> egui::Response {
 }
 
 fn identity_fields(ui: &mut egui::Ui, identity: &mut IdentityFields<'_>, label_width: f32) {
-    field_label(ui, tr!("地图名称"), label_width).on_hover_text(tr!(
-        "修改地图显示名称，支持中文；按回车或移开焦点后自动生效，可撤销。Ctrl+S 保存地图。"
-    ));
+    field_label(ui, tr!(common.map_name), label_width)
+        .on_hover_text(tr!(settings.edit_map_display_name_chinese_supported));
     ui.vertical(|ui| {
         ui.add_sized(
             [320., ui.spacing().interact_size.y],
             egui::TextEdit::singleline(identity.name),
         )
-        .accessible_name(tr!("地图名称"));
+        .accessible_name(tr!(common.map_name));
         if let Err(error) = ra2_map_document::new_map::validate_title(identity.name) {
             ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
         }
     });
     ui.end_row();
-    field_label(ui, tr!("作者署名"), label_width).on_hover_text(tr!("作者署名（可留空）"));
+    field_label(ui, tr!(common.author), label_width).on_hover_text(tr!(common.author_optional));
     ui.vertical(|ui| {
         ui.add_sized(
             [320., ui.spacing().interact_size.y],
             egui::TextEdit::singleline(identity.author),
         )
-        .accessible_name(tr!("作者署名"));
+        .accessible_name(tr!(common.author));
         if let Err(error) = ra2_map_document::new_map::validate_author(identity.author) {
             ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
         }
     });
     ui.end_row();
-    field_label(ui, tr!("出生点数量"), label_width).on_hover_text(tr!("支持 2～120 个出生点，对应从 0 开始的连续航点。增加时补齐缺少的航点，保留已有位置；减少时删除多余出生点，其他任务航点保留。"));
+    field_label(ui, tr!(settings.player_start_count), label_width)
+        .on_hover_text(tr!(settings.supports_2_120_starts_using_consecutive));
     crate::form_edit::number(
         ui,
         egui::DragValue::new(identity.players).range(2..=ra2_map_document::new_map::MAX_PLAYERS),
-        tr!("出生点数量"),
+        tr!(settings.player_start_count),
     );
     ui.end_row();
 }
 
 fn map_file(ui: &mut egui::Ui, value: &mut String, label: &str) -> bool {
-    let text = tr!("选择地图…");
+    let text = tr!(settings.choose_map);
     let button_width = (ui
         .painter()
         .layout_no_wrap(
@@ -211,7 +260,7 @@ fn map_file(ui: &mut egui::Ui, value: &mut String, label: &str) -> bool {
         let input = ui
             .add_sized(
                 egui::vec2(text_width, ui.spacing().interact_size.y),
-                egui::TextEdit::singleline(value).hint_text(tr!("使用默认值")),
+                egui::TextEdit::singleline(value).hint_text(tr!(common.use_default)),
             )
             .accessible_name(label);
         ui.add_sized(
@@ -226,8 +275,8 @@ fn map_file(ui: &mut egui::Ui, value: &mut String, label: &str) -> bool {
 fn default_toggle(ui: &mut egui::Ui, value: &mut String, initial: &str, label: &str) -> bool {
     let mut inherit = value.trim().is_empty();
     if ui
-        .checkbox(&mut inherit, tr!("使用默认值"))
-        .accessible_name(tr!("使用默认值：{field}", field = label))
+        .checkbox(&mut inherit, tr!(common.use_default))
+        .accessible_name(tr!(settings.use_default_field, field = label))
         .changed()
     {
         *value = if inherit {
@@ -261,7 +310,10 @@ fn integer(ui: &mut egui::Ui, key: &str, value: &mut String, label: &str, min: i
             ui.add_enabled_ui(!inherit, |ui| {
                 if key == "CarryOverCap" {
                     let mut unlimited = number == -1;
-                    if ui.checkbox(&mut unlimited, tr!("不限")).changed() {
+                    if ui
+                        .checkbox(&mut unlimited, tr!(settings.unlimited))
+                        .changed()
+                    {
                         number = if unlimited { -1 } else { 0 };
                         *value = number.to_string();
                     }
@@ -342,7 +394,7 @@ fn speed(ui: &mut egui::Ui, value: &mut String, label: &str) {
         })
         .unwrap_or_else(|| {
             if value.is_empty() {
-                tr!("使用默认值")
+                tr!(common.use_default)
             } else {
                 value.as_str()
             }
@@ -351,7 +403,7 @@ fn speed(ui: &mut egui::Ui, value: &mut String, label: &str) {
         .height(300.)
         .selected_text(selected)
         .show_ui(ui, |ui| {
-            ui.selectable_value(value, String::new(), tr!("使用默认值"));
+            ui.selectable_value(value, String::new(), tr!(common.use_default));
             for (name, speed) in crate::editing::SPEEDS {
                 ui.selectable_value(value, speed.to_string(), crate::i18n::text(name));
             }
@@ -374,9 +426,9 @@ fn modes(ui: &mut egui::Ui, value: &mut String, scene: &MapScene, label: &str) {
             .map(str::to_owned)
             .collect();
         let title = if selected.is_empty() {
-            tr!("使用默认值").to_owned()
+            tr!(common.use_default).to_owned()
         } else {
-            tr!("已选 {count} 项", count = selected.len())
+            tr!(settings.count_selected, count = selected.len())
         };
         egui::ComboBox::from_id_salt("map-game-modes")
             .width(235.)
@@ -384,7 +436,7 @@ fn modes(ui: &mut egui::Ui, value: &mut String, scene: &MapScene, label: &str) {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
                 if ui
-                    .selectable_label(selected.is_empty(), tr!("使用默认值"))
+                    .selectable_label(selected.is_empty(), tr!(common.use_default))
                     .clicked()
                 {
                     value.clear();
@@ -408,12 +460,12 @@ fn modes(ui: &mut egui::Ui, value: &mut String, scene: &MapScene, label: &str) {
                         .iter()
                         .any(|(known, _)| known.eq_ignore_ascii_case(id))
                 }) {
-                    ui.label(tr!("自定义模式：{id}", id = id));
+                    ui.label(tr!(settings.custom_mode_id, id = id));
                 }
             })
             .response
             .accessible_name(label);
-        egui::CollapsingHeader::new(tr!("自定义模式…"))
+        egui::CollapsingHeader::new(tr!(settings.custom_modes))
             .id_salt("map-custom-modes")
             .show(ui, |ui| {
                 ui.add(egui::TextEdit::singleline(value).desired_width(235.))

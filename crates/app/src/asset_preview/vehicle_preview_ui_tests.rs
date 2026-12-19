@@ -144,7 +144,7 @@ fn search(harness: &mut Harness<'_, VehicleUi>, text: &str) {
     harness
         .get_by_role_and_label(
             egui::accesskit::Role::TextInput,
-            tr!("搜索 Rules 类型或 Image"),
+            tr!(object_preview.search_rules_type_image),
         )
         .click();
     harness.run();
@@ -232,25 +232,25 @@ fn vehicle_ui_compact_chinese_english_high_dpi_clicks_selection_search_and_raw_r
                 harness.state().browser.displayed.is_some(),
                 "start with real SHP pixels"
             );
-            click(&mut harness, tr!("车辆模型"));
+            click(&mut harness, tr!(object_preview.vehicle_models));
             assert!(harness.state().browser.displayed.is_none());
             assert!(harness.state().browser.view3d.is_none());
             assert!(harness.state().browser.canvas_rect.is_none());
-            harness.get_by_label(tr!("请从左侧选择车辆 Rules 类型。"));
+            harness.get_by_label(tr!(object_preview.select_vehicle_rules_type_list_left));
             let list = harness.state().browser.list_rect.unwrap();
             assert_single_line(&harness, &type_id(0), list);
             search(&mut harness, "definitely-not-a-vehicle");
-            harness.get_by_label(tr!("没有匹配的车辆类型。"));
+            harness.get_by_label(tr!(object_preview.no_matching_vehicle_types));
             assert!(harness.state().browser.list_rect.is_none());
             search(&mut harness, "VEHART");
             click(&mut harness, &type_id(1));
             assert_identity(&harness, &type_id(1));
-            harness.get_by_label(tr!("当前发布地图没有此 Rules 类型的车辆记录。"));
+            harness.get_by_label(tr!(object_preview.published_map_no_vehicle_records_rules));
             // No result must not silently replace the already selected Rules model.
             search(&mut harness, "definitely-not-a-vehicle");
-            harness.get_by_label(tr!("没有匹配的车辆类型。"));
+            harness.get_by_label(tr!(object_preview.no_matching_vehicle_types));
             assert_identity(&harness, &type_id(1));
-            click(&mut harness, tr!("文件预览"));
+            click(&mut harness, tr!(preview.file_preview));
             assert!(harness.state().browser.vehicle_view.is_none());
             assert!(
                 harness
@@ -263,8 +263,8 @@ fn vehicle_ui_compact_chinese_english_high_dpi_clicks_selection_search_and_raw_r
                     .is_none()
             );
             // Re-enter through the actual toolbar, never by direct selection methods.
-            click(&mut harness, tr!("车辆模型"));
-            harness.get_by_label(tr!("请从左侧选择车辆 Rules 类型。"));
+            click(&mut harness, tr!(object_preview.vehicle_models));
+            harness.get_by_label(tr!(object_preview.select_vehicle_rules_type_list_left));
             click(&mut harness, &type_id(0));
             assert_identity(&harness, &type_id(0));
         }
@@ -280,9 +280,9 @@ fn vehicle_ui_no_glb_has_explicit_library_and_canvas_empty_states() {
     ] {
         let _language = crate::i18n::enter(language);
         let mut harness = fixture_harness(&fixture, 0, 2.);
-        click(&mut harness, tr!("车辆模型"));
-        harness.get_by_label(tr!("当前资源没有可预览的车辆 GLB 绑定。"));
-        harness.get_by_label(tr!("请切换到包含车辆 GLB 的资源来源。"));
+        click(&mut harness, tr!(object_preview.vehicle_models));
+        harness.get_by_label(tr!(object_preview.current_resources_contain_no_previewable));
+        harness.get_by_label(tr!(object_preview.switch_resource_source_containing_vehicle));
         assert!(
             harness
                 .state()
@@ -344,7 +344,7 @@ fn vehicle_ui_virtualized_types_and_records_reach_tail_wait_for_map_image_then_r
         &scene,
         scene.source.edit_base.as_ref().unwrap().clone(),
     )));
-    click(&mut harness, tr!("车辆模型"));
+    click(&mut harness, tr!(object_preview.vehicle_models));
     assert_eq!(
         harness
             .state()
@@ -414,10 +414,10 @@ fn vehicle_ui_virtualized_types_and_records_reach_tail_wait_for_map_image_then_r
         .query_by_label(&format!("Units [{}]", record.key))
         .is_none()
     {
-        click(&mut harness, tr!("预览设置"));
+        click(&mut harness, tr!(common.preview_settings));
     }
     let expected_image = tr!(
-        "图像 {width} × {height} · 绘制层 {count}",
+        object_preview.image_width_height_count_draw_passes,
         width = width,
         height = height,
         count = count
@@ -441,7 +441,7 @@ fn vehicle_ui_virtualized_types_and_records_reach_tail_wait_for_map_image_then_r
     assert!(canvas.is_positive() && harness.ctx.content_rect().contains_rect(canvas));
     harness.get_by_label(&format!("Units [{}]", record.key));
     harness.get_by_label(&expected_image);
-    click(&mut harness, tr!("返回车辆 Rules 模型"));
+    click(&mut harness, tr!(object_preview.return_vehicle_rules_model));
     assert!(harness.state().browser.placed_view.is_none());
     assert_identity(&harness, &id);
     assert!(harness.state().browser.error.is_none());

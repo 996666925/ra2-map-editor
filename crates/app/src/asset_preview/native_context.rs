@@ -144,13 +144,13 @@ impl Browser {
                 &mut enabled,
                 false,
                 if self.native3d.enabled {
-                    tr!("原生机身/阴影页")
+                    tr!(model.native_body_shadow_pages)
                 } else {
-                    tr!("自由三维")
+                    tr!(model.free_3d)
                 },
             );
             ui.add_enabled_ui(key.is_some() || old, |ui| {
-                ui.selectable_value(&mut enabled, true, tr!("地图遮挡快照"));
+                ui.selectable_value(&mut enabled, true, tr!(model.map_occlusion_snapshot));
             });
         });
         if enabled != old {
@@ -170,49 +170,49 @@ impl Browser {
         let result = (|| -> Result<()> {
             let key = self
                 .native_context_key()
-                .context("Bind a published Aircraft map record in Game view first")?;
+                .context(tr!(model.bind_published_aircraft_map_record_game))?;
             let render: super::context_worker::Render = match key.clone() {
                 Key::Voxel(voxel_key) => voxel::job(self, *voxel_key)?,
                 Key::Model(model_key) => {
                     let map = self
                         .current_scene()
-                        .context("Published map is unavailable")?;
+                        .context(tr!(model.published_map_unavailable))?;
                     let input = Input {
                         key: model_key,
                         scene: self
                             .view3d
                             .as_ref()
-                            .context("Model is unavailable")?
+                            .context(tr!(model.model_unavailable))?
                             .scene
                             .clone(),
                         visual: map.visual.clone(),
                         terrain: map
                             .terrain
                             .clone()
-                            .context("Resolved terrain is unavailable")?,
+                            .context(tr!(model.resolved_terrain_unavailable))?,
                         baseline: map.baseline.clone(),
                         catalog: self
                             .current_objects()
-                            .context("Published Rules are unavailable")?
+                            .context(tr!(model.published_rules_unavailable))?
                             .catalog
                             .clone(),
                         type_id: self
                             .aircraft_view
                             .as_ref()
-                            .context("Aircraft identity is unavailable")?
+                            .context(tr!(model.aircraft_identity_unavailable))?
                             .id
                             .clone(),
                         sample: self
                             .aircraft_placement_sample()
-                            .context("Placement is unavailable")??,
+                            .context(tr!(model.placement_unavailable))??,
                         renderer: self
                             .renderer3d
                             .clone()
-                            .context("3D GPU renderer is unavailable")?,
+                            .context(tr!(model.value_3d_gpu_renderer_unavailable))?,
                         gpu: self
                             .context_gpu
                             .clone()
-                            .context("Native context GPU is unavailable")?,
+                            .context(tr!(model.native_context_gpu_unavailable))?,
                     };
                     Box::new(move |cancelled| render_context(input, cancelled))
                 }
@@ -281,39 +281,83 @@ impl Browser {
         let mut export = false;
         let mut panes = layout::preview_panes(ui, "native-context");
         if let Some(settings) = panes.settings.as_mut() {
-            egui::ScrollArea::vertical().id_salt("native-context-inspector")
+            egui::ScrollArea::vertical()
+                .id_salt("native-context-inspector")
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-                .auto_shrink([false, false]).show(settings, |ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                if self.native3d.enabled {
-                    ui.small(tr!("固定游戏投影的 VXL 静态地图合成；机身使用当前 VPL 与阵营色，阴影使用独立原生遮罩，周边保留地图快照光照。"));
-                } else {
-                    ui.small(tr!("固定游戏投影的静态地图合成；使用原生深度处理地形、桥梁和对象遮挡。模型使用当前 Game 材质光照，周边保留地图快照光照。"));
-                }
-                ui.small(tr!("高度与桥面标志是测试输入；此视图不运行游戏世界，也不生成三维地形网格。修改模型姿态或地图后需要重新生成。"));
-                let busy = self.native_context.request.is_some();
-                let has_pixels = self.native_context.image.is_some();
-                ui.horizontal_wrapped(|ui| {
-                    generate = ui.add_enabled(valid && !busy, egui::Button::new(tr!("生成地图快照"))).clicked();
-                    cancel = ui.add_enabled(busy, egui::Button::new(tr!("取消"))).clicked();
-                    if ui.add_enabled(has_pixels, egui::Button::new(tr!("适应视图"))).clicked() { self.camera.reset_fit(); }
-                    if ui.add_enabled(has_pixels, egui::Button::new("1:1")).clicked() { self.camera.one_to_one(ui.ctx().pixels_per_point()); }
-                    export = ui.add_enabled(has_pixels && !self.exporter.busy(), egui::Button::new(tr!("导出 PNG…"))).clicked();
+                .auto_shrink([false, false])
+                .show(settings, |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    if self.native3d.enabled {
+                        ui.small(tr!(model.static_vxl_map_composition_fixed_game));
+                    } else {
+                        ui.small(tr!(model.static_map_composition_fixed_game_projection));
+                    }
+                    ui.small(tr!(model.height_bridge_flag_test_inputs_view));
+                    let busy = self.native_context.request.is_some();
+                    let has_pixels = self.native_context.image.is_some();
+                    ui.horizontal_wrapped(|ui| {
+                        generate = ui
+                            .add_enabled(
+                                valid && !busy,
+                                egui::Button::new(tr!(model.generate_map_snapshot)),
+                            )
+                            .clicked();
+                        cancel = ui
+                            .add_enabled(busy, egui::Button::new(tr!(common.cancel)))
+                            .clicked();
+                        if ui
+                            .add_enabled(has_pixels, egui::Button::new(tr!(common.fit_view)))
+                            .clicked()
+                        {
+                            self.camera.reset_fit();
+                        }
+                        if ui
+                            .add_enabled(has_pixels, egui::Button::new("1:1"))
+                            .clicked()
+                        {
+                            self.camera.one_to_one(ui.ctx().pixels_per_point());
+                        }
+                        export = ui
+                            .add_enabled(
+                                has_pixels && !self.exporter.busy(),
+                                egui::Button::new(tr!(common.export_png)),
+                            )
+                            .clicked();
+                    });
+                    let status = if let Some(error) = &self.native_context.error {
+                        error.as_str()
+                    } else if busy {
+                        tr!(model.generating_map_occlusion_snapshot)
+                    } else if !valid {
+                        if self.native3d.enabled {
+                            tr!(model.bind_valid_map_aircraft_record_rules)
+                        } else {
+                            tr!(model.bind_valid_map_aircraft_record_game)
+                        }
+                    } else {
+                        ""
+                    };
+                    layout::status_line(ui, status);
+                    let metadata = self
+                        .native_context
+                        .image
+                        .as_ref()
+                        .map(|image| {
+                            format!(
+                                "{} × {} px · {} {} · [{:.0}, {:.0}]",
+                                image.image.info.width,
+                                image.image.info.height,
+                                image.draws,
+                                tr!(model.draw_passes),
+                                image.bounds.min.x,
+                                image.bounds.min.y
+                            )
+                        })
+                        .unwrap_or_default();
+                    layout::status_line(ui, &metadata);
+                    ui.small(tr!(model.drag_pan_scroll_zoom_double_click));
+                    layout::status_line(ui, self.export_status.as_deref().unwrap_or(""));
                 });
-                let status = if let Some(error) = &self.native_context.error {
-                    error.as_str()
-                } else if busy {
-                    tr!("正在生成地图遮挡快照…")
-                } else if !valid {
-                    if self.native3d.enabled { tr!("请在 Rules 飞机姿态页绑定有效的地图飞机记录。") }
-                    else { tr!("请在 Game 视图绑定有效的地图飞机记录。") }
-                } else { "" };
-                layout::status_line(ui, status);
-                let metadata = self.native_context.image.as_ref().map(|image| format!("{} × {} px · {} {} · [{:.0}, {:.0}]",image.image.info.width,image.image.info.height,image.draws,tr!("绘制通道"),image.bounds.min.x,image.bounds.min.y)).unwrap_or_default();
-                layout::status_line(ui, &metadata);
-                ui.small(tr!("拖动平移 · 滚轮缩放 · 双击适应视图"));
-                layout::status_line(ui, self.export_status.as_deref().unwrap_or(""));
-            });
         }
         let ui = &mut panes.canvas;
         if cancel {
@@ -348,9 +392,9 @@ impl Browser {
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 if self.native_context.request.is_some() {
-                    tr!("正在生成地图遮挡快照…")
+                    tr!(model.generating_map_occlusion_snapshot)
                 } else {
-                    tr!("生成快照以检查地图遮挡。")
+                    tr!(model.generate_snapshot_inspect_map_occlusion)
                 },
                 egui::FontId::proportional(14.),
                 egui::Color32::GRAY,
@@ -378,11 +422,11 @@ fn context_image(ctx: &egui::Context, rendered: Rendered) -> Result<ContextImage
     let limit = ctx.input(|i| i.max_texture_side);
     ensure!(
         width > 0 && height > 0 && width as usize <= limit && height as usize <= limit,
-        "Map context exceeds GPU texture limits"
+        tr!(model.map_context_exceeds_gpu_texture_limits)
     );
     ensure!(
         rendered.image.rgba.len() as u64 == u64::from(width) * u64::from(height) * 4,
-        "Invalid map context pixels"
+        tr!(common.invalid_map_context_pixels)
     );
     let texture = ctx.load_texture(
         "asset-preview-native-context",
@@ -399,8 +443,8 @@ fn context_image(ctx: &egui::Context, rendered: Rendered) -> Result<ContextImage
         image: Arc::new(DecodedImage {
             model_remap_gain: None,
             info: AssetInfo {
-                name: "Aircraft map context".into(),
-                source: "Published native map snapshot".into(),
+                name: tr!(model.aircraft_map_context).into(),
+                source: tr!(model.published_native_map_snapshot).into(),
                 palette: String::new(),
                 palette_source: String::new(),
                 index: 0,
@@ -424,7 +468,7 @@ fn capture(
     shadow: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ReadbackImage3d> {
-    ensure!(!cancelled(), "Map context cancelled");
+    ensure!(!cancelled(), tr!(model.map_context_cancelled));
     let frame = Frame3d {
         scene: input.scene.clone(),
         view_projection: projection,
@@ -459,20 +503,20 @@ fn capture(
         .map_err(anyhow::Error::msg)?;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        ensure!(!cancelled(), "Map context cancelled");
+        ensure!(!cancelled(), tr!(model.map_context_cancelled));
         if let Some(image) = ticket
             .try_take(&input.gpu.device)
             .map_err(anyhow::Error::msg)?
         {
             ensure!(
                 image.size == crop_size,
-                "Native model capture dimensions changed"
+                tr!(model.native_model_capture_dimensions_changed)
             );
             return Ok(image);
         }
         ensure!(
             Instant::now() < deadline,
-            "Native model GPU capture timed out"
+            tr!(model.native_model_gpu_capture_timed_out)
         );
         std::thread::sleep(Duration::from_millis(4));
     }
@@ -575,22 +619,22 @@ fn context_sprite(
             && width <= 4096
             && height <= 4096
             && u64::from(width) * u64::from(height) <= 4 * 1024 * 1024,
-        "Native model sprite exceeds the context budget"
+        tr!(model.native_model_sprite_exceeds_context_budget)
     );
     ensure!(
         image.rgba.len() as u64 == u64::from(width) * u64::from(height) * 4,
-        "Invalid native model readback"
+        tr!(model.invalid_native_model_readback)
     );
     let position = location.position;
     ensure!(
         location.depth_top.is_finite()
             && location.depth_top.abs() < 1.0e7
             && location.depth_height > 0,
-        "Invalid native depth seed rectangle"
+        tr!(model.invalid_native_depth_seed_rectangle)
     );
     ensure!(
         position.iter().all(|v| v.is_finite() && v.abs() < 1.0e7),
-        "Invalid native sprite position"
+        tr!(model.invalid_native_sprite_position)
     );
     let row = (world_xy[0] / 256 + world_xy[1] / 256) * 15;
     let top = location.depth_top.round() as i32 - row;
@@ -600,12 +644,12 @@ fn context_sprite(
             && first_row
                 .checked_add(height as i32)
                 .is_some_and(|end| end <= location.depth_height),
-        "Native crop extends outside its depth seed rectangle"
+        tr!(model.native_crop_extends_outside_depth_seed)
     );
     let mut rgba = image.rgba;
     let mut depth = Vec::with_capacity(width as usize * height as usize);
     for y in 0..height {
-        ensure!(!cancelled(), "Map context cancelled");
+        ensure!(!cancelled(), tr!(model.map_context_cancelled));
         let z = native_z::sprite_row_z(
             ZGradient::Vertical,
             top,
@@ -650,12 +694,12 @@ fn context_sprite(
 
 fn render_context(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered> {
     use ra2_map_assets::preview::model3d_native::plan_aircraft_native_capture;
-    ensure!(!cancelled(), "Map context cancelled");
+    ensure!(!cancelled(), tr!(model.map_context_cancelled));
     let model = input
         .scene
         .model
         .as_deref()
-        .context("Native map capture needs GLB geometry")?;
+        .context(tr!(model.native_map_capture_needs_glb_geometry))?;
     let plan = plan_aircraft_native_capture(
         model,
         input.key.pose,
@@ -690,7 +734,7 @@ fn render_context(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered
                 input
                     .sample
                     .shadow_anchor
-                    .context("Native shadow anchor is unavailable")?,
+                    .context(tr!(model.native_shadow_anchor_unavailable))?,
             ))
         })
         .transpose()?;
@@ -702,7 +746,7 @@ fn render_context(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered
         bounds.width() <= 4096.
             && bounds.height() <= 4096.
             && bounds.width() * bounds.height() <= 4. * 1024. * 1024.,
-        "Map context crop exceeds 4096 pixels per side or four megapixels; reduce the model size or test height"
+        tr!(model.map_context_crop_exceeds_4096_pixels)
     );
     // Extract and validate before allocating GPU captures. Snapshot pixels are
     // shared; no map publication is mutated or replaced by this workbench view.
@@ -718,7 +762,7 @@ fn render_context(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered
         .map(|(crop, _rect)| {
             ensure!(
                 u64::from(crop.size[0]) * u64::from(crop.size[1]) <= 4 * 1024 * 1024,
-                "Native body capture exceeds four megapixels"
+                tr!(model.native_body_capture_exceeds_four_megapixels)
             );
             let image = capture(
                 &input,
@@ -746,7 +790,7 @@ fn render_context(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered
         .map(|(crop, _rect)| {
             ensure!(
                 u64::from(crop.size[0]) * u64::from(crop.size[1]) <= 4 * 1024 * 1024,
-                "Native shadow capture exceeds four megapixels"
+                tr!(model.native_shadow_capture_exceeds_four)
             );
             let image = capture(
                 &input,
@@ -763,7 +807,7 @@ fn render_context(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered
                     input
                         .sample
                         .shadow_anchor
-                        .context("Native shadow anchor is unavailable")?,
+                        .context(tr!(model.native_shadow_anchor_unavailable))?,
                 ),
                 world_xy,
                 depth_adjust(
@@ -771,7 +815,7 @@ fn render_context(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered
                     input
                         .sample
                         .shadow_z
-                        .context("Native shadow Z is unavailable")?,
+                        .context(tr!(model.native_shadow_z_unavailable))?,
                 ),
                 input.key.placement.owner,
                 true,
@@ -779,7 +823,7 @@ fn render_context(input: Input, cancelled: &dyn Fn() -> bool) -> Result<Rendered
             )
         })
         .transpose()?;
-    ensure!(!cancelled(), "Map context cancelled");
+    ensure!(!cancelled(), tr!(model.map_context_cancelled));
     let draws = snapshot.commands().len();
     let image = snapshot.raster_controlled(body, shadow, ViewOptions::default(), cancelled)?;
     Ok(Rendered {

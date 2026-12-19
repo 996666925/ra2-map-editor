@@ -242,7 +242,7 @@ fn docking_real_drag_resize_menu_reset_and_compact_preserve_document() {
     let initial_desktop = serde_json::to_value(&harness.state().workspace.layouts[0]).unwrap();
     // A pointer drag across the map must dock the inspector without painting.
     let start = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, tr!("属性检查"))
+        .get_by_role_and_label(egui::accesskit::Role::Button, tr!(common.inspector))
         .rect()
         .center();
     let tools = harness
@@ -269,10 +269,10 @@ fn docking_real_drag_resize_menu_reset_and_compact_preserve_document() {
     assert_eq!(document(harness.state()), before);
 
     // Hidden panels are reactivated by the menu without creating duplicate panes.
-    harness.get_by_label(tr!("工作区")).click();
+    harness.get_by_label(tr!(workspace.workspace)).click();
     harness.run();
     harness
-        .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!("属性检查"))
+        .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!(common.inspector))
         .click();
     harness.run();
     assert!(
@@ -280,10 +280,10 @@ fn docking_real_drag_resize_menu_reset_and_compact_preserve_document() {
             .hidden
             .contains(&Pane::Inspector)
     );
-    harness.get_by_label(tr!("工作区")).click();
+    harness.get_by_label(tr!(workspace.workspace)).click();
     harness.run();
     harness
-        .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!("属性检查"))
+        .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!(common.inspector))
         .click();
     harness.run();
     assert!(
@@ -291,9 +291,11 @@ fn docking_real_drag_resize_menu_reset_and_compact_preserve_document() {
             .hidden
             .contains(&Pane::Inspector)
     );
-    harness.get_by_label(tr!("工作区")).click();
+    harness.get_by_label(tr!(workspace.workspace)).click();
     harness.run();
-    harness.get_by_label(tr!("恢复默认布局")).click();
+    harness
+        .get_by_label(tr!(workspace.reset_workspace_layout))
+        .click();
     harness.run();
     assert_eq!(
         serde_json::to_value(&harness.state().workspace.layouts[0]).unwrap(),
@@ -333,10 +335,13 @@ fn docking_inactive_canvas_clears_geometry_and_menu_can_reactivate_it() {
     layout.reveal(Pane::Inspector);
     harness.run();
     assert!(!harness.state().view.workspace_has_canvas());
-    harness.get_by_label(tr!("工作区")).click();
+    harness.get_by_label(tr!(workspace.workspace)).click();
     harness.run();
     harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, tr!("返回地图画布"))
+        .get_by_role_and_label(
+            egui::accesskit::Role::Button,
+            tr!(workspace.return_map_canvas),
+        )
         .click();
     harness.run();
     assert!(harness.state().view.workspace_has_canvas());
@@ -351,7 +356,7 @@ fn docking_canvas_is_fixed_and_close_preserves_pane_for_reopen() {
     let before = document(harness.state());
     let initial = serde_json::to_value(&harness.state().workspace.layouts[0]).unwrap();
     let start = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, tr!("地图画布"))
+        .get_by_role_and_label(egui::accesskit::Role::Button, tr!(workspace.map_canvas))
         .rect()
         .center();
     let end = harness
@@ -377,7 +382,7 @@ fn docking_canvas_is_fixed_and_close_preserves_pane_for_reopen() {
         .workspace
         .panel_rects(&harness.state().view, 1280.)[1];
     harness
-        .get_all_by_role_and_label(egui::accesskit::Role::Button, "Close")
+        .get_all_by_role_and_label(egui::accesskit::Role::Button, tr!(common.close))
         .find(|node| inspector.contains(node.rect().center()))
         .unwrap()
         .click();
@@ -386,10 +391,10 @@ fn docking_canvas_is_fixed_and_close_preserves_pane_for_reopen() {
     assert!(layout.hidden.contains(&Pane::Inspector));
     assert!(layout.pane_id(Pane::Inspector).is_some());
     assert!(layout.valid(Kind::at(0)));
-    harness.get_by_label(tr!("工作区")).click();
+    harness.get_by_label(tr!(workspace.workspace)).click();
     harness.run();
     harness
-        .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!("属性检查"))
+        .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!(common.inspector))
         .click();
     harness.run();
     assert!(
@@ -455,10 +460,10 @@ fn docking_breakpoint_menu_and_content_choose_the_same_layout() {
         harness.set_size([width, 800.].into());
         harness.run();
         let index = usize::from(width < COMPACT_WIDTH);
-        harness.get_by_label(tr!("工作区")).click();
+        harness.get_by_label(tr!(workspace.workspace)).click();
         harness.run();
         harness
-            .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!("属性检查"))
+            .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!(common.inspector))
             .click();
         harness.run();
         let layout = &harness.state().workspace.layouts[index];
@@ -484,21 +489,24 @@ fn docking_map_and_interface_layouts_are_independent_without_document_edits() {
     let (mut harness, root) = harness();
     harness.run();
     let before = document(harness.state());
-    harness.get_by_label(tr!("工作区")).click();
+    harness.get_by_label(tr!(workspace.workspace)).click();
     harness.run();
     harness
-        .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!("属性检查"))
+        .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!(common.inspector))
         .click();
     harness.run();
     let map_layout = serde_json::to_value(&harness.state().workspace.layouts[0]).unwrap();
-    harness.get_by_label(tr!("地图界面")).click();
+    harness.get_by_label(tr!(workspace.map_interface)).click();
     harness.run();
     assert!(harness.state().view.layout_workspace_active());
     assert!(!harness.state().view.workspace_has_canvas());
-    harness.get_by_label(tr!("工作区")).click();
+    harness.get_by_label(tr!(workspace.workspace)).click();
     harness.run();
     harness
-        .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!("界面属性"))
+        .get_by_role_and_label(
+            egui::accesskit::Role::CheckBox,
+            tr!(workspace.interface_properties),
+        )
         .click();
     harness.run();
     assert!(
@@ -507,7 +515,7 @@ fn docking_map_and_interface_layouts_are_independent_without_document_edits() {
             .contains(&Pane::Properties)
     );
     let interface_layout = serde_json::to_value(&harness.state().workspace.layouts[2]).unwrap();
-    harness.get_by_label(tr!("返回地图")).click();
+    harness.get_by_label(tr!(settings.return_map)).click();
     harness.run();
     assert!(!harness.state().view.layout_workspace_active());
     assert!(harness.state().view.workspace_has_canvas());
@@ -515,7 +523,7 @@ fn docking_map_and_interface_layouts_are_independent_without_document_edits() {
         serde_json::to_value(&harness.state().workspace.layouts[0]).unwrap(),
         map_layout
     );
-    harness.get_by_label(tr!("地图界面")).click();
+    harness.get_by_label(tr!(workspace.map_interface)).click();
     harness.run();
     assert_eq!(
         serde_json::to_value(&harness.state().workspace.layouts[2]).unwrap(),
@@ -531,7 +539,7 @@ fn docking_active_tab_uses_the_panel_fill_across_its_full_width() {
     let (mut harness, root) = harness();
     harness.run();
     let rect = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, tr!("地图画布"))
+        .get_by_role_and_label(egui::accesskit::Role::Button, tr!(workspace.map_canvas))
         .rect();
     let shapes = &harness.output().shapes;
     assert_ne!(theme::PANEL, theme::TAB_BAR);
@@ -591,14 +599,14 @@ fn docking_materials_close_and_menu_restore_preserve_position() {
     assert!(harness.query_by_label("收起地形素材").is_none());
     assert!(harness.query_by_label("展开地形素材").is_none());
     harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, tr!("地形素材"))
+        .get_by_role_and_label(egui::accesskit::Role::Button, tr!(workspace.terrain_tiles))
         .click();
     harness.run();
     let tab = harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, tr!("地形素材"))
+        .get_by_role_and_label(egui::accesskit::Role::Button, tr!(workspace.terrain_tiles))
         .rect();
     harness
-        .get_all_by_label("Close")
+        .get_all_by_label(tr!(common.close))
         .find(|node| tab.contains_rect(node.rect()))
         .expect("materials tab close button")
         .click();
@@ -608,10 +616,13 @@ fn docking_materials_close_and_menu_restore_preserve_position() {
             .hidden
             .contains(&Pane::Materials)
     );
-    harness.get_by_label(tr!("工作区")).click();
+    harness.get_by_label(tr!(workspace.workspace)).click();
     harness.run();
     harness
-        .get_by_role_and_label(egui::accesskit::Role::CheckBox, tr!("地形素材"))
+        .get_by_role_and_label(
+            egui::accesskit::Role::CheckBox,
+            tr!(workspace.terrain_tiles),
+        )
         .click();
     harness.run();
     assert_eq!(

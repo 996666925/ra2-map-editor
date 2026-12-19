@@ -70,12 +70,10 @@ pub(super) fn button(ui: &mut egui::Ui, part: &Part) -> bool {
     let clicked = ui
         .add_enabled(
             enabled,
-            egui::Button::new(tr!("导入 PNG…")).min_size(egui::vec2(104., 32.)),
+            egui::Button::new(tr!(layout.import_png)).min_size(egui::vec2(104., 32.)),
         )
-        .on_disabled_hover_text(tr!("请先保存地图，再导入图片"))
-        .on_hover_text(tr!(
-            "自动转换为 PCX；透明度低于 50% 转为透明，其余为不透明。"
-        ))
+        .on_disabled_hover_text(tr!(files.save_map_before_importing_images))
+        .on_hover_text(tr!(layout.converts_pcx_alpha_below_50_becomes))
         .clicked();
     clicked
         && rfd::FileDialog::new()
@@ -111,25 +109,19 @@ impl Pending {
         reserved: Vec<String>,
         ctx: egui::Context,
     ) -> anyhow::Result<Self> {
-        let (tx, receiver) = mpsc::channel();
         let job = request.clone();
-        std::thread::Builder::new()
-            .name("ui-image-import".into())
-            .spawn(move || {
-                let result =
-                    ra2_map_io::ui_image_import::import_png(&job.source, &job.map, &reserved);
-                let _ = tx.send(result);
-                ctx.request_repaint();
-            })?;
+        let receiver = crate::background::spawn(&ctx, "ui-image-import", move || {
+            ra2_map_io::ui_image_import::import_png(&job.source, &job.map, &reserved)
+        })?;
         Ok(Self { request, receiver })
     }
     pub fn poll(&self) -> Option<anyhow::Result<ImportedImage>> {
         match self.receiver.try_recv() {
             Ok(result) => Some(result),
             Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Some(Err(anyhow::anyhow!("图片导入线程已退出")))
-            }
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(anyhow::anyhow!(tr!(
+                layout.image_import_worker_stopped
+            )))),
         }
     }
 }
@@ -165,7 +157,7 @@ pub fn feedback(ctx: &egui::Context, busy: bool) {
         egui::Modal::new(egui::Id::unique("map-interface-image-import-progress")).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(tr!("正在导入图片…"));
+                ui.label(tr!(common.importing_image));
             });
         });
     } else if let Some(message) = ctx.data(|data| data.get_temp::<String>(egui::Id::unique(ERROR)))
@@ -173,9 +165,9 @@ pub fn feedback(ctx: &egui::Context, busy: bool) {
         let modal = egui::Modal::new(egui::Id::unique("map-interface-image-import-error-dialog"))
             .show(ctx, |ui| {
                 ui.set_max_width(420.);
-                ui.strong(tr!("导入图片失败"));
+                ui.strong(tr!(layout.image_import_failed));
                 ui.add(egui::Label::new(message).wrap());
-                ui.button(tr!("关闭")).clicked()
+                ui.button(tr!(common.close)).clicked()
             });
         if modal.inner || modal.should_close() {
             ctx.data_mut(|data| data.remove::<String>(egui::Id::unique(ERROR)));

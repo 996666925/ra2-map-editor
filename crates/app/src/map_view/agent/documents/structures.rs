@@ -274,7 +274,10 @@ impl Documents {
             .context("Prepared structural transaction is unavailable")?;
         let (changed, ()) = view.editor.replace_document_state(|document| {
             document
-                .replace_prepared(replacement, "地图尺寸与可玩区域")
+                .replace_prepared(
+                    replacement,
+                    crate::i18n::source!(workspace.map_dimensions_playable_area),
+                )
                 .map(|changed| (changed, ()))
         })?;
         structure.transaction = changed
@@ -288,7 +291,7 @@ impl Documents {
         // the committed bytes against the previous scene.
         view.editor.refresh = false;
         if changed {
-            view.status = "Agent 已修改地图尺寸与可玩区域；可一步撤销".into();
+            view.status = crate::i18n::tr!(map.agent_resized_map_undo).into();
         }
         Ok(())
     }

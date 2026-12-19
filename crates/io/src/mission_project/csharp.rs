@@ -2,6 +2,7 @@
 
 use super::{ExtensionConfig, ModuleKind, ProjectConfig, ProjectLanguage, process::command_path};
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use std::{
     fs, io,
     path::Path,
@@ -30,13 +31,13 @@ fn command_output(
     run: &mut impl FnMut(&mut Command) -> io::Result<Output>,
 ) -> Result<Output> {
     run(command)
-        .with_context(|| "Could not start dotnet")
+        .with_context(|| tr!(scripting.could_not_start_dotnet))
         .map_err(|error| {
             if error
                 .downcast_ref::<io::Error>()
                 .is_some_and(|error| error.kind() == io::ErrorKind::NotFound)
             {
-                error.context("Install .NET SDK 10 or newer and restart the editor")
+                error.context(tr!(scripting.install_net_sdk_10_newer_restart))
             } else {
                 error
             }
@@ -53,10 +54,12 @@ fn run_command(
 fn check_output(output: Output) -> Result<()> {
     ensure!(
         output.status.success(),
-        "dotnet failed ({}):\n{}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout).trim(),
-        String::from_utf8_lossy(&output.stderr).trim(),
+        tr!(
+            scripting.dotnet_failed_status_stdout_stderr,
+            status = output.status,
+            stdout = String::from_utf8_lossy(&output.stdout).trim(),
+            stderr = String::from_utf8_lossy(&output.stderr).trim()
+        ),
     );
     Ok(())
 }
@@ -74,7 +77,7 @@ fn create_using(
     let result = (|| {
         let target = target
             .canonicalize()
-            .context("Open new C# project directory")?;
+            .context(tr!(scripting.open_new_c_project_directory))?;
         // A dry run checks availability without creating any project files. Reuse
         // installed templates offline; only contact NuGet if the template is missing.
         let mut probe = dotnet_command();
@@ -85,8 +88,8 @@ fn create_using(
             ".",
             "--dry-run",
         ]);
-        let probe_output =
-            command_output(&mut probe, &mut run).context("Check the C# extension template")?;
+        let probe_output = command_output(&mut probe, &mut run)
+            .context(tr!(scripting.check_c_extension_template))?;
         // dotnet new returns 103 when no matching template is installed.
         if probe_output.status.code() == Some(103) {
             let mut install = dotnet_command();
@@ -96,19 +99,17 @@ fn create_using(
                 "Vera20k.Templates",
                 "--prerelease",
             ]);
-            run_command(&mut install, &mut run).context(
-                "Automatically install the C# extension template from NuGet. Check the network connection and retry creating the project",
-            )?;
+            run_command(&mut install, &mut run)
+                .context(tr!(scripting.automatically_install_c_extension_template))?;
         } else {
-            check_output(probe_output).context("Check the C# extension template")?;
+            check_output(probe_output).context(tr!(scripting.check_c_extension_template))?;
         }
         let mut command = dotnet_command();
         command
             .current_dir(command_path(&target))
             .args(["new", "vera-mod", "--output", "."]);
-        run_command(&mut command, &mut run).context("Create C# extension")?;
-        read_config(&target)
-            .context("The vera-mod template did not create a complete C# extension")?;
+        run_command(&mut command, &mut run).context(tr!(scripting.create_c_extension))?;
+        read_config(&target).context(tr!(scripting.vera_mod_template_did_not_create))?;
         Ok(())
     })();
     if result.is_err() {
@@ -123,10 +124,10 @@ pub(super) fn read_config(project: &Path) -> Result<ExtensionConfig> {
         let path = project
             .join(directory)
             .canonicalize()
-            .context("Missing C# module directory")?;
+            .context(tr!(scripting.missing_c_module_directory))?;
         ensure!(
             path.starts_with(project),
-            "C# module directory must stay inside the project"
+            tr!(scripting.c_module_directory_stay_inside_project)
         );
         modules.push((path, ProjectConfig { kind }));
     }
@@ -165,12 +166,12 @@ fn compile_using(
     run_command(&mut command, &mut run)
         .map_err(|error| {
             if project.as_os_str().as_encoded_bytes().contains(&b';') {
-                error.context("C# project path contains ';'. Try a path without semicolons")
+                error.context(tr!(scripting.c_project_path_contains_try_path))
             } else {
                 error
             }
         })
-        .context("Build C# extension")
+        .context(tr!(scripting.build_c_extension))
 }
 
 #[cfg(test)]

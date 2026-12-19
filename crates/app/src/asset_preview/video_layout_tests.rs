@@ -52,7 +52,7 @@ fn harness(size: [f32; 2], ppp: f32) -> Harness<'static, Browser> {
     harness.run();
     if snapshot(&harness).is_none() {
         harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, tr!("预览设置"))
+            .get_by_role_and_label(egui::accesskit::Role::Button, tr!(common.preview_settings))
             .click();
         harness.run();
     }
@@ -63,6 +63,27 @@ fn snapshot(harness: &Harness<'_, Browser>) -> Option<VideoLayoutSnapshot> {
     harness
         .ctx
         .data(|data| data.get_temp(egui::Id::unique("video-layout-snapshot")))
+}
+
+#[test]
+fn open_video_warnings_follow_language_without_reloading() {
+    use crate::i18n::{Language, enter};
+
+    let _chinese = enter(Language::Chinese);
+    let mut harness = harness([1280., 800.], 1.);
+    harness.get_by_label(tr!(media.warning)).click();
+    harness.run();
+    let chinese = tr!(media.av1_opus_memory_use_estimate_engine);
+    harness.get_by_label(chinese);
+    {
+        let _english = enter(Language::English);
+        harness.run();
+        harness.get_by_label(tr!(media.av1_opus_memory_use_estimate_engine));
+        harness.get_by_label(tr!(media.video_uses_engine_fixed_frame));
+        assert!(harness.query_by_label(chinese).is_none());
+    }
+    harness.run();
+    harness.get_by_label(chinese);
 }
 
 #[test]
@@ -85,11 +106,12 @@ fn video_inspector_never_expands_for_long_paths_and_diagnostics() {
                     "C:\\{}movie.mix",
                     "long directory without separator ".repeat(40)
                 );
-                view.fallback_note = Some("unbroken_fallback_reason_".repeat(100));
-                view.info.warnings = vec!["unbroken_codec_warning_".repeat(100); 12];
+                view.fallback_note = Some("unbroken_fallback_reason_".repeat(100).into());
+                view.info.warnings =
+                    vec![crate::i18n::Message::Verbatim("unbroken_codec_warning_".repeat(100)); 12];
                 drop(state);
                 harness.run();
-                harness.get_by_label(tr!("警告")).click();
+                harness.get_by_label(tr!(media.warning)).click();
                 harness.run();
                 let layout = snapshot(&harness).expect("inspector is open");
                 assert_eq!(harness.state().canvas_rect.unwrap(), canvas);
@@ -105,7 +127,12 @@ fn video_inspector_never_expands_for_long_paths_and_diagnostics() {
                         .expand(1.)
                         .contains_rect(layout.scroll_viewport)
                 );
-                for label in [tr!("播放"), tr!("停止"), tr!("上一帧"), tr!("下一帧")] {
+                for label in [
+                    tr!(common.play),
+                    tr!(media.stop),
+                    tr!(common.previous_frame),
+                    tr!(common.next_frame),
+                ] {
                     let rect = harness
                         .get_by_role_and_label(egui::accesskit::Role::Button, label)
                         .rect();
@@ -153,10 +180,10 @@ fn video_sliders_remain_usable_and_do_not_move_when_frame_digits_change() {
         harness.run();
         let canvas = harness.state().canvas_rect.unwrap();
         let volume_rect = harness
-            .get_by_role_and_label(egui::accesskit::Role::Slider, tr!("音量"))
+            .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(media.volume))
             .rect();
         let frame_rect = harness
-            .get_by_role_and_label(egui::accesskit::Role::Slider, tr!("帧"))
+            .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(common.frame))
             .rect();
         assert!(
             volume_rect.width() >= 100.,
@@ -178,22 +205,22 @@ fn video_sliders_remain_usable_and_do_not_move_when_frame_digits_change() {
             assert_eq!(harness.state().canvas_rect.unwrap(), canvas);
             assert_eq!(
                 harness
-                    .get_by_role_and_label(egui::accesskit::Role::Slider, tr!("音量"))
+                    .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(media.volume))
                     .rect(),
                 volume_rect
             );
             assert_eq!(
                 harness
-                    .get_by_role_and_label(egui::accesskit::Role::Slider, tr!("帧"))
+                    .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(common.frame))
                     .rect(),
                 frame_rect
             );
         }
         let step_rect = harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, tr!("下一帧"))
+            .get_by_role_and_label(egui::accesskit::Role::Button, tr!(common.next_frame))
             .rect();
         let stop_rect = harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, tr!("停止"))
+            .get_by_role_and_label(egui::accesskit::Role::Button, tr!(media.stop))
             .rect();
         // Rendering the alternate caption is not permission to open an audio device.
         harness
@@ -206,19 +233,19 @@ fn video_sliders_remain_usable_and_do_not_move_when_frame_digits_change() {
         harness.run();
         assert_eq!(
             harness
-                .get_by_role_and_label(egui::accesskit::Role::Button, tr!("下一帧"))
+                .get_by_role_and_label(egui::accesskit::Role::Button, tr!(common.next_frame))
                 .rect(),
             step_rect
         );
         assert_eq!(
             harness
-                .get_by_role_and_label(egui::accesskit::Role::Button, tr!("停止"))
+                .get_by_role_and_label(egui::accesskit::Role::Button, tr!(media.stop))
                 .rect(),
             stop_rect
         );
         assert_eq!(
             harness
-                .get_by_role_and_label(egui::accesskit::Role::Slider, tr!("音量"))
+                .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(media.volume))
                 .rect(),
             volume_rect
         );
@@ -231,7 +258,7 @@ fn video_sliders_remain_usable_and_do_not_move_when_frame_digits_change() {
             .playing = false;
         for volume in [0., 0.25, 1.] {
             harness
-                .get_by_role_and_label(egui::accesskit::Role::Slider, tr!("音量"))
+                .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(media.volume))
                 .set_value_accesskit(volume);
             harness.run();
             assert_eq!(
@@ -270,9 +297,9 @@ fn pending_and_empty_movie_messages_use_the_allocated_canvas() {
         assert!(rect.width() > 250. && rect.height() > 200.);
         assert!(harness.state().video_view.is_none());
         let label = if pending {
-            tr!("正在读取资源…")
+            tr!(common.reading_assets)
         } else {
-            tr!("视频尚未加载。")
+            tr!(media.no_video_loaded)
         };
         let message = harness.get_by_label(label).rect();
         assert!(

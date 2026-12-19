@@ -36,7 +36,7 @@ fn whole_map_mode_uses_existing_workbench_panels_in_both_languages_and_compact_w
             harness.set_size(size.into());
             harness.run();
             let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
-            let finish = harness.get_by_label(tr!("完成并返回编辑")).rect();
+            let finish = harness.get_by_label(tr!(map.finish_return_editing)).rect();
             assert!(
                 bounds.contains_rect(finish),
                 "{language:?}: action outside main viewport: {finish:?}"

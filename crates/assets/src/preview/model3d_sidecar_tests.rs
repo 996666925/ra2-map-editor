@@ -240,7 +240,7 @@ fn model_sidecar_shared_open_budget_rejects_before_factory_and_exact_boundary_su
     };
     let error =
         sidecar::decode(&bytes, limits, &mut budget, Some(&factory), &|| false).unwrap_err();
-    assert!(format!("{error:#}").contains("isolated Open peak"));
+    assert!(format!("{error:#}").contains(tr!(model.budget_glb_sidecar_open)));
     assert_eq!(factory.counts(), [0, 0, 0]);
     assert_eq!(budget.used, retained);
     budget.limit += 1;
@@ -276,7 +276,7 @@ fn model_sidecar_shared_sample_budget_rejects_before_sample_and_releases_phase_s
     let error =
         sidecar::decode(&bytes, limits, &mut budget, Some(&factory), &|| false).unwrap_err();
     assert!(
-        format!("{error:#}").contains("isolated Sample peak"),
+        format!("{error:#}").contains(tr!(model.budget_glb_sidecar_sample)),
         "{error:#}"
     );
     assert_eq!(factory.counts(), [1, 0, 1]);

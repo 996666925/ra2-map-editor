@@ -305,6 +305,7 @@ fn combined_build_failures_leave_both_previous_outputs_untouched() {
 #[cfg(windows)]
 #[test]
 fn failed_second_publication_restores_both_previous_outputs() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     use std::os::windows::fs::OpenOptionsExt;
     let root = tempfile::tempdir().unwrap();
     let project = root.path().join("extension");

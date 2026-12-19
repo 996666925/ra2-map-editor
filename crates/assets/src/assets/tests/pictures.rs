@@ -70,7 +70,11 @@ fn missing_picture_declared_structure_reports_the_missing_asset_without_panickin
         .get("Structures", "GAPOWR")
         .expect("declared object remains available in the catalog");
     assert!(preview.image.is_none());
-    assert!(preview.detail.contains("GAPOWR.png"), "{}", preview.detail);
+    assert!(
+        preview.detail.to_string().contains("GAPOWR.png"),
+        "{}",
+        preview.detail
+    );
     assert!(
         !sprites
             .objects

@@ -29,13 +29,13 @@ enum Pane {
 impl Pane {
     fn title(self) -> &'static str {
         match self {
-            Self::Tools => tr!("工具参数"),
-            Self::Map => tr!("地图画布"),
-            Self::Inspector => tr!("属性检查"),
-            Self::Materials => tr!("地形素材"),
-            Self::Components => tr!("组件层级"),
-            Self::Interface => tr!("界面画布"),
-            Self::Properties => tr!("界面属性"),
+            Self::Tools => tr!(workspace.tool_parameters),
+            Self::Map => tr!(workspace.map_canvas),
+            Self::Inspector => tr!(common.inspector),
+            Self::Materials => tr!(workspace.terrain_tiles),
+            Self::Components => tr!(common.component_hierarchy),
+            Self::Interface => tr!(workspace.interface_canvas),
+            Self::Properties => tr!(workspace.interface_properties),
         }
     }
 
@@ -473,15 +473,15 @@ impl Workspace {
     pub(crate) fn menu(&mut self, ui: &mut egui::Ui, view: &MapView) {
         let kind = Self::kind(view, ui.ctx().content_rect().width());
         ui.add_enabled_ui(!view.workspace_locked(), |ui| {
-            ui.menu_button(tr!("工作区"), |ui| {
+            ui.menu_button(tr!(workspace.workspace), |ui| {
                 let layout = &mut self.layouts[kind.index()];
                 for &pane in kind.panes() {
                     if pane.is_canvas() {
                         if ui
                             .button(if pane == Pane::Map {
-                                tr!("返回地图画布")
+                                tr!(workspace.return_map_canvas)
                             } else {
-                                tr!("返回界面画布")
+                                tr!(workspace.return_interface_canvas)
                             })
                             .clicked()
                         {
@@ -496,11 +496,11 @@ impl Workspace {
                     }
                 }
                 ui.separator();
-                if ui.button(tr!("恢复默认布局")).clicked() {
+                if ui.button(tr!(workspace.reset_workspace_layout)).clicked() {
                     self.layouts[kind.index()] = Layout::new(kind);
                     ui.close();
                 }
-                ui.small(tr!("拖动标签停靠，拖动分隔线调整大小。"));
+                ui.small(tr!(workspace.drag_tabs_dock_panels_drag_separators));
             });
         });
     }

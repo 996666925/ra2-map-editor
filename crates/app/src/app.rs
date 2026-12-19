@@ -62,7 +62,10 @@ fn show_workbench_menu(
                 ui.spacing_mut().button_padding.x = 4.;
             }
             ui.horizontal(|ui| {
-                for (map, title) in [(true, tr!("地图编辑")), (false, tr!("资源预览"))] {
+                for (map, title) in [
+                    (true, tr!(workspace.map_editor)),
+                    (false, tr!(workspace.asset_preview)),
+                ] {
                     if theme::navigation_tab(ui, title, *show_map == map, true).clicked() {
                         agent::set_page(show_map, map);
                     }
@@ -72,7 +75,7 @@ fn show_workbench_menu(
                     view.toolbar(ui, directory);
                 }
                 theme::right_to_left(ui, |ui| {
-                    if ui.button("Agent").clicked() {
+                    if ui.button(tr!(workspace.agent)).clicked() {
                         *agent_open = true;
                     }
                     if *show_map {
@@ -158,10 +161,14 @@ impl EditorApp {
         let smoke_mode = options.smoke_output.is_some();
         #[cfg(not(feature = "smoke-test"))]
         let smoke_mode = false;
+        crate::i18n::restore(&cc.egui_ctx, if !smoke_mode { cc.storage } else { None });
+        let _language = crate::i18n::enter(crate::i18n::selected(&cc.egui_ctx));
         install_font(&cc.egui_ctx, options.font)?;
         crate::ui_theme::install(&cc.egui_ctx);
-        crate::i18n::restore(&cc.egui_ctx, if !smoke_mode { cc.storage } else { None });
-        let gpu = cc.wgpu_render_state.clone().context("P0 需要 wgpu 后端")?;
+        let gpu = cc
+            .wgpu_render_state
+            .clone()
+            .context(tr!(workspace.editor_requires_wgpu_backend))?;
         log::info!(
             "GPU: {:?}, target: {:?}",
             gpu.adapter.get_info(),
@@ -341,7 +348,8 @@ impl EditorApp {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     if self.loading {
                         self.loading = false;
-                        self.error = Some(tr!("资源加载线程意外结束，请重启编辑器后重试。").into());
+                        self.error =
+                            Some(tr!(workspace.asset_loader_ended_unexpectedly_restart).into());
                     }
                     break;
                 }
@@ -718,9 +726,12 @@ fn install_font(ctx: &egui::Context, explicit: Option<PathBuf>) -> Result<()> {
     // eframe's system_fonts provider discovers fallback fonts on every native
     // platform. An explicit override remains first in both font families.
     if let Some(path) = explicit {
-        ensure!(path.is_file(), "指定的字体不存在：{}", path.display());
-        let bytes =
-            std::fs::read(&path).with_context(|| format!("读取字体失败：{}", path.display()))?;
+        ensure!(
+            path.is_file(),
+            tr!(workspace.font_not_found_path, path = path.display())
+        );
+        let bytes = std::fs::read(&path)
+            .with_context(|| tr!(workspace.could_not_read_font_path, path = path.display()))?;
         let mut fonts = egui::FontDefinitions::default();
         fonts
             .font_data

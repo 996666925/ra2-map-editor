@@ -6,10 +6,13 @@ impl Browser {
     // GUI already owns the displayed raw viewport, even when a diagnostic is
     // shown or the view was loaded without a file-picker selection.
     pub(super) fn publish_voxel_playback(&mut self, op: &Op) -> Result<()> {
-        let view = self.view3d.as_ref().context("No loaded VXL preview")?;
+        let view = self
+            .view3d
+            .as_ref()
+            .context(tr!(model.no_loaded_vxl_preview))?;
         ensure!(
             view.scene.model.is_none() && view.active_game().is_none(),
-            "HVA timeline requires raw voxel geometry"
+            tr!(model.hva_timeline_requires_raw_voxel_geometry)
         );
         let count = view.scene.frame_count;
         let current = view.frame;
@@ -17,15 +20,17 @@ impl Browser {
         match op {
             Op::Configure { fps } => ensure!(
                 fps.is_finite() && (1. ..=30.).contains(fps),
-                "HVA fps must be finite and 1..30"
+                tr!(model.hva_fps_finite_1_30)
             ),
-            Op::Seek { frame } => ensure!(
-                (*frame as usize) < count,
-                "Frame exceeds actual HVA frame count"
-            ),
+            Op::Seek { frame } => {
+                ensure!(
+                    (*frame as usize) < count,
+                    tr!(preview.frame_exceeds_actual_hva_frame_count)
+                )
+            }
             Op::Play => ensure!(
                 self.preview_visible && count > 1,
-                "HVA playback requires visible resources page and at least two frames"
+                tr!(model.hva_playback_requires_visible_resources_page)
             ),
             _ => {}
         }

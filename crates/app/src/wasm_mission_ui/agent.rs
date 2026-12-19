@@ -301,15 +301,17 @@ fn export_module_expected(
     );
     ensure!(
         Stamp::file(path)? == expected,
-        "Export target changed after the operation was prepared"
+        tr!(scripting.destination_file_changed_after_export)
     );
-    let parent = path.parent().context("Export path has no parent")?;
+    let parent = path
+        .parent()
+        .context(tr!(scripting.export_path_no_parent_directory))?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     temporary.write_all(bytes)?;
     temporary.as_file().sync_all()?;
     ensure!(
         Stamp::file(path)? == expected,
-        "Export target changed before publication"
+        tr!(scripting.destination_file_changed_before_could)
     );
     if expected.is_none() {
         temporary

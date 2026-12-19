@@ -1,6 +1,7 @@
 //! Ordered resource sources. Earlier entries win; game archives stay engine-owned.
 use crate::map_resources::MapResources;
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -31,10 +32,16 @@ impl ResourcePath {
             PathBase::Editor => editor_directory()?,
             PathBase::Map => PathBuf::from("."),
         };
-        ensure!(!self.path.as_os_str().is_empty(), "素材路径为空");
-        root.join(&self.path)
-            .canonicalize()
-            .with_context(|| format!("找不到素材：{}", root.join(&self.path).display()))
+        ensure!(
+            !self.path.as_os_str().is_empty(),
+            tr!(assets.asset_path_empty)
+        );
+        root.join(&self.path).canonicalize().with_context(|| {
+            tr!(
+                assets.asset_not_found_path,
+                path = root.join(&self.path).display()
+            )
+        })
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -70,7 +77,7 @@ impl ExtensionMode {
 pub fn editor_directory() -> Result<PathBuf> {
     Ok(std::env::current_exe()?
         .parent()
-        .context("编辑器目录不存在")?
+        .context(tr!(assets.editor_directory_does_not_exist))?
         .to_owned())
 }
 pub const INI_ENTRIES: &[(&str, &str)] = &[
@@ -121,27 +128,27 @@ impl MapResources {
                 + self.archives.len()
                 + self.low_priority.len()
                 <= 128,
-            "资源来源最多 128 个"
+            tr!(assets.up_128_resource_sources_allowed)
         );
         for key in &self.incremental_ini {
             ensure!(
                 INI_ENTRIES
                     .iter()
                     .any(|(name, _)| name.eq_ignore_ascii_case(key)),
-                "未知增量 INI 入口：{key}"
+                tr!(assets.unknown_incremental_ini_entry_key, key = key)
             );
         }
         let mut names = std::collections::HashSet::new();
         for (key, value) in &self.ini {
             ensure!(
                 names.insert(key.to_ascii_lowercase()),
-                "INI 入口重复：{key}"
+                tr!(assets.duplicate_ini_entry_key, key = key)
             );
             ensure!(
                 INI_ENTRIES
                     .iter()
                     .any(|(name, _)| name.eq_ignore_ascii_case(key)),
-                "未知 INI 入口：{key}"
+                tr!(assets.unknown_ini_entry_key, key = key)
             );
             ini_name(value)?;
         }
@@ -158,11 +165,13 @@ impl MapResources {
             .chain(&mut self.low_priority)
         {
             if item.base == PathBase::Map {
-                ensure!(!item.path.as_os_str().is_empty(), "素材路径为空");
-                item.path = parent
-                    .join(&item.path)
-                    .canonicalize()
-                    .with_context(|| format!("找不到地图素材：{}", item.path.display()))?;
+                ensure!(
+                    !item.path.as_os_str().is_empty(),
+                    tr!(assets.asset_path_empty)
+                );
+                item.path = parent.join(&item.path).canonicalize().with_context(|| {
+                    tr!(assets.map_asset_not_found_path, path = item.path.display())
+                })?;
             }
         }
         Ok(())
@@ -176,7 +185,10 @@ impl MapResources {
         self.relativize_lists_to(&parent)
     }
     pub(crate) fn relativize_lists_to(&mut self, parent: &Path) -> Result<()> {
-        ensure!(parent.is_absolute(), "资源配置目标目录必须是绝对路径");
+        ensure!(
+            parent.is_absolute(),
+            tr!(assets.resource_settings_directory_use_absolute)
+        );
         for item in self
             .high_priority
             .iter_mut()
@@ -203,7 +215,10 @@ impl MapResources {
                 .iter()
                 .map(|item| {
                     let path = item.resolve(game)?;
-                    ensure!(path.is_dir(), "素材路径必须是目录：{}", path.display());
+                    ensure!(
+                        path.is_dir(),
+                        tr!(assets.asset_path_directory_path, path = path.display())
+                    );
                     Ok(path)
                 })
                 .collect()
@@ -217,8 +232,10 @@ impl MapResources {
                 let p = item.resolve(game)?;
                 ensure!(
                     p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mix")),
-                    "额外归档必须是 MIX 文件：{}",
-                    p.display()
+                    tr!(
+                        assets.additional_archives_mix_files_path,
+                        path = p.display()
+                    )
                 );
                 Ok(p)
             })
@@ -268,7 +285,7 @@ fn ini_name(value: &str) -> Result<()> {
             && path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("ini")),
-        "INI 入口必须是文件名：{value}"
+        tr!(assets.ini_entry_filename_value, value = value)
     );
     Ok(())
 }

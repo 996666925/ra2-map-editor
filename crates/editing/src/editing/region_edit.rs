@@ -207,21 +207,30 @@ impl Editor {
             return;
         }
         if self.gesture_active() {
-            self.status = tr!("请先完成当前操作").into();
+            self.status = tr!(editing.finish_current_operation_first).into();
             return;
         }
         let result = (|| -> Result<()> {
             if matches!(action, Action::Clone) {
-                ensure!(self.selected.is_some(), tr!("请先选择要克隆的对象"));
+                ensure!(
+                    self.selected.is_some(),
+                    tr!(editing.select_object_clone_first)
+                );
                 self.activate_tool(Tool::Clone);
                 return Ok(());
             }
             if matches!(action, Action::Paste) {
-                ensure!(self.gesture.region.clipboard.is_some(), tr!("请先复制区域"));
+                ensure!(
+                    self.gesture.region.clipboard.is_some(),
+                    tr!(editing.copy_region_first)
+                );
                 self.tool = Tool::Paste;
                 return Ok(());
             }
-            ensure!(!self.gesture.region.cells.is_empty(), tr!("请先框选区域"));
+            ensure!(
+                !self.gesture.region.cells.is_empty(),
+                tr!(common.select_region_first)
+            );
             if matches!(action, Action::Move) {
                 self.tool = Tool::RegionMove;
                 return Ok(());
@@ -232,7 +241,7 @@ impl Editor {
                 self.session
                     .document
                     .as_ref()
-                    .context(tr!("没有可编辑地图"))?,
+                    .context(tr!(common.no_editable_map))?,
                 &self.gesture.region.cells,
                 layers,
             )?;
@@ -245,7 +254,7 @@ impl Editor {
                     self.session
                         .document
                         .as_mut()
-                        .context(tr!("没有可编辑地图"))?,
+                        .context(tr!(common.no_editable_map))?,
                     scene,
                     &clip,
                     &self.gesture.region.cells,
@@ -258,22 +267,25 @@ impl Editor {
                 self.commit(
                     scene,
                     if matches!(action, Action::Cut) {
-                        tr!("剪切区域")
+                        crate::i18n::source!(editing.cut_region)
                     } else {
-                        tr!("删除区域")
+                        crate::i18n::source!(editing.delete_region)
                     },
                 );
             }
-            self.status = tr!(
-                "{arg0} 格、{arg1} 个对象{arg2}",
-                arg0 = clip.cells.len(),
-                arg1 = clip.records.len(),
-                arg2 = if matches!(action, Action::Copy | Action::Cut) {
-                    tr!("已复制；Ctrl+V 后点击目标位置")
-                } else {
-                    tr!("已删除")
-                }
-            );
+            self.status = if matches!(action, Action::Copy | Action::Cut) {
+                tr!(
+                    editing.copied_cells_cells_objects_objects_press,
+                    cells = clip.cells.len(),
+                    objects = clip.records.len()
+                )
+            } else {
+                tr!(
+                    editing.deleted_cells_cells_objects_objects,
+                    cells = clip.cells.len(),
+                    objects = clip.records.len()
+                )
+            };
             Ok(())
         })();
         if let Err(e) = result {
@@ -295,7 +307,7 @@ impl Editor {
                 self.session
                     .document
                     .as_ref()
-                    .context(tr!("没有可编辑地图"))?,
+                    .context(tr!(common.no_editable_map))?,
                 &self.gesture.region.cells,
                 layers,
             )?
@@ -304,7 +316,7 @@ impl Editor {
                 .region
                 .clipboard
                 .as_ref()
-                .context(tr!("请先复制区域"))?
+                .context(tr!(editing.copy_region_first))?
                 .as_ref()
                 .clone()
         };
@@ -313,7 +325,7 @@ impl Editor {
             self.session
                 .document
                 .as_mut()
-                .context(tr!("没有可编辑地图"))?,
+                .context(tr!(common.no_editable_map))?,
             scene,
             &clip,
             at,
@@ -333,14 +345,14 @@ impl Editor {
         self.commit(
             scene,
             if moving {
-                tr!("移动区域")
+                crate::i18n::source!(editing.move_region)
             } else {
-                tr!("粘贴区域")
+                crate::i18n::source!(editing.paste_region)
             },
         );
         self.gesture.region.preview = None;
         self.gesture.region.revision += 1;
-        self.status = tr!("区域操作完成，可整笔撤销").into();
+        self.status = tr!(editing.region_operation_completed_undoable_one_step).into();
         Ok(())
     }
     pub(super) fn region_pointer(
@@ -357,7 +369,7 @@ impl Editor {
                 && let Some(at) = at
                 && let Err(e) = self.paste_region(scene, at, self.tool == Tool::RegionMove)
             {
-                self.status = tr!("未修改：{e}", e = format!("{:#}", e));
+                self.status = tr!(editing.not_changed_e, e = format!("{:#}", e));
             }
             return true;
         }
@@ -428,7 +440,7 @@ impl Editor {
             self.gesture.region.drag = None;
 
             self.status = tr!(
-                "已选 {arg0} 格；Ctrl+C 复制，Ctrl+X 剪切，Delete 删除所选层",
+                editing.cells_selected_ctrl_c_copies_ctrl,
                 arg0 = self.gesture.region.cells.len()
             );
         }
@@ -441,21 +453,21 @@ impl Editor {
         let count = self.gesture.region.cells.len();
         if let Some([length, width]) = self.gesture.region.dimensions() {
             ui.label(tr!(
-                "选区：{count} 格（长 {length} × 宽 {width}）",
+                editing.selection_count_cells_length_width,
                 count = count,
                 length = length,
                 width = width,
             ));
         } else {
-            ui.label(tr!("选区：{arg0} 格", arg0 = count));
+            ui.label(tr!(editing.selection_cells, arg0 = count));
         }
         ui.horizontal_wrapped(|ui| {
             for (label, action) in [
-                (tr!("复制"), Action::Copy),
-                (tr!("剪切"), Action::Cut),
-                (tr!("粘贴"), Action::Paste),
-                (tr!("移动"), Action::Move),
-                (tr!("删除"), Action::Delete),
+                (tr!(common.copy), Action::Copy),
+                (tr!(editing.cut), Action::Cut),
+                (tr!(editing.paste), Action::Paste),
+                (tr!(common.move_label), Action::Move),
+                (tr!(common.delete), Action::Delete),
             ] {
                 let enabled = !self.gesture_active()
                     && if matches!(action, Action::Paste) {
@@ -465,9 +477,9 @@ impl Editor {
                     };
                 if ui
                     .add_enabled(enabled, egui::Button::new(label))
-                    .on_disabled_hover_text(tr!(
-                        "先框选区域；粘贴需要已复制的区域。拖动中请先松开鼠标。"
-                    ))
+                    .on_disabled_hover_text(
+                        tr!(editing.select_region_first_pasting_requires_copied),
+                    )
                     .clicked()
                 {
                     self.region_action(scene, action);
@@ -481,13 +493,13 @@ impl Editor {
             if scene.palette.supports_ice {
                 ui.horizontal_wrapped(|ui| {
                     for (enabled, label) in [
-                        (true, tr!("标记冰层生长")),
-                        (false, tr!("清除冰层生长标记")),
+                        (true, crate::i18n::source!(editing.mark_ice_growth)),
+                        (false, crate::i18n::source!(editing.clear_ice_growth_marks)),
                     ] {
                         if ui
                             .add_enabled(
                                 !self.gesture_active() && count > 0,
-                                egui::Button::new(label),
+                                egui::Button::new(crate::i18n::text(label)),
                             )
                             .clicked()
                             && self.check_property_draft()
@@ -501,40 +513,39 @@ impl Editor {
                     }
                 });
             }
-            ui.small(tr!(
-                "按住 Shift 添加选区，Alt 减选；松开后恢复下方选择方式。"
-            ));
-            ui.checkbox(&mut custom, tr!("自定义选区（拖动涂选）"));
+            ui.small(tr!(editing.hold_shift_add_alt_subtract_release));
+            ui.checkbox(&mut custom, tr!(editing.custom_selection_paint_dragging));
             egui::ComboBox::from_id_salt("selection-op")
                 .selected_text(match op {
-                    SelectionOp::Replace => tr!("重新选择"),
-                    SelectionOp::Add => tr!("添加选区"),
-                    SelectionOp::Subtract => tr!("减去选区"),
+                    SelectionOp::Replace => tr!(editing.replace_selection),
+                    SelectionOp::Add => tr!(editing.add_selection),
+                    SelectionOp::Subtract => tr!(editing.subtract_selection),
                 })
                 .show_ui(ui, |ui| {
                     for (choice, name) in [
-                        (SelectionOp::Replace, tr!("重新选择")),
-                        (SelectionOp::Add, tr!("添加选区")),
-                        (SelectionOp::Subtract, tr!("减去选区")),
+                        (SelectionOp::Replace, tr!(editing.replace_selection)),
+                        (SelectionOp::Add, tr!(editing.add_selection)),
+                        (SelectionOp::Subtract, tr!(editing.subtract_selection)),
                     ] {
                         ui.selectable_value(&mut op, choice, name);
                     }
                 });
         }
-        egui::CollapsingHeader::new(tr!("参与操作的数据层"))
+        egui::CollapsingHeader::new(tr!(editing.affected_data_layers))
+            .id_salt("region-affected-layers")
             .default_open(true)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut layers.terrain, tr!("地形与高度"));
+                    ui.checkbox(&mut layers.terrain, tr!(editing.terrain_height));
                     ui.add_enabled(
                         self.layers[0],
-                        egui::Checkbox::new(&mut layers.overlays, tr!("覆盖物 / 资源")),
+                        egui::Checkbox::new(&mut layers.overlays, tr!(editing.overlays_resources)),
                     );
                 });
                 for (flags, names) in layers.objects.chunks_mut(2).zip([
-                    [tr!("建筑"), tr!("车辆")],
-                    [tr!("步兵"), tr!("飞机")],
-                    [tr!("树木"), tr!("污迹")],
+                    [tr!(common.buildings), tr!(editing.vehicles)],
+                    [tr!(editing.infantry), tr!(editing.aircraft)],
+                    [tr!(editing.trees), tr!(editing.smudges)],
                 ]) {
                     ui.horizontal(|ui| {
                         for (flag, name) in flags.iter_mut().zip(names) {
@@ -544,21 +555,28 @@ impl Editor {
                 }
                 ui.add_enabled(
                     self.task_labels,
-                    egui::Checkbox::new(&mut layers.cell_tags, tr!("格子标签（共享标签引用）")),
+                    egui::Checkbox::new(
+                        &mut layers.cell_tags,
+                        tr!(editing.cell_tags_shared_tag_references),
+                    ),
                 );
-                ui.small(tr!(
-                    "标签层开启时，目的选区的格子标签会被剪贴板内容替换，包括空标签格。"
-                ));
+                ui.small(tr!(editing.tag_layer_enabled_clipboard_content_replaces));
                 ui.add_enabled(
                     self.layers[2],
-                    egui::Checkbox::new(&mut layers.waypoints, tr!("航点（复制时生成新编号）")),
+                    egui::Checkbox::new(
+                        &mut layers.waypoints,
+                        tr!(editing.waypoints_new_ids_copying),
+                    ),
                 );
             });
-        ui.small(tr!("隐藏图层不参与选区操作。对象按锚点归入选区。"));
-        ui.checkbox(&mut self.allow_overlap, tr!("允许对象重叠"));
+        ui.small(tr!(editing.hidden_layers_excluded_object_anchors));
+        ui.checkbox(
+            &mut self.allow_overlap,
+            tr!(editing.allow_overlapping_objects),
+        );
         if let Some(clip) = &self.gesture.region.clipboard {
             ui.small(tr!(
-                "剪贴板：{arg0} 格 / {arg1} 个对象",
+                editing.clipboard_cells_objects,
                 arg0 = clip.cells.len(),
                 arg1 = clip.records.len()
             ));
@@ -573,12 +591,12 @@ impl Editor {
             ui.colored_label(Color32::LIGHT_RED, error);
         }
         if matches!(self.tool, Tool::Paste | Tool::RegionMove) {
-            ui.small(tr!("鼠标对齐选区的最小坐标角，点击放置；Esc 退出。"));
+            ui.small(tr!(editing.pointer_aligns_selection_minimum));
         }
         self.publish_region_options(layers, custom, op);
     }
     fn make_preview(&self, scene: &MapScene, at: Cell) -> Result<PreviewGeometry> {
-        let doc = self.session.document.as_ref().context(tr!("没有地图"))?;
+        let doc = self.session.document.as_ref().context(tr!(common.no_map))?;
         if matches!(self.tool, Tool::Paste | Tool::RegionMove) {
             let mut clip = if self.tool == Tool::RegionMove {
                 Clipboard::capture(
@@ -591,7 +609,7 @@ impl Editor {
                     .region
                     .clipboard
                     .as_ref()
-                    .context(tr!("请先复制区域"))?
+                    .context(tr!(editing.copy_region_first))?
                     .as_ref()
                     .clone()
             };
@@ -727,11 +745,11 @@ impl Editor {
                 BTreeSet::new(),
             )
         } else {
-            let id = self.selected.context(tr!("请先选择对象"))?;
+            let id = self.selected.context(tr!(editing.select_object_first))?;
             let record = self
                 .records
                 .get(&id)
-                .context(tr!("对象已不存在"))?
+                .context(tr!(editing.object_no_longer_exists))?
                 .moved(at)?;
             (
                 record,
@@ -754,7 +772,9 @@ impl Editor {
             .into_iter()
             .map(|at| (at, terrain_tools::value(doc, scene, at).level))
             .collect();
-        let at = record.cell().context("object preview requires a cell")?;
+        let at = record
+            .cell()
+            .context(tr!(editing.valid_map_position_required_preview_object))?;
         let terrain_at = |at| terrain_tools::value(doc, scene, at);
         let overlay_at = |at| doc.overlay(at).0;
         let world_z = terrain_tools::preview_object_world_z(
@@ -823,7 +843,7 @@ impl Editor {
         }
         let Some(at) = at else { return };
         let key = format!(
-            "{}:{}:{at:?}:{:?}:{}:{}:{}:{}:{}:{}:{:?}:{:?}",
+            "{}:{}:{at:?}:{:?}:{}:{}:{}:{}:{}:{}:{:?}:{:?}:{:?}",
             doc.id,
             doc.state_id,
             self.tool,
@@ -834,7 +854,8 @@ impl Editor {
             self.type_id,
             self.owner,
             self.selected,
-            (self.layers, self.gesture.region.layers, self.task_labels)
+            (self.layers, self.gesture.region.layers, self.task_labels),
+            crate::i18n::selected_language()
         );
         if self
             .gesture
@@ -1112,42 +1133,43 @@ impl Editor {
     pub fn parse_region_clipboard(&self, text: &str) -> Result<Clipboard> {
         let json = text
             .strip_prefix(CLIPBOARD_PREFIX)
-            .context(tr!("剪贴板不是地图区域，请先复制区域"))?;
-        let clip: Clipboard = serde_json::from_str(json).context(tr!("区域剪贴板格式无效"))?;
+            .context(tr!(editing.clipboard_does_not_contain_map_region))?;
+        let clip: Clipboard =
+            serde_json::from_str(json).context(tr!(editing.invalid_region_clipboard_format))?;
         ensure!(
             !clip.cells.is_empty() && clip.cells.len() <= usize::from(MAX_CELL_SIDE).pow(2),
-            tr!("剪贴板区域大小无效")
+            tr!(editing.invalid_clipboard_region_size)
         );
         ensure!(
             clip.cells.iter().all(|c| c.at[0] < MAX_CELL_SIDE
                 && c.at[1] < MAX_CELL_SIDE
                 && c.terrain.is_none_or(|v| v.level <= 127)),
-            tr!("剪贴板坐标或高度无效")
+            tr!(editing.invalid_clipboard_coordinates_height)
         );
         ensure!(
             clip.cells.iter().all(|c| c.cell_tag.as_ref().is_none_or(
                 |v| v.len() <= 480 && !v.iter().any(|b| matches!(b, b'\r' | b'\n' | 0 | b';'))
             )),
-            tr!("剪贴板格子标签无效")
+            tr!(editing.invalid_clipboard_cell_tags)
         );
         ensure!(
             clip.records.iter().all(
                 |(_, r)| region::OBJECT_SECTIONS.contains(&r.section.as_str())
                     || r.section == "Waypoints"
             ),
-            tr!("剪贴板对象分类无效")
+            tr!(editing.invalid_clipboard_object_category)
         );
         ensure!(
             self.session
                 .document
                 .as_ref()
                 .is_some_and(|doc| doc.resource_profile == clip.resource_profile),
-            tr!("剪贴板来自不同 Mod 或旧版未知来源，请在当前资源中重新复制")
+            tr!(editing.clipboard_another_mod_unknown_older_version)
         );
         let cells: BTreeSet<_> = clip.cells.iter().map(|cell| cell.at).collect();
         ensure!(
             cells.len() == clip.cells.len(),
-            "Clipboard contains duplicate cells"
+            tr!(editing.clipboard_contains_duplicate_cells)
         );
         ensure!(
             clip.origin
@@ -1155,18 +1177,18 @@ impl Editor {
                     cells.iter().map(|c| c[0]).min().unwrap(),
                     cells.iter().map(|c| c[1]).min().unwrap()
                 ],
-            "Clipboard origin must be its minimum coordinates"
+            tr!(editing.clipboard_origin_match_minimum_coordinates)
         );
         let mut ids = BTreeSet::new();
         let mut keys = BTreeSet::new();
         for (id, record) in &clip.records {
             ensure!(
                 ids.insert(*id) && keys.insert((&record.section, &record.key)),
-                "Clipboard contains duplicate record identities"
+                tr!(editing.clipboard_contains_duplicate_record_ids)
             );
             ensure!(
                 record.cell().is_some_and(|at| cells.contains(&at)),
-                "Clipboard record is outside captured cells"
+                tr!(editing.clipboard_record_lies_outside_copied_region)
             );
             ensure!(
                 [128, 1000].contains(&record.coordinate_radix)
@@ -1177,11 +1199,11 @@ impl Editor {
                         .any(|b| matches!(b, b'\r' | b'\n' | 0 | b';' | b'='))
                     && record.value.len() <= 65536
                     && !record.value.iter().any(|b| matches!(b, b'\r' | b'\n' | 0)),
-                "Invalid clipboard record fields"
+                tr!(editing.invalid_clipboard_record_fields)
             );
             ensure!(
                 clip.layers.includes(&record.section),
-                "Clipboard record excluded by its layers"
+                tr!(editing.clipboard_record_outside_selected_layers)
             );
         }
         ensure!(
@@ -1190,9 +1212,9 @@ impl Editor {
                 .all(|cell| (clip.layers.terrain || cell.terrain.is_none())
                     && (clip.layers.overlays || cell.overlay.is_none())
                     && (clip.layers.cell_tags || cell.cell_tag.is_none())),
-            "Clipboard content excluded by its layers"
+            tr!(editing.clipboard_contains_data_outside_selected)
         );
-        clip.validate_compatibility(self.document().context("No editable map")?)?;
+        clip.validate_compatibility(self.document().context(tr!(common.no_editable_map))?)?;
         Ok(clip)
     }
 }

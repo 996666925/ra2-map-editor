@@ -91,7 +91,7 @@ fn ground_slope_controls_choose_native_transition_ticks_and_settle() {
         .build_ui_state(slope_ui, ModelGroundSlope3d::Stable(4));
     let combo = egui::accesskit::Role::ComboBox;
     harness
-        .get_by_role_and_label(combo, tr!("坡面阶段"))
+        .get_by_role_and_label(combo, tr!(model.slope_phase))
         .click();
     harness.run();
     harness.get_by_label("1/3").click();
@@ -105,10 +105,10 @@ fn ground_slope_controls_choose_native_transition_ticks_and_settle() {
         }
     );
     harness
-        .get_by_role_and_label(combo, tr!("坡面阶段"))
+        .get_by_role_and_label(combo, tr!(model.slope_phase))
         .click();
     harness.run();
-    harness.get_by_label(tr!("已稳定")).click();
+    harness.get_by_label(tr!(model.settled)).click();
     harness.run();
     assert_eq!(*harness.state(), ModelGroundSlope3d::Stable(4));
 }
@@ -142,20 +142,20 @@ fn art_switch_uses_independent_parts_and_preserves_raw_visibility_and_seconds() 
     view.model_seconds = 1.234_567;
     let raw_seconds = view.model_seconds.to_bits();
     harness.run();
-    click_control(&mut harness, tr!("模型依赖"));
+    click_control(&mut harness, tr!(model.model_dependencies));
     let text_input = egui::accesskit::Role::TextInput;
     harness
-        .get_by_role_and_label(text_input, tr!("ART 段名"))
+        .get_by_role_and_label(text_input, tr!(model.art_section))
         .scroll_to_me();
     harness.run();
     harness
-        .get_by_role_and_label(text_input, tr!("ART 段名"))
+        .get_by_role_and_label(text_input, tr!(model.art_section))
         .click();
     harness.run();
     harness.event(egui::Event::Text(" Demo ".into()));
     harness.run();
     assert_eq!(harness.state().options3d.art_section, " Demo ");
-    click_control(&mut harness, tr!("检查 ART 声明"));
+    click_control(&mut harness, tr!(model.inspect_art_declaration));
     finish(harness.state_mut(), &ctx);
     assert!(
         harness.state().error.is_none(),
@@ -227,12 +227,12 @@ fn art_switch_uses_independent_parts_and_preserves_raw_visibility_and_seconds() 
 
     view.style = Style3d::Game;
     harness.run();
-    click_control(&mut harness, tr!("部件与检查光照"));
+    click_control(&mut harness, tr!(model.parts_inspection_lighting));
     harness
-        .get_by_label(tr!("Shadow 节点只控制实体网格显隐；底面阴影单独投影，优先用 Shadow，缺失时回退 Body，并固定取 HVA 帧 0。"))
+        .get_by_label(tr!(model.shadow_node_toggle_controls_visible_mesh))
         .scroll_to_me();
     harness.run();
-    click_control(&mut harness, tr!("地面单位姿态"));
+    click_control(&mut harness, tr!(model.ground_unit_pose));
     let view = harness.state_mut().view3d.as_mut().unwrap();
     let state = view.game.as_mut().unwrap();
     assert!(state.ground_enabled);
@@ -257,7 +257,7 @@ fn art_switch_uses_independent_parts_and_preserves_raw_visibility_and_seconds() 
             .unwrap()
     );
     harness.run();
-    click_control(&mut harness, tr!("原始 GLB"));
+    click_control(&mut harness, tr!(model.raw_glb));
     let view = harness.state().view3d.as_ref().unwrap();
     assert!(view.active_game().is_none());
     assert_eq!(view.style, Style3d::Studio);
@@ -265,7 +265,7 @@ fn art_switch_uses_independent_parts_and_preserves_raw_visibility_and_seconds() 
     assert!(view.bounds().is_none());
     assert_eq!(view.model_clip, Some(0));
     assert_eq!(view.model_seconds.to_bits(), raw_seconds);
-    click_control(&mut harness, tr!("ART 声明检查"));
+    click_control(&mut harness, tr!(model.art_declaration_inspection));
     assert_eq!(
         harness
             .state()
@@ -287,9 +287,9 @@ fn art_switch_uses_independent_parts_and_preserves_raw_visibility_and_seconds() 
     assert!(state.ground_enabled);
     assert_eq!(state.ground_pose.body_facing, 64);
     assert!(harness.state().request_id.is_none());
-    click_control(&mut harness, tr!("模型来源与诊断"));
+    click_control(&mut harness, tr!(model.model_sources_diagnostics));
     harness
-        .get_by_label(tr!("检查 ART 声明和命名部件；不代表完整 Rules 对象或运行时姿态。Game 视图单独绘制底面阴影，不包含地图 atlas 合成和 terrain 深度排序。"))
+        .get_by_label(tr!(model.inspects_art_declaration_named_parts_does))
         .scroll_to_me();
     harness.run();
 }
@@ -1349,7 +1349,11 @@ fn ground_pose_control_rects(h: &Harness<'_, GroundPoseUi>) -> Vec<egui::Rect> {
     use egui_kittest::kittest::{By, NodeT as _};
 
     let mut rects = Vec::new();
-    for label in [tr!("车体朝向"), tr!("炮塔朝向"), tr!("炮管俯仰步")] {
+    for label in [
+        tr!(model.body_facing),
+        tr!(model.turret_facing),
+        tr!(model.barrel_pitch_step),
+    ] {
         for role in [Role::Slider, Role::SpinButton] {
             let node = h.get_by_role_and_label(role, label);
             assert!(!node.accesskit_node().is_disabled(), "{label}");
@@ -1471,16 +1475,20 @@ fn ground_pose_sliders_fit_actual_clip_and_stay_fixed_while_editing() {
                             edits: 0,
                         },
                     );
-                h.get_by_label(tr!("地面单位姿态")).click();
+                h.get_by_label(tr!(model.ground_unit_pose)).click();
                 h.run();
                 assert!(h.state().view.game.as_ref().unwrap().ground_enabled);
                 assert_eq!(h.state().edits, 1);
                 assert!((h.ctx.pixels_per_point() - ppp).abs() < 0.001);
                 let baseline = ground_pose_control_rects(&h);
                 assert!(baseline[0].width() >= 24.0);
-                for (slot, label) in [tr!("车体朝向"), tr!("炮塔朝向"), tr!("炮管俯仰步")]
-                    .into_iter()
-                    .enumerate()
+                for (slot, label) in [
+                    tr!(model.body_facing),
+                    tr!(model.turret_facing),
+                    tr!(model.barrel_pitch_step),
+                ]
+                .into_iter()
+                .enumerate()
                 {
                     // Real pointer input reaches every track, then real text
                     // input covers single/multiple digits, sign, and limits.

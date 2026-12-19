@@ -1,6 +1,7 @@
 //! Run VERA's tactical map-picture renderer on an isolated authoring snapshot.
 use crate::editor_io::SessionResources;
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use std::{
     fs,
     path::Path,
@@ -38,8 +39,8 @@ pub(crate) fn render_with_resources(
     resources: &SessionResources,
     root: &Path,
 ) -> Result<image::RgbaImage> {
-    let exe = fs::canonicalize(exe)
-        .context("VERA20k 可执行文件不存在；请在试玩设置中选择支持 --map-picture 的版本")?;
+    let exe =
+        fs::canonicalize(exe).context(tr!(files.vera20k_executable_not_found_select_version))?;
     let folder = root.join("map-pictures").join(crate::editor_io::unique());
     fs::create_dir_all(&folder)?;
     let folder = fs::canonicalize(folder)?;
@@ -72,7 +73,9 @@ pub(crate) fn render_with_resources(
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
-        let mut child = command.spawn().context("启动 VERA20k 高清预览失败")?;
+        let mut child = command
+            .spawn()
+            .context(tr!(files.failed_start_vera20k_hd_preview))?;
         let started = Instant::now();
         let status = loop {
             match child.try_wait() {
@@ -83,25 +86,28 @@ pub(crate) fn render_with_resources(
                 result => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    result.context("等待 VERA20k 高清预览失败")?;
-                    anyhow::bail!("VERA20k 高清预览超时");
+                    result.context(tr!(files.failed_waiting_vera20k_hd_preview))?;
+                    anyhow::bail!(tr!(files.vera20k_hd_preview_timed_out));
                 }
             }
         };
         ensure!(
             status.success(),
-            "VERA20k 高清预览失败（{status}），请确认引擎支持 --map-picture；日志：{}",
-            folder.display()
+            tr!(
+                files.vera20k_hd_preview_failed_status_check,
+                path = folder.display(),
+                status = status
+            )
         );
         let image = image::open(&output)
-            .context("VERA20k 未生成有效的高清预览 PNG")?
+            .context(tr!(files.vera20k_did_not_generate_valid_hd))?
             .to_rgba8();
         ensure!(
             image.width() > 0
                 && image.height() > 0
                 && image.width() <= 4096
                 && image.height() <= 4096,
-            "VERA20k 高清预览尺寸无效"
+            tr!(files.invalid_vera20k_hd_preview_dimensions)
         );
         Ok(image)
     })();

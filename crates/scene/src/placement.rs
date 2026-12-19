@@ -2,6 +2,7 @@
 use crate::map::MapScene;
 use anyhow::{Context, Result, ensure};
 use ra2_map_document::document::{Cell, MapDocument, Record, TerrainValue};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 
@@ -27,7 +28,9 @@ pub fn offsets(scene: &MapScene, section: &str, type_id: &str) -> Vec<(i16, i16)
     .collect()
 }
 pub fn footprint(scene: &MapScene, r: &Record) -> Result<Vec<Cell>> {
-    let at = r.cell().context("记录坐标无效")?;
+    let at = r
+        .cell()
+        .with_context(|| tr!(common.invalid_record_coordinates))?;
     offsets(scene, &r.section, &r.type_id())
         .into_iter()
         .map(|(dx, dy)| {
@@ -36,7 +39,7 @@ pub fn footprint(scene: &MapScene, r: &Record) -> Result<Vec<Cell>> {
             ensure!(
                 (0..i32::from(MAX_CELL_SIDE)).contains(&x)
                     && (0..i32::from(MAX_CELL_SIDE)).contains(&y),
-                "对象占地超出固定网格"
+                tr!(editing.object_footprint_extends_beyond_grid)
             );
             Ok([x as u16, y as u16])
         })
@@ -143,10 +146,12 @@ impl Occupancy {
         let mut occupied: HashMap<Cell, Vec<Occupant>> = HashMap::new();
         for r in proposed {
             if r.section == "Terrain" {
-                let at = r.cell().context("对象坐标无效")?;
+                let at = r
+                    .cell()
+                    .with_context(|| tr!(common.invalid_object_coordinates))?;
                 ensure!(
                     !self.trees.contains(&at) && trees.insert(at),
-                    "每格只能保存一条地形对象记录"
+                    tr!(placement.one_terrain_object_record_saved_per)
                 );
             }
             let cells = footprint(scene, r)?;
@@ -159,7 +164,10 @@ impl Occupancy {
                         .copied()
                         .unwrap_or_else(|| crate::terrain_tools::value(doc, scene, at));
                     if let Some(level) = base {
-                        ensure!(level == v.level, "建筑占地高度不一致");
+                        ensure!(
+                            level == v.level,
+                            tr!(placement.building_footprint_spans_different_heights)
+                        );
                     } else {
                         base = Some(v.level);
                     }
@@ -172,9 +180,11 @@ impl Occupancy {
                                 .flatten()
                                 .flatten()
                                 .any(|old| conflicts(&o, old)),
-                            "{}, {} 已有对象占用；可显式开启允许重叠",
-                            at[0],
-                            at[1]
+                            tr!(
+                                placement.object_occupies_x_y_enable_overlapping,
+                                x = at[0],
+                                y = at[1]
+                            )
                         );
                     }
                     occupied.entry(at).or_default().push(o);

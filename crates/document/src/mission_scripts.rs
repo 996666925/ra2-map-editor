@@ -1,345 +1,606 @@
 //! ScriptClass operands differ from TAction operands: waypoints are integers.
-use super::{Opcode, ParameterKind as P, int, wp};
+use super::{Opcode, ParameterKind as P, int, opaque_int, wp};
 use anyhow::{Result, ensure};
+use ra2_map_i18n::{source, tr};
 use std::collections::BTreeMap;
 pub const OPCODES: &[Opcode] = &[
     opcode!(
         32,
-        "开始闪电风暴",
+        source!(mission.start_lightning_storm),
         0,
-        [int(1, "持续时间", i32::MIN, i32::MAX, "逻辑帧")],
-        "无正在进行的风暴时请求开始；直接传递有符号时间，随后推进。"
+        [int(
+            1,
+            source!(schema.duration),
+            i32::MIN,
+            i32::MAX,
+            source!(object_preview.logic_frames)
+        )],
+        source!(mission.requests_storm_if_none_active_passes)
     ),
-    opcode!(33, "结束闪电风暴", 0, [], "请求结束当前风暴，随后推进。"),
     opcode!(
-        48,
-        "侦察 House",
+        33,
+        source!(mission.end_lightning_storm),
         0,
         [],
-        "选择尚未侦察的 House 建筑并移动，抵达后标记；忽略参数，支持多人。"
+        source!(mission.requests_current_storm_end_advances)
     ),
-    opcode!(10, "跟随友军", 0, [], "原生友军选择/跟随入口。"),
+    opcode!(
+        48,
+        source!(mission.scout_house),
+        0,
+        [],
+        source!(mission.moves_unscouted_house_building_marks_arrival)
+    ),
+    opcode!(
+        10,
+        source!(mission.follow_ally),
+        0,
+        [],
+        source!(mission.native_allied_target_selection_following)
+    ),
     opcode!(
         13,
-        "Idle 序列动画",
+        source!(mission.idle_sequence_animation),
         0,
-        [int(1, "Idle 变体", 0, 1, "0=Idle1、1=Idle2")],
-        "步兵当前动作决定准入；其他类别不播放，脚本仍推进，不等动画结束。"
+        [int(
+            1,
+            source!(mission.idle_variant),
+            0,
+            1,
+            source!(mission.value_0_idle1_1_idle2)
+        )],
+        source!(mission.eligibility_depends_infantry_current)
     ),
     opcode!(
         22,
-        "探索迷雾",
+        source!(mission.explore_shroud),
         0,
         [],
-        "只支持单人；联机视野会导致确定性问题。"
+        source!(mission.single_player_multiplayer_visibility_causes)
     ),
     opcode!(
         30,
-        "House 紧急策略",
+        source!(schema.house_emergency_strategy),
         0,
         [],
-        "小队所属 House 状态 4，不重置策略时钟；AI 到期出售/猎杀，真人控制的 House 不执行。"
+        source!(mission.sets_team_house_state_4)
     ),
     opcode!(
         34,
-        "小队镜头",
+        source!(mission.team_camera),
         0,
-        [int(1, "速度", 0, 4, "原生速度档位")],
-        "镜头目标为小队 zone，不等待镜头完成。"
+        [int(
+            1,
+            source!(schema.speed),
+            0,
+            4,
+            source!(schema.native_speed_setting)
+        )],
+        source!(mission.targets_team_zone_without_waiting)
     ),
     opcode!(
         46,
-        "攻击敌方建筑",
+        source!(mission.attack_enemy_building),
         0,
-        [int(
+        [opaque_int(
             1,
-            "类型/模式",
+            source!(mission.type_mode),
             0,
             i32::MAX,
-            "低16位建筑序号，高16位模式"
+            source!(mission.low_16_bits_building_index_high)
         )],
-        "模式 0 最小威胁、1 最大威胁、2 最近、3 最远。"
+        source!(mission.modes_0_lowest_threat_1_highest)
     ),
     opcode!(
         47,
-        "移动到敌方建筑",
+        source!(mission.move_enemy_building),
         0,
-        [int(1, "类型/模式", 0, i32::MAX, "打包参数")],
-        "目标选择和准入沿用原生。"
+        [opaque_int(
+            1,
+            source!(mission.type_mode),
+            0,
+            i32::MAX,
+            source!(mission.packed_parameter)
+        )],
+        source!(mission.uses_native_target_selection_eligibility)
     ),
     opcode!(
         51,
-        "成员动画",
+        source!(mission.member_animation),
         0,
-        [int(
+        [opaque_int(
             1,
-            "动画/次数",
+            source!(mission.animation_count),
             i32::MIN,
             i32::MAX,
-            "低16位动画序号，高16位次数"
+            source!(mission.low_16_bits_animation_index_high)
         )],
-        "AnimType 真实注册顺序，每个成员附着一次，不等播放结束；实际循环还受 ART.LoopCount 字节运算影响，0不表示无限。"
+        source!(mission.uses_actual_anim_type_registration_order)
     ),
     opcode!(
         52,
-        "领队对话气泡",
+        source!(mission.leader_speech_bubble),
         0,
-        [int(1, "气泡", 0, 3, "0=清除，1～3=图形编号")],
-        "在当前小队首成员处显示全局气泡后推进，不等待消失；需要 talkbubl.shp 和 palette.pal。"
+        [int(
+            1,
+            source!(schema.bubble),
+            0,
+            3,
+            source!(mission.value_0_clear_1_3_graphic_index)
+        )],
+        source!(mission.shows_global_bubble_team_first)
     ),
-    opcode!(53, "敌方基地集结", 0, [], "原生基地选择/移动。"),
-    opcode!(54, "本方基地集结", 0, [], "原生重组/移动。"),
-    opcode!(55, "小队铁幕", 0, [], "所属 House 超武充能/电力准入。"),
+    opcode!(
+        53,
+        source!(mission.regroup_enemy_base),
+        0,
+        [],
+        source!(mission.native_base_selection_movement)
+    ),
+    opcode!(
+        54,
+        source!(mission.regroup_friendly_base),
+        0,
+        [],
+        source!(mission.native_regrouping_movement)
+    ),
+    opcode!(
+        55,
+        source!(mission.iron_curtain_team),
+        0,
+        [],
+        source!(mission.uses_house_superweapon_charge_power)
+    ),
     opcode!(
         56,
-        "超时空至建筑",
+        source!(mission.chronoshift_building),
         0,
-        [int(1, "类型/模式", 0, i32::MAX, "打包参数")],
-        "低16位建筑序号，高16位选择模式。"
+        [opaque_int(
+            1,
+            source!(mission.type_mode),
+            0,
+            i32::MAX,
+            source!(mission.packed_parameter)
+        )],
+        source!(mission.building_selection_mode)
     ),
     opcode!(
         57,
-        "超时空至 Quarry",
+        source!(mission.chronoshift_quarry),
         0,
-        [int(1, "Quarry", 0, 11, "枚举")],
-        "原生超武/目标准入。"
+        [int(1, "Quarry", 0, 11, source!(schema.enum_label))],
+        source!(mission.native_superweapon_target_eligibility_checks)
     ),
     opcode!(
         58,
-        "移动至本方建筑",
+        source!(mission.move_friendly_building),
         0,
-        [int(1, "类型/模式", 0, i32::MAX, "打包参数")],
-        "低16位建筑序号，高16位选择模式。"
+        [opaque_int(
+            1,
+            source!(mission.type_mode),
+            0,
+            i32::MAX,
+            source!(mission.packed_parameter)
+        )],
+        source!(mission.building_selection_mode)
     ),
     opcode!(
         59,
-        "攻击航点建筑",
+        source!(mission.attack_building_waypoint),
         0,
         [wp(1, false)],
-        "原生航点上的建筑目标。"
+        source!(mission.native_building_target_waypoint)
     ),
-    opcode!(60, "进入 Grinder", 0, [], "成功进入的成员离队。"),
-    opcode!(61, "进入坦克碉堡", 0, [], "成功进入的成员离队。"),
-    opcode!(62, "进入生化反应炉", 0, [], "成功进入的成员离队。"),
-    opcode!(63, "进入战斗碉堡", 0, [], "成功进入的成员离队。"),
     opcode!(
-        64,
-        "进入最近可占建筑",
+        60,
+        source!(mission.enter_grinder),
         0,
         [],
-        "原生 occupiable 搜索；失败也推进。"
+        source!(mission.members_leave_team_after_successful_entry)
+    ),
+    opcode!(
+        61,
+        source!(mission.enter_tank_bunker),
+        0,
+        [],
+        source!(mission.members_leave_team_after_successful_entry)
+    ),
+    opcode!(
+        62,
+        source!(mission.enter_bio_reactor),
+        0,
+        [],
+        source!(mission.members_leave_team_after_successful_entry)
+    ),
+    opcode!(
+        63,
+        source!(mission.enter_battle_bunker),
+        0,
+        [],
+        source!(mission.members_leave_team_after_successful_entry)
+    ),
+    opcode!(
+        64,
+        source!(mission.enter_nearest_occupiable_building),
+        0,
+        [],
+        source!(mission.native_occupiable_search_advances_even)
     ),
     opcode!(
         0,
-        "攻击目标类别",
+        source!(mission.attack_target_category),
         0,
-        [int(1, "目标类别", 0, 11, "Quarry")],
-        "原生 Quarry 枚举。"
+        [int(1, source!(mission.target_category), 0, 11, "Quarry")],
+        source!(mission.native_quarry_enum)
     ),
-    opcode!(1, "攻击航点", 0, [wp(1, false)], "整数航点编号。"),
-    opcode!(2, "永久等待", 0, [], "不自动进入下一行。"),
-    opcode!(3, "移动到航点", 0, [wp(1, false)], "全体成员抵达后推进。"),
+    opcode!(
+        1,
+        source!(mission.attack_waypoint),
+        0,
+        [wp(1, false)],
+        source!(mission.integer_waypoint_number)
+    ),
+    opcode!(
+        2,
+        source!(mission.wait_forever),
+        0,
+        [],
+        source!(mission.does_not_advance_automatically)
+    ),
+    opcode!(
+        3,
+        source!(mission.move_waypoint),
+        0,
+        [wp(1, false)],
+        source!(mission.advances_all_members_arrive)
+    ),
     opcode!(
         4,
-        "移动到格子",
+        source!(mission.move_cell),
         0,
         [super::Parameter {
             index: 1,
-            label: "格子",
+            label: source!(triggers.cell),
             kind: P::Cell128
         }],
-        "旧式 y × 128 + x 编码。"
+        source!(mission.legacy_y_128_x_encoding)
     ),
     opcode!(
         5,
-        "警戒等待",
+        source!(mission.guard_duration),
         0,
-        [int(1, "持续时间", 0, i32::MAX / 15, "秒")],
-        "每秒 15 逻辑帧。"
+        [int(
+            1,
+            source!(schema.duration),
+            0,
+            i32::MAX / 15,
+            source!(common.seconds)
+        )],
+        source!(mission.value_15_logic_frames_per_second)
     ),
     opcode!(
         6,
-        "跳转到脚本行",
+        source!(mission.jump_script_line),
         0,
-        [int(1, "行号", 1, 50, "从 1 起")],
-        "插入、复制、删除和排序同步迁移行号。"
+        [int(
+            1,
+            source!(mission.line_number),
+            1,
+            50,
+            source!(mission.starts_1)
+        )],
+        source!(mission.insert_copy_delete_reorder_operations_update)
     ),
     opcode!(
         7,
-        "任务胜利",
+        source!(mission.mission_victory),
         0,
         [],
-        "当前玩家胜利；不以 Team 所属 House 作为结果方。"
+        source!(mission.current_player_wins_team_house)
     ),
     opcode!(
         8,
-        "卸载",
+        source!(mission.unload),
         0,
-        [int(1, "卸载模式", 0, 3, "原生模式")],
-        "卸载后0留全队/1只留运输/2只留乘客/3全离队；空队不再执行后续行，模板返程优先处理运输成员。"
+        [int(
+            1,
+            source!(mission.unload_mode),
+            0,
+            3,
+            source!(mission.native_mode)
+        )],
+        source!(mission.after_unloading_0_keeps_all_1)
     ),
-    opcode!(9, "展开", 0, [], "展开成员。"),
+    opcode!(
+        9,
+        source!(mission.deploy),
+        0,
+        [],
+        source!(mission.deploys_members)
+    ),
     opcode!(
         11,
-        "执行 Mission",
+        source!(mission.execute_mission),
         0,
-        [int(1, "Mission", 0, 32, "编号")],
-        "原生任务枚举。"
+        [int(1, "Mission", 0, 32, source!(mission.id))],
+        source!(mission.native_mission_enum)
     ),
     opcode!(
         12,
-        "设置全局变量",
+        source!(schema.set_global_variable),
         0,
-        [super::reference(1, "全局变量", super::Kind::Global)],
-        "设置完成标记后可由 Trigger 接力。"
+        [super::reference(
+            1,
+            source!(mission.global_variables),
+            super::Kind::Global
+        )],
+        source!(mission.sets_completion_flag_trigger_follow_up)
     ),
-    opcode!(14, "装载运输工具", 0, [], "等待装载条件。"),
+    opcode!(
+        14,
+        source!(mission.load_transport),
+        0,
+        [],
+        source!(mission.waits_loading_conditions)
+    ),
     // TeamClass::AI jump table @ 0x006E9F74; supported since engine 0.3.4.
     opcode!(
         18,
-        "切换小队",
+        source!(mission.change_team),
         0,
-        [int(1, "小队注册序号", 0, i32::MAX, "TeamType 序号")],
-        "按进程 TeamTypes 数组序号创建同 House 的新小队并转移成员，销毁原小队；不是小队 ID，无有效定义时停留在此行。"
+        [opaque_int(
+            1,
+            source!(mission.team_registration_index),
+            0,
+            i32::MAX,
+            source!(mission.team_type_index)
+        )],
+        source!(mission.create_team_same_house_using_process)
     ),
     opcode!(
         28,
-        "减少周围矿石",
+        source!(mission.reduce_nearby_tiberium),
         0,
         [],
-        "对每个成员所在格执行矿石缩减；忽略参数并推进。"
+        source!(mission.reduce_tiberium_around_each_member_cell)
     ),
     opcode!(
         29,
-        "开始生产",
+        source!(mission.begin_production),
         0,
         [],
-        "开启小队所属 House 的生产标记；忽略参数并推进。"
+        source!(mission.enable_production_team_house_ignore_argument)
     ),
     opcode!(
         35,
-        "重置地图迷雾",
+        source!(mission.reshroud_map),
         0,
         [],
-        "全局重置迷雾，保留视野计数；忽略参数并推进。"
+        source!(mission.reset_global_shroud_retaining_sight_counters)
     ),
     opcode!(
         36,
-        "揭示整个地图",
+        source!(mission.reveal_entire_map),
         0,
         [],
-        "沿用引擎全地图揭示入口；忽略参数并推进。"
+        source!(mission.use_engine_entire_map_reveal_ignore)
     ),
     opcode!(
         44,
-        "卡车卸货",
+        source!(mission.truck_unload),
         0,
         [],
-        "仅将 TRUCKB 车辆直接改为 TRUCKA；忽略参数并推进，不执行运输卸载。"
+        source!(mission.change_truckb_vehicles_directly_trucka)
     ),
     opcode!(
         45,
-        "卡车装货",
+        source!(mission.truck_load),
         0,
         [],
-        "仅将 TRUCKA 车辆直接改为 TRUCKB；忽略参数并推进，不执行乘客装载。"
+        source!(mission.change_trucka_vehicles_directly_truckb)
     ),
-    opcode!(15, "间谍进入航点", 0, [wp(1, false)], "整数航点。"),
-    opcode!(16, "巡逻到航点", 0, [wp(1, false)], "整数航点。"),
+    opcode!(
+        15,
+        source!(mission.spy_enters_waypoint),
+        0,
+        [wp(1, false)],
+        source!(mission.integer_waypoint)
+    ),
+    opcode!(
+        16,
+        source!(mission.patrol_waypoint),
+        0,
+        [wp(1, false)],
+        source!(mission.integer_waypoint)
+    ),
     opcode!(
         17,
-        "切换脚本",
+        source!(mission.change_script),
         0,
-        [int(1, "脚本注册序号", 0, i32::MAX, "序号")],
-        "这是注册序号，不是 Script ID；列表编辑不会修改它。"
+        [opaque_int(
+            1,
+            source!(mission.script_registration_index),
+            0,
+            i32::MAX,
+            source!(mission.index)
+        )],
+        source!(mission.registration_index_not_script_id_list)
     ),
-    opcode!(19, "恐慌", 0, [], "设置成员恐慌。"),
+    opcode!(
+        19,
+        source!(mission.panic),
+        0,
+        [],
+        source!(mission.makes_members_panic)
+    ),
     opcode!(
         20,
-        "改变所属国家",
+        source!(mission.change_country),
         0,
         [super::Parameter {
             index: 1,
-            label: "国家索引",
+            label: source!(mission.country_index),
             kind: P::Country
         }],
-        "国家索引不是 Houses 序号。"
+        source!(mission.country_indices_not_houses_indices)
     ),
-    opcode!(21, "散开", 0, [], "命令成员散开。"),
     opcode!(
-        23,
-        "任务失败",
+        21,
+        source!(mission.scatter),
         0,
         [],
-        "当前玩家失败；不以 Team 所属 House 作为结果方。"
+        source!(mission.orders_members_scatter)
     ),
-    opcode!(24, "前进到下一行", 0, [], "无额外参数。"),
+    opcode!(
+        23,
+        source!(mission.mission_defeat),
+        0,
+        [],
+        source!(mission.current_player_loses_team_house)
+    ),
+    opcode!(
+        24,
+        source!(mission.advance_next_line),
+        0,
+        [],
+        source!(mission.no_additional_parameters)
+    ),
     opcode!(
         25,
-        "播放声音",
+        source!(schema.play_sound),
         0,
-        [int(1, "SoundList 注册序号", 0, i32::MAX, "序号")],
-        "使用进程 SOUNDMD 顺序居中播放；立即推进，不等待声音结束。"
+        [opaque_int(
+            1,
+            source!(mission.sound_list_registration_index),
+            0,
+            i32::MAX,
+            source!(mission.index)
+        )],
+        source!(mission.uses_process_soundmd_order_centered_playback)
     ),
     opcode!(
         26,
-        "播放影片",
+        source!(mission.play_movie),
         0,
-        [int(1, "Movies 注册序号", 0, i32::MAX, "序号")],
-        "使用固定 ARTMD Movies 顺序请求全屏影片并推进；战役客户端负责暂停与恢复，缺少文件时跳过。"
+        [opaque_int(
+            1,
+            source!(mission.movies_registration_index),
+            0,
+            i32::MAX,
+            source!(mission.index)
+        )],
+        source!(mission.requests_fullscreen_movie_fixed_artmd_movies)
     ),
     opcode!(
         27,
-        "播放音乐",
+        source!(schema.play_music),
         0,
-        [int(1, "Themes 注册序号", 0, i32::MAX, "序号")],
-        "使用活动 ThemeCatalog 顺序请求切换背景音乐；立即推进，不等待曲目结束。"
+        [opaque_int(
+            1,
+            source!(mission.themes_registration_index),
+            0,
+            i32::MAX,
+            source!(mission.index)
+        )],
+        source!(mission.switches_music_using_active_theme_catalog)
     ),
-    opcode!(31, "杀死成员", 0, [], "经过伤害链销毁成员。"),
-    opcode!(37, "移除成员", 0, [], "经过 Limbo / UnInit 移除。"),
+    opcode!(
+        31,
+        source!(mission.kill_members),
+        0,
+        [],
+        source!(mission.destroys_members_through_damage_chain)
+    ),
+    opcode!(
+        37,
+        source!(mission.remove_members),
+        0,
+        [],
+        source!(mission.removes_through_limbo_un_init)
+    ),
     opcode!(
         38,
-        "清除全局变量",
+        source!(schema.clear_global_variable),
         0,
-        [super::reference(1, "全局变量", super::Kind::Global)],
-        "全局变量范围 0～49。"
+        [super::reference(
+            1,
+            source!(mission.global_variables),
+            super::Kind::Global
+        )],
+        source!(mission.global_variable_range_0_49)
     ),
     opcode!(
         39,
-        "设置局部变量",
+        source!(schema.set_local_variable),
         0,
-        [int(1, "局部变量", 0, 99, "编号")],
-        "范围 0～99。"
+        [int(
+            1,
+            source!(mission.local_variables),
+            0,
+            99,
+            source!(mission.id)
+        )],
+        source!(mission.range_0_99)
     ),
     opcode!(
         40,
-        "清除局部变量",
+        source!(schema.clear_local_variable),
         0,
-        [int(1, "局部变量", 0, 99, "编号")],
-        "范围 0～99。"
+        [int(
+            1,
+            source!(mission.local_variables),
+            0,
+            99,
+            source!(mission.id)
+        )],
+        source!(mission.range_0_99)
     ),
-    opcode!(41, "取消恐慌", 0, [], "清除成员恐慌。"),
     opcode!(
-        42,
-        "转向",
-        0,
-        [int(1, "朝向", 0, 7, "八方向")],
-        "原生八方向。"
-    ),
-    opcode!(43, "等待装载完成", 0, [], "保留运输编组的等待条件。"),
-    opcode!(
-        49,
-        "标记脚本成功",
+        41,
+        source!(mission.cancel_panic),
         0,
         [],
-        "置 succeeded 并推进；到列表末尾销毁 Team。"
+        source!(mission.clears_member_panic)
+    ),
+    opcode!(
+        42,
+        source!(mission.turn),
+        0,
+        [int(
+            1,
+            source!(common.facing),
+            0,
+            7,
+            source!(mission.eight_directions)
+        )],
+        source!(mission.native_eight_directions)
+    ),
+    opcode!(
+        43,
+        source!(mission.wait_loading),
+        0,
+        [],
+        source!(mission.retains_transport_team_waiting_condition)
+    ),
+    opcode!(
+        49,
+        source!(mission.mark_script_successful),
+        0,
+        [],
+        source!(mission.sets_succeeded_advances_destroys_team_end)
     ),
     opcode!(
         50,
-        "闪烁成员",
+        source!(mission.flash_members),
         0,
-        [int(1, "时长", i32::MIN, i32::MAX, "逻辑帧")],
-        "使用带符号帧数。"
+        [int(
+            1,
+            source!(mission.duration),
+            i32::MIN,
+            i32::MAX,
+            source!(object_preview.logic_frames)
+        )],
+        source!(mission.uses_signed_frame_count)
     ),
 ];
 pub fn opcode(id: i32) -> Option<&'static Opcode> {
@@ -368,35 +629,38 @@ pub fn edit(fields: &mut BTreeMap<String, String>, script: bool, edit: Edit) -> 
     rows.sort_by_key(|r| r.0);
     ensure!(
         rows.iter().enumerate().all(|(i, r)| r.0 == i),
-        "列表不连续，请先在原文字段中消歧"
+        tr!(mission.nonconsecutive_list_resolve_ambiguity_raw)
     );
     ensure!(
         rows.iter().all(|r| r.1.split(',').count() == 2),
-        "存在扩展列表行；保留原文，不能自动重排"
+        tr!(mission.extended_list_rows_found_raw_text)
     );
     let original_len = rows.len();
     match edit {
         Edit::Insert(i) => {
             ensure!(
                 i <= rows.len() && rows.len() < limit,
-                "插入位置无效或列表已满"
+                tr!(mission.invalid_insertion_position_full_list)
             );
             rows.insert(i, (usize::MAX, if script { "5,1" } else { "1,E1" }.into()));
         }
         Edit::Copy(i) => {
             ensure!(
                 i < rows.len() && rows.len() < limit,
-                "复制位置无效或列表已满"
+                tr!(mission.invalid_copy_position_full_list)
             );
             let r = rows[i].clone();
             rows.insert(i + 1, (usize::MAX, r.1));
         }
         Edit::Remove(i) => {
-            ensure!(i < rows.len(), "删除位置无效");
+            ensure!(i < rows.len(), tr!(mission.invalid_deletion_position));
             rows.remove(i);
         }
         Edit::Move(a, b) => {
-            ensure!(a < rows.len() && b < rows.len(), "排序位置无效");
+            ensure!(
+                a < rows.len() && b < rows.len(),
+                tr!(mission.invalid_reorder_position)
+            );
             rows.swap(a, b);
         }
     }
@@ -417,11 +681,11 @@ pub fn edit(fields: &mut BTreeMap<String, String>, script: bool, edit: Edit) -> 
                     .and_then(|n| n.checked_sub(1));
                 ensure!(
                     old.is_some_and(|i| i < original_len),
-                    "跳转目标无效，拒绝重排"
+                    tr!(mission.invalid_jump_target_reorder_rejected)
                 );
-                let target = positions
-                    .get(&old.unwrap())
-                    .ok_or_else(|| anyhow::anyhow!("待删除行仍被跳转引用"))?;
+                let target = positions.get(&old.unwrap()).ok_or_else(|| {
+                    anyhow::anyhow!(tr!(mission.line_delete_still_referenced_jump))
+                })?;
                 *value = format!("6,{}", target + 1);
             }
         }

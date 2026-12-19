@@ -1,5 +1,6 @@
 //! Invoke the project's npm build package through the system Node.js runtime.
 
+use ra2_map_i18n::tr;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -37,8 +38,10 @@ fn check_node_version(version: &str) -> Result<()> {
         .unwrap_or_default();
     ensure!(
         parts.len() == 3 && (parts[0], parts[1]) >= (22, 15),
-        "Node.js 22.15 or newer is required (found {}). Install a supported version and restart the editor.",
-        version.trim()
+        tr!(
+            scripting.node_js_22_15_newer_required,
+            version = version.trim()
+        )
     );
     Ok(())
 }
@@ -55,18 +58,18 @@ fn dependency_root(project: &Path) -> Result<PathBuf> {
         match fs::read(&manifest) {
             Ok(bytes) => {
                 let package: serde_json::Value = serde_json::from_slice(&bytes)
-                    .with_context(|| format!("Invalid {}", manifest.display()))?;
-                ensure!(package.is_object(), "package.json must be a JSON object");
+                    .with_context(|| tr!(scripting.invalid_path, path = manifest.display()))?;
+                ensure!(package.is_object(), tr!(scripting.package_json_json_object));
                 if let Some(marker) = package.get("vera") {
                     ensure!(
                         marker.is_object() && marker["kind"] == "extension",
-                        "package.json vera must be an object with kind extension"
+                        tr!(scripting.package_json_vera_object_kind_extension)
                     );
                     return Ok(parent.to_owned());
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error).context("Read extension package.json"),
+            Err(error) => return Err(error).context(tr!(scripting.read_extension_package_json)),
         }
     }
     Ok(project.to_owned())
@@ -74,28 +77,45 @@ fn dependency_root(project: &Path) -> Result<PathBuf> {
 
 fn builder_script(root: &Path) -> Result<PathBuf> {
     let package = root.join("node_modules").join(BUILDER);
-    let install = format!("Run npm install in {}", command_path(root).display());
-    let bytes = fs::read(package.join("package.json"))
-        .with_context(|| format!("Project build dependencies are missing. {install}"))?;
-    let manifest: serde_json::Value = serde_json::from_slice(&bytes)
-        .with_context(|| format!("Invalid {BUILDER} package.json. {install}"))?;
+    let install = tr!(
+        scripting.run_npm_install_path,
+        path = command_path(root).display()
+    );
+    let bytes = fs::read(package.join("package.json")).with_context(|| {
+        tr!(
+            scripting.project_build_dependencies_missing_install,
+            install = install
+        )
+    })?;
+    let manifest: serde_json::Value = serde_json::from_slice(&bytes).with_context(|| {
+        tr!(
+            scripting.invalid_builder_package_json_install,
+            builder = BUILDER,
+            install = install
+        )
+    })?;
     ensure!(
         manifest["name"] == BUILDER,
-        "Invalid build package. {install}"
+        tr!(scripting.invalid_build_package_install, install = install)
     );
     let entry = manifest["bin"]["ra2-mission-project"]
         .as_str()
-        .context("The installed build package has no ra2-mission-project entry")?;
+        .context(tr!(scripting.installed_build_package_no_ra2_mission))?;
     let package = package
         .canonicalize()
-        .context("Open project build package")?;
-    let script = package
-        .join(entry)
-        .canonicalize()
-        .with_context(|| format!("The project build command is missing. {install}"))?;
+        .context(tr!(scripting.open_project_build_package))?;
+    let script = package.join(entry).canonicalize().with_context(|| {
+        tr!(
+            scripting.project_build_command_missing_install,
+            install = install
+        )
+    })?;
     ensure!(
         script.starts_with(&package) && script.is_file(),
-        "Invalid project build command. {install}"
+        tr!(
+            scripting.invalid_project_build_command_install,
+            install = install
+        )
     );
     Ok(script)
 }
@@ -107,13 +127,14 @@ fn compile_using(
 ) -> Result<()> {
     let mut version_command = node_command();
     version_command.arg("--version");
-    let version = run(&mut version_command).context(
-        "Cannot start Node.js. Install Node.js 22.15 or newer, ensure node is on PATH, and restart the editor",
-    )?;
+    let version =
+        run(&mut version_command).context(tr!(scripting.cannot_start_node_js_install_node))?;
     ensure!(
         version.status.success(),
-        "Cannot check Node.js version: {}",
-        String::from_utf8_lossy(&version.stderr).trim()
+        tr!(
+            scripting.cannot_check_node_js_version_error,
+            error = String::from_utf8_lossy(&version.stderr).trim()
+        )
     );
     check_node_version(&String::from_utf8_lossy(&version.stdout))?;
 
@@ -125,19 +146,19 @@ fn compile_using(
         .arg(command_path(&script))
         .arg(command_path(project))
         .arg(command_path(wasm));
-    let output = run(&mut command).context("Start the project extension compiler")?;
+    let output = run(&mut command).context(tr!(scripting.start_project_extension_compiler))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        anyhow::bail!(
-            "Extension build failed ({}):\n{}",
-            output.status,
-            if stderr.trim().is_empty() {
+        anyhow::bail!(tr!(
+            scripting.extension_build_failed_status_output,
+            status = output.status,
+            output = if stderr.trim().is_empty() {
                 stdout.trim()
             } else {
                 stderr.trim()
             }
-        );
+        ));
     }
     Ok(())
 }

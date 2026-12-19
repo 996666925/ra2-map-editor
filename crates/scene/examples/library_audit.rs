@@ -76,7 +76,7 @@ fn main() -> Result<()> {
             .entries
             .iter()
             .filter(|(_, p)| p.image.is_none())
-            .map(|((section, id), p)| (format!("{section}:{id}"), &p.detail))
+            .map(|((section, id), p)| (format!("{section}:{id}"), p.detail.to_string()))
             .collect();
         let mut doc = MapDocument::new(
             scene

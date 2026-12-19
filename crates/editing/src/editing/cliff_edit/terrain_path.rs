@@ -542,7 +542,7 @@ impl Editor {
     pub(crate) fn edit_document_with_terrain_path<R>(
         &mut self,
         scene: &MapScene,
-        name: &str,
+        name: HistoryName,
         edit: impl FnOnce(&mut MapDocument) -> Result<R>,
     ) -> Result<R> {
         ensure!(

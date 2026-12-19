@@ -78,7 +78,7 @@ impl Cache {
                                 let source = if fixed {
                                     definitions.source.as_str()
                                 } else {
-                                    tr!("地图")
+                                    tr!(common.map)
                                 };
                                 match reference_name(doc, definitions, kind, &id, fixed) {
                                     Some(name) if name != id => format!("{name} · {id} · {source}"),
@@ -126,8 +126,14 @@ impl Cache {
                             .map(|(index, id)| (index.to_string(), format!("{index} · {id}")))
                             .collect();
                         choices.extend([
-                            ("-1".into(), tr!("-1 · 事件任意国家 / 动作无目标").into()),
-                            ("8997".into(), tr!("8997 · 动作保留所属方").into()),
+                            (
+                                "-1".into(),
+                                tr!(mission.value_1_any_country_events_no_target).into(),
+                            ),
+                            (
+                                "8997".into(),
+                                tr!(mission.value_8997_keep_house_actions).into(),
+                            ),
                         ]);
                         choices
                     }

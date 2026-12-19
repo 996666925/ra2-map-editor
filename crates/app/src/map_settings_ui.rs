@@ -99,12 +99,12 @@ impl MapSettingsUi {
     }
     pub fn allow_leave(&mut self) -> bool {
         if self.layout_art_import.is_some() {
-            self.message = tr!("正在导入图片…").into();
+            self.message = tr!(common.importing_image).into();
             return false;
         }
         if self.dirty() {
             self.open = true;
-            self.message = tr!("请完成地图设置中的修改，或关闭窗口放弃未生效的修改。").into();
+            self.message = tr!(settings.finish_edits_map_settings_close_window).into();
             false
         } else {
             true
@@ -190,22 +190,26 @@ impl MapSettingsUi {
                 || self.completion.ready(ctx))
         {
             let identity = self.identity;
-            let result = editor.edit_document(scene, "地图光照", |doc| {
-                anyhow::ensure!(
-                    identity == Some((doc.id, doc.state_id)),
-                    tr!("文档已变化，请关闭地图设置后重新编辑")
-                );
-                self.apply_lighting(doc)
-            });
+            let result = editor.edit_document(
+                scene,
+                crate::i18n::source!(object_preview.map_lighting),
+                |doc| {
+                    anyhow::ensure!(
+                        identity == Some((doc.id, doc.state_id)),
+                        tr!(settings.document_changed_close_map_settings_edit)
+                    );
+                    self.apply_lighting(doc)
+                },
+            );
             match result {
                 Ok(()) => {
                     self.identity = editor.document().map(|doc| (doc.id, doc.state_id));
                     self.original_light = self.light.clone();
                     self.light_editing = false;
-                    self.message = tr!("光照已自动生效，可撤销。").into();
+                    self.message = tr!(settings.lighting_applied_automatically_undone).into();
                 }
                 Err(error) => {
-                    self.message = tr!("尚未生效：{error}", error = format!("{:#}", error))
+                    self.message = tr!(common.not_applied_error, error = format!("{:#}", error))
                 }
             }
         }
@@ -224,13 +228,17 @@ impl MapSettingsUi {
                 || self.completion.ready(ctx))
         {
             let identity = self.identity;
-            let result = editor.edit_document(scene, "箱子设置", |doc| {
-                anyhow::ensure!(
-                    identity == Some((doc.id, doc.state_id)),
-                    tr!("文档已变化，请关闭地图设置后重新编辑")
-                );
-                self.crates.as_ref().unwrap().apply(doc)
-            });
+            let result = editor.edit_document(
+                scene,
+                crate::i18n::source!(settings.crate_settings),
+                |doc| {
+                    anyhow::ensure!(
+                        identity == Some((doc.id, doc.state_id)),
+                        tr!(settings.document_changed_close_map_settings_edit)
+                    );
+                    self.crates.as_ref().unwrap().apply(doc)
+                },
+            );
             match result {
                 Ok(()) => {
                     self.identity = editor.document().map(|doc| (doc.id, doc.state_id));
@@ -240,10 +248,10 @@ impl MapSettingsUi {
                         .map(ra2_map_document::crate_settings::Draft::read);
                     self.original_crates = self.crates.clone();
                     self.crates_editing = false;
-                    self.message = tr!("箱子设置已自动生效，可撤销。").into();
+                    self.message = tr!(settings.crate_settings_applied_automatically_undone).into();
                 }
                 Err(error) => {
-                    self.message = tr!("尚未生效：{error}", error = format!("{:#}", error))
+                    self.message = tr!(common.not_applied_error, error = format!("{:#}", error))
                 }
             }
         }
@@ -262,25 +270,29 @@ impl MapSettingsUi {
                 || self.completion.ready(ctx))
         {
             let identity = self.identity;
-            let result = editor.edit_document(scene, "修改地图信息", |doc| {
-                anyhow::ensure!(
-                    identity == Some((doc.id, doc.state_id)),
-                    tr!("文档已变化，请关闭地图设置后重新编辑")
-                );
-                doc.atomic(|doc| {
-                    if self.name != self.original_name {
-                        map_settings::rename(doc, self.name.as_deref().unwrap())?;
-                    }
-                    if self.author != self.original_author {
-                        map_settings::set_author(doc, &self.author)?;
-                    }
-                    if self.players != self.original_players {
-                        ra2_map_document::player_starts::set_count(doc, self.players)?;
-                    }
-                    self.info.as_ref().unwrap().apply(doc)?;
-                    Ok(())
-                })
-            });
+            let result = editor.edit_document(
+                scene,
+                crate::i18n::source!(settings.change_map_information),
+                |doc| {
+                    anyhow::ensure!(
+                        identity == Some((doc.id, doc.state_id)),
+                        tr!(settings.document_changed_close_map_settings_edit)
+                    );
+                    doc.atomic(|doc| {
+                        if self.name != self.original_name {
+                            map_settings::rename(doc, self.name.as_deref().unwrap())?;
+                        }
+                        if self.author != self.original_author {
+                            map_settings::set_author(doc, &self.author)?;
+                        }
+                        if self.players != self.original_players {
+                            ra2_map_document::player_starts::set_count(doc, self.players)?;
+                        }
+                        self.info.as_ref().unwrap().apply(doc)?;
+                        Ok(())
+                    })
+                },
+            );
             match result {
                 Ok(()) => {
                     let doc = editor.document().unwrap();
@@ -293,10 +305,11 @@ impl MapSettingsUi {
                     self.info = Some(ra2_map_document::map_information::Draft::read(doc));
                     self.original_info = self.info.clone();
                     self.info_editing = false;
-                    self.message = tr!("地图信息已自动生效，可撤销。").into();
+                    self.message =
+                        tr!(settings.map_information_applied_automatically_undone).into();
                 }
                 Err(error) => {
-                    self.message = tr!("尚未生效：{error}", error = format!("{:#}", error))
+                    self.message = tr!(common.not_applied_error, error = format!("{:#}", error))
                 }
             }
         }
@@ -356,25 +369,47 @@ impl MapSettingsUi {
         let mut changed = false;
         let mut undo = false;
         let mut redo = false;
-        let window = crate::ui_theme::window(ctx,tr!("地图设置"),"map-properties",egui::vec2(750.,690.)).max_height(690.).open(&mut open).show(ctx,|ui|{
-            ui.horizontal_wrapped(|ui|{
+        let window = crate::ui_theme::window(
+            ctx,
+            tr!(settings.map_settings),
+            "map-properties",
+            egui::vec2(750., 690.),
+        )
+        .max_height(690.)
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add_enabled_ui(!self.dirty() && finish_close.is_none(), |ui| {
                     for (tab, label) in [
-                        (3, tr!("地图信息")),
-                        (0, tr!("尺寸与可玩区域")),
-                        (1, tr!("光照")),
-                        (2, tr!("箱子设置")),
-                        (4, tr!("生产限制")),
-                        (5, tr!("房间初始值")),
-                        (6, tr!("房间锁定值")),
+                        (3, tr!(common.map_information)),
+                        (0, tr!(settings.size_playable_area)),
+                        (1, tr!(settings.lighting)),
+                        (2, tr!(settings.crate_settings)),
+                        (4, tr!(settings.production_restrictions)),
+                        (5, tr!(settings.room_defaults)),
+                        (6, tr!(settings.locked_room_options)),
                     ] {
-                        if ui.add(crate::ui_theme::tab(label, requested_tab == tab)).clicked() {
+                        if ui
+                            .add(crate::ui_theme::tab(label, requested_tab == tab))
+                            .clicked()
+                        {
                             requested_tab = tab;
                         }
                     }
                 });
-                if self.dirty(){
-                    crate::ui_theme::badge(ui,match self.tab{1=>tr!("光照输入待完成"),2=>tr!("箱子设置输入待完成"),3=>tr!("地图信息输入待完成"),4=>tr!("有未应用的生产限制"),5|6=>tr!("房间选项有未应用的修改"),_=>tr!("有未应用尺寸设置")},egui::Color32::YELLOW);
+                if self.dirty() {
+                    crate::ui_theme::badge(
+                        ui,
+                        match self.tab {
+                            1 => tr!(settings.finish_lighting_input),
+                            2 => tr!(settings.finish_crate_settings_input),
+                            3 => tr!(settings.finish_map_information_input),
+                            4 => tr!(settings.unapplied_production_restrictions),
+                            5 | 6 => tr!(settings.unapplied_room_option_changes),
+                            _ => tr!(settings.unapplied_size_changes),
+                        },
+                        egui::Color32::YELLOW,
+                    );
                 }
             });
             ui.add_space(8.0);
@@ -382,203 +417,432 @@ impl MapSettingsUi {
             if requested_tab != self.tab
                 && ctx.text_edit_focused()
                 && let Some(field) = ctx.memory(|memory| memory.focused())
-                && ctx.read_response(field).is_some_and(|response| response.layer_id == ui.layer_id())
+                && ctx
+                    .read_response(field)
+                    .is_some_and(|response| response.layer_id == ui.layer_id())
             {
                 ctx.memory_mut(|memory| memory.surrender_focus(field));
             }
-            egui::ScrollArea::vertical().max_height((ui.available_height()-100.).max(140.)).show(ui,|ui|{
-                if self.tab <= 4 {
-                    let (title, description, badge) = match self.tab {
-                        0 => (tr!("尺寸与可玩区域"), tr!("当前尺寸：{arg0} × {arg1}；宽＋高 ≤ {MAX_MAP_SPAN}。", arg0 = doc.base.header.width, arg1 = doc.base.header.height, MAX_MAP_SPAN = MAX_MAP_SPAN), None),
-                        1 => (tr!("光照"), tr!("光照参数结束输入后自动生效。关闭面板恢复普通光照预览，保存与发布使用当前参数。空值使用引擎默认值。").to_owned(), Some((tr!("自动生效"), crate::ui_theme::GREEN))),
-                        2 => (tr!("箱子设置"), tr!("控制本张地图的箱子数量与刷新。结束输入后自动生效；保存地图后保留设置。").to_owned(), Some((tr!("自动生效"), crate::ui_theme::GREEN))),
-                        3 => (tr!("地图信息"), tr!("结束输入后自动生效。选择“使用默认值”会删除对应覆盖。").to_owned(), Some((tr!("自动生效"), crate::ui_theme::GREEN))),
-                        _ => (tr!("生产限制"), tr!("空军包括飞机、飞行步兵和飞行载具。海军按 Naval 标记识别。预置和任务直接生成的对象仍可使用。").to_owned(), None),
-                    };
-                    crate::ui_theme::page_header(ui, title, &description, badge);
-                    ui.add_space(10.0);
-                }
-                if self.tab==0 {
-                    let options=self.options.as_mut().unwrap();
-                    crate::ui_theme::section_frame().show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        crate::ui_theme::section(ui, tr!("地图几何"), "");
-                        ui.add_space(8.0);
-                        ui.add_enabled_ui(self.worker.is_none(), |ui| {
-                            egui::Grid::new("map-dimensions").num_columns(2).spacing([18.0, 10.0]).show(ui,|ui|{
-                                let previous_size = [options.width, options.height];
-                                let mut margins = local_margins(previous_size, options.local);
-                                for (name,value) in [(tr!("新宽度"),&mut options.width),(tr!("新高度"),&mut options.height)]{ui.label(name);changed|=crate::form_edit::number(ui,egui::DragValue::new(value).range(MIN_MAP_DIMENSION..=MAX_MAP_DIMENSION),name).changed();ui.end_row();}
-                                ui.label(tr!("原图移动"))
-                                    .on_hover_text(tr!("按投影地图格数移动。负数向左或向上。"));
-                                ui.horizontal(|ui| {
-                                    let limit = i32::from(MAX_MAP_SPAN);
-                                    let names = [tr!("原图向右移动"), tr!("原图向下移动")];
-                                    for (value, name) in options.offset.iter_mut().zip(names) {
+            egui::ScrollArea::vertical()
+                .max_height((ui.available_height() - 100.).max(140.))
+                .show(ui, |ui| {
+                    if self.tab <= 4 {
+                        let (title, description, badge) = match self.tab {
+                            0 => (
+                                tr!(settings.size_playable_area),
+                                tr!(
+                                    settings.current_size_width_height_max_map,
+                                    arg0 = doc.base.header.width,
+                                    arg1 = doc.base.header.height,
+                                    max_map_span = MAX_MAP_SPAN
+                                ),
+                                None,
+                            ),
+                            1 => (
+                                tr!(settings.lighting),
+                                tr!(settings.lighting_applies_automatically_after_input).to_owned(),
+                                Some((tr!(settings.applied_automatically), crate::ui_theme::GREEN)),
+                            ),
+                            2 => (
+                                tr!(settings.crate_settings),
+                                tr!(settings.controls_crate_counts_respawning_map_applies)
+                                    .to_owned(),
+                                Some((tr!(settings.applied_automatically), crate::ui_theme::GREEN)),
+                            ),
+                            3 => (
+                                tr!(common.map_information),
+                                tr!(settings.edits_apply_input_finishes_use_default).to_owned(),
+                                Some((tr!(settings.applied_automatically), crate::ui_theme::GREEN)),
+                            ),
+                            _ => (
+                                tr!(settings.production_restrictions),
+                                tr!(settings.air_units_include_aircraft_flying_infantry).to_owned(),
+                                None,
+                            ),
+                        };
+                        crate::ui_theme::page_header(ui, title, &description, badge);
+                        ui.add_space(10.0);
+                    }
+                    if self.tab == 0 {
+                        let options = self.options.as_mut().unwrap();
+                        crate::ui_theme::section_frame().show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            crate::ui_theme::section(ui, tr!(settings.map_geometry), "");
+                            ui.add_space(8.0);
+                            ui.add_enabled_ui(self.worker.is_none(), |ui| {
+                                egui::Grid::new("map-dimensions")
+                                    .num_columns(2)
+                                    .spacing([18.0, 10.0])
+                                    .show(ui, |ui| {
+                                        let previous_size = [options.width, options.height];
+                                        let mut margins =
+                                            local_margins(previous_size, options.local);
+                                        for (name, value) in [
+                                            (tr!(settings.new_width), &mut options.width),
+                                            (tr!(settings.new_height), &mut options.height),
+                                        ] {
+                                            ui.label(name);
+                                            changed |= crate::form_edit::number(
+                                                ui,
+                                                egui::DragValue::new(value)
+                                                    .range(MIN_MAP_DIMENSION..=MAX_MAP_DIMENSION),
+                                                name,
+                                            )
+                                            .changed();
+                                            ui.end_row();
+                                        }
+                                        ui.label(tr!(settings.move_original_map)).on_hover_text(
+                                            tr!(settings.move_projected_map_cells_negative_values),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            let limit = i32::from(MAX_MAP_SPAN);
+                                            let names = [
+                                                tr!(settings.move_original_map_right),
+                                                tr!(settings.move_original_map_down),
+                                            ];
+                                            for (value, name) in
+                                                options.offset.iter_mut().zip(names)
+                                            {
+                                                changed |= crate::form_edit::number(
+                                                    ui,
+                                                    egui::DragValue::new(value)
+                                                        .range(-limit..=limit),
+                                                    name,
+                                                )
+                                                .changed();
+                                            }
+                                            let hint =
+                                                tr!(settings
+                                                    .offsets_cells_negative_values_move_left);
+                                            ui.add_sized(
+                                                [
+                                                    ui.available_width(),
+                                                    ui.spacing().interact_size.y,
+                                                ],
+                                                egui::Label::new(
+                                                    egui::RichText::new(hint)
+                                                        .small()
+                                                        .color(crate::ui_theme::MUTED),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(hint);
+                                        });
+                                        ui.end_row();
+                                        ui.label(tr!(settings.clear_terrain_height_expanded_area));
                                         changed |= crate::form_edit::number(
                                             ui,
-                                            egui::DragValue::new(value).range(-limit..=limit),
-                                            name,
+                                            egui::DragValue::new(&mut options.fill_level)
+                                                .range(0..=127),
+                                            tr!(settings.clear_terrain_height_expanded_area),
                                         )
                                         .changed();
-                                    }
-                                    let hint = tr!("单位为格，负数向左或向上。如 (5, -3) 表示右移 5 格、上移 3 格。");
-                                    ui.add_sized(
-                                        [ui.available_width(), ui.spacing().interact_size.y],
-                                        egui::Label::new(
-                                            egui::RichText::new(hint)
-                                                .small()
-                                                .color(crate::ui_theme::MUTED),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(hint);
-                                });
-                                ui.end_row();
-                                ui.label(tr!("扩展区域清地高度"));changed|=crate::form_edit::number(ui,egui::DragValue::new(&mut options.fill_level).range(0..=127),tr!("扩展区域清地高度")).changed();ui.end_row();
-                                let map_size = [options.width, options.height];
-                                ui.label(tr!("可玩区域（左、上、右、下）"))
-                                    .on_hover_text(tr!("可玩区域距地图四边的距离"));
-                                let mut local_changed = false;
+                                        ui.end_row();
+                                        let map_size = [options.width, options.height];
+                                        ui.label(tr!(settings.playable_area_left_top_right_bottom))
+                                            .on_hover_text(tr!(
+                                                settings.distance_each_edge_map_playable_area
+                                            ));
+                                        let mut local_changed = false;
+                                        ui.horizontal_wrapped(|ui| {
+                                            let names = [
+                                                tr!(settings.playable_area_left),
+                                                tr!(settings.playable_area_top),
+                                                tr!(settings.playable_area_right),
+                                                tr!(settings.playable_area_bottom),
+                                            ];
+                                            for (value, name) in margins.iter_mut().zip(names) {
+                                                local_changed |= crate::form_edit::number(
+                                                    ui,
+                                                    egui::DragValue::new(value)
+                                                        .range(0..=MAX_MAP_DIMENSION)
+                                                        .clamp_existing_to_range(false),
+                                                    name,
+                                                )
+                                                .changed();
+                                            }
+                                        });
+                                        if local_changed || map_size != previous_size {
+                                            options.local = local_from_margins(map_size, margins);
+                                            changed = true;
+                                        }
+                                        ui.end_row();
+                                    });
                                 ui.horizontal_wrapped(|ui| {
-                                    let names = [
-                                        tr!("可玩区域左侧"),
-                                        tr!("可玩区域顶部"),
-                                        tr!("可玩区域右侧"),
-                                        tr!("可玩区域底部"),
-                                    ];
-                                    for (value, name) in margins.iter_mut().zip(names) {
-                                        local_changed |= crate::form_edit::number(
-                                            ui,
-                                            egui::DragValue::new(value)
-                                                .range(0..=MAX_MAP_DIMENSION)
-                                                .clamp_existing_to_range(false),
-                                            name,
-                                        )
-                                        .changed();
+                                    if ui
+                                        .button(tr!(settings.expand_playable_area_valid_margins))
+                                        .clicked()
+                                    {
+                                        options.local = [
+                                            2,
+                                            4,
+                                            i32::from(options.width) - 4,
+                                            i32::from(options.height) - 10,
+                                        ];
+                                        changed = true;
+                                    }
+                                    if ui.button(tr!(settings.center_original_map)).clicked() {
+                                        options.offset = [
+                                            (i32::from(options.width)
+                                                - doc.base.header.width as i32)
+                                                / 2,
+                                            (i32::from(options.height)
+                                                - doc.base.header.height as i32)
+                                                / 2,
+                                        ];
+                                        changed = true;
                                     }
                                 });
-                                if local_changed || map_size != previous_size {
-                                    options.local = local_from_margins(map_size, margins);
-                                    changed = true;
-                                }
-                                ui.end_row();
+                                changed |= ui
+                                    .checkbox(
+                                        &mut options.delete_outside,
+                                        tr!(settings.delete_removable_out_bounds_content_applying),
+                                    )
+                                    .changed();
                             });
-                            ui.horizontal_wrapped(|ui|{
-                                if ui.button(tr!("可玩区域铺满有效边距")).clicked(){options.local=[2,4,i32::from(options.width)-4,i32::from(options.height)-10];changed=true;}
-                                if ui.button(tr!("居中放置原图")).clicked(){options.offset=[(i32::from(options.width)-doc.base.header.width as i32)/2,(i32::from(options.height)-doc.base.header.height as i32)/2];changed=true;}
-                            });
-                            changed|=ui.checkbox(&mut options.delete_outside,tr!("应用时删除可移除的越界内容")).changed();
+                            ui.add_space(8.0);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(tr!(
+                                        settings.clipping_removes_out_bounds_objects_overlays
+                                    ))
+                                    .small()
+                                    .color(crate::ui_theme::MUTED),
+                                )
+                                .wrap(),
+                            );
+                            if let Err(error) = options.validate() {
+                                ui.add_space(6.0);
+                                ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+                            }
                         });
-                        ui.add_space(8.0);
-                        ui.add(egui::Label::new(egui::RichText::new(tr!("裁切可删除越界对象、覆盖物、格子标签、基地节点和整条隧道。越界航点、桥梁、脚本目的格和任务可视矩形须先调整；共享标签保留。建筑按当前美术配置中的占地检查。")).small().color(crate::ui_theme::MUTED)).wrap());
-                        if let Err(error) = options.validate() {
-                            ui.add_space(6.0);
-                            ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+                        if !changed && !self.blocked.is_empty() {
+                            ui.add_space(10.0);
+                            crate::ui_theme::section_frame().show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                crate::ui_theme::section(
+                                    ui,
+                                    tr!(settings.migration_check),
+                                    &tr!(settings.count_items, count = self.blocked.len()),
+                                );
+                                ui.add_space(8.0);
+                                ui.label(tr!(
+                                    settings.out_bounds_items_preventing_application,
+                                    count = self.blocked.len()
+                                ));
+                                for affected in self.blocked.iter().take(100) {
+                                    let (color, hint) = if affected.blocking {
+                                        (egui::Color32::LIGHT_RED, tr!(settings.adjust_first))
+                                    } else {
+                                        (egui::Color32::YELLOW, tr!(settings.enable_deletion_apply))
+                                    };
+                                    ui.colored_label(
+                                        color,
+                                        format!(
+                                            "{} {:?} · {}",
+                                            affected.display_source(),
+                                            affected.cell,
+                                            hint
+                                        ),
+                                    );
+                                }
+                            });
                         }
-                    });
-                    if !changed && !self.blocked.is_empty() {
+                    } else if self.tab == 1 {
+                        crate::ui_theme::section_frame().show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            crate::ui_theme::section(ui, tr!(settings.lighting_profile), "");
+                            ui.add_space(8.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for p in Profile::ALL {
+                                    if ui
+                                        .add(crate::ui_theme::tab(
+                                            crate::i18n::text(p.label()),
+                                            self.profile == p,
+                                        ))
+                                        .clicked()
+                                    {
+                                        self.profile = p;
+                                        changed = true;
+                                    }
+                                }
+                                changed |= ui
+                                    .checkbox(&mut self.preview, tr!(settings.live_preview_canvas))
+                                    .changed();
+                            });
+                        });
                         ui.add_space(10.0);
                         crate::ui_theme::section_frame().show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
-                            crate::ui_theme::section(ui, tr!("迁移检查"), &tr!("{count} 项", count = self.blocked.len()));
+                            crate::ui_theme::section(
+                                ui,
+                                tr!(settings.lighting_parameters),
+                                crate::i18n::text(self.profile.label()),
+                            );
                             ui.add_space(8.0);
-                            ui.label(tr!("有 {count} 项越界内容阻止应用。", count = self.blocked.len()));
-                            for affected in self.blocked.iter().take(100) {
-                                let (color, hint) = if affected.blocking {
-                                    (egui::Color32::LIGHT_RED, tr!("请先调整"))
-                                } else {
-                                    (egui::Color32::YELLOW, tr!("可勾选删除"))
-                                };
-                                ui.colored_label(color, format!("{} {:?} · {}", affected.source, affected.cell, hint));
+                            let light = self.light.as_mut().unwrap();
+                            egui::Grid::new("lighting-components")
+                                .num_columns(2)
+                                .spacing([18.0, 10.0])
+                                .show(ui, |ui| {
+                                    for component in COMPONENTS {
+                                        let key = format!("{}{component}", self.profile.prefix());
+                                        let label = crate::labels::field(&key);
+                                        ui.label(label).on_hover_text(&key);
+                                        changed |= ui
+                                            .text_edit_singleline(
+                                                light.values.get_mut(&key).unwrap(),
+                                            )
+                                            .accessible_name(label)
+                                            .changed();
+                                        ui.end_row();
+                                    }
+                                    for key in
+                                        ["DominatorAmbientChangeRate", "NukeAmbientChangeRate"]
+                                    {
+                                        let label = crate::labels::field(key);
+                                        ui.label(label).on_hover_text(key);
+                                        changed |= ui
+                                            .text_edit_singleline(
+                                                light.values.get_mut(key).unwrap(),
+                                            )
+                                            .accessible_name(label)
+                                            .changed();
+                                        ui.end_row();
+                                    }
+                                });
+                            ui.add_space(10.0);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(tr!(
+                                        settings.ambient_rgb_values_use_1_steps
+                                    ))
+                                    .small()
+                                    .color(crate::ui_theme::MUTED),
+                                )
+                                .wrap(),
+                            );
+                            if let Ok(p) = light.effective(doc, self.profile) {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(tr!(
+                                            settings.quantized_ambient_rgb_ground_per_level,
+                                            arg0 = p.units.ambient_percent,
+                                            arg1 = format!(
+                                                "{:?}",
+                                                [
+                                                    p.units.red_percent,
+                                                    p.units.green_percent,
+                                                    p.units.blue_percent
+                                                ]
+                                            ),
+                                            arg2 = p.units.ground_units,
+                                            arg3 = p.units.level_units
+                                        ))
+                                        .small()
+                                        .color(crate::ui_theme::BLUE),
+                                    )
+                                    .wrap(),
+                                );
                             }
-                        });
-                    }
-                }else if self.tab==1{
-                    crate::ui_theme::section_frame().show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        crate::ui_theme::section(ui, tr!("光照配置"), "");
-                        ui.add_space(8.0);
-                        ui.horizontal_wrapped(|ui|{
-                            for p in Profile::ALL {
-                                if ui.add(crate::ui_theme::tab(crate::i18n::text(p.label()), self.profile == p)).clicked() {
-                                    self.profile = p;
+                            if let Err(e) = light.validate() {
+                                ui.colored_label(egui::Color32::LIGHT_RED, e.to_string());
+                            }
+                            ui.add_space(8.0);
+                            crate::ui_theme::right_to_left(ui, |ui| {
+                                if ui
+                                    .button(tr!(settings.selected_profile_uses_engine_defaults))
+                                    .clicked()
+                                {
+                                    for c in COMPONENTS {
+                                        light.values.insert(
+                                            format!("{}{c}", self.profile.prefix()),
+                                            String::new(),
+                                        );
+                                    }
                                     changed = true;
                                 }
-                            }
-                            changed|=ui.checkbox(&mut self.preview,tr!("在画布实时预览")).changed();
+                            });
                         });
-                    });
-                    ui.add_space(10.0);
-                    crate::ui_theme::section_frame().show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        crate::ui_theme::section(ui, tr!("光照参数"), crate::i18n::text(self.profile.label()));
-                        ui.add_space(8.0);
-                        let light=self.light.as_mut().unwrap();
-                        egui::Grid::new("lighting-components").num_columns(2).spacing([18.0, 10.0]).show(ui,|ui|{
-                            for component in COMPONENTS{let key=format!("{}{component}",self.profile.prefix());let label=crate::labels::field(&key);ui.label(label).on_hover_text(&key);changed|=ui.text_edit_singleline(light.values.get_mut(&key).unwrap()).accessible_name(label).changed();ui.end_row();}
-                            for key in ["DominatorAmbientChangeRate","NukeAmbientChangeRate"]{let label=crate::labels::field(key);ui.label(label).on_hover_text(key);changed|=ui.text_edit_singleline(light.values.get_mut(key).unwrap()).accessible_name(label).changed();ui.end_row();}
-                        });
-                        ui.add_space(10.0);
-                        ui.add(egui::Label::new(egui::RichText::new(tr!("环境亮度与红绿蓝分量按 1%=1 单位量化；地面与每层高度亮度补偿按 0.001 量化。心灵控制器顶部层高使用原生核爆参数（每层补偿 0.1）。过渡间隔只编辑，不模拟动态淡入淡出。")).small().color(crate::ui_theme::MUTED)).wrap());
-                        if let Ok(p)=light.effective(doc,self.profile){ui.add(egui::Label::new(egui::RichText::new(tr!("实际量化：环境亮度 {arg0}%，红绿蓝 {arg1}%，地面补偿 {arg2} / 每层补偿 {arg3}（千分单位）", arg0 = p.units.ambient_percent, arg1 = format!("{:?}", [p.units.red_percent,p.units.green_percent,p.units.blue_percent]), arg2 = p.units.ground_units, arg3 = p.units.level_units)).small().color(crate::ui_theme::BLUE)).wrap());}
-                        if let Err(e)=light.validate(){ui.colored_label(egui::Color32::LIGHT_RED,e.to_string());}
-                        ui.add_space(8.0);
-                        crate::ui_theme::right_to_left(ui, |ui| {
-                            if ui.button(tr!("所选配置使用引擎默认")).clicked(){for c in COMPONENTS{light.values.insert(format!("{}{c}",self.profile.prefix()),String::new());}changed=true;}
-                        });
-                    });
-                }else if self.tab==3{
-                    crate::map_information_ui::show(ui,self.info.as_mut().unwrap(),self.original_info.as_ref().unwrap(),doc,scene,
-                        crate::map_information_ui::IdentityFields { name:self.name.as_mut().unwrap(),author:&mut self.author,players:&mut self.players });
-                }else if self.tab==5 || self.tab==6 {
-                    changed |= crate::room_options_ui::show(ui,self.room_options.as_mut().unwrap(),self.tab==6);
-                }else if self.tab==4 {
-                    production_fields(
-                        ui, &mut self.production, &self.original_production, doc,
-                        scene.catalog.production_inventory.as_deref(), editor.gesture_active() || scene_pending,
-                    );
-                }else{
-                    crate_fields(ui,self.crates.as_mut().unwrap());
-                }
-            });
+                    } else if self.tab == 3 {
+                        crate::map_information_ui::show(
+                            ui,
+                            self.info.as_mut().unwrap(),
+                            self.original_info.as_ref().unwrap(),
+                            doc,
+                            scene,
+                            crate::map_information_ui::IdentityFields {
+                                name: self.name.as_mut().unwrap(),
+                                author: &mut self.author,
+                                players: &mut self.players,
+                            },
+                        );
+                    } else if self.tab == 5 || self.tab == 6 {
+                        changed |= crate::room_options_ui::show(
+                            ui,
+                            self.room_options.as_mut().unwrap(),
+                            self.tab == 6,
+                        );
+                    } else if self.tab == 4 {
+                        production_fields(
+                            ui,
+                            &mut self.production,
+                            &self.original_production,
+                            doc,
+                            scene.catalog.production_inventory.as_deref(),
+                            editor.gesture_active() || scene_pending,
+                        );
+                    } else {
+                        crate_fields(ui, self.crates.as_mut().unwrap());
+                    }
+                });
             ui.separator();
-            ui.horizontal_wrapped(|ui|{
-                undo=ui.add_enabled(!self.dirty(),egui::Button::new(tr!("撤销"))).clicked();
-                redo=ui.add_enabled(!self.dirty(),egui::Button::new(tr!("取消撤销"))).clicked();
+            ui.horizontal_wrapped(|ui| {
+                undo = ui
+                    .add_enabled(!self.dirty(), egui::Button::new(tr!(common.undo)))
+                    .clicked();
+                redo = ui
+                    .add_enabled(!self.dirty(), egui::Button::new(tr!(settings.redo)))
+                    .clicked();
                 if matches!(self.tab, 0 | 4 | 5 | 6) {
-                    crate::ui_theme::right_to_left(ui, |ui| {
-                        match self.tab {
-                            0 => {
-                                apply_map = ui
-                                    .add_enabled(self.worker.is_none(), crate::ui_theme::primary(tr!("应用地图设置")))
-                                    .clicked();
-                                if self.worker.is_some() {
-                                    ui.spinner();
-                                }
+                    crate::ui_theme::right_to_left(ui, |ui| match self.tab {
+                        0 => {
+                            apply_map = ui
+                                .add_enabled(
+                                    self.worker.is_none(),
+                                    crate::ui_theme::primary(tr!(settings.apply_map_settings)),
+                                )
+                                .clicked();
+                            if self.worker.is_some() {
+                                ui.spinner();
                             }
-                            4 => {
-                                let inventory = scene.catalog.production_inventory.as_deref();
-                                let available = inventory.is_some_and(|types| !types.is_empty());
-                                let blocked = editor.gesture_active() || scene_pending;
-                                let outdated = !blocked
-                                    && self.production == self.original_production
-                                    && inventory.is_some_and(|types| production_settings::needs_apply(doc, &self.production, types));
-                                let enabled = !blocked
-                                    && (self.production != self.original_production || outdated)
-                                    && (available || self.production.is_empty());
-                                let button = if enabled {
-                                    crate::ui_theme::primary(tr!("应用生产限制"))
-                                } else {
-                                    egui::Button::new(tr!("应用生产限制")).min_size(egui::vec2(90.0, 30.0))
-                                };
-                                apply_production = ui.add_enabled(enabled, button).clicked();
-                            }
-                            _ => {
-                                apply_room_options = ui
-                                    .add(crate::ui_theme::primary(tr!("应用房间选项")))
-                                    .clicked();
-                            }
+                        }
+                        4 => {
+                            let inventory = scene.catalog.production_inventory.as_deref();
+                            let available = inventory.is_some_and(|types| !types.is_empty());
+                            let blocked = editor.gesture_active() || scene_pending;
+                            let outdated = !blocked
+                                && self.production == self.original_production
+                                && inventory.is_some_and(|types| {
+                                    production_settings::needs_apply(doc, &self.production, types)
+                                });
+                            let enabled = !blocked
+                                && (self.production != self.original_production || outdated)
+                                && (available || self.production.is_empty());
+                            let button = if enabled {
+                                crate::ui_theme::primary(
+                                    tr!(settings.apply_production_restrictions),
+                                )
+                            } else {
+                                egui::Button::new(tr!(settings.apply_production_restrictions))
+                                    .min_size(egui::vec2(90.0, 30.0))
+                            };
+                            apply_production = ui.add_enabled(enabled, button).clicked();
+                        }
+                        _ => {
+                            apply_room_options = ui
+                                .add(crate::ui_theme::primary(tr!(settings.apply_room_options)))
+                                .clicked();
                         }
                     });
                 }
@@ -614,18 +878,20 @@ impl MapSettingsUi {
         if apply_room_options && self.room_options != self.original_room_options {
             let identity = self.identity;
             let options = self.room_options.as_ref().unwrap().clone();
-            match editor.edit_document(scene, "房间选项", |doc| {
+            match editor.edit_document(scene, crate::i18n::source!(settings.room_options), |doc| {
                 anyhow::ensure!(
                     identity == Some((doc.id, doc.state_id)),
-                    tr!("文档已变化，请关闭地图设置后重新编辑")
+                    tr!(settings.document_changed_close_map_settings_edit)
                 );
                 options.apply(doc)
             }) {
                 Ok(()) => {
                     self.load(editor.document().unwrap());
-                    self.message = tr!("已应用房间选项。").into();
+                    self.message = tr!(settings.room_options_applied).into();
                 }
-                Err(error) => self.message = tr!("尚未生效：{error}", error = format!("{error:#}")),
+                Err(error) => {
+                    self.message = tr!(common.not_applied_error, error = format!("{error:#}"))
+                }
             }
         }
         if apply_production {
@@ -793,19 +1059,26 @@ impl MapSettingsUi {
             .map(|error| format!("{error:#}"));
         let mut command = None;
         ui.horizontal(|ui| {
-            if ui.button(tr!("返回地图")).clicked() {
+            if ui.button(tr!(settings.return_map)).clicked() {
                 command = Some(LayoutCommand::Leave);
             }
             ui.separator();
-            ui.label(egui::RichText::new(tr!("地图界面编辑")).size(15.).strong());
+            ui.label(
+                egui::RichText::new(tr!(settings.interface_editor))
+                    .size(15.)
+                    .strong(),
+            );
             let (status, color) = if error.is_some() {
-                (tr!("检查属性"), egui::Color32::from_rgb(235, 145, 113))
+                (
+                    tr!(settings.check_properties),
+                    egui::Color32::from_rgb(235, 145, 113),
+                )
             } else if dirty {
-                (tr!("编辑中"), crate::ui_theme::ACCENT)
+                (tr!(settings.editing), crate::ui_theme::ACCENT)
             } else if doc.dirty() {
-                (tr!("未保存"), crate::ui_theme::ACCENT)
+                (tr!(settings.unsaved), crate::ui_theme::ACCENT)
             } else {
-                (tr!("已保存"), crate::ui_theme::MUTED)
+                (tr!(common.saved), crate::ui_theme::MUTED)
             };
             let status = ui.label(egui::RichText::new(status).size(11.).color(color));
             if let Some(error) = error.as_ref() {
@@ -819,13 +1092,13 @@ impl MapSettingsUi {
                         crate::ui_theme::button(
                             ui,
                             crate::ui_theme::Icon::Play,
-                            tr!("试玩"),
+                            tr!(common.playtest),
                             76.,
                             false,
                         )
                     })
                     .inner
-                    .on_hover_text(tr!("试玩配置…"))
+                    .on_hover_text(tr!(common.playtest_settings))
                     .clicked()
                 {
                     command = Some(LayoutCommand::Playtest);
@@ -835,8 +1108,8 @@ impl MapSettingsUi {
                         crate::ui_theme::button(ui, crate::ui_theme::Icon::Save, "", 32., false)
                     })
                     .inner
-                    .accessible_name(tr!("保存地图"))
-                    .on_hover_text(tr!("保存地图 · Ctrl+S"))
+                    .accessible_name(tr!(settings.save_map))
+                    .on_hover_text(tr!(settings.save_map_ctrl_s))
                     .clicked()
                 {
                     command = Some(LayoutCommand::Save(false));
@@ -846,8 +1119,8 @@ impl MapSettingsUi {
                         crate::ui_theme::button(ui, crate::ui_theme::Icon::Redo, "", 32., false)
                     })
                     .inner
-                    .accessible_name(tr!("重做"))
-                    .on_hover_text(tr!("重做 · Ctrl+Y"))
+                    .accessible_name(tr!(common.redo))
+                    .on_hover_text(tr!(settings.redo_ctrl_y))
                     .clicked()
                 {
                     command = Some(LayoutCommand::Redo);
@@ -857,8 +1130,8 @@ impl MapSettingsUi {
                         crate::ui_theme::button(ui, crate::ui_theme::Icon::Undo, "", 32., false)
                     })
                     .inner
-                    .accessible_name(tr!("撤销"))
-                    .on_hover_text(tr!("撤销 · Ctrl+Z"))
+                    .accessible_name(tr!(common.undo))
+                    .on_hover_text(tr!(settings.undo_ctrl_z))
                     .clicked()
                 {
                     command = Some(LayoutCommand::Undo);
@@ -1029,13 +1302,13 @@ impl MapSettingsUi {
             let mut cancel = false;
             crate::ui_theme::modal(ctx, "map-interface-confirm-leave", |ui| {
                 ui.set_width(350.0_f32.min(ctx.content_rect().width() - 60.));
-                ui.heading(tr!("属性尚未填写完整"));
+                ui.heading(tr!(settings.complete_component_properties));
                 ui.add_space(6.);
                 ui.label(&self.message);
                 ui.add_space(12.);
                 ui.horizontal(|ui| {
-                    discard = ui.button(tr!("放弃未完成的输入")).clicked();
-                    cancel = ui.button(tr!("继续编辑")).clicked();
+                    discard = ui.button(tr!(settings.discard_unfinished_input)).clicked();
+                    cancel = ui.button(tr!(settings.keep_editing)).clicked();
                 });
             });
             cancel |=
@@ -1101,9 +1374,12 @@ impl MapSettingsUi {
                     self.sync_ui_layout(editor, scene);
                 }
                 let message = if image.partial_alpha {
-                    tr!("已导入 {name}（半透明已转为二值透明）", name = image.name)
+                    tr!(
+                        settings.imported_name_partial_alpha_converted_binary,
+                        name = image.name
+                    )
                 } else {
-                    tr!("已导入 {name}", name = image.name)
+                    tr!(settings.imported_name, name = image.name)
                 };
                 editor.status = message.clone();
                 self.message = message;
@@ -1121,13 +1397,17 @@ impl MapSettingsUi {
         let identity = self.identity;
         let layout = self.ui_layout.as_ref().unwrap().clone();
         let original = self.original_ui_layout.as_ref().unwrap().clone();
-        match editor.edit_document(scene, "地图界面布局", |doc| {
-            anyhow::ensure!(
-                identity == Some((doc.id, doc.state_id)),
-                tr!("文档已变化，请关闭地图设置后重新编辑")
-            );
-            layout.apply(&original, doc)
-        }) {
+        match editor.edit_document(
+            scene,
+            crate::i18n::source!(settings.map_interface_layout),
+            |doc| {
+                anyhow::ensure!(
+                    identity == Some((doc.id, doc.state_id)),
+                    tr!(settings.document_changed_close_map_settings_edit)
+                );
+                layout.apply(&original, doc)
+            },
+        ) {
             Ok(()) => {
                 // Re-read source names after renames; the next edit must address
                 // the section that now exists, not its pre-rename name.
@@ -1145,19 +1425,26 @@ impl MapSettingsUi {
         let identity = self.identity;
         let production = self.production.clone();
         let inventory = scene.catalog.production_inventory.clone();
-        match editor.edit_document(scene, "生产限制", |doc| {
-            anyhow::ensure!(
-                identity == Some((doc.id, doc.state_id)),
-                tr!("文档已变化，请关闭地图设置后重新编辑")
-            );
-            production_settings::apply(doc, &production, inventory.as_deref())
-        }) {
+        match editor.edit_document(
+            scene,
+            crate::i18n::source!(settings.production_restrictions),
+            |doc| {
+                anyhow::ensure!(
+                    identity == Some((doc.id, doc.state_id)),
+                    tr!(settings.document_changed_close_map_settings_edit)
+                );
+                production_settings::apply(doc, &production, inventory.as_deref())
+            },
+        ) {
             Ok(count) => {
                 self.load(editor.document().unwrap());
-                self.message = tr!("已应用生产限制，涉及 {count} 种类型。", count = count);
+                self.message = tr!(
+                    settings.production_restrictions_applied_count_types,
+                    count = count
+                );
             }
             Err(error) => {
-                self.message = tr!("尚未生效：{error}", error = format!("{error:#}"));
+                self.message = tr!(common.not_applied_error, error = format!("{error:#}"));
             }
         }
     }
@@ -1169,13 +1456,13 @@ impl MapSettingsUi {
         scratch.state_id = doc.state_id;
         let options = self.options.clone().unwrap();
         self.blocked.clear();
-        self.message = tr!("正在后台检查迁移…").into();
+        self.message = tr!(settings.checking_migration_background).into();
         self.worker = match ra2_map_ui::background::spawn(ctx, "map-settings", move || {
             map_settings::plan(&scratch, options, &footprints)
         }) {
             Ok(receiver) => Some(receiver),
             Err(error) => {
-                self.message = tr!("无法启动后台任务：{error}", error = format!("{error:#}"));
+                self.message = format!("{error:#}");
                 None
             }
         };
@@ -1190,7 +1477,7 @@ impl MapSettingsUi {
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.worker = None;
-                self.message = tr!("迁移检查线程意外结束。").into();
+                self.message = tr!(settings.migration_check_worker_ended_unexpectedly).into();
                 ctx.request_repaint();
                 return;
             }
@@ -1199,7 +1486,7 @@ impl MapSettingsUi {
         ctx.request_repaint();
         match result {
             Ok(plan) if Some(&plan.options) != self.options.as_ref() => {
-                self.message = tr!("设置已改变，请重新应用。").into();
+                self.message = tr!(settings.settings_changed_apply_again).into();
             }
             Ok(plan) if !plan.can_apply() => {
                 self.blocked = plan
@@ -1216,7 +1503,7 @@ impl MapSettingsUi {
                 Ok((did_change, ())) => {
                     self.load(editor.document().unwrap());
                     self.message = if did_change {
-                        tr!("已应用地图设置。").into()
+                        tr!(settings.map_settings_applied).into()
                     } else {
                         String::new()
                     };
@@ -1230,10 +1517,8 @@ impl MapSettingsUi {
 fn crate_fields(ui: &mut egui::Ui, draft: &mut ra2_map_document::crate_settings::Draft) {
     ui.add(
         egui::Label::new(
-            egui::RichText::new(tr!(
-                "留空表示继承游戏或 Mod 规则，字段提示中的原版参考值仅供参考。"
-            ))
-            .color(crate::ui_theme::MUTED),
+            egui::RichText::new(tr!(settings.leave_blank_inherit_game_mod_rules))
+                .color(crate::ui_theme::MUTED),
         )
         .wrap(),
     );
@@ -1242,8 +1527,11 @@ fn crate_fields(ui: &mut egui::Ui, draft: &mut ra2_map_document::crate_settings:
         ui.set_min_width(ui.available_width());
         crate::ui_theme::section(
             ui,
-            tr!("随机箱子"),
-            &tr!("{count} 项", count = ra2_map_document::crate_settings::FIELDS.len()),
+            tr!(common.random_crates),
+            &tr!(
+                settings.count_items,
+                count = ra2_map_document::crate_settings::FIELDS.len()
+            ),
         );
         ui.add_space(8.);
         egui::Grid::new("crate-settings")
@@ -1260,7 +1548,7 @@ fn crate_fields(ui: &mut egui::Ui, draft: &mut ra2_map_document::crate_settings:
                     ui.add(
                         egui::TextEdit::singleline(draft.values.get_mut(field.key).unwrap())
                             .desired_width(180.)
-                            .hint_text(tr!("继承游戏 / Mod")),
+                            .hint_text(tr!(settings.inherit_game_mod)),
                     )
                     .accessible_name(crate::i18n::text(field.label))
                     .on_hover_text(crate::i18n::text(field.hint));
@@ -1269,19 +1557,26 @@ fn crate_fields(ui: &mut egui::Ui, draft: &mut ra2_map_document::crate_settings:
             });
         ui.add_space(12.);
         ui.add(
-            egui::Label::new(egui::RichText::new(tr!(
-                "固定开局数量：将最少和最多箱子数设为相同值；最多设为 0 可禁止开局随机生成。"
-            )).color(crate::ui_theme::MUTED))
+            egui::Label::new(
+                egui::RichText::new(tr!(settings.fixed_starting_count_set_minimum_maximum))
+                    .color(crate::ui_theme::MUTED),
+            )
             .wrap(),
         );
         ui.add(
-            egui::Label::new(egui::RichText::new(tr!("初始数量按人类玩家人数限制在上下限之间，实际生成还取决于可放置位置。刷新间隔越小，未拾取箱子换位置越频繁；实际间隔在约 0.5～2 倍之间随机，拾取后会尝试立即补充。")).small().color(crate::ui_theme::MUTED))
+            egui::Label::new(
+                egui::RichText::new(tr!(settings.initial_count_follows_human_player_count))
+                    .small()
+                    .color(crate::ui_theme::MUTED),
+            )
             .wrap(),
         );
         ui.add(
-            egui::Label::new(egui::RichText::new(tr!(
-                "遭遇战或试玩需同时开启“随机箱子”。单人任务中预放的箱子不使用随机刷新机制。"
-            )).small().color(crate::ui_theme::MUTED))
+            egui::Label::new(
+                egui::RichText::new(tr!(settings.also_enable_random_crates_skirmish))
+                    .small()
+                    .color(crate::ui_theme::MUTED),
+            )
             .wrap(),
         );
         if let Err(error) = draft.validate() {
@@ -1290,7 +1585,10 @@ fn crate_fields(ui: &mut egui::Ui, draft: &mut ra2_map_document::crate_settings:
         }
         ui.add_space(8.);
         crate::ui_theme::right_to_left(ui, |ui| {
-            if ui.button(tr!("全部继承游戏 / Mod 规则")).clicked() {
+            if ui
+                .button(tr!(settings.inherit_all_game_mod_rules))
+                .clicked()
+            {
                 for value in draft.values.values_mut() {
                     value.clear();
                 }
@@ -1312,8 +1610,8 @@ fn production_fields(
         ui.set_min_width(ui.available_width());
         crate::ui_theme::section(
             ui,
-            tr!("限制类型"),
-            &tr!("{count} 项", count = selected.len()),
+            tr!(settings.restriction_types),
+            &tr!(settings.count_items, count = selected.len()),
         );
         ui.add_space(8.);
         for restriction in Restriction::ALL {
@@ -1344,7 +1642,7 @@ fn production_fields(
                                 .count();
                             crate::ui_theme::badge(
                                 ui,
-                                &tr!("{count} 种类型", count = count),
+                                &tr!(settings.count_types, count = count),
                                 crate::ui_theme::MUTED,
                             );
                         }
@@ -1360,7 +1658,7 @@ fn production_fields(
             }
         }
         if !available {
-            ui.small(tr!("当前游戏资源的生产类型不可用"));
+            ui.small(tr!(settings.current_game_resources_no_available));
         }
         let outdated = !blocked
             && selected == original
@@ -1369,7 +1667,7 @@ fn production_fields(
         if outdated {
             ui.colored_label(
                 egui::Color32::YELLOW,
-                tr!("生产规则与当前类型清单不一致，请重新应用。"),
+                tr!(settings.map_rules_differ_current_production_list),
             );
         }
     });

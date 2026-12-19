@@ -286,7 +286,7 @@ fn placement_inspector_changes_height_without_unbinding_record() {
     h.run();
     let field = h.get_by_role_and_label(
         egui::accesskit::Role::SpinButton,
-        tr!("离地高度（leptons）"),
+        tr!(object_preview.height_above_surface_leptons),
     );
     field.focus();
     h.run();
@@ -395,12 +395,12 @@ fn map_placement_panel_reserves_canvas_in_compact_and_hidpi_windows() {
                         b,
                     );
                 h.run();
-                if h.query_by_label(tr!("游戏光照")).is_none() {
-                    h.get_by_label(tr!("预览设置")).click();
+                if h.query_by_label(tr!(model.game_lighting)).is_none() {
+                    h.get_by_label(tr!(common.preview_settings)).click();
                     h.run();
                 }
                 let canvas = h.state().canvas_rect.unwrap();
-                let top = h.get_by_label(tr!("预览设置")).rect().top();
+                let top = h.get_by_label(tr!(common.preview_settings)).rect().top();
                 assert!(h.ctx.content_rect().contains_rect(canvas));
                 assert!(
                     canvas.height() >= (canvas.bottom() - top) * 0.5,
@@ -408,13 +408,13 @@ fn map_placement_panel_reserves_canvas_in_compact_and_hidpi_windows() {
                 );
                 let field = h.get_by_role_and_label(
                     egui::accesskit::Role::SpinButton,
-                    tr!("离地高度（leptons）"),
+                    tr!(object_preview.height_above_surface_leptons),
                 );
                 field.scroll_to_me();
                 h.run();
                 let field = h.get_by_role_and_label(
                     egui::accesskit::Role::SpinButton,
-                    tr!("离地高度（leptons）"),
+                    tr!(object_preview.height_above_surface_leptons),
                 );
                 assert!(!field.accesskit_node().is_disabled());
                 assert!(field.rect().left() >= h.state().canvas_rect.unwrap().right());
@@ -423,24 +423,23 @@ fn map_placement_panel_reserves_canvas_in_compact_and_hidpi_windows() {
                 // diagnostics themselves can be brought into the bounded view.
                 for label in [
                     tr!(
-                        "高度参考表面 Z={surface} · 地面 Z={ground}",
+                        object_preview.height_reference_z_surface_ground_z,
                         surface = sample.surface_z,
                         ground = sample.ground_z
                     ),
                     tr!(
-                        "阴影参考 Z={shadow} · 地形坡面={terrain} · 阴影坡面={slope}",
+                        object_preview.shadow_reference_z_shadow_terrain_slope,
                         shadow = sample.shadow_z.unwrap(),
                         terrain = sample.terrain_slope,
                         slope = sample.slope
                     ),
-                    tr!("地图朝向已锁定；机身保持画布原点，高度用于机身与地面阴影的相对位置。")
-                        .to_owned(),
+                    tr!(object_preview.map_facing_locked_body_stays_canvas).to_owned(),
                 ] {
                     h.get_by_label(&label).scroll_to_me();
                     h.run();
                     let rect = h.get_by_label(&label).rect();
                     let canvas = h.state().canvas_rect.unwrap();
-                    let inspector_top = h.get_by_label(tr!("游戏光照")).rect().bottom();
+                    let inspector_top = h.get_by_label(tr!(model.game_lighting)).rect().bottom();
                     assert!(
                         rect.top() >= inspector_top && rect.bottom() <= canvas.bottom(),
                         "diagnostic must be fully visible above canvas: {language:?} {size:?} {ppp}: {label}: {rect:?}, canvas={canvas:?}"

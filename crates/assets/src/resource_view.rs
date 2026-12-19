@@ -5,6 +5,7 @@ use crate::{
     profile::Revision,
 };
 use anyhow::{Context, Result, ensure};
+use ra2_map_i18n::tr;
 use std::{
     collections::BTreeMap,
     fs,
@@ -60,7 +61,7 @@ impl ResourceView {
                 base_revision.clone(),
                 cancelled,
             )? == revision,
-            "资源在准备试玩时发生变化，请刷新资源后重试"
+            tr!(assets.resources_changed_preparing_playtest_refresh)
         );
         Self::from_revisions(game, config, revision, base_revision, cancelled)
     }
@@ -125,7 +126,7 @@ impl ResourceView {
         bundled_ice: bool,
     ) -> Result<(AssetManager, vera20k_core::map::theater::TheaterData)> {
         let (manager, loaded) = self.manager_with_theater(theater, bundled_ice)?;
-        let data = loaded.with_context(|| format!("无法加载 {theater} 环境资源"))?;
+        let data = loaded.with_context(|| tr!(assets.cannot_load_theater, theater = theater))?;
         Ok((manager, data))
     }
     fn manager_with_theater(
@@ -161,7 +162,10 @@ impl ResourceView {
             false,
         )?;
         for name in self.config.ini.values() {
-            ensure!(manager.get_ref(name).is_some(), "找不到 INI 入口：{name}");
+            ensure!(
+                manager.get_ref(name).is_some(),
+                tr!(assets.ini_entry_not_found_name, name = name)
+            );
         }
         Ok((manager, loaded))
     }
@@ -190,7 +194,7 @@ impl ResourceView {
             .iter()
             .chain(&self.paths.extra)
             .next()
-            .context("单一资源目录不存在")?;
+            .context(tr!(assets.standalone_asset_directory_does_not_exist))?;
         let mut terrain_files = 0;
         for entry in fs::read_dir(root)? {
             let entry = entry?;
@@ -298,7 +302,7 @@ impl ResourceView {
             THEATERS
                 .iter()
                 .any(|(name, _, _)| name.eq_ignore_ascii_case(theater)),
-            "未知地图环境：{theater}"
+            tr!(assets.unknown_map_theater_theater, theater = theater)
         );
         if !self.paths.needs_view()
             && self.config.ini.is_empty()
@@ -315,7 +319,8 @@ impl ResourceView {
                 .create(true)
                 .truncate(false)
                 .open(root.join(".lease"))?;
-            file.lock_shared().context("无法持有资源缓存")?;
+            file.lock_shared()
+                .context(tr!(assets.cannot_retain_resource_cache))?;
             leases.insert(root.clone(), file);
         }
         Ok(root)
@@ -378,7 +383,12 @@ impl ResourceView {
                 .mixes
                 .iter()
                 .map(|p| {
-                    MixArchive::load(p).with_context(|| format!("读取额外 MIX：{}", p.display()))
+                    MixArchive::load(p).with_context(|| {
+                        tr!(
+                            assets.reading_additional_mix_archive_path,
+                            path = p.display()
+                        )
+                    })
                 })
                 .collect::<Result<Vec<_>>>()?;
             overlay_mix(root, &self.directory, "langmd.mix", &archives, cancelled)?;
@@ -390,10 +400,12 @@ impl ResourceView {
             fs::remove_file(terrain_path)?;
             let mut archives = vec![terrain_archive];
             for path in &self.paths.mixes {
-                archives.push(
-                    MixArchive::load(path)
-                        .with_context(|| format!("读取额外 MIX：{}", path.display()))?,
-                );
+                archives.push(MixArchive::load(path).with_context(|| {
+                    tr!(
+                        assets.reading_additional_mix_archive_path,
+                        path = path.display()
+                    )
+                })?);
             }
             overlay_mix(
                 root,
@@ -408,8 +420,12 @@ impl ResourceView {
                 .mixes
                 .iter()
                 .map(|path| {
-                    MixArchive::load(path)
-                        .with_context(|| format!("读取额外 MIX：{}", path.display()))
+                    MixArchive::load(path).with_context(|| {
+                        tr!(
+                            assets.reading_additional_mix_archive_path,
+                            path = path.display()
+                        )
+                    })
                 })
                 .collect::<Result<Vec<_>>>()?;
             overlay_mix(
@@ -451,7 +467,9 @@ impl ResourceView {
             if files.contains_key(&name) {
                 continue;
             }
-            let manager = manager.as_ref().context("回退目录检查需要游戏资源管理器")?;
+            let manager = manager
+                .as_ref()
+                .context(tr!(assets.game_asset_manager_required_check_fallback))?;
             let exists = if name.contains('/') {
                 manager.read_install_file(&name).is_some()
             } else {
@@ -491,16 +509,18 @@ impl ResourceView {
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(key))
                 .map(|(_, default)| *default)
-                .context("未知增量 INI 入口")?;
+                .context(tr!(assets.unknown_incremental_ini_entry))?;
             let mut merged = crate::assets::read_ini(
                 base_manager
                     .as_ref()
-                    .context("增量 INI 缺少基础资源管理器")?,
+                    .context(tr!(assets.missing_base_asset_manager_incremental_ini))?,
                 default,
             )?;
             crate::assets::merge_ini_patch(
                 &mut merged,
-                manager.as_ref().context("增量 INI 需要资源管理器")?,
+                manager
+                    .as_ref()
+                    .context(tr!(assets.asset_manager_required_incremental_ini))?,
                 source,
             )?;
             products.push((default.to_owned(), encode_ini(&merged)));
@@ -511,11 +531,17 @@ impl ResourceView {
                     .as_ref()
                     .is_some_and(|manager| manager.get_ref(source).is_some())
                     || !needs_ini_products,
-                "找不到 INI 入口 {key}={source}"
+                tr!(
+                    assets.ini_entry_not_found_key_source,
+                    key = key,
+                    source = source
+                )
             );
         }
         if self.ini_config().theater_suffix.is_some() {
-            let manager = manager.as_ref().context("地形 INI 需要游戏资源管理器")?;
+            let manager = manager
+                .as_ref()
+                .context(tr!(assets.game_asset_manager_required_terrain_ini))?;
             for (name, key, control) in THEATERS {
                 let selected = self
                     .config
@@ -529,7 +555,7 @@ impl ResourceView {
                         let mut merged = crate::assets::read_ini(
                             base_manager
                                 .as_ref()
-                                .context("增量 INI 缺少基础资源管理器")?,
+                                .context(tr!(assets.missing_base_asset_manager_incremental_ini))?,
                             &default,
                         )?;
                         crate::assets::merge_ini_patch(&mut merged, manager, source)?;
@@ -539,7 +565,10 @@ impl ResourceView {
                     };
                     products.push((format!("{control}editorres.ini"), encode_ini(&ini)));
                 } else if name.eq_ignore_ascii_case(theater) {
-                    anyhow::bail!("缺少当前环境 INI：{source}");
+                    anyhow::bail!(tr!(
+                        assets.missing_ini_current_theater_source,
+                        source = source
+                    ));
                 }
             }
         }
@@ -590,7 +619,7 @@ fn native_manager(
         ares,
         &Default::default(),
     )
-    .context("无法打开 YR 资源归档")?;
+    .context(tr!(assets.cannot_open_yr_asset_archives))?;
     manager.set_npatch_setting(config.npatch.extension_setting());
     manager.set_kratos_setting(config.kratos.extension_setting());
     manager.set_phobos_setting(config.phobos.extension_setting());
@@ -745,8 +774,10 @@ fn collect_tree_with(
     let canonical = current.canonicalize()?;
     ensure!(
         !ancestors.contains(&canonical),
-        "资源目录存在循环链接：{}",
-        current.display()
+        tr!(
+            assets.circular_link_asset_directory_path,
+            path = current.display()
+        )
     );
     ancestors.push(canonical);
     let mut entries = fs::read_dir(&current)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -761,7 +792,7 @@ fn collect_tree_with(
             .to_ascii_lowercase();
         ensure!(
             seen.insert(name.clone()),
-            "资源文件有大小写别名冲突：{name}"
+            tr!(assets.asset_filenames_differ_case_name, name = name)
         );
         let kind = entry.file_type()?;
         let (directory, file) = if kind.is_symlink() {
@@ -783,7 +814,11 @@ fn collect_tree_with(
     Ok(())
 }
 fn stage_named(source: &Path, target: &Path) -> Result<()> {
-    fs::create_dir_all(target.parent().context("资源目标无父目录")?)?;
+    fs::create_dir_all(
+        target
+            .parent()
+            .context(tr!(assets.asset_destination_no_parent_directory))?,
+    )?;
     match stage_file_with_method(source, target)? {
         StageMethod::HardLink | StageMethod::Symlink => {
             crate::profile::remember_linked_staged_file(source, target);
@@ -821,7 +856,8 @@ fn stage_file_with_method(source: &Path, target: &Path) -> Result<StageMethod> {
             return Ok(StageMethod::Symlink);
         }
     }
-    fs::copy(source, target).with_context(|| format!("装配素材 {}", source.display()))?;
+    fs::copy(source, target)
+        .with_context(|| tr!(assets.preparing_asset_path, path = source.display()))?;
     Ok(StageMethod::Copy)
 }
 fn overlay_mix(
@@ -856,13 +892,16 @@ pub fn write_mix(
     }
     ensure!(
         entries.len() <= u16::MAX as usize,
-        "额外 MIX 合并超过 65535 个文件"
+        tr!(assets.combined_mix_archives_exceed_65_535)
     );
     let bytes = entries
         .values()
         .map(|(_, size)| u64::from(*size))
         .sum::<u64>();
-    ensure!(bytes <= u32::MAX as u64, "额外 MIX 超过 4 GiB");
+    ensure!(
+        bytes <= u32::MAX as u64,
+        tr!(assets.additional_mix_archive_exceeds_4_gi)
+    );
     let mut file = BufWriter::new(fs::File::create(path)?);
     if entries.is_empty() {
         file.write_all(&[0; 4])?;
@@ -878,7 +917,11 @@ pub fn write_mix(
     }
     for (id, (index, _)) in entries {
         ensure!(!cancelled(), "resource load cancelled");
-        file.write_all(archives[index].get_by_id(id).context("MIX 条目不可读")?)?;
+        file.write_all(
+            archives[index]
+                .get_by_id(id)
+                .context(tr!(assets.cannot_read_mix_entry))?,
+        )?;
     }
     file.flush()?;
     Ok(())
@@ -893,20 +936,23 @@ fn write_mix_files(
     for (name, source) in files {
         ensure!(!cancelled(), "resource load cancelled");
         let size = u32::try_from(fs::metadata(source)?.len())
-            .with_context(|| format!("MIX 条目过大：{}", source.display()))?;
+            .with_context(|| tr!(assets.mix_entry_too_large_path, path = source.display()))?;
         entries
             .entry(vera20k_core::assets::mix_hash::mix_hash(name))
             .or_insert((source, size));
     }
     ensure!(
         entries.len() <= u16::MAX as usize,
-        "地形素材 MIX 超过 65535 个文件"
+        tr!(assets.terrain_mix_archive_exceeds_65_535)
     );
     let bytes = entries
         .values()
         .map(|(_, size)| u64::from(*size))
         .sum::<u64>();
-    ensure!(bytes <= u32::MAX as u64, "地形素材 MIX 超过 4 GiB");
+    ensure!(
+        bytes <= u32::MAX as u64,
+        tr!(assets.terrain_mix_archive_exceeds_4_gi)
+    );
     let mut file = BufWriter::new(fs::File::create(path)?);
     if entries.is_empty() {
         file.write_all(&[0; 4])?;
@@ -936,8 +982,10 @@ fn write_mix_files(
         }
         ensure!(
             written == *expected_size,
-            "素材在装配时发生变化：{}",
-            source.display()
+            tr!(
+                assets.asset_changed_during_assembly_path,
+                path = source.display()
+            )
         );
     }
     file.flush()?;

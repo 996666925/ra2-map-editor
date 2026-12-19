@@ -42,7 +42,7 @@ pub(super) fn decode(
         rgba.len() == picture.rgba_bytes,
         "GLB sidecar decoder/RGBA size mismatch"
     );
-    budget.charge(picture.rgba_bytes, "GLB retained sidecar pixels")?;
+    budget.charge(picture.rgba_bytes, tr!(model.budget_glb_sidecar_pixels))?;
     Ok(ModelImage {
         width: header.width,
         height: header.height,
@@ -77,7 +77,7 @@ fn isolated(
     let open_extra = picture_session::open_host_bytes(bytes.len(), worker_limits)?
         .checked_sub(bytes.len())
         .context("GLB sidecar Open accounting underflow")?;
-    budget.check_phase(open_extra, "GLB sidecar isolated Open peak")?;
+    budget.check_phase(open_extra, tr!(model.budget_glb_sidecar_open))?;
     check(cancelled)?;
     let mut session = factory
         .open(bytes, None, worker_limits, cancelled)
@@ -93,7 +93,7 @@ fn isolated(
     let sample_extra = picture_session::sample_host_bytes(bytes.len(), rgba_bytes)?
         .checked_sub(bytes.len())
         .context("GLB sidecar Sample accounting underflow")?;
-    budget.check_phase(sample_extra, "GLB sidecar isolated Sample peak")?;
+    budget.check_phase(sample_extra, tr!(model.budget_glb_sidecar_sample))?;
     check(cancelled)?;
     // Match locked ModelImage: only the first composed frame is retained.
     // Normals/mask sidecars are independent Color samples, not Picture masks.
@@ -106,7 +106,7 @@ fn isolated(
     );
     check(cancelled)?;
     drop(session);
-    budget.charge(rgba_bytes, "GLB retained sidecar pixels")?;
+    budget.charge(rgba_bytes, tr!(model.budget_glb_sidecar_pixels))?;
     Ok(ModelImage {
         width: header.size[0],
         height: header.size[1],

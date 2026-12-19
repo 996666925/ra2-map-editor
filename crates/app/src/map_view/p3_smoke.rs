@@ -185,7 +185,8 @@ pub(super) fn check(
                 .section_or_empty(id)
                 .read_bool("Wall", false)
         })
-        .context("缺少墙体")? as u8;
+        .context("缺少墙体")?
+        .try_into()?;
     editor.tool = Tool::Overlay;
     editor.radius = 1;
     editor.overlay_frame = 0;

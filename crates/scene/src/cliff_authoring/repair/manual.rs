@@ -156,21 +156,23 @@ pub(super) fn repair(
             let old = value(doc, scene, at);
             ensure!(
                 old == v || !protected(scene, old),
-                "{},{} 有坡道或桥头占用，未修改悬崖",
-                at[0],
-                at[1]
+                tr!(
+                    landscape.ramp_bridgehead_occupies_x_y_cliff,
+                    x = at[0],
+                    y = at[1]
+                )
             );
             ensure!(
                 owned.contains(&at) || cliff(scene, old, at).is_none(),
-                "{},{} 有其他悬崖模板，未修改悬崖",
-                at[0],
-                at[1]
+                tr!(landscape.cliff_occupied_no_change, x = at[0], y = at[1])
             );
             ensure!(
                 plan.edits.get(&at).is_none_or(|&old| old == v),
-                "修补模板在 {},{} 冲突",
-                at[0],
-                at[1]
+                tr!(
+                    landscape.repair_templates_conflict_x_y,
+                    x = at[0],
+                    y = at[1]
+                )
             );
         }
         cliff_tools::validate(doc, scene, &edits, base, true)?;

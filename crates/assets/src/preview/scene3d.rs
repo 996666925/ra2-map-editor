@@ -1,5 +1,6 @@
 //! Immutable, renderer-independent geometry snapshot for the resource workbench.
 //! VXL geometry and raw GLB payloads share metadata and Z-up world framing.
+use ra2_map_i18n::Message;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
@@ -63,7 +64,7 @@ pub struct Scene3d {
     /// Excludes decoded images, parser peak and GPU allocations.
     pub geometry_bytes: usize,
     pub dependencies: Vec<Dependency3d>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Message>,
 }
 
 /// One VXL/HVA pair retained by the production Rules asset binding.

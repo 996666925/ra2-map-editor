@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn campaign_warnings_follow_the_ui_language_but_export_stable_text() {
+    let warning = Warning::OneTimeOnly {
+        file: "测试{file}.map".into(),
+    };
+    let original = warning.message();
+    assert_eq!(
+        original,
+        "测试{file}.map OneTimeOnly 会返回主界面，不进入下一关"
+    );
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
+    assert_eq!(serde_json::to_value(&warning).unwrap(), original);
+    assert_eq!(
+        warning.message(),
+        "测试{file}.map: OneTimeOnly returns to the main menu instead of continuing to the next mission"
+    );
+}
+
+#[test]
 fn checked_project_save_refuses_changed_or_newly_created_target_without_residue() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("campaign.json");
@@ -366,7 +384,7 @@ fn movie_audit_matches_engine_catalog_presence_not_decode_validation() {
             report
                 .warnings
                 .iter()
-                .any(|warning| warning == MOVIE_PRESENCE_WARNING)
+                .any(|warning| matches!(warning, Warning::MoviePresence))
         );
     }
 }
@@ -400,7 +418,7 @@ fn movie_audit_package_webm_overrides_base_case_insensitively_and_keeps_bik() {
         report
             .warnings
             .iter()
-            .filter(|warning| warning.as_str() == MOVIE_PRESENCE_WARNING)
+            .filter(|warning| matches!(warning, Warning::MoviePresence))
             .count(),
         1
     );

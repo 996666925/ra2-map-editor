@@ -321,7 +321,12 @@ fn enqueue_failure_after_clock_snapshot_is_an_audio_error_and_preserves_picture(
     view.output.as_ref().unwrap().finish();
     view.chunks.push_back(pcm_chunk(100));
     view.feed_audio(&ctx).unwrap();
-    assert!(view.audio_error.as_ref().unwrap().contains("already ended"));
+    assert!(
+        view.audio_error
+            .as_ref()
+            .unwrap()
+            .contains(tr!(media.movie_audio_ended))
+    );
     assert!(view.output.is_none());
     assert!(view.chunks.is_empty());
     assert!(!view.failed);
@@ -458,7 +463,10 @@ fn entering_object_mode_by_widget_revokes_browser_video_and_queued_audio_owner()
     // Playback now repaints independently; do not wait for UI quiescence.
     harness.run_steps(2);
     harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, tr!("步兵动作"))
+        .get_by_role_and_label(
+            egui::accesskit::Role::Button,
+            tr!(object_preview.infantry_actions),
+        )
         .click();
     harness.run_steps(2);
     let browser = harness.state();
@@ -516,7 +524,7 @@ fn actor_picture_failure_is_polled_by_browser_and_can_seek_again() {
             .error
             .as_ref()
             .unwrap()
-            .contains("texture dimensions")
+            .contains(tr!(media.movie_exceeds_device_texture_dimensions))
     );
     {
         let view = browser.video_view.as_ref().unwrap().state();
@@ -570,10 +578,10 @@ fn paused_video_widgets_step_back_and_stop_through_production_transport() {
     settle_handle(harness.state().video_view.as_ref().unwrap(), &ctx);
     harness.run();
     for (label, expected) in [
-        (tr!("下一帧"), 1),
-        (tr!("下一帧"), 2),
-        (tr!("上一帧"), 1),
-        (tr!("停止"), 0),
+        (tr!(common.next_frame), 1),
+        (tr!(common.next_frame), 2),
+        (tr!(common.previous_frame), 1),
+        (tr!(media.stop), 0),
     ] {
         let button = harness.get_by_role_and_label(egui::accesskit::Role::Button, label);
         assert!(harness.ctx.content_rect().contains_rect(button.rect()));
@@ -973,14 +981,14 @@ fn device_failure_button_rebuilds_autonomous_transport_without_reusing_generatio
                         harness.run_steps(2);
                         let button = harness.get_by_role_and_label(
                             egui::accesskit::Role::Button,
-                            tr!("重试音频设备"),
+                            tr!(media.retry_audio_device),
                         );
                         button.scroll_to_me();
                         harness.run_steps(2);
                         harness
                             .get_by_role_and_label(
                                 egui::accesskit::Role::Button,
-                                tr!("重试音频设备"),
+                                tr!(media.retry_audio_device),
                             )
                             .click();
                         harness.run_steps(2);
@@ -1013,17 +1021,27 @@ fn device_failure_button_rebuilds_autonomous_transport_without_reusing_generatio
                             }
                         }
                         assert!(harness.state().error.is_none());
-                        assert!(harness.query_by_label(tr!("重试音频设备")).is_none());
+                        assert!(
+                            harness
+                                .query_by_label(tr!(media.retry_audio_device))
+                                .is_none()
+                        );
 
                         if was_playing {
                             // Pause through the production widget; runtime's
                             // test backend keeps any intervening pump device-free.
                             harness
-                                .get_by_role_and_label(egui::accesskit::Role::Button, tr!("暂停"))
+                                .get_by_role_and_label(
+                                    egui::accesskit::Role::Button,
+                                    tr!(common.pause),
+                                )
                                 .scroll_to_me();
                             harness.run_steps(2);
                             harness
-                                .get_by_role_and_label(egui::accesskit::Role::Button, tr!("暂停"))
+                                .get_by_role_and_label(
+                                    egui::accesskit::Role::Button,
+                                    tr!(common.pause),
+                                )
                                 .click();
                             harness.run_steps(2);
                         }

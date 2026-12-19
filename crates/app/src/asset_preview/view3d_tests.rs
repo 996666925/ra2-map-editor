@@ -375,7 +375,7 @@ fn hva_playback_advances_locally_and_ui_pause_and_hidden_tab_hook_stop_it() {
         .unwrap()
         .scene
         .clone();
-    harness.get_by_label(tr!("播放")).click();
+    harness.get_by_label(tr!(common.play)).click();
     harness.run();
     assert!(harness.state().browser.playing);
     harness.state_mut().browser.presented_at = Instant::now() - Duration::from_secs(2);
@@ -386,13 +386,13 @@ fn hva_playback_advances_locally_and_ui_pause_and_hidden_tab_hook_stop_it() {
         &scene,
         &harness.state().browser.view3d.as_ref().unwrap().scene
     ));
-    harness.get_by_label(tr!("暂停")).click();
+    harness.get_by_label(tr!(common.pause)).click();
     harness.run();
     assert!(!harness.state().browser.playing);
     harness.state_mut().browser.presented_at = Instant::now() - Duration::from_secs(2);
     harness.run();
     assert_eq!(harness.state().browser.view3d.as_ref().unwrap().frame, 1);
-    harness.get_by_label(tr!("播放")).click();
+    harness.get_by_label(tr!(common.play)).click();
     harness.run();
     assert!(harness.state().browser.playing);
     // EditorApp calls this exact boundary when the browser tab is hidden.
@@ -421,9 +421,9 @@ fn viewport_controls_change_local_style_projection_and_frame_without_worker_relo
         .scene
         .clone();
     for (label, style) in [
-        (tr!("无光照"), Style3d::Unlit),
-        (tr!("几何法线"), Style3d::Normals),
-        (tr!("工作室"), Style3d::Studio),
+        (tr!(model.unlit), Style3d::Unlit),
+        (tr!(model.geometry_normals), Style3d::Normals),
+        (tr!(model.studio), Style3d::Studio),
     ] {
         harness.get_by_label(label).click();
         harness.run();
@@ -432,7 +432,7 @@ fn viewport_controls_change_local_style_projection_and_frame_without_worker_relo
             style
         );
     }
-    harness.get_by_label(tr!("正交")).click();
+    harness.get_by_label(tr!(model.orthographic)).click();
     harness.run();
     assert_eq!(
         harness
@@ -445,7 +445,7 @@ fn viewport_controls_change_local_style_projection_and_frame_without_worker_relo
             .projection(),
         Projection::Orthographic
     );
-    harness.get_by_label(tr!("透视")).click();
+    harness.get_by_label(tr!(model.perspective)).click();
     harness.run();
     assert_eq!(
         harness
@@ -458,26 +458,30 @@ fn viewport_controls_change_local_style_projection_and_frame_without_worker_relo
             .projection(),
         Projection::Perspective
     );
-    harness.get_by_label(tr!("下一帧")).click();
+    harness.get_by_label(tr!(common.next_frame)).click();
     harness.run();
     assert_eq!(harness.state().browser.view3d.as_ref().unwrap().frame, 1);
-    harness.get_by_label(tr!("上一帧")).click();
+    harness.get_by_label(tr!(common.previous_frame)).click();
     harness.run();
     assert_eq!(harness.state().browser.view3d.as_ref().unwrap().frame, 0);
     // Secondary overlays are grouped with background/presets. Open the
     // section, then scroll to the real toggle before sending its input.
-    harness.get_by_label(tr!("相机预设与背景")).scroll_to_me();
+    harness
+        .get_by_label(tr!(model.camera_presets_background))
+        .scroll_to_me();
     harness.run();
-    harness.get_by_label(tr!("相机预设与背景")).click();
+    harness
+        .get_by_label(tr!(model.camera_presets_background))
+        .click();
     harness.run();
-    harness.get_by_label(tr!("地面网格")).scroll_to_me();
+    harness.get_by_label(tr!(model.ground_grid)).scroll_to_me();
     harness.run();
-    harness.get_by_label(tr!("地面网格")).click();
+    harness.get_by_label(tr!(model.ground_grid)).click();
     harness.run();
     assert!(!harness.state().browser.view3d.as_ref().unwrap().grid);
-    harness.get_by_label(tr!("坐标轴")).scroll_to_me();
+    harness.get_by_label(tr!(model.axes)).scroll_to_me();
     harness.run();
-    harness.get_by_label(tr!("坐标轴")).click();
+    harness.get_by_label(tr!(model.axes)).click();
     harness.run();
     assert!(!harness.state().browser.view3d.as_ref().unwrap().axes);
     assert!(harness.state().browser.request_id.is_none());
@@ -499,22 +503,25 @@ fn compact_3d_controls_keep_a_canvas_in_both_languages_without_a_gpu_renderer() 
         let mut harness = model_harness(&fixture, size);
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
         for label in [
-            tr!("打开资源"),
-            tr!("无光照"),
-            tr!("几何法线"),
-            tr!("透视"),
-            tr!("正交"),
-            tr!("适应视图"),
-            tr!("重置镜头"),
-            tr!("上一帧"),
-            tr!("下一帧"),
-            tr!("播放"),
+            tr!(preview.open_asset),
+            tr!(model.unlit),
+            tr!(model.geometry_normals),
+            tr!(model.perspective),
+            tr!(model.orthographic),
+            tr!(common.fit_view),
+            tr!(model.reset_camera),
+            tr!(common.previous_frame),
+            tr!(common.next_frame),
+            tr!(common.play),
         ] {
             let rect = harness.get_by_label(label).rect();
             assert!(bounds.contains_rect(rect), "{language:?}: {label} {rect:?}");
         }
         assert_usable_canvas(&harness, size);
-        assert!(paints_text(&harness, tr!("三维视口尚未连接 GPU")));
+        assert!(paints_text(
+            &harness,
+            tr!(model.value_3d_viewport_not_connected_gpu)
+        ));
         assert!(
             !harness
                 .output()
@@ -524,18 +531,25 @@ fn compact_3d_controls_keep_a_canvas_in_both_languages_without_a_gpu_renderer() 
         );
         // Expanded metadata and a large error remain in the inspector's scroll
         // area rather than displacing the lower viewport beyond the window.
-        harness.get_by_label(tr!("模型来源与诊断")).scroll_to_me();
+        harness
+            .get_by_label(tr!(model.model_sources_diagnostics))
+            .scroll_to_me();
         harness.run();
-        harness.get_by_label(tr!("模型来源与诊断")).click();
+        harness
+            .get_by_label(tr!(model.model_sources_diagnostics))
+            .click();
         harness.run();
         harness.state_mut().browser.error = Some("Long 3D decoder diagnostic\n".repeat(30));
         harness.run();
         assert_usable_canvas(&harness, size);
         assert!(harness.state().browser.renderer3d.is_none());
-        assert!(paints_text(&harness, tr!("三维视口尚未连接 GPU")));
+        assert!(paints_text(
+            &harness,
+            tr!(model.value_3d_viewport_not_connected_gpu)
+        ));
         // Playback is outside the diagnostic scroller, so even expanded
         // metadata and multiline errors cannot conceal the actual input hit.
-        harness.get_by_label(tr!("下一帧")).click();
+        harness.get_by_label(tr!(common.next_frame)).click();
         harness.run();
         assert_eq!(harness.state().browser.view3d.as_ref().unwrap().frame, 1);
     }
@@ -555,7 +569,9 @@ fn hiding_every_part_paints_an_empty_state_and_restoring_a_part_recovers_the_can
         .unwrap()
         .scene
         .clone();
-    harness.get_by_label(tr!("部件与检查光照")).click();
+    harness
+        .get_by_label(tr!(model.parts_inspection_lighting))
+        .click();
     harness.run();
     // The tiny companion fixtures all have a limb called body; disambiguate
     // checkbox nodes with the query-all API rather than altering production names.
@@ -582,9 +598,9 @@ fn hiding_every_part_paints_an_empty_state_and_restoring_a_part_recovers_the_can
             .iter()
             .all(|visible| !visible)
     );
-    assert!(paints_text(&harness, tr!("没有可见的几何部件")));
+    assert!(paints_text(&harness, tr!(model.no_visible_geometry_parts)));
     assert!(
-        !paints_text(&harness, tr!("三维视口尚未连接 GPU")),
+        !paints_text(&harness, tr!(model.value_3d_viewport_not_connected_gpu)),
         "empty geometry takes precedence over GPU status"
     );
     assert_usable_canvas(&harness, [1200., 1000.]);
@@ -597,8 +613,11 @@ fn hiding_every_part_paints_an_empty_state_and_restoring_a_part_recovers_the_can
     harness.get_all_by_label(&label).next().unwrap().click();
     harness.run();
     assert!(harness.state().browser.view3d.as_ref().unwrap().visible[0]);
-    assert!(!paints_text(&harness, tr!("没有可见的几何部件")));
-    assert!(paints_text(&harness, tr!("三维视口尚未连接 GPU")));
+    assert!(!paints_text(&harness, tr!(model.no_visible_geometry_parts)));
+    assert!(paints_text(
+        &harness,
+        tr!(model.value_3d_viewport_not_connected_gpu)
+    ));
     assert!(harness.state().browser.request_id.is_none());
     assert!(Arc::ptr_eq(
         &scene,
@@ -622,10 +641,12 @@ fn toggling_same_name_companions_reloads_real_geometry_without_retaining_old_par
             .len(),
         3
     );
-    harness.get_by_label(tr!("模型依赖")).click();
+    harness.get_by_label(tr!(model.model_dependencies)).click();
     harness.run();
     for (enabled, expected_parts) in [(false, 1), (true, 3)] {
-        harness.get_by_label(tr!("关联同名炮塔与炮管")).click();
+        harness
+            .get_by_label(tr!(model.attach_same_name_turret_barrel))
+            .click();
         harness.step();
         assert_eq!(harness.state().browser.options3d.companions, enabled);
         finish_ui_preview_request(&mut harness);
@@ -668,13 +689,13 @@ fn hidden_parts_cancel_pending_export_instead_of_capturing_when_restored() {
     assert!(!browser.exporter.busy());
     assert_eq!(
         browser.export_status.as_deref(),
-        Some(tr!("没有可见几何，无法导出三维视图。"))
+        Some(tr!(model.no_visible_geometry_cannot_export_3d))
     );
     // Status is above the canvas, so it must be painted on the following pass.
     harness.run();
     assert!(paints_text(
         &harness,
-        tr!("没有可见几何，无法导出三维视图。")
+        tr!(model.no_visible_geometry_cannot_export_3d)
     ));
     harness.state_mut().browser.view3d.as_mut().unwrap().visible[0] = true;
     harness.run();
@@ -721,15 +742,19 @@ fn background_buttons_switch_dark_light_and_transparent_with_optional_checkerboa
         harness.state().browser.view3d.as_ref().unwrap().background,
         [0.055, 0.065, 0.08, 1.]
     );
-    harness.get_by_label(tr!("相机预设与背景")).scroll_to_me();
+    harness
+        .get_by_label(tr!(model.camera_presets_background))
+        .scroll_to_me();
     harness.run();
-    harness.get_by_label(tr!("相机预设与背景")).click();
+    harness
+        .get_by_label(tr!(model.camera_presets_background))
+        .click();
     harness.run();
     for (label, expected) in [
-        (tr!("浅色"), [0.85, 0.87, 0.9, 1.]),
-        (tr!("透明"), [0.; 4]),
-        (tr!("深色"), [0.055, 0.065, 0.08, 1.]),
-        (tr!("透明"), [0.; 4]),
+        (tr!(model.light), [0.85, 0.87, 0.9, 1.]),
+        (tr!(model.transparent), [0.; 4]),
+        (tr!(model.dark), [0.055, 0.065, 0.08, 1.]),
+        (tr!(model.transparent), [0.; 4]),
     ] {
         harness.get_by_label(label).click();
         harness.run();
@@ -856,9 +881,9 @@ fn assert_animation_fitted(browser: &Browser) {
 fn frame_switches_keep_camera_stable_and_fit_every_hva_pose_in_both_projections() {
     let fixture = model_fixture();
     let mut harness = model_harness(&fixture, [1200., 1000.]);
-    for projection in [tr!("透视"), tr!("正交")] {
+    for projection in [tr!(model.perspective), tr!(model.orthographic)] {
         harness.get_by_label(projection).click();
-        harness.get_by_label(tr!("适应视图")).click();
+        harness.get_by_label(tr!(common.fit_view)).click();
         harness.run();
         assert_animation_fitted(&harness.state().browser);
         let initial = harness
@@ -870,7 +895,7 @@ fn frame_switches_keep_camera_stable_and_fit_every_hva_pose_in_both_projections(
             .camera
             .clone();
         let first_pose_bounds = harness.state().browser.view3d.as_ref().unwrap().bounds();
-        harness.get_by_label(tr!("下一帧")).click();
+        harness.get_by_label(tr!(common.next_frame)).click();
         harness.run();
         let browser = &harness.state().browser;
         assert_eq!(browser.view3d.as_ref().unwrap().frame, 1);
@@ -881,7 +906,7 @@ fn frame_switches_keep_camera_stable_and_fit_every_hva_pose_in_both_projections(
         );
         assert_eq!(browser.view3d.as_ref().unwrap().camera, initial);
         assert_animation_fitted(browser);
-        harness.get_by_label(tr!("上一帧")).click();
+        harness.get_by_label(tr!(common.previous_frame)).click();
         harness.run();
         assert_eq!(
             harness.state().browser.view3d.as_ref().unwrap().camera,
@@ -925,7 +950,9 @@ fn auto_fit_refreshes_when_articulation_or_visible_parts_change_without_a_fit_cl
         articulated, initial,
         "articulated fixture must change its fit envelope"
     );
-    harness.get_by_label(tr!("部件与检查光照")).click();
+    harness
+        .get_by_label(tr!(model.parts_inspection_lighting))
+        .click();
     harness.run();
     let part = &harness.state().browser.view3d.as_ref().unwrap().scene.parts[0];
     let label = part.name.clone();
@@ -1596,9 +1623,9 @@ fn pointer_orbit_pan_wheel_and_dpi_resize_preserve_scene_and_use_sane_zoom_steps
         zoom,
         "manual camera survives DPI/resize"
     );
-    harness.get_by_label(tr!("适应视图")).scroll_to_me();
+    harness.get_by_label(tr!(common.fit_view)).scroll_to_me();
     harness.run();
-    harness.get_by_label(tr!("适应视图")).click();
+    harness.get_by_label(tr!(common.fit_view)).click();
     harness.run();
     assert_animation_fitted(&harness.state().browser);
     harness.set_size(egui::vec2(1280., 800.));

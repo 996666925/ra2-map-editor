@@ -31,7 +31,7 @@ pub(crate) fn brush_visit(
             ensure!(
                 (0..i32::from(MAX_CELL_SIDE)).contains(&x)
                     && (0..i32::from(MAX_CELL_SIDE)).contains(&y),
-                "对象占地超出固定网格"
+                tr!(editing.object_footprint_extends_beyond_grid)
             );
             Ok([x as u16, y as u16])
         })
@@ -105,7 +105,7 @@ fn place(
         // Terrain coordinates are INI keys: overlap must never replace a tree.
         ensure!(
             settings.section != "Terrain" || !occupancy.has_tree(at),
-            "每格只能保存一条地形对象记录，请先移动或删除原对象"
+            tr!(editing.each_cell_hold_one_terrain_object)
         );
         let id = doc.add_record(&settings.section, at, &settings.owner, &settings.type_id)?;
         let mut record = doc.record(id).unwrap().clone();
@@ -139,7 +139,7 @@ impl Editor {
                 .get(&self.section)
                 .is_some_and(|types| types.contains(&self.type_id))
             {
-                self.status = "对象类型不在当前 rulesmd.ini 注册表中".into();
+                self.status = tr!(editing.object_type_not_registered_current_rulesmd).into();
                 return true;
             }
             self.gesture.feedback.clear();
@@ -253,10 +253,10 @@ impl Editor {
                 g.last = None;
             }
         }
-        self.status = format!(
-            "对象连刷 · {} 个 · 跳过 {} 处；松手提交，Esc / 右键取消",
-            g.created.len(),
-            g.skipped
+        self.status = tr!(
+            editing.painting_objects_placed_count_skipped,
+            count = g.created.len(),
+            skipped = g.skipped
         );
         if release || !down {
             let g = self.gesture.object_brush.gesture.take().unwrap();
@@ -279,17 +279,21 @@ impl Editor {
                 }
             }
             self.gesture.pending_symmetry = None;
-            self.commit(scene, "刷对象");
+            self.commit(scene, crate::i18n::source!(editing.paint_objects));
             if let Some(id) = g.selected {
                 self.select(Some(id));
             }
             self.status = if g.created.is_empty() {
                 g.error.map_or_else(
-                    || "本笔未放置对象".into(),
-                    |e| format!("本笔未放置对象：{e}"),
+                    || tr!(editing.no_objects_placed_stroke).into(),
+                    |e| tr!(editing.no_objects_placed_stroke_error, error = e),
                 )
             } else {
-                format!("刷对象 · {} 个 · 跳过 {} 处", g.created.len(), g.skipped)
+                tr!(
+                    editing.paint_objects_placed_count_skipped_skipped,
+                    count = g.created.len(),
+                    skipped = g.skipped
+                )
             };
         } else if changed {
             self.cache(scene);

@@ -1,5 +1,6 @@
 //! Identity and exit state for a child created by the editor.
 use anyhow::{Result, ensure};
+use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, process::Child};
 
@@ -79,7 +80,7 @@ impl Runtime {
     pub fn stop(&mut self, child: &mut impl TrackedProcess) -> Result<()> {
         ensure!(
             child.process_id() == self.pid && child.created_filetime()? == self.created_filetime,
-            "Playtest process identity changed"
+            tr!(playtest.playtest_process_identity_changed)
         );
         self.observe(child);
         if self.phase != "exited" {
@@ -104,8 +105,10 @@ fn creation_time_handle(handle: std::os::windows::io::RawHandle) -> Result<Optio
     let ok = unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) };
     ensure!(
         ok != 0,
-        "Read playtest process creation time: {}",
-        std::io::Error::last_os_error()
+        tr!(
+            playtest.read_playtest_process_creation_time_error,
+            error = std::io::Error::last_os_error()
+        )
     );
     Ok(Some(
         (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime),
@@ -150,11 +153,11 @@ impl RecoveredProcess {
         };
         ensure!(
             runtime.pid > 0 && runtime.created_filetime.is_some(),
-            "Recovery requires the exact PID and creation time"
+            tr!(playtest.recovery_requires_exact_pid_creation_time)
         );
         ensure!(
             runtime.engine_path.is_absolute(),
-            "Recovery requires an absolute game executable path"
+            tr!(playtest.recovery_requires_absolute_game_executable)
         );
         let mut can_stop = true;
         let rights = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
@@ -173,7 +176,7 @@ impl RecoveredProcess {
         let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
         ensure!(
             creation_time_handle(handle.as_raw_handle())? == runtime.created_filetime,
-            "Recovered PID belongs to a different process creation time"
+            tr!(playtest.recovered_pid_belongs_different_process)
         );
         let mut buffer = vec![0u16; 32768];
         let mut size = buffer.len() as u32;
@@ -182,14 +185,16 @@ impl RecoveredProcess {
         };
         ensure!(
             ok != 0,
-            "Read recovered executable path: {}",
-            std::io::Error::last_os_error()
+            tr!(
+                playtest.read_recovered_executable_path_error,
+                error = std::io::Error::last_os_error()
+            )
         );
         use std::os::windows::ffi::OsStringExt;
         let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..size as usize]));
         ensure!(
             image_identity(&path) == image_identity(&runtime.engine_path),
-            "Recovered process executable path differs"
+            tr!(playtest.recovered_process_executable_path_differs)
         );
         let mut process = Self {
             handle,
@@ -236,7 +241,7 @@ impl TrackedProcess for RecoveredProcess {
         if !self.can_stop {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                "Recovered process handle does not allow stopping",
+                tr!(playtest.recovered_process_handle_does_not_allow),
             ));
         }
         if unsafe {

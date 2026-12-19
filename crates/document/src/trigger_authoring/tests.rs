@@ -1,14 +1,62 @@
 use super::*;
 
 #[test]
+fn invalid_reference_ids_report_the_localized_field_name() {
+    let doc = crate::test_support::document();
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
+    let message = existing_id(&doc, Kind::Trigger, "invalid,id").unwrap_err();
+    assert_eq!(
+        message.to_string(),
+        "Trigger cannot be empty or contain commas, semicolons, or control characters."
+    );
+}
+
+fn seed_reinforcement_team(doc: &mut MapDocument) {
+    super::super::create(doc, Kind::TaskForce, "TESTTF", "Neutral", None).unwrap();
+    super::super::create(doc, Kind::Script, "TESTSC", "Neutral", None).unwrap();
+    super::super::create(doc, Kind::Team, "TESTTM", "Neutral", None).unwrap();
+    doc.commit("seed");
+}
+
+#[test]
+fn template_names_in_triggers_and_tags_are_independent_of_ui_language() {
+    use ra2_map_i18n::{Language, enter, text};
+
+    let generate = |language| {
+        let _language = enter(language);
+        let mut doc = crate::test_support::document();
+        seed_reinforcement_team(&mut doc);
+        for (template, name) in [
+            (Template::Empty, "空白触发器"),
+            (Template::TimedVictory, "定时胜利"),
+            (Template::Reinforcement, "定时增援"),
+            (Template::EnterCell, "进入区域"),
+            (Template::Destroyed, "目标被摧毁"),
+            (Template::LocalVariable, "局部变量条件"),
+        ] {
+            let id = create(&mut doc, template).unwrap();
+            let tags = tags(&doc, &id);
+            assert_eq!(tags.len(), 1);
+            assert_eq!(csv(&doc.ini_text("Triggers", &id))[2], name);
+            assert_eq!(doc.ini_text("Tags", &tags[0]), format!("0,{name},{id}"));
+        }
+        (
+            text(Template::Empty.label()),
+            doc.snapshot().bytes().unwrap(),
+        )
+    };
+    let (zh_label, zh_map) = generate(Language::Chinese);
+    let (en_label, en_map) = generate(Language::English);
+    assert_ne!(zh_label, en_label);
+    assert_eq!(zh_map, en_map);
+}
+
+#[test]
 fn templates_create_complete_graphs_and_roundtrip_with_history() {
     for template in Template::ALL {
         let mut doc = crate::test_support::document();
         if template == Template::Reinforcement {
-            super::super::create(&mut doc, Kind::TaskForce, "TESTTF", "Neutral", None).unwrap();
-            super::super::create(&mut doc, Kind::Script, "TESTSC", "Neutral", None).unwrap();
-            super::super::create(&mut doc, Kind::Team, "TESTTM", "Neutral", None).unwrap();
-            doc.commit("seed");
+            seed_reinforcement_team(&mut doc);
         }
         let before = doc.snapshot().bytes().unwrap();
         let id = create(&mut doc, template).unwrap();

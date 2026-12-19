@@ -1,7 +1,7 @@
 //! Agent authoring through the editor's document transactions and placement tools.
 use crate::Editor;
 use anyhow::{Context, Result, bail, ensure};
-use ra2_map_document::document::{Cell, MapDocument, Record, Target, Value};
+use ra2_map_document::document::{Cell, HistoryName, MapDocument, Record, Target, Value};
 use ra2_map_mcp::{Call, Create, Mode, Operation, Revise, Scope, failure, identity};
 use ra2_map_scene::{fill_tools, map::MapScene, placement, terrain_tools};
 use serde_json::{Value as Json, json};
@@ -14,6 +14,10 @@ const MAX_CONTEXTS: usize = 48;
 const REQUESTS_PER_CLIENT: usize = 512;
 const MAX_RECEIPT_BYTES: usize = 64 * 1024 * 1024;
 const CLIENT_QUOTAS: usize = 8;
+const DEFAULT_EDIT_NAME: HistoryName = HistoryName::Localized {
+    raw: "Agent map edit",
+    source: crate::i18n::source!(editing.agent_map_edit),
+};
 mod diagnostics;
 mod domains;
 mod mission_reuse;
@@ -58,7 +62,7 @@ struct Plan {
     results: Vec<Json>,
     tunnel_completions: Vec<crate::editing::tunnel_edit::TunnelDraftCompletion>,
     terrain_path_completions: Vec<crate::editing::TerrainPathCompletion>,
-    label: String,
+    label: HistoryName,
 }
 struct Receipt {
     client: String,
@@ -1149,7 +1153,10 @@ impl Agent {
                     results: Vec::new(),
                     tunnel_completions: Vec::new(),
                     terrain_path_completions: Vec::new(),
-                    label: request.label.unwrap_or_else(|| "Agent map edit".into()),
+                    label: request
+                        .label
+                        .map(HistoryName::Verbatim)
+                        .unwrap_or(DEFAULT_EDIT_NAME),
                 };
                 self.finish(plan, request.mode, &request.request_id, editor, scene)
             }
@@ -1487,9 +1494,11 @@ impl Agent {
             results,
             tunnel_completions,
             terrain_path_completions,
-            label: request
-                .label
-                .unwrap_or_else(|| format!("Agent {}", call.tool)),
+            label: HistoryName::Verbatim(
+                request
+                    .label
+                    .unwrap_or_else(|| format!("Agent {}", call.tool)),
+            ),
         };
         self.finish(plan, request.mode, &request.request_id, editor, scene)
     }
@@ -1566,11 +1575,11 @@ impl Agent {
                 .map(|completion| completion.unchanged(editor, scene))
                 .collect::<Vec<_>>();
             let ids = if plan.terrain_path_completions.is_empty() {
-                editor.edit_document(scene, &plan.label, |document| {
+                editor.edit_document(scene, plan.label.clone(), |document| {
                     set_changes(document, &plan.changes)
                 })?
             } else {
-                editor.edit_document_with_terrain_path(scene, &plan.label, |document| {
+                editor.edit_document_with_terrain_path(scene, plan.label.clone(), |document| {
                     set_changes(document, &plan.changes)
                 })?
             };

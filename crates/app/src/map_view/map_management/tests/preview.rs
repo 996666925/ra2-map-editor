@@ -344,7 +344,7 @@ fn main_canvas_gpu_preview_uses_full_terrain_and_objects_during_map_drag() {
         assert_eq!(view.center, center);
         assert_eq!(view.zoom, zoom);
     }
-    assert_eq!(pending_requests.try_recv().unwrap().pieces.len(), 3);
+    assert_eq!(pending_requests.try_recv().unwrap().0.pieces.len(), 3);
     // A failed import must also keep the resident maps visible.
     results
         .send(Err(anyhow::anyhow!("test import failure")))
@@ -491,16 +491,16 @@ fn layer_worker_disconnect_releases_pending_and_reentry_retries_without_losing_l
     management
         .import_document("next.yrm".into(), &doc(20, 20, 0, "SNOW"))
         .unwrap();
-    management.poll_layers(&ctx, &view.directory).unwrap();
+    {
+        let _language = crate::i18n::enter(crate::i18n::Language::English);
+        management.poll_layers(&ctx, &view.directory).unwrap();
+    }
     assert!(management.layer_pending);
-    assert_eq!(
-        pending_requests
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap()
-            .pieces
-            .len(),
-        3
-    );
+    let (workspace, language) = pending_requests
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(workspace.pieces.len(), 3);
+    assert_eq!(language, crate::i18n::Language::English);
     let offsets: Vec<_> = management
         .workspace
         .as_ref()

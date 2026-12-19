@@ -5,6 +5,7 @@
 use crate::{map::MapScene, terrain_tools::value};
 use anyhow::{Context, Result, ensure};
 use ra2_map_document::document::{Cell, MapDocument, Target, TerrainValue, Value, cell_line};
+use ra2_map_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 use vera20k_core::map::theater::TileKey;
@@ -79,17 +80,17 @@ pub fn rectangle(a: Cell, b: Cell) -> BTreeSet<Cell> {
 pub fn enclose(path: &[Cell]) -> Result<BTreeSet<Cell>> {
     ensure!(
         path.len() >= 3,
-        "拖出闭合轮廓；松开时自动连接起点并填充内部"
+        tr!(landscape.drag_draw_outline_release_close_fill)
     );
     let min = [0, 1].map(|axis| path.iter().map(|p| p[axis]).min().unwrap());
     let max = [0, 1].map(|axis| path.iter().map(|p| p[axis]).max().unwrap());
     ensure!(
         max[0] > min[0] && max[1] > min[1],
-        "轮廓需要围出至少 2×2 格的区域"
+        tr!(landscape.outline_enclose_least_2_2_cells)
     );
     ensure!(
         (0..2).all(|axis| max[axis] - min[axis] <= MAX_DRAG_COORD),
-        "高台及悬崖边界超出固定格网，请留出 3 格空间"
+        tr!(landscape.plateau_cliff_edges_extend_beyond_grid)
     );
     // Use a local padded grid so the flood visits each exterior cell once.
     // The surrounding row and column remain reachable even at grid coordinate 0.
@@ -138,7 +139,10 @@ pub fn enclose(path: &[Cell]) -> Result<BTreeSet<Cell>> {
             }
         })
         .collect();
-    ensure!(has_interior, "轮廓没有围出内部区域，请扩大轮廓");
+    ensure!(
+        has_interior,
+        tr!(landscape.outline_no_interior_draw_larger_outline)
+    );
     Ok(enclosed)
 }
 
@@ -154,7 +158,7 @@ pub(crate) fn validate_polyline_coords(doc: &MapDocument, path: &[Cell]) -> Resu
 pub(super) fn validate_virtual_coords(path: &[Cell]) -> Result<()> {
     ensure!(
         path.iter().flatten().all(|&v| v <= MAX_DRAG_COORD),
-        "坐标超过地图格网"
+        tr!(document.coordinates_outside_map_grid)
     );
     Ok(())
 }
@@ -497,14 +501,20 @@ fn geometry_impl(
     };
     ensure!(
         base <= MAX_CLIFF_BASE,
-        "悬崖高差为 4 层，低地基准高度须在 0～{MAX_CLIFF_BASE} 层"
+        tr!(
+            landscape.cliffs_rise_four_levels_set_low,
+            max = MAX_CLIFF_BASE
+        )
     );
-    ensure!(!interior.is_empty(), "请先绘制高台区域");
-    let ids = scene.palette.tile_ids.context("当前环境没有地形配置")?;
+    ensure!(!interior.is_empty(), tr!(landscape.draw_plateau_area_first));
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.no_terrain_configuration_theater))?;
     let cliff_base = ids
         .cliffs
         .cliff_set
-        .context("当前环境没有标准陆地悬崖 CliffSet，无法自动围合")?;
+        .with_context(|| tr!(landscape.missing_cliff_set_for_enclosure))?;
     let min = [
         interior.iter().map(|p| p[0]).min().unwrap(),
         interior.iter().map(|p| p[1]).min().unwrap(),
@@ -513,7 +523,10 @@ fn geometry_impl(
         interior.iter().map(|p| p[0]).max().unwrap(),
         interior.iter().map(|p| p[1]).max().unwrap(),
     ];
-    ensure!(max[0] > min[0] && max[1] > min[1], "高台区域至少为 2×2 格");
+    ensure!(
+        max[0] > min[0] && max[1] > min[1],
+        tr!(landscape.plateau_cover_least_2_2_cells)
+    );
     let mut lo = (i32::from(min[0]) - 3, i32::from(min[1]) - 3);
     let mut hi = (i32::from(max[0]) + 3, i32::from(max[1]) + 3);
     if edge.is_some() {
@@ -529,7 +542,7 @@ fn geometry_impl(
                 && lo.1 >= 0
                 && hi.0 < i32::from(MAX_CELL_SIDE)
                 && hi.1 < i32::from(MAX_CELL_SIDE),
-        "高台及悬崖边界超出固定格网，请留出 3 格空间"
+        tr!(landscape.plateau_cliff_edges_extend_beyond_grid)
     );
     let mut levels = CliffGrid::new(lo, hi, base + if low_inside { 4 } else { 0 });
     // Keep neighboring elevation tiers as fixed topological walls. Their
@@ -669,23 +682,28 @@ fn geometry_impl(
         let tile = fixed_tile.unwrap_or(
             cliff_base
                 .checked_add(selected - 1)
-                .context("悬崖编号溢出")?,
+                .with_context(|| tr!(landscape.cliff_id_overflow))?,
         );
         ensure!(
             fixed_tile.is_some() || crate::coastal_cliffs::same_tileset(scene, cliff_base, tile),
-            "当前 CliffSet 缺少自动围合所需的第 {selected} 块悬崖"
+            tr!(
+                landscape.current_cliff_set_lacks_piece_selected,
+                selected = selected
+            )
         );
-        let t = scene
-            .palette
-            .templates
-            .get(&(tile, 0))
-            .with_context(|| format!("缺少悬崖模板 #{}（第 {} 块）", tile, selected))?;
+        let t = scene.palette.templates.get(&(tile, 0)).with_context(|| {
+            tr!(
+                landscape.missing_cliff_template_tile_piece_selected,
+                tile = tile,
+                selected = selected
+            )
+        })?;
         let raw = scene
             .catalog
             .raw_tiles
             .get(&tile)
             .copied()
-            .context("悬崖模板无法映射到地图编号")?;
+            .with_context(|| tr!(landscape.cliff_template_no_matching_map_id))?;
         if fixed_tile.is_none()
             && t.cells.iter().enumerate().any(|(sub, c)| {
                 c.is_some()
@@ -705,7 +723,7 @@ fn geometry_impl(
             };
             ensure!(
                 metadata.height == 0 || metadata.height == 4,
-                "当前悬崖模板不是标准 4 层高差，无法自动围合"
+                tr!(landscape.cliff_template_lacks_standard_four_level)
             );
             let point = (
                 x + sub as i32 % i32::from(t.width),
@@ -714,7 +732,7 @@ fn geometry_impl(
             let level = anchor
                 .checked_add(metadata.height)
                 .filter(|v| *v <= MAX_CLIFF_LEVEL)
-                .context("生成悬崖高度超出引擎正高度范围")?;
+                .with_context(|| tr!(landscape.generated_cliff_exceeds_engine_positive))?;
             let at = if clip {
                 let Some(at) = in_map(point.0, point.1) else {
                     // Outside subtiles affect neighboring faces but never become edits.
@@ -727,15 +745,17 @@ fn geometry_impl(
             } else {
                 let at = [point.0 as u16, point.1 as u16];
                 doc.check_cell(at).with_context(|| {
-                    format!("悬崖延伸到地图边界 {},{}，请向内移动", at[0], at[1])
+                    tr!(landscape.cliff_reaches_map_edge_x_y, x = at[0], y = at[1])
                 })?;
                 at
             };
             ensure!(
                 !stamped.contains_key(&at),
-                "轮廓过窄或拐角过密，悬崖模板在 {},{} 重叠；请加宽转角",
-                at[0],
-                at[1]
+                tr!(
+                    landscape.cliff_templates_overlap_x_y_widen,
+                    x = at[0],
+                    y = at[1]
+                )
             );
             ensure!(
                 scene.palette.images.contains_key(&TileKey {
@@ -743,7 +763,7 @@ fn geometry_impl(
                     sub_tile: sub as u8,
                     variant: 0
                 }),
-                "悬崖子块资源缺失"
+                tr!(landscape.missing_cliff_subtile_assets)
             );
             cells.push((
                 at,
@@ -758,10 +778,16 @@ fn geometry_impl(
         if clip && cells.is_empty() {
             continue;
         }
-        ensure!(!cells.is_empty(), "悬崖模板没有有效子块");
+        ensure!(
+            !cells.is_empty(),
+            tr!(landscape.cliff_template_no_valid_subtiles)
+        );
         for (at, v) in cells {
             let point = (i32::from(at[0]), i32::from(at[1]));
-            ensure!(levels.index(point).is_some(), "悬崖延伸到轮廓之外");
+            ensure!(
+                levels.index(point).is_some(),
+                tr!(landscape.cliff_extends_beyond_outline)
+            );
             levels.set(point, v.level | CliffGrid::STAMPED);
             stamped.insert(at, v);
         }
@@ -771,7 +797,10 @@ fn geometry_impl(
             base: anchor,
         });
     }
-    ensure!(clip || !cliffs.is_empty(), "未能生成悬崖边界");
+    ensure!(
+        clip || !cliffs.is_empty(),
+        tr!(landscape.could_not_generate_cliff_boundary)
+    );
     if edge.is_some() {
         return Ok(PlateauPlan {
             edits: stamped,
@@ -790,7 +819,7 @@ fn geometry_impl(
                 .get((i32::from(at[0]), i32::from(at[1])))
                 .map(|state| state & MAX_CLIFF_LEVEL)
                 == Some(base + 4),
-            "轮廓过窄，无法保留连续高台内部；请扩大区域"
+            tr!(landscape.outline_too_narrow_continuous_plateau)
         );
     }
     // Check only unprotected height discontinuities. Equal heights and
@@ -822,7 +851,7 @@ fn geometry_impl(
                     continue;
                 }
             }
-            anyhow::bail!("轮廓无法闭合，请加宽狭窄区域或转角");
+            anyhow::bail!(tr!(landscape.outline_cannot_closed_widen_narrow_sections));
         }
     }
     let interior = if low_inside {
@@ -830,7 +859,10 @@ fn geometry_impl(
             .into_iter()
             .filter(|&at| doc.contains_cell(at) && !stamped.contains_key(&at))
             .collect();
-        ensure!(!floor.is_empty(), "坑内没有可用的平地，请扩大轮廓");
+        ensure!(
+            !floor.is_empty(),
+            tr!(landscape.pit_contains_no_usable_flat_ground)
+        );
         floor
     } else if clip {
         interior
@@ -895,8 +927,14 @@ fn validate_impl(
     existing: bool,
     flatten: bool,
 ) -> Result<()> {
-    ensure!(base <= MAX_CLIFF_BASE, "低地高度超出悬崖基准范围");
-    let ids = scene.palette.tile_ids.context("当前环境没有地形配置")?;
+    ensure!(
+        base <= MAX_CLIFF_BASE,
+        tr!(landscape.low_ground_outside_valid_cliff_base)
+    );
+    let ids = scene
+        .palette
+        .tile_ids
+        .with_context(|| tr!(landscape.no_terrain_configuration_theater))?;
     let mut checked_shore = BTreeSet::new();
     for (&at, v) in edits {
         doc.check_cell(at)?;
@@ -940,17 +978,24 @@ fn validate_impl(
             }) && (morphable && geometry.is_some_and(|s| existing || s.slope == 0)
                 || cliff
                 || water),
-            "{},{} 不是同一基准高度的平坦可塑地面；请避开不兼容的悬崖、道路、水岸或坡道",
-            at[0],
-            at[1]
+            tr!(
+                landscape.terrain_x_y_flat_editable_same,
+                x = at[0],
+                y = at[1]
+            )
         );
         ensure!(
             doc.overlay(at).0 == NO_OVERLAY_ID,
-            "{},{} 有覆盖物占用，未修改高台",
-            at[0],
-            at[1]
+            tr!(
+                landscape.overlay_occupies_x_y_plateau_left,
+                x = at[0],
+                y = at[1]
+            )
         );
-        ensure!(v.level <= MAX_CLIFF_LEVEL, "高台高度超出引擎正高度范围");
+        ensure!(
+            v.level <= MAX_CLIFF_LEVEL,
+            tr!(landscape.plateau_exceeds_engine_positive_height)
+        );
         if let Some(tile) = tile.filter(|&t| crate::shore_tools::shore(scene, t))
             && old != *v
             && !checked_shore.contains(&at)
@@ -958,9 +1003,11 @@ fn validate_impl(
             for (p, expected) in crate::shore_tools::existing_shore(doc, scene, at, tile, old)? {
                 ensure!(
                     edits.get(&p).is_some_and(|&next| next != expected),
-                    "操作会切断水岸模板，请避开 {},{} 的水岸",
-                    p[0],
-                    p[1]
+                    tr!(
+                        landscape.split_shore_template_avoid_shore_x,
+                        x = p[0],
+                        y = p[1]
+                    )
                 );
                 checked_shore.insert(p);
             }
@@ -974,9 +1021,11 @@ fn validate_impl(
         for at in crate::placement::footprint(scene, record)? {
             ensure!(
                 !edits.contains_key(&at) || existing && edits[&at] == value(doc, scene, at),
-                "{},{} 有对象或建筑占地，未修改高台",
-                at[0],
-                at[1]
+                tr!(
+                    landscape.object_building_occupies_x_y_plateau,
+                    x = at[0],
+                    y = at[1]
+                )
             );
         }
     }

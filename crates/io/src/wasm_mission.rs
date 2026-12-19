@@ -3,6 +3,7 @@ use crate::editor_io::{Stamp, replace_map_with_resources};
 use anyhow::{Context, Result, anyhow, ensure};
 use ra2_map_assets::map_resources::MapResources;
 use ra2_map_document::document::{MapDocument, PreparedReplacement, Snapshot};
+use ra2_map_i18n::tr;
 use std::{
     fs,
     io::{Read, Write},
@@ -81,7 +82,7 @@ pub fn read_module(path: &Path) -> Result<Vec<u8>> {
         .read_to_end(&mut bytes)?;
     ensure!(
         bytes.len() <= pack::MAX_MODULE_BYTES,
-        "Wasm module exceeds 8 MiB"
+        tr!(common.wasm_module_exceeds_8_mib)
     );
     Ok(bytes)
 }
@@ -94,8 +95,7 @@ pub fn verify(module: &[u8]) -> Result<()> {
 pub fn verify_kind(kind: ModuleKind, module: &[u8]) -> Result<()> {
     ensure!(
         module.len() <= pack::MAX_MODULE_BYTES,
-        "{} exceeds 8 MiB",
-        kind.file_name()
+        tr!(scripting.file_exceeds_8_mib, file = kind.file_name())
     );
     match kind {
         ModuleKind::Rules => SimModule::load(module, Limits::MAP).map(|_| ()),
@@ -106,7 +106,13 @@ pub fn verify_kind(kind: ModuleKind, module: &[u8]) -> Result<()> {
         )
         .map(|_| ()),
     }
-    .map_err(|error| anyhow!("invalid {}: {error}", kind.file_name()))
+    .map_err(|error| {
+        anyhow!(tr!(
+            scripting.invalid_file_error,
+            file = kind.file_name(),
+            error = error
+        ))
+    })
 }
 
 pub fn extract(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -131,7 +137,7 @@ pub fn embed_kind(kind: ModuleKind, bytes: &[u8], module: &[u8]) -> Result<Vec<u
             .read_string("Api", "", 32);
         pack::check_api(&api)
             .map_err(anyhow::Error::msg)
-            .with_context(|| format!("embedded {} API", kind.other().file_name()))?;
+            .with_context(|| tr!(scripting.embedded_file_api, file = kind.other().file_name()))?;
     }
     let current = ini
         .section_or_empty("Basic")
@@ -185,8 +191,10 @@ pub fn embed_kind(kind: ModuleKind, bytes: &[u8], module: &[u8]) -> Result<Vec<u
     }
     ensure!(
         extract_kind(kind, &bytes)?.as_deref() == Some(module),
-        "embedded {} failed readback",
-        kind.file_name()
+        tr!(
+            scripting.embedded_file_failed_readback,
+            file = kind.file_name()
+        )
     );
     Ok(bytes)
 }
@@ -255,14 +263,17 @@ pub fn prepare_modules(
     revision: u64,
     modules: &[(ModuleKind, Option<&[u8]>)],
 ) -> Result<PreparedReplacement> {
-    ensure!(!modules.is_empty(), "No extension modules to update");
+    ensure!(
+        !modules.is_empty(),
+        tr!(scripting.no_extension_modules_update)
+    );
     let mut bytes = snapshot.bytes()?;
     for (index, (kind, module)) in modules.iter().enumerate() {
         ensure!(
             !modules[..index]
                 .iter()
                 .any(|(previous, _)| previous == kind),
-            "Duplicate extension module kind"
+            tr!(scripting.duplicate_extension_module_kind)
         );
         bytes = match module {
             Some(module) => embed_kind(*kind, &bytes, module)?,
@@ -278,7 +289,7 @@ pub fn apply(doc: &mut MapDocument, module: Option<&[u8]>) -> Result<bool> {
 
 pub fn apply_kind(kind: ModuleKind, doc: &mut MapDocument, module: Option<&[u8]>) -> Result<bool> {
     let prepared = prepare_kind(kind, doc.snapshot(), doc.edit_revision(), module)?;
-    doc.replace_prepared(prepared, "Wasm extension")
+    doc.replace_prepared(prepared, ra2_map_i18n::source!(scripting.map_extension))
 }
 
 fn write_map(input: &Path, output: &Path, bytes: &[u8], expected: Option<Stamp>) -> Result<()> {

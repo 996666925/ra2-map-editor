@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use ra2_map_assets::{assets::Install, catalog};
 pub use ra2_map_document::source::SourceMap;
 use ra2_map_document::source::{MAX_SOURCE_BYTES, MapInput};
+use ra2_map_i18n::tr;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -615,7 +616,7 @@ pub fn read_map_input(
         MapInput::Disk { path } => {
             let mut bytes = Vec::new();
             std::fs::File::open(path)
-                .with_context(|| format!("无法读取地图：{}", path.display()))?
+                .with_context(|| tr!(map.could_not_read_map_path, path = path.display()))?
                 .take((MAX_SOURCE_BYTES + 1) as u64)
                 .read_to_end(&mut bytes)?;
             (bytes, path.display().to_string())
@@ -629,17 +630,17 @@ pub fn read_map_input(
                 .find_map(|(origin, archive)| {
                     archive.get_by_name(name).map(|bytes| (origin, bytes))
                 })
-                .with_context(|| format!("归档中找不到地图：{name}"))?;
-            ensure!(bytes.len() <= MAX_SOURCE_BYTES, "地图超过 32 MiB");
+                .with_context(|| tr!(map.map_name_not_found_archive, name = name))?;
+            ensure!(bytes.len() <= MAX_SOURCE_BYTES, tr!(map.map_exceeds_32_mib));
             (bytes.to_vec(), origin.to_owned())
         }
         MapInput::Bundled { name } => {
             let bytes = vera20k_core::map::source::bundled_map_bytes(name)
-                .with_context(|| format!("找不到内置地图：{name}"))?;
+                .with_context(|| tr!(map.built_map_name_not_found, name = name))?;
             (bytes.to_vec(), "VERA20k".to_owned())
         }
     };
-    ensure!(bytes.len() <= MAX_SOURCE_BYTES, "地图超过 32 MiB");
+    ensure!(bytes.len() <= MAX_SOURCE_BYTES, tr!(map.map_exceeds_32_mib));
     crate::work::checkpoint(cancelled)?;
     Ok((bytes, origin))
 }
@@ -682,7 +683,10 @@ fn load_scene_controlled_with_sprite_mode(
         (bytes, origin, input)
     } else {
         // A bare name can come from a MIX or an engine-bundled map.
-        ensure!(path.components().count() == 1, "地图文件不存在：{name}");
+        ensure!(
+            path.components().count() == 1,
+            tr!(map.map_file_name_does_not_exist, name = name)
+        );
         use vera20k_core::assets::asset_manager::ResolvedAssetFile;
         let selected = install
             .manager
@@ -786,14 +790,19 @@ fn load_scene_bytes_controlled_with_sprite_mode(
         &install.manager,
     )?;
     let source_parse_ms = parsing.elapsed().as_secs_f64() * 1000.;
-    let mut diagnostics = vec![Diagnostic { code:"EDITOR_PREVIEW", message:"静态编辑预览：SHP/VXL、Picture/WebP、Model 与地形共享像素深度，支持 House 换色、基础地图光照和建筑阴影；尚未覆盖模型/损伤动画、局部光源、全部桥梁及对象阴影。地形工具支持局部 LAT、连续坡面、标准陆地悬崖、高台改形、坡道及高低桥梁联动；自动道路布线、水岸与水悬崖生成尚未实现。".into(),cell:None }];
+    let mut diagnostics = vec![Diagnostic {
+        code: "EDITOR_PREVIEW",
+        message: tr!(map.static_editor_preview_shp_vxl_picture).into(),
+        cell: None,
+    }];
     let playfield = PlayfieldBounds::from_map_header(&map.header);
     if let Err(error) = install.activate_scenario_theater(&map) {
         diagnostics.push(Diagnostic {
             code: "UNSUPPORTED_THEATER",
-            message: format!(
-                "无法加载 {} 环境资源：{error:#}。可查看地图头并导出原文。",
-                map.header.theater
+            message: tr!(
+                map.could_not_load_assets_theater_theater,
+                theater = map.header.theater,
+                error = format!("{error:#}")
             ),
             cell: None,
         });
@@ -847,8 +856,7 @@ fn load_scene_bytes_controlled_with_sprite_mode(
     if sprites.building_variants_limited {
         diagnostics.push(Diagnostic {
             code: "BUILDING_APPEARANCE_BUDGET",
-            message: "Building appearance budget exceeded. Some buildings use their base preview."
-                .into(),
+            message: tr!(map.building_appearance_budget_exceeded).into(),
             cell: None,
         });
     }
@@ -929,7 +937,10 @@ fn scenario_catalog(
                     Err(error) => {
                         warnings.push((
                             "PRODUCTION_REGISTRY",
-                            format!("无法读取多人模式的生产类型：{error}"),
+                            tr!(
+                                map.could_not_read_multiplayer_production_types,
+                                error = error
+                            ),
                         ));
                         None
                     }
@@ -967,7 +978,7 @@ fn scenario_catalog(
                 catalog.mission_vehicle_templates.clear();
                 warnings.push((
                     "MISSION_REGISTRY",
-                    format!("任务原生资源序号无法投影：{error}"),
+                    tr!(map.could_not_map_native_mission_resource, error = error),
                 ));
             }
         }
@@ -1231,7 +1242,7 @@ impl MapScene {
             {
                 self.diagnostics.push(Diagnostic {
                     code: "OUTSIDE_SIZE",
-                    message: "原文格子在 Size 菱形之外，浏览器不显示；保存仍保留。".into(),
+                    message: tr!(map.cell_outside_size_diamond_hidden_browser).into(),
                     cell: Some([cell.rx, cell.ry]),
                 });
             }
@@ -1312,7 +1323,15 @@ impl MapScene {
             }
             if tile < 0 || tile as usize >= install.theater.lookup.len() {
                 if invalid_ids.len() < 16 && invalid_ids.insert(tile) {
-                    self.diagnostics.push(Diagnostic {code:"INVALID_TILE_ID",message:format!("原文地形索引 {} 翻译为 {tile}，超出 theater 范围；显示 core 的 ClearTile 替代。",cell.tile_index),cell:Some([cell.rx,cell.ry])});
+                    self.diagnostics.push(Diagnostic {
+                        code: "INVALID_TILE_ID",
+                        message: tr!(
+                            map.original_terrain_index_original_resolves,
+                            original = cell.tile_index,
+                            tile = tile
+                        ),
+                        cell: Some([cell.rx, cell.ry]),
+                    });
                 }
                 continue;
             }
@@ -1361,16 +1380,16 @@ impl MapScene {
         {
             self.diagnostics.push(Diagnostic {
                 code: "MISSING_TILE",
-                message: format!(
-                    "未解码地形 {}:{} variant={} ({})",
-                    key.tile_id,
-                    key.sub_tile,
-                    key.variant,
-                    install
+                message: tr!(
+                    map.undecoded_terrain_tile_sub_variant_variant,
+                    tile = key.tile_id,
+                    sub = key.sub_tile,
+                    variant = key.variant,
+                    file = install
                         .theater
                         .lookup
                         .filename(i32::from(key.tile_id))
-                        .unwrap_or("无文件名")
+                        .unwrap_or(tr!(map.no_filename))
                 ),
                 cell: authored.get(key).copied().or_else(|| {
                     grid.cells
@@ -1409,7 +1428,7 @@ impl MapScene {
         if !bounds.is_finite() {
             self.diagnostics.push(Diagnostic {
                 code: "NO_RENDERABLE_TERRAIN",
-                message: "地图没有可显示的 TMP 地形，请检查资源目录；仍可导出原文。".into(),
+                message: tr!(map.no_tmp_terrain_displayed_check_asset).into(),
                 cell: None,
             });
             bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(60., 30.));

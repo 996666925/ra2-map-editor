@@ -139,9 +139,9 @@ impl Browser {
                 Click {
                     point,
                     step: 0,
-                    expected_playing: if label == tr!("暂停") {
+                    expected_playing: if label == tr!(common.pause) {
                         Some(true)
-                    } else if label == tr!("播放") {
+                    } else if label == tr!(common.play) {
                         Some(false)
                     } else {
                         None

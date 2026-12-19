@@ -340,7 +340,13 @@ fn external_owner_global_type_country_require_explicit_remaps() {
     options.remaps.insert(owner.clone(), "MISSING".into());
     let invalid = package.preview(&dest, &options).unwrap();
     assert_eq!(invalid.unresolved, vec![owner.clone()]);
-    assert!(invalid.issues[0].message.contains("invalid"));
+    assert!(invalid.issues[0].message.contains("无效"));
+    {
+        let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
+        let translated = package.preview(&dest, &options).unwrap();
+        assert_eq!(translated.unresolved, invalid.unresolved);
+        assert!(translated.issues[0].message.contains("invalid"));
+    }
     let before = dest.snapshot().bytes().unwrap();
     assert!(package.import(&mut dest, &options).is_err());
     assert_eq!(dest.snapshot().bytes().unwrap(), before);
@@ -486,6 +492,26 @@ fn mid_import_write_failure_rolls_back_and_preserves_pending_edits() {
     assert_eq!(dest.ini_text("Basic", "Name"), "pending edit");
     assert!(dest.undo_name().is_none());
 }
+#[test]
+fn integer_portability_depends_on_schema_flags_not_unit_wording() {
+    for info in &ra2_map_i18n::LANGUAGES {
+        let _language = ra2_map_i18n::enter(info.language);
+        for unit in ["原生数组索引", "units"] {
+            let check = |portable| {
+                let kind = schema::ParameterKind::Integer {
+                    min: 0,
+                    max: 10,
+                    unit,
+                    portable,
+                };
+                parameter(&mut Vec::new(), 0, 0, b"1", kind)
+            };
+            assert!(check(true).is_ok());
+            assert!(check(false).is_err());
+        }
+    }
+}
+
 #[test]
 fn opaque_ordinals_unknown_fields_and_missing_definitions_fail_closed() {
     let mut source = graph();

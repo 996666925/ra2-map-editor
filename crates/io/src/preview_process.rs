@@ -7,6 +7,7 @@
 //! a bound on bytes read/mapped from disk. Do not invoke this blocking API on the
 //! UI thread; the latest-only preview worker owns it and drops stale sessions.
 use anyhow::{Result, ensure};
+use ra2_map_i18n::tr;
 #[cfg(not(windows))]
 use std::path::Path;
 use std::time::Duration;
@@ -40,7 +41,7 @@ impl PreviewWorkerKind {
     fn validate_response_limit(self, limit: usize) -> Result<()> {
         ensure!(
             limit > 0 && limit <= self.response_limit(),
-            "Invalid preview response limit"
+            tr!(files.invalid_preview_response_limit)
         );
         Ok(())
     }
@@ -64,11 +65,11 @@ impl PreviewProcessLimits {
     fn validate(self) -> Result<Self> {
         ensure!(
             (64 * 1024 * 1024..=2 * 1024 * 1024 * 1024).contains(&self.memory_bytes),
-            "Preview process memory limit must be between 64 MiB and 2 GiB"
+            tr!(files.preview_process_memory_limit_between_64)
         );
         ensure!(
             !self.request_timeout.is_zero() && self.request_timeout <= Duration::from_secs(120),
-            "Preview process timeout must be positive and at most 120 seconds"
+            tr!(files.preview_process_timeout_positive_most_120)
         );
         Ok(self)
     }
@@ -94,12 +95,10 @@ impl PreviewProcess {
         limits.validate()?;
         match kind {
             PreviewWorkerKind::BuildingActivity => {
-                anyhow::bail!(
-                    "Isolated building activity preview is not available on this platform"
-                )
+                anyhow::bail!(tr!(files.isolated_building_activity_preview_not))
             }
             PreviewWorkerKind::Picture => {
-                anyhow::bail!("Isolated picture preview is not available on this platform")
+                anyhow::bail!(tr!(files.isolated_picture_preview_not_available))
             }
         }
     }
@@ -108,7 +107,7 @@ impl PreviewProcess {
         _payload: Vec<u8>,
         _cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>> {
-        anyhow::bail!("Isolated building activity preview is not available on this platform")
+        anyhow::bail!(tr!(files.isolated_building_activity_preview_not))
     }
     pub fn exchange_limited(
         &mut self,
@@ -116,7 +115,7 @@ impl PreviewProcess {
         _response_limit: usize,
         _cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<u8>> {
-        anyhow::bail!("Isolated preview is not available on this platform")
+        anyhow::bail!(tr!(files.isolated_preview_not_available_platform))
     }
     pub fn process_id(&self) -> Option<u32> {
         None

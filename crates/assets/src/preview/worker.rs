@@ -1,9 +1,11 @@
 use super::backend::Backend;
 use super::*;
 use anyhow::{Context, bail, ensure};
+use ra2_map_i18n::tr;
 use std::sync::{Condvar, Mutex};
 
 struct Job {
+    language: ra2_map_i18n::Language,
     id: u64,
     refresh_epoch: u64,
     request: PreviewRequest,
@@ -64,11 +66,11 @@ impl PreviewService {
                 && limits.max_frames > 0
                 && limits.max_catalog_entries > 0
                 && limits.max_scan_entries > 0,
-            "预览资源限制必须大于零"
+            tr!(preview.preview_resource_limits_positive)
         );
         ensure!(
             limits.max_cached_bytes >= limits.max_file_bytes.saturating_add(768),
-            "预览缓存预算必须容纳一个资源文件和调色板"
+            tr!(preview.preview_cache_fit_least_one_asset)
         );
         let mut backend: Option<Backend> = None;
         let mut epoch = 0;
@@ -206,6 +208,7 @@ impl PreviewService {
                         run(Work::Reset);
                         continue;
                     };
+                    let _language = ra2_map_i18n::enter(job.language);
                     let cancelled = || {
                         let state = worker.state.lock().unwrap_or_else(|e| e.into_inner());
                         state.stopped || state.id != job.id
@@ -233,15 +236,18 @@ impl PreviewService {
                 }
                 ctx.request_repaint();
             })
-            .context("无法启动资源预览线程")?;
+            .context(tr!(preview.could_not_start_asset_preview_worker))?;
         Ok(Self { shared })
     }
 
     pub fn request(&self, mut request: PreviewRequest) -> Result<u64> {
         request.source.theater = request.source.theater.trim().to_ascii_uppercase();
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        ensure!(!state.stopped, "资源预览线程已退出");
-        state.id = state.id.checked_add(1).context("预览请求 ID 已耗尽")?;
+        ensure!(!state.stopped, tr!(preview.asset_preview_worker_stopped));
+        state.id = state
+            .id
+            .checked_add(1)
+            .context(tr!(preview.no_preview_request_ids_remaining))?;
         let id = state.id;
         if request.refresh {
             state.refresh_epoch = id;
@@ -249,6 +255,7 @@ impl PreviewService {
         // Refresh intent survives coalescing even if the next slider request
         // does not itself carry refresh=true.
         state.pending = Some(Job {
+            language: ra2_map_i18n::selected_language(),
             id,
             refresh_epoch: state.refresh_epoch,
             request,
@@ -268,7 +275,7 @@ impl PreviewService {
             return Ok(response);
         }
         if state.stopped {
-            bail!("资源预览线程已退出");
+            bail!(tr!(preview.asset_preview_worker_stopped));
         }
         Ok(None)
     }
@@ -345,5 +352,5 @@ fn failed_context(error: anyhow::Error) -> (Result<Arc<PreviewCatalog>>, Result<
 // defense there; a process abort cannot be recovered by any thread boundary.
 fn recover_request<T>(run: impl FnOnce() -> T) -> Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
-        .map_err(|_| anyhow::anyhow!("资源预览解析发生 panic，已重置上下文；可选择其他资源重试"))
+        .map_err(|_| anyhow::anyhow!(tr!(preview.asset_preview_decoder_crashed_context_reset)))
 }

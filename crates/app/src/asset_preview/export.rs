@@ -1,5 +1,6 @@
 //! Single-flight PNG export. Placement is explicit: SHP callers normally pass
 //! `image.info.offset`; TMP callers can pass `[0, 0]` without changing metadata.
+use crate::i18n::{deferred, tr};
 use std::{
     io::{BufWriter, Write},
     path::{Path, PathBuf},
@@ -15,7 +16,8 @@ type Completion = std::result::Result<PathBuf, String>;
 
 #[derive(Default)]
 pub(super) struct Exporter {
-    completion: Option<mpsc::Receiver<Completion>>,
+    // Keep the error chain intact until the UI knows which language to display.
+    completion: Option<mpsc::Receiver<Result<PathBuf>>>,
 }
 
 impl Exporter {
@@ -30,17 +32,17 @@ impl Exporter {
         origin: [i32; 2],
         path: PathBuf,
     ) -> Result<()> {
-        ensure!(!self.busy(), "A PNG export is already pending");
+        ensure!(!self.busy(), tr!(preview.png_export_pending));
         ensure!(
             path.file_name().is_some(),
-            "PNG destination needs a file name"
+            tr!(preview.png_destination_needs_file_name)
         );
         // Freeze a relative destination before handing it to another thread.
         let destination = if path.is_absolute() {
             path.clone()
         } else {
             std::env::current_dir()
-                .context("Resolve PNG destination directory")?
+                .context(tr!(preview.resolve_png_destination_directory))?
                 .join(&path)
         };
         let (sender, receiver) = mpsc::channel();
@@ -49,15 +51,17 @@ impl Exporter {
             .name("asset-preview-png".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    export_png(&image, canvas, origin, &destination)
-                        .map(|()| path)
-                        .map_err(|error| format!("{error:#}"))
+                    export_png(&image, canvas, origin, &destination).map(|()| path)
                 }))
-                .unwrap_or_else(|_| Err("PNG export worker panicked".into()));
+                .unwrap_or_else(|_| {
+                    Err(anyhow::anyhow!(deferred!(
+                        preview.png_export_worker_panicked
+                    )))
+                });
                 let _ = sender.send(result);
                 ctx.request_repaint();
             })
-            .context("Start PNG export worker")?;
+            .context(tr!(preview.start_png_export_worker))?;
         self.completion = Some(receiver);
         Ok(())
     }
@@ -72,16 +76,16 @@ impl Exporter {
         ticket: ra2_map_render::asset_preview3d::Readback3d,
         path: PathBuf,
     ) -> Result<()> {
-        ensure!(!self.busy(), "A PNG export is already pending");
+        ensure!(!self.busy(), tr!(preview.png_export_pending));
         ensure!(
             path.file_name().is_some(),
-            "PNG destination needs a file name"
+            tr!(preview.png_destination_needs_file_name)
         );
         let destination = if path.is_absolute() {
             path.clone()
         } else {
             std::env::current_dir()
-                .context("Resolve PNG destination directory")?
+                .context(tr!(preview.resolve_png_destination_directory))?
                 .join(&path)
         };
         let (sender, receiver) = mpsc::channel();
@@ -94,14 +98,15 @@ impl Exporter {
                         let deadline =
                             std::time::Instant::now() + std::time::Duration::from_secs(30);
                         let image = loop {
-                            if let Some(image) =
-                                ticket.try_take(&device).map_err(anyhow::Error::msg)?
+                            if let Some(image) = ticket
+                                .try_take_localized(&device)
+                                .map_err(anyhow::Error::msg)?
                             {
                                 break image;
                             }
                             ensure!(
                                 std::time::Instant::now() < deadline,
-                                "3D capture timed out before GPU completion"
+                                deferred!(preview.value_3d_capture_timed_out_before_gpu)
                             );
                             std::thread::sleep(std::time::Duration::from_millis(4));
                         };
@@ -113,18 +118,20 @@ impl Exporter {
                                     image.size[1],
                                     ExtendedColorType::Rgba8,
                                 )
-                                .context("Encode captured 3D PNG")
+                                .with_context(|| deferred!(preview.encode_captured_3d_png))
                         })?;
                         Ok(path)
                     },
                 ))
-                .map_err(|_| anyhow::anyhow!("3D PNG export worker panicked"))
-                .and_then(|result| result)
-                .map_err(|error| format!("{error:#}"));
+                .unwrap_or_else(|_| {
+                    Err(anyhow::anyhow!(deferred!(
+                        preview.value_3d_png_export_worker_panicked
+                    )))
+                });
                 let _ = sender.send(result);
                 ctx.request_repaint();
             })
-            .context("Start 3D PNG export worker")?;
+            .context(tr!(preview.start_3d_png_export_worker))?;
         self.completion = Some(receiver);
         Ok(())
     }
@@ -132,10 +139,10 @@ impl Exporter {
     /// Never blocks. Returns each completion exactly once, including failures.
     pub(super) fn poll(&mut self) -> Option<Completion> {
         let result = match self.completion.as_ref()?.try_recv() {
-            Ok(result) => result,
+            Ok(result) => result.map_err(|error| format!("{error:#}")),
             Err(mpsc::TryRecvError::Empty) => return None,
             Err(mpsc::TryRecvError::Disconnected) => {
-                Err("PNG export worker disconnected without a result".into())
+                Err(tr!(preview.png_export_worker_disconnected_without).into())
             }
         };
         self.completion = None;
@@ -157,26 +164,27 @@ fn rgba_len([width, height]: [u32; 2]) -> Result<usize> {
         .and_then(|pixels| pixels.checked_mul(4))
         .and_then(|bytes| usize::try_from(bytes).ok())
         .filter(|&bytes| bytes <= isize::MAX as usize)
-        .context("RGBA dimensions overflow the address space")
+        .with_context(|| deferred!(preview.rgba_dimensions_overflow_address_space))
 }
 
 pub(super) fn compose(image: &DecodedImage, canvas: [u32; 2], origin: [i32; 2]) -> Result<Vec<u8>> {
     let source = [image.info.width, image.info.height];
     ensure!(
         image.rgba.len() == rgba_len(source)?,
-        "Decoded image RGBA length does not match its dimensions"
+        deferred!(preview.decoded_image_rgba_length_does_not)
     );
     ensure!(
         canvas[0] != 0 && canvas[1] != 0,
-        "PNG canvas dimensions must be nonzero"
+        deferred!(preview.png_canvas_dimensions_nonzero)
     );
     let len = rgba_len(canvas)?;
     ensure!(
         len <= MAX_CANVAS_BYTES,
-        "PNG canvas exceeds the 64 MiB RGBA limit"
+        deferred!(preview.png_canvas_exceeds_64_mib)
     );
     let mut rgba = Vec::new();
-    rgba.try_reserve_exact(len).context("Allocate PNG canvas")?;
+    rgba.try_reserve_exact(len)
+        .with_context(|| deferred!(preview.allocate_png_canvas))?;
     rgba.resize(len, 0);
 
     // i64 handles i32::MIN offsets and u32 dimensions without wrapping.
@@ -199,8 +207,12 @@ pub(super) fn compose(image: &DecodedImage, canvas: [u32; 2], origin: [i32; 2]) 
 
 fn export_png(image: &DecodedImage, canvas: [u32; 2], origin: [i32; 2], path: &Path) -> Result<()> {
     let bytes = encode_png(image, canvas, origin)?;
-    write_atomically(path, |writer| writer.write_all(&bytes).context("Write PNG"))
-        .with_context(|| format!("Export PNG to {}", path.display()))
+    write_atomically(path, |writer| {
+        writer
+            .write_all(&bytes)
+            .with_context(|| deferred!(preview.write_png))
+    })
+    .with_context(|| deferred!(preview.failed_export_png_path, path = path.display()))
 }
 
 pub(super) fn encode_png(
@@ -212,7 +224,7 @@ pub(super) fn encode_png(
     let mut bytes = Vec::new();
     PngEncoder::new(&mut bytes)
         .write_image(&rgba, canvas[0], canvas[1], ExtendedColorType::Rgba8)
-        .context("Encode PNG")?;
+        .with_context(|| deferred!(preview.encode_png))?;
     Ok(bytes)
 }
 
@@ -226,24 +238,26 @@ fn write_atomically(path: &Path, encode: impl FnOnce(&mut dyn Write) -> Result<(
         .prefix(".asset-preview-")
         .suffix(".tmp")
         .tempfile_in(parent)
-        .context("Create PNG temporary file")?;
+        .with_context(|| deferred!(preview.create_png_temporary_file))?;
     {
         let mut writer = BufWriter::new(temporary.as_file_mut());
         encode(&mut writer)?;
-        writer.flush().context("Flush PNG temporary file")?;
+        writer
+            .flush()
+            .with_context(|| deferred!(preview.flush_png_temporary_file))?;
     }
     temporary
         .as_file()
         .sync_all()
-        .context("Sync PNG temporary file")?;
+        .with_context(|| deferred!(preview.sync_png_temporary_file))?;
     // Never remove/truncate the target first. On failure PersistError owns the
     // temporary file and drops it for cleanup, leaving the old target intact.
     temporary.persist(path).map_err(|error| {
-        anyhow::anyhow!(
-            "Replace PNG destination {}: {}",
-            path.display(),
-            error.error
-        )
+        anyhow::anyhow!(deferred!(
+            preview.failed_replace_png_destination_path_error,
+            path = path.display(),
+            error = error.error
+        ))
     })?;
     Ok(())
 }
@@ -539,8 +553,12 @@ mod tests {
     }
 
     #[test]
-    fn missing_parent_is_reported_by_background_worker() {
+    fn background_failure_uses_poll_language_for_the_entire_error_chain() {
+        use crate::i18n::{Language, enter};
+
+        let _chinese = enter(Language::Chinese);
         let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing/地图-%{path}.png");
         let mut exporter = Exporter::default();
         exporter
             .start(
@@ -548,10 +566,18 @@ mod tests {
                 sample(),
                 [2, 2],
                 [0, 0],
-                dir.path().join("missing/preview.png"),
+                path.clone(),
             )
             .unwrap();
-        assert!(wait(&mut exporter).is_err());
+        let _english = enter(Language::English);
+        let error = wait(&mut exporter).unwrap_err();
+        let destination = tr!(preview.failed_export_png_path, path = path.display());
+        let reason = tr!(preview.create_png_temporary_file);
+        assert!(
+            error.starts_with(&format!("{destination}: {reason}: ")),
+            "{error}"
+        );
+        assert!(error.contains("地图-%{path}.png"));
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

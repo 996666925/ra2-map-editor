@@ -30,9 +30,9 @@ impl Command {
     /// Source key; translate at presentation time, not in map metadata.
     pub fn history_label(&self) -> &'static str {
         if self.color.is_some() {
-            "设置触发器颜色标记"
+            crate::i18n::source!(triggers.set_trigger_color_markers)
         } else {
-            "清除触发器颜色标记"
+            crate::i18n::source!(triggers.clear_trigger_color_markers)
         }
     }
 }
@@ -46,21 +46,21 @@ pub fn color32(color: MarkerColor) -> egui::Color32 {
 /// Chinese source keys, including imported WAE colours outside the small picker.
 pub fn color_label(color: MarkerColor) -> &'static str {
     match color {
-        MarkerColor::Teal => "青色",
-        MarkerColor::Green => "绿色",
-        MarkerColor::DarkGreen => "深绿色",
-        MarkerColor::LimeGreen => "亮绿色",
-        MarkerColor::Yellow => "黄色",
-        MarkerColor::Orange => "橙色",
-        MarkerColor::Red => "红色",
-        MarkerColor::BloodRed => "暗红色",
-        MarkerColor::Pink => "粉红色",
-        MarkerColor::Cherry => "浅粉色",
-        MarkerColor::Purple => "紫色",
-        MarkerColor::SkyBlue => "天蓝色",
-        MarkerColor::Blue => "蓝色",
-        MarkerColor::Brown => "棕色",
-        MarkerColor::Metalic => "金属灰",
+        MarkerColor::Teal => crate::i18n::source!(triggers.teal),
+        MarkerColor::Green => crate::i18n::source!(triggers.green),
+        MarkerColor::DarkGreen => crate::i18n::source!(triggers.dark_green),
+        MarkerColor::LimeGreen => crate::i18n::source!(triggers.lime_green),
+        MarkerColor::Yellow => crate::i18n::source!(triggers.yellow),
+        MarkerColor::Orange => crate::i18n::source!(triggers.orange),
+        MarkerColor::Red => crate::i18n::source!(triggers.red),
+        MarkerColor::BloodRed => crate::i18n::source!(triggers.dark_red),
+        MarkerColor::Pink => crate::i18n::source!(triggers.pink),
+        MarkerColor::Cherry => crate::i18n::source!(triggers.light_pink),
+        MarkerColor::Purple => crate::i18n::source!(triggers.purple),
+        MarkerColor::SkyBlue => crate::i18n::source!(triggers.sky_blue),
+        MarkerColor::Blue => crate::i18n::source!(triggers.blue),
+        MarkerColor::Brown => crate::i18n::source!(triggers.brown),
+        MarkerColor::Metalic => crate::i18n::source!(triggers.metallic_gray),
     }
 }
 
@@ -82,20 +82,23 @@ pub fn show(ui: &mut egui::Ui, doc: &MapDocument, selected: &BTreeSet<String>) -
     };
     ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.max(32.0);
-        ui.label(tr!("触发器颜色标记"));
-        ui.label(tr!("已选择 {count} 个触发器", count = selected.len()));
+        ui.label(tr!(triggers.trigger_color_markers));
+        ui.label(tr!(
+            triggers.count_triggers_selected,
+            count = selected.len()
+        ));
         if current.len() > 1 {
-            ui.label(tr!("当前颜色：混合"));
+            ui.label(tr!(triggers.current_color_mixed));
         } else if let Some(Some(color)) = uniform {
             ui.label(tr!(
-                "当前颜色：{color}",
+                triggers.current_color_color,
                 color = i18n::text(color_label(color))
             ));
         } else {
-            ui.label(tr!("当前颜色：无标记"));
+            ui.label(tr!(triggers.current_color_none));
         }
         if stale {
-            ui.label(tr!("所选触发器已不存在，请刷新选择。"));
+            ui.label(tr!(triggers.selected_trigger_no_longer_exists_refresh));
         }
         ui.horizontal_wrapped(|ui| {
             for color in MarkerColor::PICKER {
@@ -120,7 +123,7 @@ pub fn show(ui: &mut egui::Ui, doc: &MapDocument, selected: &BTreeSet<String>) -
             if ui
                 .add_enabled(
                     enabled,
-                    egui::Button::new(tr!("清除颜色标记"))
+                    egui::Button::new(tr!(triggers.clear_color_marker))
                         .min_size(egui::vec2(112.0, 32.0))
                         .selected(uniform == Some(None)),
                 )
@@ -132,7 +135,7 @@ pub fn show(ui: &mut egui::Ui, doc: &MapDocument, selected: &BTreeSet<String>) -
                 });
             }
         });
-        ui.small(tr!("颜色仅供编辑器识别，不改变触发器的游戏行为。"));
+        ui.small(tr!(triggers.colors_editor_metadata_they_do_not));
     });
     request
 }

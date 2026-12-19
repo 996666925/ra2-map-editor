@@ -1,6 +1,7 @@
 //! Trigger-level commands keep definitions, tags and canvas bindings in one transaction.
 use super::*;
 use crate::document::{Target, Value};
+use ra2_map_i18n::{source, tr};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Template {
@@ -21,7 +22,8 @@ impl Template {
         Self::Destroyed,
         Self::LocalVariable,
     ];
-    pub fn label(self) -> &'static str {
+    /// Historical names stored in the map. UI wording can change independently.
+    fn default_ini_name(self) -> &'static str {
         match self {
             Self::Empty => "空白触发器",
             Self::TimedVictory => "定时胜利",
@@ -31,14 +33,24 @@ impl Template {
             Self::LocalVariable => "局部变量条件",
         }
     }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Empty => source!(mission.empty_trigger),
+            Self::TimedVictory => source!(mission.timed_victory),
+            Self::Reinforcement => source!(mission.timed_reinforcements),
+            Self::EnterCell => source!(mission.enter_area),
+            Self::Destroyed => source!(mission.target_destroyed),
+            Self::LocalVariable => source!(mission.local_variable_condition),
+        }
+    }
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Empty => "从空白开始添加事件和动作。",
-            Self::TimedVictory => "经过 30 秒后宣告胜利；可直接修改时间。",
-            Self::Reinforcement => "经过 30 秒后调用现有小队增援；使用小队的起始航点。",
-            Self::EnterCell => "任意国家进入绑定格子时触发；创建后添加动作并绑定地图。",
-            Self::Destroyed => "绑定对象被摧毁时触发；创建后添加动作并绑定对象。",
-            Self::LocalVariable => "局部变量置位后触发；创建后添加动作。",
+            Self::Empty => source!(mission.start_empty_list_events_actions),
+            Self::TimedVictory => source!(mission.declare_victory_after_30_seconds_edit),
+            Self::Reinforcement => source!(mission.reinforce_existing_team_after_30_seconds),
+            Self::EnterCell => source!(mission.trigger_any_country_enters_bound_cell),
+            Self::Destroyed => source!(mission.trigger_bound_object_destroyed_add_actions),
+            Self::LocalVariable => source!(mission.trigger_local_variable_set_add_actions),
         }
     }
 }
@@ -73,7 +85,7 @@ pub fn create(doc: &mut MapDocument, template: Template) -> Result<String> {
             Template::LocalVariable => Some(36),
         };
         if let Some(opcode) = event {
-            let mut row = schema::row(true, opcode).context("事件 schema 不存在")?;
+            let mut row = schema::row(true, opcode).context(tr!(mission.missing_event_schema))?;
             if opcode == 13 {
                 row[2] = "30".into();
             }
@@ -93,29 +105,30 @@ pub fn create(doc: &mut MapDocument, template: Template) -> Result<String> {
         }
         match template {
             Template::TimedVictory => {
-                actions.push(schema::row(false, 67).context("动作 schema 不存在")?)
+                actions.push(schema::row(false, 67).context(tr!(mission.missing_action_schema))?)
             }
             Template::Reinforcement => {
                 let team = ids(doc, Kind::Team)
                     .first()
                     .cloned()
-                    .context("先在小队页面创建增援小队，并设置脚本、成员和起始航点。")?;
-                let mut row = schema::row(false, 7).context("动作 schema 不存在")?;
+                    .context(tr!(mission.create_reinforcement_team_teams_first_set))?;
+                let mut row = schema::row(false, 7).context(tr!(mission.missing_action_schema))?;
                 row[2] = team;
                 actions.push(row);
             }
             _ => {}
         }
+        let name = template.default_ini_name();
         put(
             doc,
             "Triggers",
             &id,
-            format!("{owner},<none>,{},0,1,1,1,0", template.label()),
+            format!("{owner},<none>,{name},0,1,1,1,0"),
         )?;
         put(doc, "Events", &id, encode_list(&events))?;
         put(doc, "Actions", &id, encode_list(&actions))?;
         for tag in tags(doc, &id) {
-            put(doc, "Tags", &tag, format!("0,{},{}", template.label(), id))?;
+            put(doc, "Tags", &tag, format!("0,{name},{id}"))?;
         }
         Ok(id)
     })
@@ -126,7 +139,7 @@ pub fn ensure_tag(doc: &mut MapDocument, trigger: &str) -> Result<String> {
         ids(doc, Kind::Trigger)
             .iter()
             .any(|id| same_id(Kind::Trigger, id, trigger)),
-        "触发器不存在"
+        tr!(mission.trigger_does_not_exist)
     );
     if let Some(tag) = tags(doc, trigger).first() {
         return Ok(tag.clone());
@@ -146,39 +159,14 @@ pub struct BatchEdit {
     pub group: Option<String>,
 }
 
-fn text(value: &str, label: &str) -> Result<()> {
-    ensure!(
-        !value.trim().is_empty()
-            && !value
-                .chars()
-                .any(|c| c.is_control() || matches!(c, ',' | ';')),
-        "{label}不能为空，也不能包含逗号、分号或控制字符"
-    );
-    Ok(())
-}
-
 fn owner_exists(doc: &MapDocument, owner: &str) -> Result<()> {
-    text(owner, "所属方")?;
+    validate_csv_text(owner, tr!(common.house))?;
     ensure!(
         matches!(owner, "Neutral" | "Special")
             || ids(doc, Kind::House).iter().any(|id| id == owner),
-        "所属方不存在：{owner}"
+        tr!(mission.house_does_not_exist_owner, owner = owner)
     );
     Ok(())
-}
-
-fn existing(doc: &MapDocument, kind: Kind, id: &str) -> Result<String> {
-    text(id, kind.label())?;
-    let canonical = ids(doc, kind)
-        .into_iter()
-        .find(|candidate| same_id(kind, candidate, id))
-        .with_context(|| format!("{}不存在：{id}", kind.label()))?;
-    ensure!(
-        !kind.section_definition() || !doc.ini_entries(&canonical).is_empty(),
-        "{}定义缺失：{id}",
-        kind.label()
-    );
-    Ok(canonical)
 }
 
 fn header(
@@ -186,9 +174,14 @@ fn header(
     trigger: &str,
     edit: impl FnOnce(&mut Vec<Vec<u8>>) -> Result<()>,
 ) -> Result<()> {
-    let raw = doc.ini_value("Triggers", trigger).context("触发器不存在")?;
+    let raw = doc
+        .ini_value("Triggers", trigger)
+        .context(tr!(mission.trigger_does_not_exist))?;
     let mut columns: Vec<Vec<u8>> = raw.split(|b| *b == b',').map(<[u8]>::to_vec).collect();
-    ensure!(columns.len() >= 7, "触发器 header 格式不完整：{trigger}");
+    ensure!(
+        columns.len() >= 7,
+        tr!(mission.incomplete_trigger_header_trigger, trigger = trigger)
+    );
     edit(&mut columns)?;
     doc.set_ini("Triggers", trigger, Some(columns.join(&b',')))
 }
@@ -202,18 +195,18 @@ pub fn batch_edit(doc: &mut MapDocument, triggers: &[String], patch: &BatchEdit)
         if let Some(group) = &patch.group
             && !group.is_empty()
         {
-            text(group, "分组")?;
+            validate_csv_text(group, tr!(common.group))?;
             ensure!(
                 !group.contains(['[', ']'])
                     && group
                         .split('.')
                         .all(|part| !part.is_empty() && part.trim() == part),
-                "分组须为不含方括号的路径，如 A.B"
+                tr!(mission.use_group_path_without_square_brackets)
             );
         }
         let targets = triggers
             .iter()
-            .map(|trigger| existing(doc, Kind::Trigger, trigger))
+            .map(|trigger| existing_id(doc, Kind::Trigger, trigger))
             .collect::<Result<Vec<_>>>()?;
         for trigger in targets {
             header(doc, &trigger, |columns| {
@@ -259,7 +252,7 @@ pub fn duplicate_with_dependencies(
     dependencies: bool,
 ) -> Result<String> {
     doc.atomic(|doc| {
-        let trigger = existing(doc, Kind::Trigger, trigger)?;
+        let trigger = existing_id(doc, Kind::Trigger, trigger)?;
         copy_safety::preflight(doc)?;
         let id = next_id(doc, Kind::Trigger);
         let copies = graph::copy(doc, Kind::Trigger, &trigger, &id, dependencies)?;
@@ -285,7 +278,7 @@ pub fn duplicate_variant(
             0 => b" (Easy)",
             1 => b" (Normal)",
             2 => b" (Hard)",
-            _ => anyhow::bail!("难度须为 0（简单）、1（普通）或 2（困难）"),
+            _ => anyhow::bail!(tr!(mission.difficulty_0_easy_1_normal_2)),
         };
         let id = duplicate_with_dependencies(doc, trigger, dependencies)?;
         let mut difficulties = [false; 3];
@@ -320,16 +313,16 @@ pub struct ReinforcementSpec {
 
 pub fn create_reinforcement(doc: &mut MapDocument, spec: &ReinforcementSpec) -> Result<String> {
     doc.atomic(|doc| {
-        text(&spec.name, "名称")?;
+        validate_csv_text(&spec.name, tr!(common.name))?;
         owner_exists(doc, &spec.owner)?;
         let time = schema::opcode(true, 13)
-            .context("事件 schema 不存在")?
+            .context(tr!(mission.missing_event_schema))?
             .parameters
             .iter()
             .find(|p| p.index == 2)
-            .context("时间 schema 不存在")?;
+            .context(tr!(mission.missing_time_schema))?;
         if let Some(error) = schema::parameter_error(doc, time.kind, &spec.seconds.to_string()) {
-            anyhow::bail!("时间：{error}");
+            anyhow::bail!(tr!(mission.time_error, error = error));
         }
         let waypoint = schema::waypoint_token(spec.waypoint)?;
         if let Some(error) = schema::parameter_error(
@@ -337,20 +330,19 @@ pub fn create_reinforcement(doc: &mut MapDocument, spec: &ReinforcementSpec) -> 
             schema::ParameterKind::Waypoint { letters: true },
             &waypoint,
         ) {
-            anyhow::bail!("入口航点：{error}");
+            anyhow::bail!(tr!(mission.entry_waypoint_error, error = error));
         }
         let team = if let Some(team) = &spec.team {
-            existing(doc, Kind::Team, team)?
+            existing_id(doc, Kind::Team, team)?
         } else {
             ensure!(
                 (1..=6).contains(&spec.members.len()),
-                "成员须有 1～6 种类型"
+                tr!(mission.choose_1_6_member_types)
             );
             for (count, unit) in &spec.members {
                 ensure!(
                     *count > 0 && *count <= i32::MAX as u32,
-                    "成员数量须为 1～{}",
-                    i32::MAX
+                    tr!(mission.member_count_between_1_max, max = i32::MAX)
                 );
                 ensure!(
                     !unit.is_empty()
@@ -358,11 +350,11 @@ pub fn create_reinforcement(doc: &mut MapDocument, spec: &ReinforcementSpec) -> 
                         && unit
                             .bytes()
                             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')),
-                    "成员类型须为 1～24 位 ASCII 字母、数字、下划线或连字符"
+                    tr!(mission.member_type_contain_1_24_ascii)
                 );
             }
             let script = if let Some(script) = &spec.script {
-                existing(doc, Kind::Script, script)?
+                existing_id(doc, Kind::Script, script)?
             } else {
                 let script = next_id(doc, Kind::Script);
                 super::create(doc, Kind::Script, &script, &spec.owner, None)?;
@@ -390,9 +382,9 @@ pub fn create_reinforcement(doc: &mut MapDocument, spec: &ReinforcementSpec) -> 
             columns[2] = spec.name.as_bytes().to_vec();
             Ok(())
         })?;
-        let mut event = schema::row(true, 13).context("事件 schema 不存在")?;
+        let mut event = schema::row(true, 13).context(tr!(mission.missing_event_schema))?;
         event[2] = spec.seconds.to_string();
-        let mut action = schema::row(false, 7).context("动作 schema 不存在")?;
+        let mut action = schema::row(false, 7).context(tr!(mission.missing_action_schema))?;
         action[2] = team;
         put(doc, "Events", &id, encode_list(&[event]))?;
         put(doc, "Actions", &id, encode_list(&[action]))?;
@@ -427,20 +419,25 @@ pub fn bind(
     object: Option<u64>,
     replace: bool,
 ) -> Result<()> {
-    ensure!(ids(doc, Kind::Tag).iter().any(|id| id == tag), "标签不存在");
+    ensure!(
+        ids(doc, Kind::Tag).iter().any(|id| id == tag),
+        tr!(mission.missing_tag_label)
+    );
     if let Some(id) = object {
-        let record = doc.record(id).context("对象不存在")?;
+        let record = doc.record(id).context(tr!(common.object_does_not_exist))?;
         let column = match record.section.as_str() {
             "Structures" => 6,
             "Infantry" => 8,
             "Units" | "Aircraft" => 7,
-            _ => anyhow::bail!("该对象不支持标签，请选择建筑、步兵、车辆或飞机。"),
+            _ => anyhow::bail!(tr!(mission.object_does_not_support_tags_select)),
         };
         let fields = csv(&String::from_utf8_lossy(&record.value));
-        let old = fields.get(column).context("对象缺少标签字段")?;
+        let old = fields
+            .get(column)
+            .context(tr!(mission.object_no_tag_field))?;
         ensure!(
             replace || unbound(old) || same_id(Kind::Tag, old, tag),
-            "对象已关联标签 {old}；勾选替换已有绑定后重试。"
+            tr!(mission.object_tag_old_select_option_replace, old = old)
         );
         let record = record.patched(&[(column, tag.into())])?;
         doc.set(Target::Record(id), Some(Value::Record(record)))
@@ -449,7 +446,7 @@ pub fn bind(
         let old = doc.ini_text("CellTags", &key);
         ensure!(
             replace || unbound(&old) || same_id(Kind::Tag, &old, tag),
-            "格子已关联标签 {old}；勾选替换已有绑定后重试。"
+            tr!(mission.cell_tag_old_select_option_replace, old = old)
         );
         bind_cell(doc, at, tag)
     }

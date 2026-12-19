@@ -31,6 +31,13 @@ mod ui_smoke;
 mod ui_view_agent;
 mod workbench;
 
+fn theater_label(theater: &str) -> &str {
+    crate::new_map::THEATERS
+        .into_iter()
+        .find(|(id, _)| id.eq_ignore_ascii_case(theater))
+        .map_or(theater, |(_, label)| crate::i18n::text(label))
+}
+
 pub struct MapView {
     workbench: workbench::Workbench,
     #[cfg(feature = "smoke-test")]
@@ -69,6 +76,7 @@ pub struct MapView {
     screenshot_requested: bool,
     #[cfg(feature = "smoke-test")]
     started: Instant,
+    // Keep the source key while a job is running. The user can switch languages mid-load.
     stage: &'static str,
     timings: LoadTimings,
     loading_ticks: usize,
@@ -94,6 +102,10 @@ enum Leave {
     Restore(PathBuf),
 }
 impl MapView {
+    fn stage_label(&self) -> &'static str {
+        crate::i18n::text(self.stage)
+    }
+
     pub(crate) fn apply_profile_preferences(&mut self, profile: &ra2_map_assets::profile::Profile) {
         if let Some(executable) = &profile.playtest_exe {
             self.editor.executable = executable.display().to_string();
@@ -227,7 +239,7 @@ impl MapView {
             return;
         }
         if self.editor.document().is_none() {
-            self.status = tr!("请先打开或新建地图。").into();
+            self.status = tr!(workspace.open_create_map_first).into();
             return;
         }
         if map_resources_only {
@@ -241,7 +253,7 @@ impl MapView {
         self.editor.set_directory(directory);
         self.editor.require_structural_refresh();
         self.editor.refresh = true;
-        self.status = tr!("正在刷新资源；地图修改与历史保留。").into();
+        self.status = tr!(workspace.refreshing_assets_map_edits_history_retained).into();
     }
     pub fn create(&mut self, directory: PathBuf, options: crate::new_map::NewMapOptions) {
         self.create_map(
@@ -341,7 +353,7 @@ impl MapView {
             self.screenshot_requested = false;
             self.started = Instant::now();
         }
-        self.stage = tr!("等待读取地图…");
+        self.stage = crate::i18n::source!(workspace.waiting_map_loading);
         self.timings = Default::default();
         self.loading_ticks = 0;
         self.last_loading_tick = None;
@@ -388,8 +400,8 @@ impl MapView {
             self.loading = false;
             self.sprite_library_pending = false;
             self.create_save_path = None;
-            self.stage = tr!("已取消加载");
-            self.status = tr!("已取消；编辑数据仍保留，可刷新资源重新加载预览。").into();
+            self.stage = crate::i18n::source!(workspace.loading_canceled);
+            self.status = tr!(workspace.canceled_editing_data_retained_refresh).into();
         }
         self.editor.poll(ctx);
         self.poll_map_management(ctx);
@@ -475,7 +487,7 @@ impl MapView {
             self.generation += 1;
             self.loading = true;
             self.sprite_library_pending = false;
-            self.stage = tr!("更新编辑预览…");
+            self.stage = crate::i18n::source!(workspace.updating_editor_preview);
             self.error = None;
             // Keep drawing the published scene while the worker prepares its
             // replacement. The worker never mutates callback-bound buffers.
@@ -483,7 +495,7 @@ impl MapView {
                 .editor
                 .document()
                 .map(|doc| self.workbench.map_settings.preview_snapshot(doc))
-                .unwrap_or_else(|| Err(anyhow::anyhow!(tr!("没有地图文档"))));
+                .unwrap_or_else(|| Err(anyhow::anyhow!(tr!(common.no_map_document))));
             let map_resources_refresh = std::mem::take(&mut self.map_resources_refresh);
             let request = preview.and_then(|(snapshot, profile)| {
                 if map_resources_refresh {
@@ -533,7 +545,9 @@ impl MapView {
                     if self.loading {
                         self.loading = false;
                         self.create_save_path = None;
-                        self.error = Some(tr!("地图加载线程意外结束，请重启编辑器后重试。").into());
+                        self.error = Some(
+                            tr!(workspace.map_loader_ended_unexpectedly_restart_editor).into(),
+                        );
                     }
                     break;
                 }
@@ -578,7 +592,10 @@ impl MapView {
                 Ok(sprites) if sprites.complete => sprites,
                 Ok(_) => continue,
                 Err(error) => {
-                    self.error = Some(format!("完整素材库准备失败；地图仍可导出：{error}"));
+                    self.error = Some(tr!(
+                        workspace.could_not_prepare_full_asset_library,
+                        error = error
+                    ));
                     continue;
                 }
             };
@@ -632,7 +649,7 @@ impl MapView {
                     Some(Err(e)) => {
                         self.sprite_library_pending = false;
                         self.error = Some(tr!(
-                            "地形上传失败；原文仍可导出：{e}",
+                            workspace.terrain_upload_failed_original_source_still,
                             e = format!("{:#}", e)
                         ));
                         return;
@@ -656,7 +673,7 @@ impl MapView {
                         };
                         if !auto_saved && let Some(recipe) = &recipe {
                             self.editor.status = tr!(
-                                "已生成随机地图，种子 {arg0}；Ctrl+S 选择保存位置。",
+                                workspace.random_map_generated_seed_ctrl_s,
                                 arg0 = recipe.terrain.seed
                             );
                         }
@@ -716,14 +733,12 @@ impl MapView {
                 ui.vertical_centered(|ui| {
                     if self.loading {
                         ui.spinner();
-                        ui.strong(tr!("正在准备地图"));
-                        ui.label(
-                            egui::RichText::new(crate::i18n::text(self.stage)).color(theme::MUTED),
-                        );
+                        ui.strong(tr!(workspace.preparing_map));
+                        ui.label(egui::RichText::new(self.stage_label()).color(theme::MUTED));
                         return;
                     }
                     if let Some(error) = &self.error {
-                        ui.colored_label(ui.visuals().error_fg_color, tr!("加载失败"))
+                        ui.colored_label(ui.visuals().error_fg_color, tr!(common.loading_failed))
                             .on_hover_text(error);
                     }
                     let mut action = |title: &str, shortcut: &str| {
@@ -734,21 +749,21 @@ impl MapView {
                         .accessible_name(title)
                         .clicked()
                     };
-                    if action(tr!("新建地图…"), "Ctrl+N") {
+                    if action(tr!(workspace.new_map), "Ctrl+N") {
                         self.show_new_map();
                     }
-                    if action(tr!("打开地图…"), "Ctrl+O") {
+                    if action(tr!(workspace.open_map), "Ctrl+O") {
                         self.pick_map(directory);
                     }
-                    if action(tr!("新建随机地图…"), "") {
+                    if action(tr!(common.new_random_map), "") {
                         self.show_random_map();
                     }
-                    if action(tr!("选择资源与地图…"), "") {
+                    if action(tr!(workspace.choose_assets_map), "") {
                         self.show_project_settings();
                     }
                     ui.add_space(4.);
                     ui.label(
-                        egui::RichText::new(tr!("也可以将 .map / .yrm 文件拖到窗口中"))
+                        egui::RichText::new(tr!(workspace.also_drop_map_yrm_file_into))
                             .size(12.)
                             .color(theme::MUTED),
                     );
@@ -784,6 +799,7 @@ impl MapView {
         let mut framework = self.editor.framework;
         let mut start_management = false;
         let mut start_layout_editor = false;
+        let loading_stage = self.loading.then(|| self.stage_label());
         egui::Frame::new()
             .fill(theme::PANEL)
             .inner_margin(egui::Margin::symmetric(6, 2))
@@ -802,22 +818,26 @@ impl MapView {
                                 start_management = ui
                                     .add_enabled(
                                         editing && !self.loading && !self.editor.gesture_active(),
-                                        egui::Button::new(tr!("多地图模式")),
+                                        egui::Button::new(tr!(common.multiple_maps)),
                                     )
                                     .clicked();
                                 ui.separator();
                                 ui.add_enabled_ui(editing && !self.editor.gesture_active(), |ui| {
                                     if ui
-                                        .toggle_value(&mut framework, tr!("框架"))
-                                        .on_hover_text(tr!("Ctrl+F：框架模式，简化悬崖与坡道外观；开启时关闭 2D 地形。"))
+                                        .toggle_value(&mut framework, tr!(workspace.framework))
+                                        .on_hover_text(tr!(
+                                            workspace.ctrl_f_framework_view_simplifies_cliffs
+                                        ))
                                         .changed()
                                         && framework
                                     {
                                         flat = false;
                                     }
                                     if ui
-                                        .toggle_value(&mut flat, tr!("2D 地形"))
-                                        .on_hover_text(tr!("F2：铺平地形以对齐悬崖；开启时关闭框架。对象与区域工具使用立体视图。"))
+                                        .toggle_value(&mut flat, tr!(workspace.value_2d_terrain))
+                                        .on_hover_text(tr!(
+                                            workspace.f2_flatten_terrain_align_cliffs_disables
+                                        ))
                                         .changed()
                                         && flat
                                     {
@@ -826,9 +846,11 @@ impl MapView {
                                     start_layout_editor = ui
                                         .add_enabled(
                                             !self.loading,
-                                            egui::Button::new(tr!("地图界面")),
+                                            egui::Button::new(tr!(workspace.map_interface)),
                                         )
-                                        .on_hover_text(tr!("编辑本地图的游戏界面组件"))
+                                        .on_hover_text(tr!(
+                                            workspace.edit_map_game_interface_components
+                                        ))
                                         .clicked();
                                 });
                             }
@@ -837,7 +859,7 @@ impl MapView {
                                     [ui.available_width() - 195., 20.],
                                     egui::Label::new(
                                         egui::RichText::new(if scene.source.title.is_empty() {
-                                            tr!("地图视图")
+                                            tr!(workspace.map_view)
                                         } else {
                                             &scene.source.title
                                         })
@@ -848,10 +870,13 @@ impl MapView {
                                 );
                             }
                             ui.allocate_ui_with_layout(
-                                egui::vec2(ui.available_width().max(160.), ui.spacing().interact_size.y),
+                                egui::vec2(
+                                    ui.available_width().max(160.),
+                                    ui.spacing().interact_size.y,
+                                ),
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.button(tr!("适应地图")).clicked() {
+                                    if ui.button(tr!(workspace.fit_map)).clicked() {
                                         self.fit = true;
                                     }
                                     if ui.button("1:1").clicked() {
@@ -867,10 +892,12 @@ impl MapView {
                                         .size(11.)
                                         .color(theme::MUTED),
                                     );
-                                    if self.loading && !self.workbench.management.open {
-                                        ui.spinner().on_hover_text(self.stage);
+                                    if let Some(stage) = loading_stage
+                                        && !self.workbench.management.open
+                                    {
+                                        ui.spinner().on_hover_text(stage);
                                         if ui.available_width() > 180. {
-                                            ui.label(self.stage);
+                                            ui.label(stage);
                                         }
                                     }
                                 },
@@ -892,9 +919,7 @@ impl MapView {
         }
         if scene.images.is_empty() {
             ui.centered_and_justified(|ui| {
-                ui.label(tr!(
-                    "当前地图暂无可预览的地形，请查看左侧诊断；可继续查看地图头并导出原文。"
-                ));
+                ui.label(tr!(workspace.no_terrain_preview_available_check));
             });
             return;
         }
@@ -1372,7 +1397,7 @@ impl MapView {
                     rect.left_bottom() + egui::vec2(12., -12.),
                     egui::Align2::LEFT_BOTTOM,
                     tr!(
-                        "2D · {arg0}, {arg1} · 高度 {arg2} · 模板 {arg3}:{arg4}",
+                        workspace.value_2d_height_template,
                         arg0 = at[0],
                         arg1 = at[1],
                         arg2 = v.level as i8,
@@ -1420,7 +1445,7 @@ impl MapView {
         if task_hit.is_some() {
             response
                 .clone()
-                .on_hover_text(tr!("Ctrl+单击任务标记，编辑关联触发器。"));
+                .on_hover_text(tr!(workspace.ctrl_click_mission_marker_edit_trigger));
         }
         let task_navigation = !self.workbench.mission.picking()
             && editing
@@ -1565,7 +1590,7 @@ impl MapView {
                     ui.vertical(|ui| {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(tr!("地图有未保存的修改"))
+                                egui::RichText::new(tr!(workspace.unsaved_map_changes))
                                     .size(19.)
                                     .strong(),
                             )
@@ -1574,7 +1599,7 @@ impl MapView {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(tr!(
-                                    "如果丢弃修改，自上次保存以来的编辑将丢失。"
+                                    workspace.discarding_lose_edits_since_last_save
                                 ))
                                 .color(theme::MUTED),
                             )
@@ -1607,19 +1632,23 @@ impl MapView {
                     egui::vec2(ui.available_width(), 34.),
                     egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
                     |ui| {
-                        let save =
-                            theme::primary(tr!("保存并继续")).min_size(egui::vec2(110., 34.));
+                        let save = theme::primary(tr!(workspace.save_continue))
+                            .min_size(egui::vec2(110., 34.));
                         if ui.add_enabled(!self.editor.saving, save).clicked() {
                             choice = 1;
                         }
                         if ui
-                            .add(egui::Button::new(tr!("取消")).min_size(egui::vec2(68., 34.)))
+                            .add(
+                                egui::Button::new(tr!(common.cancel))
+                                    .min_size(egui::vec2(68., 34.)),
+                            )
                             .clicked()
                         {
                             choice = 3;
                         }
                         let discard = egui::Button::new(
-                            egui::RichText::new(tr!("丢弃修改")).color(ui.visuals().error_fg_color),
+                            egui::RichText::new(tr!(workspace.discard_changes))
+                                .color(ui.visuals().error_fg_color),
                         )
                         .min_size(egui::vec2(96., 34.));
                         if ui.add_enabled(!self.editor.saving, discard).clicked() {

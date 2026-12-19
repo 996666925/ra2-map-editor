@@ -134,7 +134,7 @@ fn trigger_page_layout_audit_at_three_sizes_in_both_languages() {
                     );
                 }
                 if page == "Graph" && size[0] < 1000.0 {
-                    reveal_click(&mut h, "图形选项");
+                    reveal_click(&mut h, crate::i18n::tr!(triggers.graph_options));
                     snapshot(&mut h, &format!("{lang}-{}-graph-options", size[0]), size);
                     h.key_press(egui::Key::Escape);
                     h.run();
@@ -180,7 +180,9 @@ fn linked_definition_dialog_layout_audit_for_every_kind() {
                 ));
                 h.run();
                 snapshot(&mut h, &format!("{lang}-{}-inline-{kind:?}", size[0]), size);
-                let rect = h.get_by_label(crate::i18n::text("创建并回填")).rect();
+                let rect = h
+                    .get_by_label(crate::i18n::tr!(triggers.create_and_assign))
+                    .rect();
                 assert!(
                     rect.bottom() < size[1] - 10.,
                     "inline {kind:?} footer: {rect:?}"
@@ -188,7 +190,7 @@ fn linked_definition_dialog_layout_audit_for_every_kind() {
                 if kind == Kind::Tag {
                     h.get_by_role_and_label(
                         egui::accesskit::Role::ComboBox,
-                        crate::i18n::text("触发器"),
+                        crate::i18n::tr!(triggers.trigger),
                     )
                     .click();
                     h.run();
@@ -216,25 +218,30 @@ fn linked_definition_dialog_layout_audit_for_every_kind() {
                 &format!("{lang}-{}-reinforcement-new", size[0]),
                 size,
             );
-            let rect = h.get_by_label(crate::i18n::text("创建增援")).rect();
+            let rect = h
+                .get_by_label(crate::i18n::tr!(triggers.create_reinforcement))
+                .rect();
             assert!(
                 rect.bottom() < size[1] - 10.,
                 "reinforcement footer: {rect:?}"
             );
             for _ in 0..5 {
-                reveal_click(&mut h, "添加成员");
+                reveal_click(&mut h, crate::i18n::tr!(triggers.add_member));
             }
             snapshot(
                 &mut h,
                 &format!("{lang}-{}-reinforcement-six-members", size[0]),
                 size,
             );
-            let footer = h.get_by_label(crate::i18n::text("创建增援")).rect();
+            let footer = h
+                .get_by_label(crate::i18n::tr!(triggers.create_reinforcement))
+                .rect();
             assert!(
                 footer.bottom() < size[1] - 10.,
                 "six-member reinforcement footer: {footer:?}"
             );
-            h.get_by_label(crate::i18n::text("复用已有小队")).click();
+            h.get_by_label(crate::i18n::tr!(triggers.reuse_existing_team))
+                .click();
             h.run();
             snapshot(
                 &mut h,
@@ -248,9 +255,9 @@ fn linked_definition_dialog_layout_audit_for_every_kind() {
 }
 
 fn reveal_click(h: &mut Harness, label: &str) {
-    h.get_by_label(crate::i18n::text(label)).scroll_to_me();
+    h.get_by_label(label).scroll_to_me();
     h.run();
-    h.get_by_label(crate::i18n::text(label)).click();
+    h.get_by_label(label).click();
     h.run();
 }
 
@@ -267,22 +274,28 @@ fn expanded_panels_and_popups_layout_audit() {
             let before = bytes(&h);
             h.state_mut().form.trigger.section = Some("Settings");
             h.run();
-            reveal_click(&mut h, "颜色标记");
+            reveal_click(&mut h, crate::i18n::tr!(triggers.color_markers));
             snapshot(&mut h, &format!("{lang}-{}-colors", size[0]), size);
-            reveal_click(&mut h, "颜色标记");
-            reveal_click(&mut h, "高级设置与原文");
+            reveal_click(&mut h, crate::i18n::tr!(triggers.color_markers));
+            reveal_click(
+                &mut h,
+                crate::i18n::tr!(triggers.advanced_settings_raw_data),
+            );
             snapshot(&mut h, &format!("{lang}-{}-advanced", size[0]), size);
-            reveal_click(&mut h, "删除触发器…");
-            h.get_by_label(crate::i18n::text("确认删除触发器"))
+            reveal_click(&mut h, crate::i18n::tr!(triggers.delete_trigger_menu));
+            h.get_by_label(crate::i18n::tr!(triggers.confirm_trigger_deletion))
                 .scroll_to_me();
             h.run();
             snapshot(&mut h, &format!("{lang}-{}-delete-confirm", size[0]), size);
-            reveal_click(&mut h, "保留触发器");
+            reveal_click(&mut h, crate::i18n::tr!(triggers.keep_trigger));
             h.state_mut().form.trigger.section = Some("Copy");
             h.run();
-            reveal_click(&mut h, "显式迁移难度全局变量");
+            reveal_click(
+                &mut h,
+                crate::i18n::tr!(triggers.explicit_difficulty_global_migration),
+            );
             for _ in 0..3 {
-                reveal_click(&mut h, "添加变量映射");
+                reveal_click(&mut h, crate::i18n::tr!(triggers.add_variable_mapping));
             }
             snapshot(
                 &mut h,
@@ -291,13 +304,18 @@ fn expanded_panels_and_popups_layout_audit() {
             );
             h.state_mut().form.trigger.section = Some("Batch");
             h.run();
-            reveal_click(&mut h, "批量颜色标记");
+            reveal_click(&mut h, crate::i18n::tr!(triggers.batch_color_markers));
             snapshot(&mut h, &format!("{lang}-{}-batch-colors", size[0]), size);
-            reveal_click(&mut h, "批量颜色标记");
-            for label in ["修改所属方", "修改启用状态", "修改难度", "修改分组"] {
+            reveal_click(&mut h, crate::i18n::tr!(triggers.batch_color_markers));
+            for label in [
+                crate::i18n::tr!(triggers.change_owner),
+                crate::i18n::tr!(triggers.change_enabled_state),
+                crate::i18n::tr!(triggers.change_difficulties),
+                crate::i18n::tr!(triggers.change_group),
+            ] {
                 reveal_click(&mut h, label);
             }
-            h.get_by_label(crate::i18n::text("应用批量修改"))
+            h.get_by_label(crate::i18n::tr!(triggers.apply_batch_changes))
                 .scroll_to_me();
             h.run();
             snapshot(&mut h, &format!("{lang}-{}-batch-fields", size[0]), size);
@@ -324,34 +342,37 @@ fn expanded_panels_and_popups_layout_audit() {
             }
             h.run();
             snapshot(&mut h, &format!("{lang}-{}-import-preview", size[0]), size);
-            h.get_by_label(crate::i18n::text("导入为新触发器"))
+            h.get_by_label(crate::i18n::tr!(triggers.import_new_trigger))
                 .scroll_to_me();
             h.run();
             snapshot(&mut h, &format!("{lang}-{}-import-mapping", size[0]), size);
-            for (page, add) in [("Events", "＋ 添加事件"), ("Actions", "＋ 添加动作")] {
+            for (page, add) in [
+                ("Events", crate::i18n::tr!(common.add_event)),
+                ("Actions", crate::i18n::tr!(common.add_action)),
+            ] {
                 h.state_mut().form.trigger.section = Some(page);
                 h.run();
                 reveal_click(&mut h, add);
                 snapshot(&mut h, &format!("{lang}-{}-{page}-picker", size[0]), size);
                 h.key_press(egui::Key::Escape);
                 h.run();
-                reveal_click(&mut h, "全部原始字段");
+                reveal_click(&mut h, crate::i18n::tr!(common.all_raw_fields));
                 snapshot(
                     &mut h,
                     &format!("{lang}-{}-{page}-raw-fields", size[0]),
                     size,
                 );
-                reveal_click(&mut h, "全部原始字段");
+                reveal_click(&mut h, crate::i18n::tr!(common.all_raw_fields));
                 if page == "Actions" {
                     h.get_by_role_and_label(
                         egui::accesskit::Role::ComboBox,
-                        crate::i18n::text("触发器"),
+                        crate::i18n::tr!(triggers.trigger),
                     )
                     .scroll_to_me();
                     h.run();
                     h.get_by_role_and_label(
                         egui::accesskit::Role::ComboBox,
-                        crate::i18n::text("触发器"),
+                        crate::i18n::tr!(triggers.trigger),
                     )
                     .click();
                     h.run();
@@ -385,7 +406,8 @@ fn compact_category_menu_keeps_all_editors_reachable_without_writing_map() {
         h.run();
         let before = bytes(&h);
         for kind in Kind::ALL {
-            h.get_by_label(crate::i18n::text("任务类别")).click();
+            h.get_by_label(crate::i18n::tr!(mission.mission_category))
+                .click();
             h.run();
             h.get_by_role_and_label(
                 egui::accesskit::Role::Button,
@@ -415,7 +437,10 @@ fn browser_menus_empty_states_and_map_pick_overlays_are_accessible() {
                 h.state_mut().form.trigger.browser_open = true;
                 h.run();
             }
-            for (label, name) in [("筛选", "filter"), ("分组", "group")] {
+            for (label, name) in [
+                (crate::i18n::tr!(common.filter), "filter"),
+                (crate::i18n::tr!(common.group), "group"),
+            ] {
                 reveal_click(&mut h, label);
                 snapshot(&mut h, &format!("{lang}-{}-browser-{name}", size[0]), size);
                 h.key_press(egui::Key::Escape);
@@ -443,7 +468,7 @@ fn browser_menus_empty_states_and_map_pick_overlays_are_accessible() {
                     &format!("{lang}-{}-map-binding-{object}", size[0]),
                     size,
                 );
-                reveal_click(&mut h, "取消绑定");
+                reveal_click(&mut h, crate::i18n::tr!(triggers.cancel_binding));
                 assert!(h.state().form.trigger.binding.is_none());
             }
             h.state_mut().form.pick = Some(forms::Pick {
@@ -454,7 +479,7 @@ fn browser_menus_empty_states_and_map_pick_overlays_are_accessible() {
             });
             h.run();
             snapshot(&mut h, &format!("{lang}-{}-parameter-pick", size[0]), size);
-            reveal_click(&mut h, "取消拾取");
+            reveal_click(&mut h, crate::i18n::tr!(mission.cancel_picking));
             assert!(h.state().form.pick.is_none());
             assert_eq!(bytes(&h), before);
             {
@@ -505,26 +530,37 @@ fn empty_map_allows_template_import_and_graph_on_narrow_windows() {
         }
         h.run();
         let before = bytes(&h);
-        h.get_by_label(crate::i18n::text("＋ 新建触发器"));
+        h.get_by_label(crate::i18n::tr!(triggers.add_trigger_button));
         for (tab, page, field) in [
-            ("复用与模板", "empty-reuse", "模板名称"),
-            ("引用关系图", "empty-graph", "搜索关系节点"),
+            (
+                crate::i18n::tr!(triggers.reuse_templates),
+                "empty-reuse",
+                crate::i18n::tr!(triggers.template_name),
+            ),
+            (
+                crate::i18n::tr!(triggers.reference_graph),
+                "empty-graph",
+                crate::i18n::tr!(triggers.search_reference_nodes),
+            ),
         ] {
             reveal_click(&mut h, tab);
             let rect = h
-                .get_by_role_and_label(egui::accesskit::Role::TextInput, crate::i18n::text(field))
+                .get_by_role_and_label(egui::accesskit::Role::TextInput, field)
                 .rect();
             assert!(rect.bottom() < size[1] - 20., "empty {page}: {rect:?}");
             snapshot(&mut h, &format!("{lang}-580-{page}"), size);
         }
-        reveal_click(&mut h, "触发条件");
-        let rect = h.get_by_label(crate::i18n::text("＋ 新建触发器")).rect();
+        reveal_click(&mut h, crate::i18n::tr!(triggers.events));
+        let rect = h
+            .get_by_label(crate::i18n::tr!(triggers.add_trigger_button))
+            .rect();
         h.state_mut().form.message =
             "Long status message that must not move controls while a pointer button is pressed"
                 .into();
         h.run();
         assert_eq!(
-            h.get_by_label(crate::i18n::text("＋ 新建触发器")).rect(),
+            h.get_by_label(crate::i18n::tr!(triggers.add_trigger_button))
+                .rect(),
             rect
         );
         assert_eq!(bytes(&h), before);

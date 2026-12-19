@@ -178,7 +178,7 @@ fn reordered_and_duplicated_event_rows_keep_opaque_legacy_tokens() {
     );
 }
 #[test]
-fn diagnostics_cache_tracks_documents_history_and_installation_changes() {
+fn diagnostics_cache_tracks_documents_history_installation_and_language() {
     use ra2_map_document::{
         document::{Baseline, MapDocument},
         new_map::NewMapOptions,
@@ -215,6 +215,26 @@ fn diagnostics_cache_tracks_documents_history_and_installation_changes() {
     let report = cache.get(&doc, &replacement);
     assert!(
         report
+            .diagnostics
+            .iter()
+            .any(|d| d.issue.message.contains("读取失败"))
+    );
+    {
+        let _language = crate::i18n::enter(crate::i18n::Language::English);
+        let english = cache.get(&doc, &replacement);
+        assert!(!Arc::ptr_eq(&report, &english));
+        assert!(Arc::ptr_eq(&english, &cache.get(&doc, &replacement)));
+        let warning = english
+            .diagnostics
+            .iter()
+            .find(|d| d.issue.message.contains("aimd.ini"))
+            .unwrap();
+        assert!(warning.issue.message.contains("missing"));
+        assert!(!warning.issue.message.contains("读取失败"));
+    }
+    assert!(
+        cache
+            .get(&doc, &replacement)
             .diagnostics
             .iter()
             .any(|d| d.issue.message.contains("读取失败"))

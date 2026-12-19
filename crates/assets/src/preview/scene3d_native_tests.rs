@@ -74,6 +74,7 @@ fn tail(bytes: &[u8]) -> usize {
 
 #[test]
 fn fixed_native_matches_production_for_facings_buffer_requests_and_hva() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     fs::write(fixture.0.join("tank.hva"), minimal_test_hva()).unwrap();
     // Invalid companions must never be resolved, even with attach=true.
@@ -262,7 +263,7 @@ fn native_limits_reject_write_peak_dimensions_pixels_and_file_expansion() {
             ..base
         },
     );
-    assert!(error(&mut limited, &selected()).contains("native draw peak"));
+    assert!(error(&mut limited, &selected()).contains(tr!(model.budget_native_draw)));
     let mut limited = backend(
         &fixture,
         PreviewLimits {
@@ -379,7 +380,25 @@ fn native_rules_binding_uses_independent_primary_hva_identity() {
 }
 
 #[test]
+fn missing_automatic_hva_reports_rigid_pose_in_the_current_language() {
+    let _chinese = ra2_map_i18n::enter(ra2_map_i18n::Language::Chinese);
+    let fixture = fixture();
+    let mut backend = backend(&fixture, PreviewLimits::default());
+    let note = backend
+        .decode_vxl_raster(&selected(), &|| false)
+        .unwrap()
+        .metadata
+        .view_note;
+    assert!(note.contains("刚性姿态"));
+    assert!(!note.contains("tank.hva"));
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
+    assert!(note.contains("rigid (no HVA bound/available)"));
+    assert!(!note.contains("tank.hva"));
+}
+
+#[test]
 fn native_rules_explicit_rigid_suppresses_automatic_hva() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     fs::write(fixture.0.join("tank.hva"), b"must not be parsed").unwrap();
     let mut request = selected();
@@ -443,6 +462,7 @@ fn aircraft_request(kind: scene3d::AircraftRasterKind3d) -> scene3d::RasterSelec
 
 #[test]
 fn aircraft_none_preserves_raw_primary_params_and_output_contract() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let mut request = selected();
     request.facing = 71;
     request.frame = 1;
@@ -500,6 +520,7 @@ fn aircraft_body_uses_secondary_fly_and_primary_rocket_with_independent_tilt() {
 
 #[test]
 fn aircraft_body_output_matches_strict_native_prepare_and_keeps_frame() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     fs::write(fixture.0.join("tank.hva"), minimal_test_hva()).unwrap();
     let model = VxlFile::from_bytes(&vxl_bytes()).unwrap();
@@ -581,6 +602,7 @@ fn aircraft_requires_binding_and_finite_angles_then_recovers() {
 
 #[test]
 fn aircraft_shadow_uses_frame_zero_no_body_tilt_and_native_black_mask() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     fs::write(fixture.0.join("tank.hva"), minimal_test_hva()).unwrap();
     let model = VxlFile::from_bytes(&vxl_bytes()).unwrap();
@@ -660,6 +682,7 @@ fn aircraft_shadow_uses_frame_zero_no_body_tilt_and_native_black_mask() {
 
 #[test]
 fn aircraft_shadow_none_cases_are_explicit_transparent_not_body_fallback() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     fs::write(fixture.0.join("tank.hva"), minimal_test_hva()).unwrap();
     let mut backend = backend(&fixture, PreviewLimits::default());
@@ -821,6 +844,7 @@ fn assert_pair_page_matches(page: &scene3d::AircraftRasterPage3d, single: &Loade
 
 #[test]
 fn aircraft_pair_matches_each_single_page_and_ignores_requested_page() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     fs::write(fixture.0.join("tank.hva"), minimal_test_hva()).unwrap();
     let source = aircraft_source(&fixture);
@@ -859,6 +883,7 @@ fn aircraft_pair_matches_each_single_page_and_ignores_requested_page() {
 
 #[test]
 fn aircraft_pair_absent_shadow_does_not_block_or_change_body() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     fs::write(fixture.0.join("tank.hva"), minimal_test_hva()).unwrap();
     let source = aircraft_source(&fixture);
@@ -909,7 +934,7 @@ fn aircraft_pair_limits_charge_both_retained_pages_and_sum_pixels() {
             .decode_vxl_raster(&request, &|| false)
             .is_ok()
     );
-    assert!(pair_error(&source, &request, limited).contains("retained pages"));
+    assert!(pair_error(&source, &request, limited).contains(tr!(model.budget_aircraft_pages)));
     let pages = scene3d::load_aircraft_raster_pages(&source, &request, base, &|| false).unwrap();
     let pixels = |page: &scene3d::AircraftRasterPage3d| {
         page.image.width as usize * page.image.height as usize
@@ -1077,6 +1102,7 @@ fn aircraft_pair_binding_pose_and_corrupt_source_errors_recover_without_fallback
 
 #[test]
 fn aircraft_pair_checks_revision_skips_catalog_and_owns_results_after_source_drop() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     fs::write(fixture.0.join("tank.hva"), minimal_test_hva()).unwrap();
     let mut source = aircraft_source(&fixture);

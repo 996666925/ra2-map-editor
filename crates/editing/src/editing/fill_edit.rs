@@ -32,6 +32,7 @@ enum Material {
 }
 #[derive(PartialEq)]
 struct Key {
+    language: crate::i18n::Language,
     document: u64,
     state: u64,
     palette: usize,
@@ -117,6 +118,7 @@ impl FillEdit {
         let g = self.gesture.as_ref().unwrap();
         let brushed = matches!(g.shape, Shape::Brush(_)).then_some(&g.brushed);
         let key = Key {
+            language: crate::i18n::selected_language(),
             document: doc.id,
             state: doc.edit_revision(),
             palette: Arc::as_ptr(&scene.palette) as usize,
@@ -150,7 +152,10 @@ impl FillEdit {
                 };
                 match key.material {
                     Material::Ground { brush, lat } => {
-                        let brush = scene.brushes.get(brush).context(tr!("请选择填充地表"))?;
+                        let brush = scene
+                            .brushes
+                            .get(brush)
+                            .context(tr!(terrain.choose_fill_surface))?;
                         fill_tools::plan(doc, scene, brush, cells, lat)
                     }
                     Material::Ice(options) => ice_tools::plan(doc, scene, cells, options),
@@ -184,9 +189,9 @@ impl Editor {
 
     pub(super) fn fill_controls(&mut self, ui: &mut egui::Ui) {
         let (rectangle, brush) = if self.terrain_mode == TerrainMode::IceFill {
-            (tr!("框选铺冰"), tr!("涂抹铺冰"))
+            (tr!(terrain.ice_rectangle), tr!(terrain.ice_brush))
         } else {
-            (tr!("框选铺地"), tr!("涂抹铺地"))
+            (tr!(terrain.fill_rectangle), tr!(terrain.fill_brush))
         };
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.fill_style, FillStyle::Rectangle, rectangle);
@@ -195,9 +200,9 @@ impl Editor {
         if self.fill_style == FillStyle::Brush {
             ui.add(
                 egui::Slider::new(&mut self.fill_brush_size, 1..=MAX_BRUSH_SIZE)
-                    .text(tr!("笔刷宽度（格）")),
+                    .text(tr!(terrain.stroke_width_cells)),
             )
-            .on_hover_text(tr!("笔刷宽度和长度相同；按住左键自由涂抹，松手提交。"));
+            .on_hover_text(tr!(terrain.brush_square_hold_left_mouse_button));
         }
     }
 
@@ -208,7 +213,7 @@ impl Editor {
         if self.tool == Tool::Terrain {
             self.cancel_active(scene);
             self.activate_tool(Tool::Select);
-            self.status = tr!("当前地图未加载 VERA 可破裂冰面素材").into();
+            self.status = tr!(terrain.vera_breakable_ice_assets_not_loaded).into();
         }
         self.terrain_mode = TerrainMode::Template;
         self.ui_state.terrain_subtiles = false;
@@ -300,22 +305,22 @@ impl Editor {
                             self.commit(
                                 scene,
                                 if ice {
-                                    tr!("铺设可破裂冰面")
+                                    crate::i18n::source!(terrain.paint_breakable_ice)
                                 } else if matches!(shape, Shape::Brush(_)) {
-                                    tr!("涂抹铺地")
+                                    crate::i18n::source!(terrain.fill_brush)
                                 } else {
-                                    tr!("框选铺地")
+                                    crate::i18n::source!(terrain.fill_rectangle)
                                 },
                             );
                             self.status = if ice {
                                 tr!(
-                                    "冰面铺设 · {arg0} 格修改 · 跳过 {arg1} 格",
+                                    terrain.ice_fill_cells_changed_skipped,
                                     arg0 = self.gesture.feedback.len(),
                                     arg1 = plan.skipped.len()
                                 )
                             } else {
                                 tr!(
-                                    "地表填充 · {arg0} 格修改 · 保留 {arg1} 格结构地形",
+                                    terrain.ground_fill_cells_changed_structural_terrain,
                                     arg0 = self.gesture.feedback.len(),
                                     arg1 = plan.skipped.len()
                                 )
@@ -362,6 +367,7 @@ impl Editor {
                 doc,
                 scene,
                 Key {
+                    language: crate::i18n::selected_language(),
                     document: doc.id,
                     state: doc.edit_revision(),
                     palette: Arc::as_ptr(&scene.palette) as usize,
@@ -473,14 +479,14 @@ impl Editor {
                 };
                 let message = if self.terrain_mode == TerrainMode::IceFill {
                     tr!(
-                        "{dimensions} · 铺冰 {arg0} 格 · 保留 {arg1} 格；松手应用 / Esc 取消",
+                        terrain.dimensions_freeze_cells_keep_cells_release,
                         dimensions = dimensions,
                         arg0 = plan.cells.len(),
                         arg1 = plan.skipped.len()
                     )
                 } else {
                     tr!(
-                        "{dimensions} · 铺地 {arg0} 格 · 保留 {arg1} 格；松手应用 / Esc 取消",
+                        terrain.dimensions_fill_cells_keep_cells_release,
                         dimensions = dimensions,
                         arg0 = plan.cells.len(),
                         arg1 = plan.skipped.len()

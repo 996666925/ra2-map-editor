@@ -2,6 +2,7 @@
 //! Parent integration: #[path = "model3d_backend.rs"] mod model3d_backend;
 use super::*;
 use crate::preview::model3d;
+use ra2_map_i18n::Message;
 use serde_json::Value;
 use vera20k_core::assets::{
     model_file::{self, Model, ModelBounds, ModelImage},
@@ -22,6 +23,14 @@ mod sidecar_test_support;
 #[cfg(test)]
 #[path = "model3d_tests.rs"]
 mod tests;
+
+fn raw_model_note() -> Message {
+    deferred!(model.raw_gl_tf_coordinates_origin_game)
+}
+
+fn rest_pose_note() -> Message {
+    deferred!(model.framing_bounds_cover_rest_pose_animated)
+}
 
 impl Backend {
     /// Worker-facing adapter. The raw payload remains shared with the GPU;
@@ -73,7 +82,7 @@ impl Backend {
             "GLB filename required"
         );
         let limits = self.limits;
-        budget.charge(16384, "GLB scene / dependency metadata")?;
+        budget.charge(16384, tr!(model.budget_glb_scene_dependencies))?;
         let ((model, mut preflight), source) = self
             .scene3d_asset(
                 name,
@@ -133,9 +142,9 @@ impl Backend {
                 }
             }
         }
-        preflight.warnings.push("Raw glTF coordinates and origin; game body/turret roles, ART ModelSize and game axis conversion are not applied".into());
+        preflight.warnings.push(raw_model_note());
         if !clips.is_empty() {
-            preflight.warnings.push("Framing bounds cover rest pose only; animated poses use real key times and may leave those bounds".into());
+            preflight.warnings.push(rest_pose_note());
         }
         check(cancelled)?;
         let dependencies = std::mem::take(dependencies)
@@ -174,13 +183,16 @@ fn wrap_model_scene3d(
         limit: limits.max_cached_bytes,
         used: payload.memory_bytes,
     };
-    budget.charge(size_of::<scene3d::Scene3d>(), "GLB common scene metadata")?;
+    budget.charge(
+        size_of::<scene3d::Scene3d>(),
+        tr!(model.budget_glb_scene_metadata),
+    )?;
     budget.charge(
         mul(
             payload.instances.len(),
             size_of::<scene3d::Part3d>() + size_of::<Matrix>(),
         )?,
-        "GLB common parts / rest poses",
+        tr!(model.budget_glb_parts_rest_poses),
     )?;
     let primitive_count = payload
         .model
@@ -195,11 +207,11 @@ fn wrap_model_scene3d(
                 size_of::<Vec<Option<ModelBounds>>>(),
             )?,
         )?,
-        "GLB primitive bound scratch",
+        tr!(model.budget_glb_primitive_bounds),
     )?;
     budget.charge(
         envelope_scratch_bytes(payload.model.nodes.len())?,
-        "GLB hierarchy envelope scratch",
+        tr!(model.budget_glb_hierarchy_envelope),
     )?;
     let string_bytes = add(
         add(payload.name.len(), payload.source.len())?,
@@ -215,14 +227,16 @@ fn wrap_model_scene3d(
                 size_of::<scene3d::Dependency3d>(),
             )?,
         )?,
-        "GLB common source metadata",
+        tr!(model.budget_glb_source_metadata),
     )?;
-    let warning_bytes = payload.warnings.iter().try_fold(0usize, |total, warning| {
-        add(total, add(size_of::<String>(), warning.len())?)
-    })?;
+    // Charge owned storage independently of the worker's display language.
+    let warning_bytes = payload.warnings.iter().try_fold(
+        mul(payload.warnings.capacity(), size_of::<Message>())?,
+        |total, warning| add(total, warning.heap_bytes()),
+    )?;
     budget.charge(
         add(mul(warning_bytes, 2)?, 2048)?,
-        "GLB common warning metadata",
+        tr!(model.budget_glb_warning_metadata),
     )?;
     let model = &payload.model;
     let mut primitive_bounds = Vec::with_capacity(model.meshes.len());
@@ -284,11 +298,11 @@ fn wrap_model_scene3d(
                 .checked_add(mul(payload.clips.len(), size_of::<Option<ModelBounds>>())?)
                 .context("GLB per-instance clip bounds size overflow")?,
         )?,
-        "GLB per-instance clip envelopes",
+        tr!(model.budget_glb_clip_envelopes),
     )?;
     budget.charge(
         mul(payload.instances.len(), size_of::<Option<ModelBounds>>())?,
-        "GLB instance union bound scratch",
+        tr!(model.budget_glb_instance_bounds),
     )?;
     let mut instance_clip_bounds = Vec::with_capacity(payload.instances.len());
     for _ in &payload.instances {
@@ -352,7 +366,7 @@ fn wrap_model_scene3d(
             .as_deref()
             .or(model.meshes[instance.mesh].name.as_deref())
             .unwrap_or("node");
-        budget.charge(add(base.len(), 96)?, "GLB part name")?;
+        budget.charge(add(base.len(), 96)?, tr!(model.budget_glb_part_name))?;
         let name = format!(
             "{base} [{}:{}:{}]",
             instance.node, instance.mesh, instance.primitive
@@ -389,13 +403,17 @@ fn wrap_model_scene3d(
         instance.animation_bounds = bounds;
     }
     payload_mut.animation_bounds = animation_bounds;
-    payload_mut.warnings.retain(|warning| {
-        !warning.starts_with("Framing bounds cover rest pose only;")
-            && warning != "Raw glTF coordinates and origin; game body/turret roles, ART ModelSize and game axis conversion are not applied"
-    });
-    payload_mut.warnings.push("Raw GLB origin/units; inspection uses game Z-up axis only; ART ModelSize/mounts/body roles not applied".into());
+    let replaced = [rest_pose_note(), raw_model_note()];
+    payload_mut
+        .warnings
+        .retain(|warning| !replaced.contains(warning));
+    payload_mut
+        .warnings
+        .push(deferred!(model.raw_glb_origin_units_inspection_uses));
     if animated_clip_count > 0 {
-        payload_mut.warnings.push("Animation framing uses conservative per-instance, per-clip hierarchy sphere envelopes, including between-key rotations; they can be loose. Raw glTF bounds, no ART ModelSize or game body roles".into());
+        payload_mut
+            .warnings
+            .push(deferred!(model.animation_framing_uses_conservative_per));
     }
     payload_mut.memory_bytes = budget.used;
     check(cancelled)?;
@@ -836,7 +854,7 @@ fn node_envelopes_for_animations<'a>(
 }
 
 struct Preflight {
-    warnings: Vec<String>,
+    warnings: Vec<Message>,
 }
 fn array<'a>(value: &'a Value, field: &str) -> Result<&'a [Value]> {
     match value.get(field) {
@@ -912,7 +930,7 @@ fn preflight_glb(
     let (json, bin) = chunks(bytes)?;
     // Value is dropped before core's typed document is created. Reserve both
     // possible JSON representations conservatively before either allocation.
-    budget.charge(mul(json.len(), 96)?, "GLB JSON parser storage")?;
+    budget.charge(mul(json.len(), 96)?, tr!(model.budget_glb_json_storage))?;
     let doc: Value = serde_json::from_slice(json).context("GLB preflight JSON")?;
     let mut result = Preflight {
         warnings: Vec::new(),
@@ -925,8 +943,9 @@ fn preflight_glb(
     }
     for used in array(&doc, "extensionsUsed")? {
         if used.as_str() != Some("KHR_mesh_quantization") {
-            result.warnings.push(format!(
-                "Optional extension {used} is not retained by the locked Model DTO"
+            result.warnings.push(deferred!(
+                model.optional_extension_used_not_retained_locked,
+                used = used
             ));
         }
     }
@@ -1030,7 +1049,7 @@ fn preflight_glb(
                     // Charge every use, even aliases and invalid unequal attribute counts.
                     budget.charge(
                         mul(accessor_count(accessors, integer(index)?)?, 64)?,
-                        "GLB attribute conversion peak",
+                        tr!(model.budget_glb_attribute_conversion),
                     )?;
                 }
             }
@@ -1043,12 +1062,12 @@ fn preflight_glb(
                 indices <= model_file::MODEL_INDICES_MAX,
                 "GLB cumulative index limit exceeded"
             );
-            budget.charge(mul(count, 8)?, "GLB index conversion peak")?;
+            budget.charge(mul(count, 8)?, tr!(model.budget_glb_index_conversion))?;
         }
     }
     budget.charge(
         mul(add(nodes.len(), primitives)?, 512)?,
-        "GLB node / mesh metadata",
+        tr!(model.budget_glb_node_mesh),
     )?;
     let mut keys = 0;
     for animation in array(&doc, "animations")? {
@@ -1085,7 +1104,7 @@ fn preflight_glb(
             );
             budget.charge(
                 add(mul(count, 32)?, mul(output, 64)?)?,
-                "GLB animation decode peak",
+                tr!(model.budget_glb_animation_decode),
             )?;
         }
     }
@@ -1122,7 +1141,7 @@ fn preflight_glb(
             "GLB embedded images must be PNG (no JPEG/KTX2)"
         );
         let picture = preflight_picture(data, limits, &mut embedded_pixels, budget, cancelled)?;
-        budget.charge(picture.rgba_bytes, "GLB retained embedded pixels")?;
+        budget.charge(picture.rgba_bytes, tr!(model.budget_glb_embedded_pixels))?;
     }
     check(cancelled)?;
     Ok(result)
@@ -1256,7 +1275,7 @@ fn preflight_picture(
     };
     budget.check_phase(
         add(decode_peak, frame_table)?,
-        "GLB decoded image / codec peak",
+        tr!(model.budget_glb_image_decode),
     )?;
     let actual = PictureHeader::read(bytes)?;
     ensure!(actual == header, "GLB PNG header mismatch");
@@ -1410,7 +1429,7 @@ fn instances(
                 "GLB instance limit exceeded"
             );
             // Vec may double capacity. Covers instance + local-bound scratch.
-            budget.charge(256, "GLB reachable primitive instances")?;
+            budget.charge(256, tr!(model.budget_glb_primitive_instances))?;
             instances.push(model3d::ModelInstance3d {
                 node: index,
                 mesh,
@@ -1463,7 +1482,10 @@ fn clips(
         check(cancelled)?;
         let count = animation.frame_count() as usize;
         ensure!(count <= limits.max_frames, "GLB clip frame limit exceeded");
-        budget.charge(add(mul(count, 4)?, 256)?, "GLB clip timelines")?;
+        budget.charge(
+            add(mul(count, 4)?, 256)?,
+            tr!(model.budget_glb_clip_timelines),
+        )?;
         let mut frame_times = Vec::with_capacity(count);
         for frame in 0..count {
             if frame.is_multiple_of(1024) {

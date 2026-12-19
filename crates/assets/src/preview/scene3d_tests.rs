@@ -52,6 +52,7 @@ fn error(backend: &mut Backend, selected: &scene3d::Selection3d) -> String {
 
 #[test]
 fn scene3d_rigid_missing_automatic_hva_and_vpl_have_provenance_and_warning() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     let scene = backend(&fixture)
         .decode_scene3d(&selected("tank.vxl"), &|| false)
@@ -72,7 +73,12 @@ fn scene3d_rigid_missing_automatic_hva_and_vpl_have_provenance_and_warning() {
         ]
     );
     assert!(scene.vpl.is_empty());
-    assert!(scene.warnings.iter().any(|s| s.contains("studio/unlit")));
+    assert!(
+        scene
+            .warnings
+            .iter()
+            .any(|s| s.to_string().contains("studio/unlit"))
+    );
     for dependency in &scene.dependencies {
         assert_eq!(
             dependency.bytes,
@@ -156,6 +162,7 @@ fn scene3d_explicit_hva_vpl_and_named_pal_preserve_data_and_real_frames() {
 
 #[test]
 fn scene3d_vpl_remap_range_is_diagnosed_without_rewriting_pages() {
+    let _chinese = ra2_map_i18n::enter(ra2_map_i18n::Language::Chinese);
     let fixture = fixture();
     let mut bytes = vpl();
     bytes[..8].copy_from_slice(&[8u32.to_le_bytes(), 15u32.to_le_bytes()].concat());
@@ -163,7 +170,22 @@ fn scene3d_vpl_remap_range_is_diagnosed_without_rewriting_pages() {
     let scene = backend(&fixture)
         .decode_scene3d(&selected("tank.vxl"), &|| false)
         .unwrap();
-    assert!(scene.warnings.iter().any(|w| w.contains("8..15")));
+    let warning = scene
+        .warnings
+        .iter()
+        .find(|w| w.to_string().contains("8..15"))
+        .unwrap();
+    assert!(
+        warning
+            .to_string()
+            .contains("voxels.vpl 的换色范围为 8..15")
+    );
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
+    assert!(
+        warning
+            .to_string()
+            .contains("voxels.vpl: remap range 8..15")
+    );
     assert_eq!(scene.vpl[1], [42; 256]);
 }
 
@@ -293,6 +315,7 @@ fn scene3d_hva_frame_count_section_count_and_nonfinite_matrices_are_checked() {
 
 #[test]
 fn scene3d_hva_names_diagnose_but_never_reorder_or_reject_native_index_pairing() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     let mut bytes = minimal_test_hva();
     bytes[24..40].fill(0);
@@ -306,7 +329,7 @@ fn scene3d_hva_names_diagnose_but_never_reorder_or_reject_native_index_pairing()
         scene
             .warnings
             .iter()
-            .any(|w| w.contains("paired by native section index"))
+            .any(|w| w.to_string().contains("paired by native section index"))
     );
 }
 
@@ -321,7 +344,10 @@ fn scene3d_hva_core_and_output_matrix_budgets_are_combined_before_allocation() {
         ..Default::default()
     };
     let mut backend = Backend::open(&source(&fixture), limits, &|| false).unwrap();
-    assert!(error(&mut backend, &selected("tank.vxl")).contains("total poses"));
+    assert!(
+        error(&mut backend, &selected("tank.vxl"))
+            .contains(ra2_map_i18n::tr!(model.budget_hva_poses))
+    );
 }
 
 #[test]
@@ -355,6 +381,7 @@ fn scene3d_cancel_during_preflight_and_next_request_recover_without_catalog_rebu
 
 #[test]
 fn scene3d_companions_preserve_roles_real_frame_counts_and_max_timeline() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     for (name, mode) in [("tanktur.vxl", 2), ("tankbarl.vxl", 3)] {
         let mut bytes = minimal_test_vxl();
@@ -387,12 +414,10 @@ fn scene3d_companions_preserve_roles_real_frame_counts_and_max_timeline() {
         assert_eq!(part.normals_mode, expected_mode);
         assert!(part.animation_bounds.is_some());
     }
-    assert!(
-        scene
-            .warnings
-            .iter()
-            .any(|w| w.contains("ART attachment points are NOT applied"))
-    );
+    assert!(scene.warnings.iter().any(|w| {
+        w.to_string()
+            .contains("ART attachment points are NOT applied")
+    }));
     for name in [
         "tank.vxl",
         "tank.hva",
@@ -573,6 +598,7 @@ fn scene3d_all_hva_sections_use_limb_zero_scale_and_normals_mode() {
 
 #[test]
 fn scene3d_engine_valid_zero_page_vpl_is_diagnosed_not_rejected() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     let mut bytes = vpl();
     bytes[8..12].copy_from_slice(&0u32.to_le_bytes());
@@ -586,7 +612,7 @@ fn scene3d_engine_valid_zero_page_vpl_is_diagnosed_not_rejected() {
         scene
             .warnings
             .iter()
-            .any(|w| w.contains("zero lighting pages"))
+            .any(|w| w.to_string().contains("zero lighting pages"))
     );
 }
 
@@ -633,7 +659,7 @@ fn scene3d_companion_real_pose_storage_accumulates_across_models() {
     let mut request = selected("tank.vxl");
     assert!(backend.decode_scene3d(&request, &|| false).is_ok());
     request.attach_companions = true;
-    assert!(error(&mut backend, &request).contains("total poses"));
+    assert!(error(&mut backend, &request).contains(ra2_map_i18n::tr!(model.budget_hva_poses)));
 }
 
 #[test]
@@ -1039,7 +1065,7 @@ fn scene3d_real_installation_catalog_audit() -> anyhow::Result<()> {
                 "name": name, "source": scene.source, "status": "decoded",
                 "frame_count": scene.frame_count, "voxel_count": scene.voxel_count,
                 "geometry_bytes": scene.geometry_bytes, "animation_bounds": bounds_json(bounds),
-                "parts": parts, "dependencies": dependencies, "warnings": scene.warnings,
+                "parts": parts, "dependencies": dependencies, "warnings": scene.warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
             }))
         })();
         match result {
@@ -1055,7 +1081,7 @@ fn scene3d_real_installation_catalog_audit() -> anyhow::Result<()> {
     let report = serde_json::json!({
         "directory": directory, "theater": source.theater, "installation_only": true,
         "catalog_scope": "production PreviewCatalog known VXL names; not exhaustive MIX hash enumeration",
-        "catalog_truncated": backend.catalog.truncated, "catalog_notes": backend.catalog.notes,
+        "catalog_truncated": backend.catalog.truncated, "catalog_notes": backend.catalog.notes.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "catalog_vxl_count": names.len(), "decoded_count": decoded,
         "excluded_editor_fixture_names": excluded, "entries": entries, "failures": failures,
         "real_multiframe_hva_candidates": multiframe,
@@ -1111,6 +1137,7 @@ fn bound_request() -> scene3d::Selection3d {
 
 #[test]
 fn scene3d_rules_binding_uses_exact_parts_and_independent_hva_identities() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let fixture = fixture();
     for name in ["alternate.vxl", "gun.vxl"] {
         fs::write(fixture.0.join(name), minimal_test_vxl()).unwrap();
@@ -1176,12 +1203,10 @@ fn scene3d_rules_binding_uses_exact_parts_and_independent_hva_identities() {
         .find(|d| d.name.eq_ignore_ascii_case("tank.vxl"))
         .unwrap();
     assert_eq!(scene.source, body.source);
-    assert!(
-        scene
-            .warnings
-            .iter()
-            .any(|w| w.contains("ART attachment offsets are not applied"))
-    );
+    assert!(scene.warnings.iter().any(|w| {
+        w.to_string()
+            .contains("ART attachment offsets are not applied")
+    }));
 }
 
 #[test]

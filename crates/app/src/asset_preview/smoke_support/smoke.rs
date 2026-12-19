@@ -1360,7 +1360,7 @@ impl Browser {
             "turret_yaw_degrees": view.turret_yaw, "barrel_pitch_degrees": view.barrel_pitch,
             "grid": view.grid, "axes": view.axes, "remap_enabled": view.remap_enabled,
             "palette": scene.palette_name, "palette_source": scene.palette_source, "vpl_pages": scene.vpl.len(),
-            "dependencies": dependencies, "warnings": scene.warnings,
+            "dependencies": dependencies, "warnings": scene.warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
             "canvas_rect_points": [rect.min.x,rect.min.y,rect.max.x,rect.max.y],
             "fps": fps, "fps_kind": "egui stable UI cadence estimate, not GPU throughput or animation playback",
             "gpu_fps": null, "playback_fps": self.preferences.fps, "playing": self.playing,
@@ -2500,7 +2500,7 @@ impl Browser {
             "selected_clip_auto_fit":selected_clip_auto_fit,
             "selected_fit_extent_ratio":selected_fit_extent_ratio,
             "selected_clip_bounds":selected_clip_bounds.map(|bounds|serde_json::json!({"min":bounds.min,"max":bounds.max})),
-            "warnings":model.warnings}),
+            "warnings":model.warnings.iter().map(ToString::to_string).collect::<Vec<_>>()}),
         ))
     }
 

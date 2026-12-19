@@ -77,18 +77,18 @@ fn slope_ui(ui: &mut egui::Ui, slope: &mut ModelGroundSlope3d) {
         Transition { from, to, tick } => (to, from, tick),
     };
     ui.horizontal_wrapped(|ui| {
-        let target_label = ui.label(tr!("目标坡面 ID"));
+        let target_label = ui.label(tr!(model.target_slope_id));
         ui.add(egui::DragValue::new(&mut to).range(0..=16))
             .labelled_by(target_label.id)
-            .on_hover_text(tr!("0 为平地；1–16 对应引擎单位渲染坡面。"));
+            .on_hover_text(tr!(model.value_0_flat_ground_ids_1_16));
         let phase_label = |phase| {
             if phase == 3 {
-                tr!("已稳定").to_string()
+                tr!(model.settled).to_string()
             } else {
                 format!("{phase}/3")
             }
         };
-        let phase_label_widget = ui.label(tr!("坡面阶段"));
+        let phase_label_widget = ui.label(tr!(model.slope_phase));
         egui::ComboBox::from_id_salt("game-ground-slope-phase")
             .width(72.)
             .selected_text(phase_label(phase))
@@ -106,9 +106,9 @@ fn slope_ui(ui: &mut egui::Ui, slope: &mut ModelGroundSlope3d) {
             })
             .response
             .labelled_by(phase_label_widget.id)
-            .on_hover_text(tr!("手动检查 Drive/Ship 坡面切换的三个游戏步。"));
+            .on_hover_text(tr!(model.inspect_three_simulation_ticks_drive_ship));
         if phase < 3 {
-            let from_label = ui.label(tr!("起始坡面 ID"));
+            let from_label = ui.label(tr!(model.starting_slope_id));
             ui.add(egui::DragValue::new(&mut from).range(0..=16))
                 .labelled_by(from_label.id);
         }
@@ -255,9 +255,16 @@ impl View3d {
         &self,
         mut aircraft: ModelAircraftPose3d,
     ) -> Result<Option<Bounds3>> {
-        let state = self.active_game().context("missing ART view")?;
-        let model = self.scene.model.as_ref().context("missing model")?;
-        let game = model.game.as_ref().context("missing ART metadata")?;
+        let state = self.active_game().context(tr!(model.missing_art_view))?;
+        let model = self
+            .scene
+            .model
+            .as_ref()
+            .context(tr!(model.missing_model))?;
+        let game = model
+            .game
+            .as_ref()
+            .context(tr!(model.missing_art_metadata))?;
         let source_part = if game.parts.iter().any(|part| part.part == ModelPart::Shadow) {
             ModelPart::Shadow
         } else {
@@ -267,7 +274,7 @@ impl View3d {
             .parts
             .iter()
             .find(|part| part.part == source_part)
-            .context("missing shadow source part")?;
+            .context(tr!(model.missing_shadow_source_part))?;
         let mut sources = Vec::new();
         let mut bottom = f32::INFINITY;
         for index in part.instances.clone() {
@@ -277,7 +284,7 @@ impl View3d {
             let pose = model.game_instance_pose(index, Some(0))?;
             let voxel = local
                 .transformed(columns(pose.local_to_voxel))
-                .context("invalid shadow source bounds")?;
+                .context(tr!(model.invalid_shadow_source_bounds))?;
             bottom = bottom.min(voxel.min[2]);
             sources.push((local, pose.local_to_voxel));
         }
@@ -290,11 +297,11 @@ impl View3d {
         for (local, matrix) in sources {
             let world = local
                 .transformed(matrices.shadow_model_matrix(matrix).to_cols_array_2d())
-                .context("invalid projected shadow bounds")?;
+                .context(tr!(model.invalid_projected_shadow_bounds))?;
             combined = Some(match combined {
                 Some(previous) => previous
                     .union(world)
-                    .context("invalid combined shadow bounds")?,
+                    .context(tr!(model.invalid_combined_shadow_bounds))?,
                 None => world,
             });
         }
@@ -358,17 +365,17 @@ impl View3d {
         presented: &mut Instant,
     ) {
         ui.horizontal_wrapped(|ui| {
-            ui.strong(tr!("ART 声明检查"));
+            ui.strong(tr!(model.art_declaration_inspection));
             if ui
                 .add_enabled(
                     self.game_can_play(),
                     egui::Button::new(if *playing {
-                        tr!("暂停")
+                        tr!(common.pause)
                     } else {
-                        tr!("播放")
+                        tr!(common.play)
                     }),
                 )
-                .on_disabled_hover_text(tr!("将至少一个多帧部件从静止姿态切换到动画帧。"))
+                .on_disabled_hover_text(tr!(model.switch_least_one_animated_part_rest))
                 .clicked()
             {
                 *playing = !*playing;
@@ -378,9 +385,7 @@ impl View3d {
                 }
             }
             ui.add(egui::DragValue::new(fps).range(1. ..=30.).suffix(" fps"))
-                .on_hover_text(tr!(
-                    "检查帧率，仅用于逐帧播放；各部件使用自身的实际关键帧。"
-                ));
+                .on_hover_text(tr!(model.preview_playback_rate_stepping_through_each));
         });
     }
 
@@ -397,10 +402,8 @@ impl View3d {
         // the whole group its own vertical layout, not just each slider's
         // internal horizontal row.
         ui.vertical(|ui| {
-            ui.checkbox(&mut state.ground_enabled, tr!("地面单位姿态"))
-                .on_hover_text(tr!(
-                    "按引擎单位姿态安装 ART 部件。朝向使用原生字节，取景镜头仍可自由旋转。"
-                ));
+            ui.checkbox(&mut state.ground_enabled, tr!(model.ground_unit_pose))
+                .on_hover_text(tr!(model.mounts_art_parts_using_engine_s));
             if state.ground_enabled {
                 let pose = &mut state.ground_pose;
                 slope_ui(ui, &mut pose.slope);
@@ -419,19 +422,23 @@ impl View3d {
                     // track, so neither long English labels nor changing
                     // digit/sign counts move or clip the following controls.
                     let font = egui::TextStyle::Body.resolve(ui.style());
-                    let label_width = [tr!("车体朝向"), tr!("炮塔朝向"), tr!("炮管俯仰步")]
-                        .into_iter()
-                        .map(|label| {
-                            ui.painter()
-                                .layout_no_wrap(
-                                    label.to_owned(),
-                                    font.clone(),
-                                    ui.visuals().text_color(),
-                                )
-                                .size()
-                                .x
-                        })
-                        .fold(0.0_f32, f32::max);
+                    let label_width = [
+                        tr!(model.body_facing),
+                        tr!(model.turret_facing),
+                        tr!(model.barrel_pitch_step),
+                    ]
+                    .into_iter()
+                    .map(|label| {
+                        ui.painter()
+                            .layout_no_wrap(
+                                label.to_owned(),
+                                font.clone(),
+                                ui.visuals().text_color(),
+                            )
+                            .size()
+                            .x
+                    })
+                    .fold(0.0_f32, f32::max);
                     let number_width = ui
                         .painter()
                         .layout_no_wrap(
@@ -451,20 +458,26 @@ impl View3d {
                         .clamp(24.0, ui.spacing().slider_width);
                     ui.spacing_mut().slider_width = track_width;
                     ui.spacing_mut().interact_size.x = number_width;
-                    ui.add(egui::Slider::new(&mut pose.body_facing, 0..=255).text(tr!("车体朝向")));
+                    ui.add(
+                        egui::Slider::new(&mut pose.body_facing, 0..=255)
+                            .text(tr!(model.body_facing)),
+                    );
                     if has_turret {
                         ui.add(
                             egui::Slider::new(&mut pose.turret_facing, 0..=255)
-                                .text(tr!("炮塔朝向")),
+                                .text(tr!(model.turret_facing)),
                         );
                         if game.turret_offset[1..] != [0, 0] {
-                            ui.checkbox(&mut pose.three_axis_offset, tr!("使用三轴炮塔偏移"));
+                            ui.checkbox(
+                                &mut pose.three_axis_offset,
+                                tr!(model.use_three_axis_turret_offset),
+                            );
                         }
                     }
                     if has_barrel {
                         ui.add(
                             egui::Slider::new(&mut pose.barrel_pitch, -8..=8)
-                                .text(tr!("炮管俯仰步")),
+                                .text(tr!(model.barrel_pitch_step)),
                         );
                     }
                 });
@@ -490,9 +503,7 @@ impl View3d {
             ui.push_id(slot, |ui| {
                 ui.strong(part_name(part.part));
                 if part.part == ModelPart::Shadow {
-                    ui.small(tr!(
-                        "Shadow 节点只控制实体网格显隐；底面阴影单独投影，优先用 Shadow，缺失时回退 Body，并固定取 HVA 帧 0。"
-                    ));
+                    ui.small(tr!(model.shadow_node_toggle_controls_visible_mesh));
                 }
                 let frame = &mut state.frames[slot];
                 let mut rest = frame.is_none();
@@ -503,7 +514,7 @@ impl View3d {
                     if ui
                         .add_enabled(
                             clip.is_some(),
-                            egui::Checkbox::new(&mut rest, tr!("静止姿态")),
+                            egui::Checkbox::new(&mut rest, tr!(model.rest_pose)),
                         )
                         .changed()
                     {
@@ -517,7 +528,7 @@ impl View3d {
                             !rest,
                             egui::DragValue::new(&mut index)
                                 .range(0..=count - 1)
-                                .prefix(format!("{} ", tr!("帧"))),
+                                .prefix(format!("{} ", tr!(common.frame))),
                         );
                         if response.changed() && !rest {
                             *frame = Some(index);
@@ -526,7 +537,7 @@ impl View3d {
                         if let Some(index) = *frame {
                             ui.small(format!("/ {} · {:.3} s", count - 1, clip.frame_time(index)));
                         } else {
-                            ui.small(tr!("{count} 个实际帧", count = count));
+                            ui.small(tr!(model.count_actual_frames, count = count));
                         }
                     }
                 });
@@ -537,16 +548,16 @@ impl View3d {
                     let name = model.model.nodes[instance.node]
                         .name
                         .as_deref()
-                        .unwrap_or_else(|| tr!("无名节点"));
+                        .unwrap_or_else(|| tr!(model.unnamed_node));
                     ui.checkbox(
                         &mut state.visible[index],
-                        format!(
-                            "{} [{}:{}] · {} vertices / {} triangles",
-                            name,
-                            instance.node,
-                            instance.primitive,
-                            primitive.positions.len(),
-                            primitive.indices.len() / 3,
+                        tr!(
+                            model.name_node_primitive_vertices_vertices,
+                            name = name,
+                            node = instance.node,
+                            primitive = instance.primitive,
+                            vertices = primitive.positions.len(),
+                            triangles = primitive.indices.len() / 3,
                         ),
                     );
                 }
@@ -585,7 +596,7 @@ impl Browser {
         if !self.aircraft_model_binding_matches(section, &selection.name)
             || !self.vehicle_model_binding_matches(section, &selection.name)
         {
-            self.error = Some(tr!("模型必须使用当前 Rules 类型绑定的 ART 声明。").into());
+            self.error = Some(tr!(model.models_use_art_declaration_bound_current).into());
             return;
         }
         let action = PreviewAction::GameModel3d(GameModelSelection3d {
@@ -605,14 +616,14 @@ impl Browser {
             .as_ref()
             .and_then(|model| GameView3d::new(model).map(|state| (model, state)))
         else {
-            self.error = Some(tr!("ART 响应缺少声明模型。").into());
+            self.error = Some(tr!(model.art_response_did_not_contain_declared).into());
             return;
         };
         let declaration = model.game.as_ref().expect("validated game model");
         if !self.aircraft_model_binding_matches(&declaration.art_section, &scene.name)
             || !self.vehicle_model_binding_matches(&declaration.art_section, &scene.name)
         {
-            self.error = Some(tr!("模型必须使用当前 Rules 类型绑定的 ART 声明。").into());
+            self.error = Some(tr!(model.models_use_art_declaration_bound_current).into());
             return;
         }
         let initial_aircraft = self.aircraft_view.is_some()

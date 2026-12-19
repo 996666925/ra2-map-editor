@@ -110,6 +110,7 @@ fn missing_template_is_installed_without_a_pinned_version_before_creation() {
 
 #[test]
 fn failed_scaffolding_cleans_up_and_reports_the_failed_step() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     for failure in ["missing-dotnet", "install", "create", "incomplete"] {
         let root = tempfile::tempdir().unwrap();
         let target = root.path().join("project");
@@ -185,6 +186,7 @@ fn compilation_runs_the_solution_once_with_an_isolated_output_directory() {
 
 #[test]
 fn semicolon_paths_are_tried_and_only_explained_after_build_failure() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let root = tempfile::tempdir().unwrap();
     let target = root.path().join("project;name");
     create_using(&target, |command| {
@@ -223,6 +225,7 @@ fn template_probe_errors_do_not_trigger_installation() {
 
 #[test]
 fn dotnet_permission_errors_do_not_suggest_installing_the_sdk() {
+    let _language = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let root = tempfile::tempdir().unwrap();
     let target = root.path().join("project");
     let error = create_using(&target, |_| {

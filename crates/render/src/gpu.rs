@@ -1,5 +1,6 @@
 //! P0 textured-quad probe. All resources use the eframe host's Device/Queue.
 //! The map's shared static depth, remap and lighting live in world_gpu.
+use ra2_map_i18n::tr;
 
 use std::path::Path;
 use std::sync::{
@@ -129,12 +130,17 @@ impl PreviewRenderer {
         let limit = device.limits().max_texture_dimension_2d;
         ensure!(
             width <= limit && height <= limit,
-            "图像 {width}×{height} 超过 GPU 纹理上限 {limit}"
+            tr!(
+                render.image_width_height_exceeds_gpu_texture,
+                width = width,
+                height = height,
+                limit = limit
+            )
         );
         ensure!(
             image.rgba.len() as u64
                 == u64::from(image.info.width) * u64::from(image.info.height) * 4,
-            "解码图像长度错误"
+            tr!(common.invalid_decoded_image_length)
         );
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(&image.info.name),

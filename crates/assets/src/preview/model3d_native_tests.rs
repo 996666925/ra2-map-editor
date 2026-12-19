@@ -461,6 +461,7 @@ fn named_empty_shadow_keeps_precedence_and_degenerate_indexed_pass_is_none() {
 
 #[test]
 fn invalid_arrays_pose_metadata_indices_and_cooperative_cancellation_are_errors() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let mut scene = load(glb(None, false, true));
     let (frames, visible) = arrays(&scene);
     assert!(
@@ -548,6 +549,7 @@ fn invalid_arrays_pose_metadata_indices_and_cooperative_cancellation_are_errors(
 
 #[test]
 fn exact_integer_crop_limits_finite_domain_and_chunk_cancellation() {
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
     let scene = load(glb(None, false, true));
     let (frames, visible) = arrays(&scene);
     // Exercise the same limit helper with exact boundaries rather than an

@@ -303,7 +303,11 @@ pub fn catalog_row<'a>(label: impl egui::IntoAtoms<'a>, selected: bool) -> egui:
 }
 
 /// A fixed thumbnail slot keeps rows aligned even for missing or tiny images.
-pub fn thumbnail(ui: &mut egui::Ui, texture: Option<&egui::TextureHandle>, detail: &str) {
+pub fn thumbnail(
+    ui: &mut egui::Ui,
+    texture: Option<&egui::TextureHandle>,
+    detail: impl FnOnce() -> String,
+) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(44., 40.), egui::Sense::hover());
     let p = ui.painter().with_clip_rect(rect);
     p.rect_filled(rect, 0, BACKGROUND);
@@ -325,7 +329,9 @@ pub fn thumbnail(ui: &mut egui::Ui, texture: Option<&egui::TextureHandle>, detai
             MUTED,
         );
     }
-    response.on_hover_text(detail);
+    response.on_hover_ui(|ui| {
+        ui.label(detail());
+    });
 }
 pub fn section(ui: &mut egui::Ui, title: &str, detail: &str) {
     ui.horizontal(|ui| {
@@ -576,23 +582,23 @@ pub fn button_with_height(
     let width = icon_button_width(ui, text, width);
     let name = if text.is_empty() {
         match kind {
-            Icon::Undo => tr!("撤销"),
-            Icon::Redo => tr!("重做"),
-            Icon::Select => tr!("选择"),
-            Icon::Region => tr!("框选"),
-            Icon::Tunnel => tr!("隧道"),
-            Icon::Terrain => tr!("地形"),
-            Icon::Ore => tr!("矿石"),
-            Icon::Gem => tr!("宝石"),
-            Icon::Erase => tr!("擦除"),
-            Icon::Building => tr!("建筑"),
-            Icon::Flag => tr!("航点"),
-            Icon::Move => tr!("移动"),
-            Icon::Pick => tr!("吸管"),
-            Icon::Folder => tr!("打开"),
-            Icon::Save => tr!("保存"),
-            Icon::Publish => tr!("发布地图"),
-            Icon::Play => tr!("试玩"),
+            Icon::Undo => tr!(common.undo),
+            Icon::Redo => tr!(common.redo),
+            Icon::Select => tr!(common.select),
+            Icon::Region => tr!(common.region),
+            Icon::Tunnel => tr!(common.tunnel),
+            Icon::Terrain => tr!(common.terrain),
+            Icon::Ore => tr!(common.ore),
+            Icon::Gem => tr!(common.gems),
+            Icon::Erase => tr!(common.erase),
+            Icon::Building => tr!(common.buildings),
+            Icon::Flag => tr!(common.waypoints),
+            Icon::Move => tr!(common.move_label),
+            Icon::Pick => tr!(common.picker),
+            Icon::Folder => tr!(common.open),
+            Icon::Save => tr!(common.save),
+            Icon::Publish => tr!(common.publish_map),
+            Icon::Play => tr!(common.playtest),
         }
     } else {
         text

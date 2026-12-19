@@ -33,15 +33,15 @@ impl TerrainCategory {
     ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Ground => "地表",
-            Self::Cliff => "悬崖",
-            Self::Ramp => "坡道",
-            Self::Road => "道路",
-            Self::Water => "水面",
-            Self::Shore => "水岸 / 瀑布",
-            Self::Bridge => "桥梁",
-            Self::Tunnel => "隧道",
-            Self::Other => "其他",
+            Self::Ground => ra2_map_i18n::source!(terrain.ground),
+            Self::Cliff => ra2_map_i18n::source!(terrain.cliffs),
+            Self::Ramp => ra2_map_i18n::source!(terrain.ramps),
+            Self::Road => ra2_map_i18n::source!(terrain.roads),
+            Self::Water => ra2_map_i18n::source!(assets.water),
+            Self::Shore => ra2_map_i18n::source!(assets.shores_waterfalls),
+            Self::Bridge => ra2_map_i18n::source!(assets.bridge),
+            Self::Tunnel => ra2_map_i18n::source!(common.tunnel),
+            Self::Other => ra2_map_i18n::source!(assets.other),
         }
     }
 }

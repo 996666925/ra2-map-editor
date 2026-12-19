@@ -116,9 +116,9 @@ impl Browser {
         if ui
             .add_enabled(
                 available,
-                egui::Button::new(tr!("飞机模型")).selected(active),
+                egui::Button::new(tr!(object_preview.aircraft_models)).selected(active),
             )
-            .on_disabled_hover_text(tr!("打开地图并加载资源后可用。"))
+            .on_disabled_hover_text(tr!(object_preview.available_after_opening_map_loading))
             .clicked()
             && !active
         {
@@ -155,7 +155,7 @@ impl Browser {
     pub(super) fn aircraft_library(&mut self, ui: &mut egui::Ui) {
         let Some(objects) = self.current_objects() else {
             self.clear_aircraft();
-            ui.label(tr!("当前地图资源目录已切换。"));
+            ui.label(tr!(object_preview.current_map_resource_catalog_changed));
             return;
         };
         let catalog = objects.catalog.clone();
@@ -163,8 +163,8 @@ impl Browser {
             .horizontal(|ui| {
                 let back = ui
                     .add(egui::Button::new("←").min_size(egui::vec2(28., 28.)))
-                    .accessible_name(tr!("资源文件"));
-                ui.heading(tr!("飞机模型"));
+                    .accessible_name(tr!(common.resource_files));
+                ui.heading(tr!(object_preview.aircraft_models));
                 back.clicked()
             })
             .inner;
@@ -181,9 +181,9 @@ impl Browser {
             ui.add(
                 egui::TextEdit::singleline(&mut view.query)
                     .desired_width(ui.available_width())
-                    .hint_text(tr!("搜索飞机类型…")),
+                    .hint_text(tr!(object_preview.find_aircraft_type)),
             )
-            .accessible_name(tr!("搜索飞机类型…"));
+            .accessible_name(tr!(object_preview.find_aircraft_type));
             let language = crate::i18n::selected_language();
             let key = (view.query.trim().to_ascii_uppercase(), language);
             let types = catalog
@@ -210,7 +210,7 @@ impl Browser {
                 view.filter_key = Some(key.clone());
             }
             if view.filtered.is_empty() {
-                ui.label(tr!("没有匹配的飞机类型。"));
+                ui.label(tr!(object_preview.no_matching_aircraft_types));
             }
             egui::ScrollArea::vertical()
                 .id_salt("object-aircraft")
@@ -226,11 +226,11 @@ impl Browser {
                         };
                         use ra2_map_assets::mission_resources::AircraftModelSource;
                         let source = match catalog.aircraft_appearance(id).map(|a| a.model_source) {
-                            Some(AircraftModelSource::Glb) => tr!("GLB"),
-                            Some(AircraftModelSource::Voxel) => tr!("VXL/HVA"),
-                            Some(AircraftModelSource::Sprite) => tr!("SHP / 非3D"),
-                            Some(AircraftModelSource::Missing) => tr!("模型缺失"),
-                            None => tr!("资源缺失"),
+                            Some(AircraftModelSource::Glb) => tr!(object_preview.glb),
+                            Some(AircraftModelSource::Voxel) => tr!(object_preview.vxl_hva),
+                            Some(AircraftModelSource::Sprite) => tr!(object_preview.shp_non_3d),
+                            Some(AircraftModelSource::Missing) => tr!(object_preview.model_missing),
+                            None => tr!(common.resource_missing),
                         };
                         let label = format!("{name} · {id} · {source}");
                         if ui
@@ -260,34 +260,34 @@ impl Browser {
                     id,
                     match appearance.model_source {
                         ra2_map_assets::mission_resources::AircraftModelSource::Glb =>
-                            tr!("GLB规则模型"),
+                            tr!(object_preview.rules_glb_model),
                         ra2_map_assets::mission_resources::AircraftModelSource::Voxel =>
-                            tr!("VXL规则模型"),
+                            tr!(object_preview.rules_vxl_model),
                         ra2_map_assets::mission_resources::AircraftModelSource::Sprite =>
-                            tr!("Rules SHP 外观"),
+                            tr!(object_preview.rules_shp_appearance),
                         ra2_map_assets::mission_resources::AircraftModelSource::Missing =>
-                            tr!("3D模型绑定缺失"),
+                            tr!(object_preview.missing_3d_model_binding),
                     }
                 ));
-                ui.small(format!(
-                    "{} · ConsideredAircraft={} · shadow index={}",
-                    appearance.model_file.as_deref().unwrap_or("—"),
-                    appearance.considered_aircraft,
-                    appearance.shadow_index
+                ui.small(tr!(
+                    object_preview.model_considered_aircraft_aircraft_shadow,
+                    model = appearance.model_file.as_deref().unwrap_or("—"),
+                    aircraft = appearance.considered_aircraft,
+                    shadow = appearance.shadow_index
                 ));
                 ui.label(match appearance.model_source {
-                    ra2_map_assets::mission_resources::AircraftModelSource::Glb => tr!(
-                        "当前画布提供显式手动姿态检视；它不是地图运行时姿态或真实地形阴影。"
-                    ),
-                    ra2_map_assets::mission_resources::AircraftModelSource::Voxel => tr!(
-                        "自由视图检查 VXL/HVA 几何；固定游戏栅格提供 Rules 飞机静态姿态与独立阴影页，不模拟实时飞行。"
-                    ),
-                    ra2_map_assets::mission_resources::AircraftModelSource::Sprite => tr!(
-                        "此类型没有 Rules 3D 模型声明；地图外观应按 SHP / Image 资源检查。"
-                    ),
-                    ra2_map_assets::mission_resources::AircraftModelSource::Missing => tr!(
-                        "此类型请求 3D 模型，但绑定或资源缺失；没有可显示的三维画布。"
-                    ),
+                    ra2_map_assets::mission_resources::AircraftModelSource::Glb => {
+                        tr!(object_preview.canvas_offers_explicit_manual_pose)
+                    }
+                    ra2_map_assets::mission_resources::AircraftModelSource::Voxel => {
+                        tr!(object_preview.free_view_inspects_vxl_hva_geometry)
+                    }
+                    ra2_map_assets::mission_resources::AircraftModelSource::Sprite => {
+                        tr!(object_preview.type_no_rules_3d_model_declaration)
+                    }
+                    ra2_map_assets::mission_resources::AircraftModelSource::Missing => {
+                        tr!(object_preview.type_requests_3d_model_but_binding)
+                    }
                 });
             }
         }
@@ -398,17 +398,18 @@ impl Browser {
         let available =
             self.view3d.as_ref().is_some_and(|v| v.game.is_some()) && !self.game_model_pending;
         let active = view3d::aircraft_game_active(self.view3d.as_ref());
-        egui::CollapsingHeader::new(tr!("手动飞机姿态检视"))
+        egui::CollapsingHeader::new(tr!(object_preview.manual_aircraft_pose_inspection))
             .id_salt("aircraft-pose-inspector")
             .default_open(true)
             .show(ui, |ui| {
-                ui.small(tr!(
-                    "这是静态检视输入，不会模拟 Locomotor、地形、桥面或运行时阴影准入。"
-                ));
+                ui.small(tr!(object_preview.these_static_inspection_inputs_they_do));
                 if !active {
-                    ui.small(tr!("当前视图未应用飞机姿态；切换到游戏光照后生效。"));
+                    ui.small(tr!(object_preview.current_view_does_not_apply_aircraft));
                     if ui
-                        .add_enabled(available, egui::Button::new(tr!("应用飞机姿态")))
+                        .add_enabled(
+                            available,
+                            egui::Button::new(tr!(object_preview.apply_aircraft_pose)),
+                        )
                         .clicked()
                     {
                         self.set_game_model_mode(true);
@@ -430,12 +431,12 @@ impl Browser {
                             .show(ui, |ui| {
                                 let label = if locomotor == LocomotorKind::Fly {
                                     ui.add(
-                                        egui::Label::new(tr!("Secondary Facing"))
+                                        egui::Label::new(tr!(common.secondary_facing))
                                             .wrap_mode(egui::TextWrapMode::Extend),
                                     )
                                 } else {
                                     ui.add(
-                                        egui::Label::new(tr!("Primary Facing"))
+                                        egui::Label::new(tr!(common.primary_facing))
                                             .wrap_mode(egui::TextWrapMode::Extend),
                                     )
                                 };
@@ -449,13 +450,11 @@ impl Browser {
                                     egui::DragValue::new(facing).range(0..=u16::MAX),
                                 )
                                 .labelled_by(label.id)
-                                .on_hover_text(tr!(
-                                    "原生16位朝向：0–65535；Fly 使用 Secondary，其余使用 Primary。"
-                                ));
+                                .on_hover_text(tr!(object_preview.native_16_bit_facing_0_65535));
                                 ui.end_row();
                                 if matches!(locomotor, LocomotorKind::Fly | LocomotorKind::Rocket) {
                                     let label = ui.add(
-                                        egui::Label::new(tr!("机身俯仰（度）"))
+                                        egui::Label::new(tr!(common.body_pitch_degrees))
                                             .wrap_mode(egui::TextWrapMode::Extend),
                                     );
                                     ui.add(
@@ -468,7 +467,7 @@ impl Browser {
                                 }
                                 if locomotor == LocomotorKind::Fly {
                                     let label = ui.add(
-                                        egui::Label::new(tr!("机身横滚（度）"))
+                                        egui::Label::new(tr!(common.body_roll_degrees))
                                             .wrap_mode(egui::TextWrapMode::Extend),
                                     );
                                     ui.add(
@@ -487,8 +486,10 @@ impl Browser {
                                     )
                                 {
                                     let label = ui.add(
-                                        egui::Label::new(tr!("阴影检视坡面 ID"))
-                                            .wrap_mode(egui::TextWrapMode::Extend),
+                                        egui::Label::new(tr!(
+                                            object_preview.shadow_inspection_slope_id
+                                        ))
+                                        .wrap_mode(egui::TextWrapMode::Extend),
                                     );
                                     ui.add(
                                         egui::DragValue::new(&mut aircraft.pose.ground_slope)
@@ -500,11 +501,11 @@ impl Browser {
                             });
                     });
                     if no_shadow {
-                        ui.small(tr!("Rules NoShadow=yes：不绘制飞机阴影。"));
+                        ui.small(tr!(object_preview.rules_no_shadow_yes_aircraft_shadows));
                     } else if !matches!(locomotor, LocomotorKind::Fly | LocomotorKind::Rocket) {
-                        ui.small(tr!("此 Locomotor 不启用飞机阴影检视。"));
+                        ui.small(tr!(object_preview.locomotor_does_not_enable_aircraft_shadow));
                     }
-                    if ui.button(tr!("重置飞机姿态")).clicked() {
+                    if ui.button(tr!(object_preview.reset_aircraft_pose)).clicked() {
                         aircraft.pose = Default::default();
                         if let Some(view) = &mut self.view3d {
                             view.reset_model_fit();
@@ -555,14 +556,14 @@ impl Browser {
                     a.model_source == ra2_map_assets::mission_resources::AircraftModelSource::Sprite
                 }) {
                     tr!(
-                        "此飞机使用 SHP 等非3D外观，当前没有可供3D模型检视的 Rules 声明。Image={image}",
+                        object_preview.aircraft_uses_non_3d_appearance_such,
                         image = catalog
                             .aircraft_appearance(id)
                             .map(|a| a.image.as_str())
                             .unwrap_or("—")
                     )
                 } else {
-                    tr!("此飞机请求了3D模型，但 Rules 绑定或资源缺失。").into()
+                    tr!(object_preview.aircraft_requests_3d_model_but_rules).into()
                 },
             );
         }
@@ -574,9 +575,9 @@ impl Browser {
         if ui
             .add_enabled(
                 available,
-                egui::Button::new(tr!("步兵动作")).selected(active),
+                egui::Button::new(tr!(object_preview.infantry_actions)).selected(active),
             )
-            .on_disabled_hover_text(tr!("打开地图并加载资源后可用。"))
+            .on_disabled_hover_text(tr!(object_preview.available_after_opening_map_loading))
             .clicked()
             && !active
         {
@@ -698,9 +699,9 @@ impl Browser {
             .horizontal(|ui| {
                 let back = ui
                     .add(egui::Button::new("←").min_size(egui::vec2(28., 28.)))
-                    .accessible_name(tr!("资源文件"))
-                    .on_hover_text(tr!("资源文件"));
-                ui.heading(tr!("步兵动作"));
+                    .accessible_name(tr!(common.resource_files))
+                    .on_hover_text(tr!(common.resource_files));
+                ui.heading(tr!(object_preview.infantry_actions));
                 back.clicked()
             })
             .inner;
@@ -715,15 +716,15 @@ impl Browser {
         ui.add(
             egui::TextEdit::singleline(&mut view.query)
                 .desired_width(ui.available_width())
-                .hint_text(tr!("搜索步兵类型…")),
+                .hint_text(tr!(object_preview.find_infantry_type)),
         )
-        .accessible_name(tr!("搜索步兵类型…"));
+        .accessible_name(tr!(object_preview.find_infantry_type));
         let mut changed = false;
         if !view.id.is_empty() {
             ui.strong(&view.id);
             let actions = catalog.infantry_shp_actions(&view.id);
             if actions.is_empty() {
-                ui.label(tr!("此步兵没有可预览的 SHP 动作。"));
+                ui.label(tr!(object_preview.infantry_type_no_viewable_shp_actions));
             } else {
                 let prev_action = view.action;
                 let selected = actions
@@ -731,7 +732,7 @@ impl Browser {
                     .find(|entry| entry.action() == view.action)
                     .unwrap_or(&actions[0]);
                 ui.horizontal(|ui| {
-                    let action_label = ui.label(tr!("动作"));
+                    let action_label = ui.label(tr!(common.actions));
                     egui::ComboBox::from_id_salt("infantry-action")
                         .width(ui.available_width())
                         .selected_text(selected.name())
@@ -756,22 +757,20 @@ impl Browser {
                     .find(|entry| entry.action() == view.action)
                     .map_or(1, |entry| entry.frame_count());
                 changed |= ui
-                    .add(egui::Slider::new(&mut view.facing, 0..=255).text(tr!("朝向")))
+                    .add(egui::Slider::new(&mut view.facing, 0..=255).text(tr!(common.facing)))
                     .changed();
                 changed |= ui
                     .add(
                         egui::Slider::new(&mut view.relative_frame, 0..=count - 1)
-                            .text(tr!("动作帧")),
+                            .text(tr!(object_preview.action_frame)),
                     )
-                    .on_hover_text(tr!(
-                        "动作帧是当前动作内从 0 开始的相对索引；SHP 文件帧由动作记录和朝向解析。"
-                    ))
+                    .on_hover_text(tr!(object_preview.action_frames_zero_based_offsets_within))
                     .changed();
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(
                             view.relative_frame > 0,
-                            egui::Button::new(tr!("上一动作帧")),
+                            egui::Button::new(tr!(object_preview.previous_action_frame)),
                         )
                         .clicked()
                     {
@@ -781,7 +780,7 @@ impl Browser {
                     if ui
                         .add_enabled(
                             view.relative_frame + 1 < count,
-                            egui::Button::new(tr!("下一动作帧")),
+                            egui::Button::new(tr!(object_preview.next_action_frame)),
                         )
                         .clicked()
                     {
@@ -819,7 +818,7 @@ impl Browser {
             view.filter_key = Some(key);
         }
         if view.filtered.is_empty() {
-            ui.label(tr!("没有匹配的资源。"));
+            ui.label(tr!(common.no_matching_resources));
         }
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("object-infantry")
@@ -884,7 +883,7 @@ impl Browser {
         self.displayed = None;
         self.playing = false;
         let Some(plan) = plan else {
-            self.error = Some(tr!("当前动作、朝向和帧没有可显示的 SHP 记录。").into());
+            self.error = Some(tr!(object_preview.action_facing_frame_no_viewable_shp).into());
             return;
         };
         self.submit(
@@ -1109,7 +1108,7 @@ mod tests {
 
     fn click(harness: &mut Harness<'_, ObjectUi>, label: &str) {
         if harness.query_by_label(label).is_none() {
-            harness.get_by_label(tr!("预览设置")).click();
+            harness.get_by_label(tr!(common.preview_settings)).click();
             harness.run();
         }
         harness.get_by_label(label).scroll_to_me();
@@ -1130,7 +1129,10 @@ mod tests {
 
     fn search(harness: &mut Harness<'_, ObjectUi>, query: &str) {
         harness
-            .get_by_role_and_label(egui::accesskit::Role::TextInput, tr!("搜索步兵类型…"))
+            .get_by_role_and_label(
+                egui::accesskit::Role::TextInput,
+                tr!(object_preview.find_infantry_type),
+            )
             .click();
         harness.run();
         harness.key_press_modifiers(
@@ -1160,7 +1162,7 @@ mod tests {
 
     fn choose_action(harness: &mut Harness<'_, ObjectUi>, action: &str) {
         harness
-            .get_by_role_and_label(egui::accesskit::Role::ComboBox, tr!("动作"))
+            .get_by_role_and_label(egui::accesskit::Role::ComboBox, tr!(common.actions))
             .click();
         harness.run();
         click(harness, action);
@@ -1181,7 +1183,7 @@ mod tests {
             let _language = crate::i18n::enter(language);
             for (size, ppp) in [([800., 600.], 1.), ([900., 600.], 1.), ([1024., 768.], 1.5)] {
                 let mut harness = object_harness(&source, &catalog, size, ppp);
-                click(&mut harness, tr!("步兵动作"));
+                click(&mut harness, tr!(object_preview.infantry_actions));
                 assert!(harness.state().browser.object_view.is_some());
                 search(&mut harness, "GI");
                 click(&mut harness, &infantry_label(&catalog, "GI"));
@@ -1202,11 +1204,14 @@ mod tests {
                     )
                     .is_none()
                 {
-                    harness.get_by_label(tr!("预览设置")).click();
+                    harness.get_by_label(tr!(common.preview_settings)).click();
                     harness.run();
                 }
                 let browser = &harness.state().browser;
-                let preview_top = harness.get_by_label(tr!("预览设置")).rect().top();
+                let preview_top = harness
+                    .get_by_label(tr!(common.preview_settings))
+                    .rect()
+                    .top();
                 let canvas = browser.canvas_rect.unwrap();
                 let preview_height = canvas.bottom() - preview_top;
                 assert!(
@@ -1216,7 +1221,10 @@ mod tests {
                 assert!(canvas.height() >= preview_height * 0.55);
                 assert!(canvas.right() <= size[0] && canvas.bottom() <= size[1]);
                 let back = harness
-                    .get_by_role_and_label(egui::accesskit::Role::Button, tr!("资源文件"))
+                    .get_by_role_and_label(
+                        egui::accesskit::Role::Button,
+                        tr!(common.resource_files),
+                    )
                     .rect();
                 assert!(harness.ctx.content_rect().contains_rect(back));
                 assert!(back.width() >= 28. && back.height() >= 28.);
@@ -1226,15 +1234,15 @@ mod tests {
                 );
                 let before_facing = browser.object_view.as_ref().unwrap().facing;
                 harness
-                    .get_by_role_and_label(egui::accesskit::Role::Slider, tr!("朝向"))
+                    .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(common.facing))
                     .scroll_to_me();
                 harness.run();
                 let facing_rect = harness
-                    .get_by_role_and_label(egui::accesskit::Role::Slider, tr!("朝向"))
+                    .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(common.facing))
                     .rect();
                 assert!(harness.ctx.content_rect().contains_rect(facing_rect));
                 harness
-                    .get_by_role_and_label(egui::accesskit::Role::Slider, tr!("朝向"))
+                    .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(common.facing))
                     .click();
                 harness.run_steps(2);
                 drain(&mut harness.state_mut().browser, &ctx);
@@ -1258,7 +1266,7 @@ mod tests {
                 );
                 assert_eq!(harness.state().browser.manual_index, 7);
                 for step in 1..=3 {
-                    click(&mut harness, tr!("下一动作帧"));
+                    click(&mut harness, tr!(object_preview.next_action_frame));
                     drain(&mut harness.state_mut().browser, &ctx);
                     harness.run();
                     let browser = &harness.state().browser;
@@ -1272,11 +1280,11 @@ mod tests {
                     );
                 }
                 let physical_label = tr!(
-                    "SHP 文件帧：{index} / {max}（从 0 开始）",
+                    object_preview.shp_file_frame_index_max_zero,
                     index = 15,
                     max = 15
                 );
-                click(&mut harness, tr!("来源与调色板"));
+                click(&mut harness, tr!(common.source_palette));
                 harness.get_by_label(&physical_label).scroll_to_me();
                 harness.run();
                 let expanded_canvas = harness.state().browser.canvas_rect.unwrap();
@@ -1290,12 +1298,12 @@ mod tests {
                 assert!(
                     physical_rect.left() >= harness.state().browser.canvas_rect.unwrap().right()
                 );
-                assert!(harness.query_by_label(tr!("下一帧")).is_none());
-                assert!(harness.query_by_label(tr!("播放")).is_none());
+                assert!(harness.query_by_label(tr!(common.next_frame)).is_none());
+                assert!(harness.query_by_label(tr!(common.play)).is_none());
 
                 // The declared action extends beyond the real file. Requesting
                 // that record must expose the decode error and revoke old pixels.
-                click(&mut harness, tr!("下一动作帧"));
+                click(&mut harness, tr!(object_preview.next_action_frame));
                 finish(&mut harness.state_mut().browser, &ctx);
                 harness.run();
                 assert!(
@@ -1304,18 +1312,24 @@ mod tests {
                         .browser
                         .error
                         .as_deref()
-                        .is_some_and(|error| { error.contains("SHP 帧 16 越界") }),
+                        .is_some_and(|error| {
+                            error.contains(if language == crate::i18n::Language::Chinese {
+                                "SHP 帧 16 越界"
+                            } else {
+                                "SHP frame 16 is out of range"
+                            })
+                        }),
                     "{:?}",
                     harness.state().browser.error
                 );
                 assert!(harness.state().browser.displayed.is_none());
                 assert!(harness.state().browser.canvas_rect.is_none());
-                click(&mut harness, tr!("重试所选资源"));
+                click(&mut harness, tr!(common.retry_selected_asset));
                 finish(&mut harness.state_mut().browser, &ctx);
                 harness.run();
                 assert!(harness.state().browser.error.is_some());
                 assert!(harness.state().browser.displayed.is_none());
-                click(&mut harness, tr!("上一动作帧"));
+                click(&mut harness, tr!(object_preview.previous_action_frame));
                 drain(&mut harness.state_mut().browser, &ctx);
                 harness.run();
                 assert_eq!(
@@ -1333,10 +1347,10 @@ mod tests {
                 choose_action(&mut harness, "Crawl");
                 assert_eq!(
                     harness.state().browser.error.as_deref(),
-                    Some(tr!("当前动作、朝向和帧没有可显示的 SHP 记录。"))
+                    Some(tr!(object_preview.action_facing_frame_no_viewable_shp))
                 );
                 assert!(harness.state().browser.displayed.is_none());
-                click(&mut harness, tr!("下一动作帧"));
+                click(&mut harness, tr!(object_preview.next_action_frame));
                 drain(&mut harness.state_mut().browser, &ctx);
                 harness.run();
                 assert_eq!(
@@ -1350,7 +1364,7 @@ mod tests {
                         .index,
                     0
                 );
-                click(&mut harness, tr!("资源文件"));
+                click(&mut harness, tr!(common.resource_files));
                 drain(&mut harness.state_mut().browser, &ctx);
                 harness.run();
                 assert!(harness.state().browser.object_view.is_none());
@@ -1374,7 +1388,7 @@ mod tests {
     fn infantry_list_virtualizes_scrolls_and_filters_without_stale_pixels() {
         let (_fixture, catalog, source) = ui_fixture();
         let mut harness = object_harness(&source, &catalog, [900., 600.], 1.);
-        click(&mut harness, tr!("步兵动作"));
+        click(&mut harness, tr!(object_preview.infantry_actions));
         let count = harness
             .state()
             .browser
@@ -1428,7 +1442,11 @@ mod tests {
                 .filtered
                 .is_empty()
         );
-        assert!(harness.query_by_label(tr!("没有匹配的资源。")).is_some());
+        assert!(
+            harness
+                .query_by_label(tr!(common.no_matching_resources))
+                .is_some()
+        );
         assert_eq!(
             harness.state().browser.object_view.as_ref().unwrap().id,
             last_id.as_str()
@@ -1439,7 +1457,7 @@ mod tests {
         harness.run();
         assert!(
             harness
-                .query_by_label(tr!("此步兵没有可预览的 SHP 动作。"))
+                .query_by_label(tr!(object_preview.infantry_type_no_viewable_shp_actions))
                 .is_some()
         );
         assert!(harness.state().browser.error.is_some());
@@ -1458,7 +1476,7 @@ mod tests {
         assert_eq!(aircraft.model_source, AircraftModelSource::Glb);
         assert_eq!(aircraft.model_file.as_deref(), Some("aircraft.glb"));
         let mut harness = object_harness(&source, &catalog, [960., 720.], 1.);
-        click(&mut harness, tr!("飞机模型"));
+        click(&mut harness, tr!(object_preview.aircraft_models));
         assert!(harness.state().browser.aircraft_view.is_some());
         click(&mut harness, "Test Aircraft · TESTAIR · GLB");
         let ctx = harness.ctx.clone();
@@ -1481,10 +1499,22 @@ mod tests {
         );
         assert!(browser.error.is_none(), "{:?}", browser.error);
         assert!(fixture.0.join("aircraft.glb").is_file());
-        assert!(harness.query_by_label(tr!("手动飞机姿态检视")).is_some());
-        assert!(harness.query_by_label(tr!("Primary Facing")).is_none());
-        assert!(harness.query_by_label(tr!("Secondary Facing")).is_some());
-        assert!(harness.query_by_label(tr!("阴影检视坡面 ID")).is_some());
+        assert!(
+            harness
+                .query_by_label(tr!(object_preview.manual_aircraft_pose_inspection))
+                .is_some()
+        );
+        assert!(harness.query_by_label(tr!(common.primary_facing)).is_none());
+        assert!(
+            harness
+                .query_by_label(tr!(common.secondary_facing))
+                .is_some()
+        );
+        assert!(
+            harness
+                .query_by_label(tr!(object_preview.shadow_inspection_slope_id))
+                .is_some()
+        );
         assert_eq!(browser.aircraft_view.as_ref().unwrap().pose.ground_slope, 0);
         assert!(!view3d::aircraft_game_active(browser.view3d.as_ref()));
         let browser = &mut harness.state_mut().browser;
@@ -1525,7 +1555,7 @@ mod tests {
         }));
         std::fs::write(fixture.0.join("aircraft.glb"), bytes).unwrap();
         let mut harness = object_harness(&source, &catalog, [1000., 800.], 1.);
-        click(&mut harness, tr!("飞机模型"));
+        click(&mut harness, tr!(object_preview.aircraft_models));
         click(&mut harness, "Test Aircraft · TESTAIR · GLB");
         harness.state_mut().browser.view3d.as_mut().unwrap().style = Style3d::Game;
         for projection in [Projection::Perspective, Projection::Orthographic] {
@@ -1604,7 +1634,7 @@ mod tests {
             .unwrap()
             .camera
             .target;
-        click(&mut harness, tr!("适应视图"));
+        click(&mut harness, tr!(common.fit_view));
         assert_eq!(
             harness
                 .state()
@@ -1730,7 +1760,7 @@ mod tests {
         let (_fixture, catalog, source) = ui_fixture();
         let mut harness = object_harness(&source, &catalog, [960., 720.], 1.);
         let ctx = harness.ctx.clone();
-        click(&mut harness, tr!("飞机模型"));
+        click(&mut harness, tr!(object_preview.aircraft_models));
         click(&mut harness, "Test Aircraft · TESTAIR · GLB");
         let browser = &mut harness.state_mut().browser;
         assert!(browser.view3d.as_ref().unwrap().active_game().is_some());
@@ -1763,7 +1793,7 @@ mod tests {
         let (_fixture, catalog, source) = ui_fixture();
         let mut harness = object_harness(&source, &catalog, [800., 600.], 1.5);
         let ctx = harness.ctx.clone();
-        click(&mut harness, tr!("飞机模型"));
+        click(&mut harness, tr!(object_preview.aircraft_models));
         click(&mut harness, "Test Aircraft · TESTAIR · GLB");
         // Retain the same search while switching from a valid model to a missing one.
         harness
@@ -1776,7 +1806,10 @@ mod tests {
         harness.run();
         click(
             &mut harness,
-            &format!("Missing Aircraft · MISSINGAIR · {}", tr!("模型缺失")),
+            &format!(
+                "Missing Aircraft · MISSINGAIR · {}",
+                tr!(object_preview.model_missing)
+            ),
         );
         let browser = &harness.state().browser;
         let view = browser.aircraft_view.as_ref().unwrap();
@@ -1798,10 +1831,10 @@ mod tests {
                 .active_game()
                 .is_some()
         );
-        click(&mut harness, tr!("步兵动作"));
+        click(&mut harness, tr!(object_preview.infantry_actions));
         assert!(harness.state().browser.aircraft_view.is_none());
         assert!(harness.state().browser.view3d.is_none());
-        click(&mut harness, tr!("飞机模型"));
+        click(&mut harness, tr!(object_preview.aircraft_models));
         assert!(harness.state().browser.object_view.is_none());
         click(&mut harness, "Test Aircraft · TESTAIR · GLB");
         let browser = &mut harness.state_mut().browser;
