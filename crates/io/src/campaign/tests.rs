@@ -78,8 +78,9 @@ fn ini_metadata_preserves_unrelated_bytes_and_refuses_duplicate_target() {
 }
 #[test]
 fn export_refuses_missing_dependencies_or_existing_destination() {
-    let p = std::env::temp_dir().join(format!("yr-campaign-refuse-{}", std::process::id()));
-    let report = Report {
+    let root = tempfile::tempdir().unwrap();
+    let p = root.path().join("package");
+    let mut report = Report {
         passed: false,
         entry: "A.MAP".into(),
         shell_campaign: "all1".into(),
@@ -87,35 +88,20 @@ fn export_refuses_missing_dependencies_or_existing_destination() {
         warnings: vec![],
         files: vec![],
     };
-    assert!(
-        export(
-            Prepared {
-                payload: BTreeMap::new(),
-                report
-            },
-            &p
-        )
-        .is_err()
-    );
+    let package = |report, payload| Prepared { report, payload };
+    assert!(export(package(report.clone(), BTreeMap::new()), &p).is_err());
     assert!(!p.exists());
-    let report = Report {
-        passed: true,
-        entry: "A.MAP".into(),
-        shell_campaign: "all1".into(),
-        dependencies: vec![],
-        warnings: vec![],
-        files: vec![],
-    };
-    assert!(
-        export(
-            Prepared {
-                payload: BTreeMap::new(),
-                report
-            },
-            &std::env::temp_dir()
-        )
-        .is_err()
-    );
+    report.passed = true;
+    let mut payload = BTreeMap::from([("A.MAP".to_owned(), b"map".to_vec())]);
+    payload.insert("Z/invalid.map".into(), vec![]);
+    assert!(export(package(report.clone(), payload.clone()), &p).is_err());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+
+    payload.remove("Z/invalid.map");
+    export(package(report.clone(), payload), &p).unwrap();
+    assert!(export(package(report, BTreeMap::new()), &p).is_err());
+    assert_eq!(fs::read(p.join("A.MAP")).unwrap(), b"map");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
 }
 
 #[test]

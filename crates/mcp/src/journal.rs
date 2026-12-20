@@ -4,11 +4,8 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::{fs, io::Write, path::PathBuf};
+use tempfile::{NamedTempFile, TempPath};
 
 #[derive(Clone)]
 pub struct Journal {
@@ -174,17 +171,16 @@ impl Journal {
             );
             return Ok(());
         }
-        let temp = path.with_extension(format!("{}.tmp", identity("operation-reference")));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        file.write_all(&serde_json::to_vec(&alias)?)?;
-        file.sync_all()?;
-        drop(file);
-        let result = fs::hard_link(&temp, &path);
-        let _ = fs::remove_file(temp);
-        result.context("Could not reserve operation report reference")
+        self.stage(&serde_json::to_vec(&alias)?)?
+            .persist_noclobber(&path)
+            .map_err(|e| e.error)
+            .context("Could not reserve operation report reference")
+    }
+    fn stage(&self, bytes: &[u8]) -> Result<TempPath> {
+        let mut temp = NamedTempFile::new_in(&self.root)?;
+        temp.write_all(bytes)?;
+        temp.as_file().sync_all()?;
+        Ok(temp.into_temp_path())
     }
     pub fn record(&self, call: &Call, result: Value) -> Result<()> {
         let request = call.arguments["request_id"]
@@ -213,22 +209,18 @@ impl Journal {
         );
         fs::create_dir_all(&self.root)?;
         let path = self.path(&call.client, request);
-        let mut temp = tempfile::NamedTempFile::new_in(&self.root)?;
-        temp.write_all(&bytes)?;
-        temp.as_file().sync_all()?;
+        let temp = self.stage(&bytes)?;
         if previous.is_none() {
-            // Hard-link publication reserves this identity atomically across editors.
             // A competing editor cannot replace a reservation made after our read.
-            fs::hard_link(temp.path(), &path)
+            temp.persist_noclobber(&path)
+                .map_err(|e| e.error)
                 .context("Could not reserve durable operation identity")
         } else {
-            replace(temp.path(), &path).context("Could not persist operation receipt")
+            temp.persist(&path)
+                .map_err(|e| e.error)
+                .context("Could not persist operation receipt")
         }
     }
-}
-fn replace(from: &Path, to: &Path) -> Result<()> {
-    fs::rename(from, to)?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -268,6 +260,7 @@ mod tests {
         journal
             .record_report(&call, result.clone(), report.clone(), "operation-job-one")
             .unwrap();
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
         drop(journal);
         let restarted = Journal::new(root.path().into());
         for reference in ["export", "operation-job-one"] {

@@ -1,4 +1,5 @@
 //! Portable mission projects, dependency resolution and atomic directory export.
+use crate::file_output::StagedFile;
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::assets::Install;
 use ra2_map_document::{
@@ -207,7 +208,7 @@ pub fn save_project(path: &Path, project: &Project) -> Result<()> {
     save_project_checked(path, project, crate::editor_io::Stamp::file(path)?)
 }
 /// Publish the captured project only if the observed destination still matches.
-/// A new target uses hard-link publication so a competing writer cannot be replaced.
+/// A competing writer cannot be replaced when publishing a new target.
 pub fn save_project_checked(
     path: &Path,
     project: &Project,
@@ -223,35 +224,12 @@ pub fn save_project_checked(
         crate::editor_io::Stamp::file(path)? == expected,
         tr!(campaign.target_project_file_changed_reload_before)
     );
-    let temp = path.with_extension(format!(
-        "{}-{}.tmp",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos()
-    ));
-    let result = (|| -> Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        use std::io::Write;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        ensure!(
-            crate::editor_io::Stamp::file(path)? == expected,
-            tr!(campaign.target_project_file_changed_reload_before)
-        );
-        if expected.is_none() {
-            fs::hard_link(&temp, path)?;
-        } else {
-            fs::rename(&temp, path)?;
-        }
-        Ok(())
-    })();
-    let _ = fs::remove_file(&temp);
-    result
+    let staged = StagedFile::write(path, &bytes)?;
+    ensure!(
+        crate::editor_io::Stamp::file(path)? == expected,
+        tr!(campaign.target_project_file_changed_reload_before)
+    );
+    staged.publish(expected.is_some())
 }
 
 pub fn patch_ini(bytes: &[u8], values: &[(String, String, String)]) -> Result<Vec<u8>> {
@@ -1094,40 +1072,30 @@ pub fn export(prepared: Prepared, output: &Path) -> Result<Report> {
         .parent()
         .context(tr!(campaign.publication_folder_no_parent_directory))?;
     fs::create_dir_all(parent)?;
-    let stage = parent.join(format!(
-        ".yr-package-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos()
-    ));
-    fs::create_dir(&stage)?;
-    let result = (|| {
-        let mut hashes = BTreeMap::new();
-        for (name, bytes) in &prepared.payload {
-            filename(name)?;
-            fs::write(stage.join(name), bytes)?;
-            hashes.insert(name, vera20k_core::util::sha256::sha256_hex(bytes));
-        }
-        fs::write(
-            stage.join("dependencies.json"),
-            serde_json::to_vec_pretty(&prepared.report)?,
-        )?;
-        fs::write(
-            stage.join("manifest.json"),
-            serde_json::to_vec_pretty(
-                &serde_json::json!({"version":1,"engine":"VERA20k (pinned Git dependency)","files_sha256":hashes,"scope":"campaign maps and declared mission resources; stock assets supplied by recipient"}),
-            )?,
-        )?;
-        fs::write(
-            stage.join("INSTALL.txt"),
-            "将本目录数据文件复制到单独的 YR/VERA20k 游戏目录。保留依赖报告，使用配套引擎；BATTLEMD/MISSIONMD/MAPSELMD 与 RA2MD.CSF 是进程资源，安装后重启游戏。此包不含游戏本体或原版 MIX。\r\n",
-        )?;
-        fs::rename(&stage, output)?;
-        Ok(prepared.report.clone())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&stage);
+    let stage = tempfile::Builder::new()
+        .prefix(".yr-package-")
+        .tempdir_in(parent)?;
+    let mut hashes = BTreeMap::new();
+    for (name, bytes) in &prepared.payload {
+        filename(name)?;
+        fs::write(stage.path().join(name), bytes)?;
+        hashes.insert(name, vera20k_core::util::sha256::sha256_hex(bytes));
     }
-    result
+    fs::write(
+        stage.path().join("dependencies.json"),
+        serde_json::to_vec_pretty(&prepared.report)?,
+    )?;
+    fs::write(
+        stage.path().join("manifest.json"),
+        serde_json::to_vec_pretty(
+            &serde_json::json!({"version":1,"engine":"VERA20k (pinned Git dependency)","files_sha256":hashes,"scope":"campaign maps and declared mission resources; stock assets supplied by recipient"}),
+        )?,
+    )?;
+    fs::write(
+        stage.path().join("INSTALL.txt"),
+        "将本目录数据文件复制到单独的 YR/VERA20k 游戏目录。保留依赖报告，使用配套引擎；BATTLEMD/MISSIONMD/MAPSELMD 与 RA2MD.CSF 是进程资源，安装后重启游戏。此包不含游戏本体或原版 MIX。\r\n",
+    )?;
+    fs::rename(stage.path(), output)?;
+    let _ = stage.keep();
+    Ok(prepared.report)
 }

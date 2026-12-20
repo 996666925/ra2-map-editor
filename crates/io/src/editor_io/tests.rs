@@ -801,6 +801,80 @@ fn saved_and_published_maps_carry_ordered_sources_and_failed_saves_restore_sidec
 }
 
 #[test]
+fn rollback_does_not_overwrite_or_delete_an_externally_changed_sidecar() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("published.map");
+    let sidecar = MapResources::sidecar(&target);
+    fs::write(&sidecar, b"external").unwrap();
+    assert!(update_sidecar(&target, Some(b"staged"), Some(b"previous")).is_err());
+    assert!(update_sidecar(&target, Some(b"staged"), None).is_err());
+    assert_eq!(fs::read(sidecar).unwrap(), b"external");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn publish_without_overwrite_protects_both_map_and_resource_sidecar() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("published.map");
+    let sidecar = MapResources::sidecar(&target);
+    let publish = |resources: Option<&MapResources>| {
+        publish_map_with_resources(&target, &fixture(), resources, false)
+    };
+    fs::write(&sidecar, b"other configuration").unwrap();
+    assert!(publish(None).is_err());
+    assert!(publish(Some(&MapResources::default())).is_err());
+    assert_eq!(fs::read(&sidecar).unwrap(), b"other configuration");
+    assert!(!target.exists());
+    fs::remove_file(&sidecar).unwrap();
+    fs::write(&target, b"other map").unwrap();
+    assert!(publish(Some(&MapResources::default())).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"other map");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn locked_map_restores_exact_sidecar_and_leaves_a_complete_recovery_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("locked.map");
+    let sidecar = MapResources::sidecar(&target);
+    let original = fixture();
+    fs::write(&target, &original).unwrap();
+    fs::write(&sidecar, b"legacy, not JSON").unwrap();
+    // Readers and writers may open the map, but it cannot be renamed over.
+    let _lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&target)
+        .unwrap();
+    let mut edited = original.clone();
+    edited.extend_from_slice(b"\n; edited\n");
+    let error = replace_map_with_resources(
+        &target,
+        &edited,
+        Some(Stamp::bytes(&original)),
+        Some(&MapResources::default()),
+        true,
+    )
+    .unwrap_err();
+    assert_eq!(fs::read(&target).unwrap(), original);
+    assert_eq!(fs::read(&sidecar).unwrap(), b"legacy, not JSON");
+    let files: Vec<_> = fs::read_dir(root.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    let temp = files
+        .iter()
+        .find(|p| p.extension().is_some_and(|ext| ext == "tmp"))
+        .unwrap();
+    assert_eq!(fs::read(temp).unwrap(), edited);
+    assert!(error.to_string().contains(temp.to_string_lossy().as_ref()));
+    assert_eq!(files.len(), 4); // Map, sidecar, backup, recovery.
+}
+
+#[test]
 fn playtest_stages_map_assets_with_case_insensitive_precedence_and_write_isolation() {
     use std::collections::BTreeMap;
     use vera20k_core::assets::asset_manager::AssetManager;
@@ -867,6 +941,8 @@ fn playtest_stages_map_assets_with_case_insensitive_precedence_and_write_isolati
 fn embedded_preview_export_preserves_custom_pixels_and_rejects_missing_or_broken_pack() {
     let root = root();
     let path = root.join("自定义预览.png");
+    let old_temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&old_temp, b"unrelated file").unwrap();
     let rgba = [1, 2, 3, 255, 120, 80, 40, 255, 250, 240, 230, 255];
     // The thumbnail is custom artwork, independent of terrain and game assets.
     let bytes = ra2_map_document::preview::embed(b"[Basic]\nName=Custom\n", 3, 1, &rgba).unwrap();
@@ -888,6 +964,8 @@ fn embedded_preview_export_preserves_custom_pixels_and_rejects_missing_or_broken
         .is_err()
     );
     assert_eq!(fs::read(&path).unwrap(), exported);
+    assert_eq!(fs::read(&old_temp).unwrap(), b"unrelated file");
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -1098,14 +1176,16 @@ fn failed_validation_preserves_original_and_complete_temp() {
     let path = root.join("original.map");
     let original = fixture();
     let stamp = replace_map(&path, &original, None).unwrap();
-    assert!(replace_map(&path, b"[Map]\nSize=0,0,512,512\n", Some(stamp)).is_err());
+    let invalid = b"[Map]\nSize=0,0,512,512\n";
+    let error = replace_map(&path, invalid, Some(stamp)).unwrap_err();
     assert_eq!(fs::read(&path).unwrap(), original);
-    assert!(
-        fs::read_dir(&root)
-            .unwrap()
-            .flatten()
-            .any(|e| e.path().extension().is_some_and(|e| e == "tmp"))
-    );
+    let temp = fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|path| path.extension().is_some_and(|e| e == "tmp"))
+        .unwrap();
+    assert_eq!(fs::read(&temp).unwrap(), invalid);
+    assert!(error.to_string().contains(temp.to_string_lossy().as_ref()));
     fs::remove_dir_all(root).unwrap();
 }
 #[test]

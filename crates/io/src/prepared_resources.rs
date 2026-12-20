@@ -1,13 +1,13 @@
 //! Exact resource sidecar command shared by GUI settings and Agent candidates.
 use crate::editor_io::Stamp;
+use crate::file_output::StagedFile;
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::map_resources::MapResources;
 use ra2_map_i18n::tr;
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 #[derive(Clone)]
@@ -76,7 +76,6 @@ impl PreparedResourceConfig {
     }
     /// Call after the exact scene and resource revision have been validated.
     pub fn apply(self) -> Result<Option<Stamp>> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         self.check()?;
         let Some(bytes) = &self.bytes else {
             if self.sidecar_stamp.is_some() {
@@ -84,32 +83,17 @@ impl PreparedResourceConfig {
             }
             return Ok(None);
         };
-        let temp = self.sidecar.with_extension(format!(
-            "resources-{}-{}.tmp",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        let result = (|| -> Result<Option<Stamp>> {
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            drop(file);
-            self.check()?;
-            fs::rename(&temp, &self.sidecar)?;
-            Ok(Some(Stamp::bytes(bytes)))
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        result.with_context(|| {
-            tr!(
-                files.publish_resource_configuration_path,
-                path = self.sidecar.display()
-            )
-        })
+        let staged = StagedFile::write(&self.sidecar, bytes)?;
+        self.check()?;
+        staged
+            .publish(self.sidecar_stamp.is_some())
+            .with_context(|| {
+                tr!(
+                    files.publish_resource_configuration_path,
+                    path = self.sidecar.display()
+                )
+            })?;
+        Ok(Some(Stamp::bytes(bytes)))
     }
 }
 fn config_stamp(path: &Path) -> Result<Option<Stamp>> {

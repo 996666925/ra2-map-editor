@@ -1,4 +1,5 @@
 //! Disk and process work stays off the UI thread. Authoring snapshots are immutable.
+use crate::file_output::StagedFile;
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::map_resources::MapResources;
 use ra2_map_document::document::{Baseline, Snapshot};
@@ -333,7 +334,9 @@ impl EditorIo {
                                     &directory,
                                     resources,
                                 )?;
-                                crate::publication::scene_png(&scene, &path, max_edge, options)
+                                crate::publication::scene_png(
+                                    &scene, &path, max_edge, options, true,
+                                )
                             })(),
                             path,
                         },
@@ -437,7 +440,20 @@ pub fn replace_map_with_resources(
     let resources = resources
         .map(|resources| resources.stored_bytes(path))
         .transpose()?;
-    replace_map_with_resource_bytes(path, bytes, expected, resources.as_deref(), carry)
+    save_map_and_sidecar(path, bytes, expected, resources.as_deref(), true)
+}
+/// A CLI publication without --overwrite must never adopt a competing writer's map.
+pub(crate) fn publish_map_with_resources(
+    path: &Path,
+    bytes: &[u8],
+    resources: Option<&MapResources>,
+    overwrite: bool,
+) -> Result<Stamp> {
+    let expected = if overwrite { Stamp::file(path)? } else { None };
+    let resources = resources
+        .map(|resources| resources.stored_bytes(path))
+        .transpose()?;
+    save_map_and_sidecar(path, bytes, expected, resources.as_deref(), overwrite)
 }
 /// Apply a map and its already validated, frozen resource sidecar as one transaction.
 pub fn replace_map_with_resource_bytes(
@@ -450,6 +466,15 @@ pub fn replace_map_with_resource_bytes(
     if !carry {
         return replace_map(path, bytes, expected);
     }
+    save_map_and_sidecar(path, bytes, expected, resources, true)
+}
+fn save_map_and_sidecar(
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<Stamp>,
+    resources: Option<&[u8]>,
+    overwrite_sidecar: bool,
+) -> Result<Stamp> {
     if let Some(resources) = resources {
         MapResources::validate_stored(resources)?;
     }
@@ -464,32 +489,45 @@ pub fn replace_map_with_resource_bytes(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
-    if let Some(resources) = resources {
-        MapResources::write_stored(path, resources)?;
-    } else {
-        MapResources::remove(path)?;
+    ensure!(
+        overwrite_sidecar || previous.is_none(),
+        tr!(files.target_resource_sidecar_changed_after)
+    );
+    if previous.as_deref() == resources {
+        return replace_map(path, bytes, expected);
     }
+    update_sidecar(path, previous.as_deref(), resources)?;
     match replace_map(path, bytes, expected) {
         Ok(stamp) => Ok(stamp),
         Err(error) => {
-            let rollback = if let Some(bytes) = previous {
-                let temp = sidecar.with_extension(format!("{}.rollback", unique()));
-                fs::write(&temp, bytes).and_then(|_| fs::rename(temp, &sidecar))
-            } else {
-                fs::remove_file(&sidecar).or_else(|e| {
-                    if e.kind() == std::io::ErrorKind::NotFound {
-                        Ok(())
-                    } else {
-                        Err(e)
-                    }
-                })
-            };
-            rollback.context(tr!(
+            update_sidecar(path, resources, previous.as_deref()).context(tr!(
                 files.failed_save_map_roll_back_asset,
                 error = format!("{error:#}")
             ))?;
             Err(error)
         }
+    }
+}
+// Both publication and rollback must respect external changes. Rollback restores
+// the exact previous bytes, even if the old configuration was not valid JSON.
+fn update_sidecar(map: &Path, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<()> {
+    let sidecar = MapResources::sidecar(map);
+    let staged = after
+        .map(|bytes| StagedFile::write(&sidecar, bytes))
+        .transpose()?;
+    ensure!(
+        Stamp::file(&sidecar)? == before.map(Stamp::bytes),
+        tr!(files.target_resource_sidecar_changed_after)
+    );
+    if let Some(file) = staged {
+        file.publish(before.is_some()).with_context(|| {
+            tr!(
+                assets.saving_map_resource_settings_path,
+                path = sidecar.display()
+            )
+        })
+    } else {
+        MapResources::remove(map)
     }
 }
 pub fn replace_map(path: &Path, bytes: &[u8], expected: Option<Stamp>) -> Result<Stamp> {
@@ -504,16 +542,18 @@ pub fn replace_map(path: &Path, bytes: &[u8], expected: Option<Stamp>) -> Result
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let temp = parent.join(format!(".yr-map-{}.tmp", unique()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
+    let mut file = tempfile::Builder::new()
+        .prefix(".yr-map-")
+        .suffix(".tmp")
+        .make_in(parent, |path| fs::File::create_new(path))
         .context(tr!(files.failed_create_temporary_file_same_folder))?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    // A complete map must remain recoverable if validation, backup or replacement fails.
+    let mut temp = file.into_temp_path();
+    temp.disable_cleanup(true);
+    let recovery = temp.to_path_buf();
     let result = (|| -> Result<Stamp> {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
         validate(&fs::read(&temp)?)?;
         ensure!(
             Stamp::file(path)? == expected,
@@ -542,7 +582,17 @@ pub fn replace_map(path: &Path, bytes: &[u8], expected: Option<Stamp>) -> Result
             Stamp::file(path)? == expected,
             tr!(files.file_changed_before_replacement)
         );
-        fs::rename(&temp, path).context(tr!(files.atomic_replacement_failed))?;
+        if expected.is_some() {
+            temp.persist(path)
+        } else {
+            temp.persist_noclobber(path)
+        }
+        .map_err(|e| {
+            // A failed persist can mark the file temporary again on Windows.
+            let _ = e.path.keep();
+            e.error
+        })
+        .context(tr!(files.atomic_replacement_failed))?;
         prune_backups(path);
         Ok(Stamp::bytes(bytes))
     })();
@@ -550,7 +600,7 @@ pub fn replace_map(path: &Path, bytes: &[u8], expected: Option<Stamp>) -> Result
         tr!(
             files.saving_path_if_saving_fails_recover,
             path = path.display(),
-            temp = temp.display()
+            temp = recovery.display()
         )
     })
 }
@@ -596,18 +646,15 @@ pub fn write_recovery(path: &Path, meta: &RecoveryMeta, bytes: &[u8]) -> Result<
         tr!(files.recovery_metadata_too_large)
     );
     fs::create_dir_all(path.parent().context(tr!(files.invalid_recovery_folder))?)?;
-    let temp = path.with_extension(format!("{}.tmp", unique()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    file.write_all(b"YRREC01\n")?;
-    file.write_all(&(header.len() as u32).to_le_bytes())?;
-    file.write_all(&header)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(temp, path).context(tr!(files.failed_replace_recovery_snapshot))
+    StagedFile::write_with(path, |file| {
+        file.write_all(b"YRREC01\n")?;
+        file.write_all(&(header.len() as u32).to_le_bytes())?;
+        file.write_all(&header)?;
+        file.write_all(bytes)?;
+        Ok(())
+    })?
+    .publish(true)
+    .context(tr!(files.failed_replace_recovery_snapshot))
 }
 pub fn read_recovery(path: &Path) -> Result<(RecoveryMeta, Vec<u8>)> {
     let (meta, bytes, _) = read_recovery_stamped(path)?;

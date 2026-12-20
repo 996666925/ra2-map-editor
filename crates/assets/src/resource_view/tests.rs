@@ -23,6 +23,32 @@ fn mix(path: &Path, items: &[(&str, &[u8])]) {
 fn game() -> crate::test_support::Fixture {
     crate::test_support::Fixture::with_startup_archives()
 }
+
+#[test]
+fn mix_overlay_preserves_existing_tmp_asset_and_discards_cancelled_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let target = root.join("langmd.mix");
+    let asset = root.join("langmd.mix.tmp");
+    let extra = root.join("extra.mix");
+    mix(&target, &[("gi.shp", b"base")]);
+    mix(&extra, &[("gi.shp", b"override")]);
+    fs::write(&asset, b"terrain").unwrap();
+    let original = fs::read(&target).unwrap();
+    let archives = [MixArchive::load(&extra).unwrap()];
+
+    assert!(overlay_mix(root, root, "langmd.mix", &archives, &|| true).is_err());
+    assert_eq!(fs::read(&target).unwrap(), original);
+    assert_eq!(fs::read(&asset).unwrap(), b"terrain");
+    assert_eq!(fs::read_dir(root).unwrap().count(), 3);
+
+    overlay_mix(root, root, "langmd.mix", &archives, &|| false).unwrap();
+    let merged = MixArchive::load(&target).unwrap();
+    assert_eq!(merged.get_by_name("gi.shp").unwrap(), b"override");
+    assert_eq!(fs::read(&asset).unwrap(), b"terrain");
+    assert_eq!(fs::read_dir(root).unwrap().count(), 3);
+}
+
 #[test]
 fn stock_city_buildings_share_corrected_palette_in_preview_and_map() {
     let fixture = game();

@@ -256,9 +256,6 @@ fn check_paths(args: &Args) -> Result<()> {
             if args.command == "publish" {
                 check(&ra2_map_assets::map_resources::MapResources::sidecar(&path))?;
             }
-            if args.command == "export" {
-                check(&path.with_extension("png.tmp"))?;
-            }
         }
     }
     if let Some(report) = &args.report {
@@ -411,37 +408,32 @@ fn run_map(args: &Args, install: &mut Install, name: &str) -> Result<MapReport> 
                 .is_none_or(|input| std::fs::canonicalize(&path).ok().as_ref() != Some(&input)),
             "output cannot overwrite input map"
         );
-        if args.command == "export" {
+        let sidecar = crate::provenance::sidecar(&path);
+        let provenance = if args.command == "export" {
+            let staged =
+                crate::provenance::stage(&sidecar, scene.source.bytes(), &scene.revision, None)?;
             crate::publication::scene_png(
                 &scene,
                 &path,
                 args.preset.max_edge,
                 ViewOptions::default(),
+                args.overwrite,
             )?;
-            crate::provenance::write(
-                &crate::provenance::sidecar(&path),
-                scene.source.bytes(),
-                &scene.revision,
-                None,
-            )?;
+            staged
         } else {
             let bytes = crate::publication::embed_scene_preview(&scene)?;
             let map = crate::editor_io::validate(&bytes)?;
             crate::wasm_mission::verify_map(&map.ini)?;
-            crate::editor_io::replace_map_with_resources(
+            let staged = crate::provenance::stage(&sidecar, &bytes, &scene.revision, None)?;
+            crate::editor_io::publish_map_with_resources(
                 &path,
                 &bytes,
-                crate::editor_io::Stamp::file(&path)?,
                 install.map_resources(),
-                true,
+                args.overwrite,
             )?;
-            crate::provenance::write(
-                &crate::provenance::sidecar(&path),
-                &bytes,
-                &scene.revision,
-                None,
-            )?;
-        }
+            staged
+        };
+        provenance.publish(args.overwrite)?;
         output = Some(path);
     }
     // Keep the branch explicit for consumers: capability notes alone never fail.
@@ -543,7 +535,7 @@ fn run_batch(args: Args) -> Result<i32> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(path, &text)?;
+        crate::file_output::StagedFile::write(path, text.as_bytes())?.publish(true)?;
     }
     println!("{text}");
     Ok(if report.error.is_some() {
@@ -649,6 +641,12 @@ mod tests {
         assert!(
             check_paths(&parse_str(
                 "export --game-dir . --output out --report report.json source.map"
+            ))
+            .is_ok()
+        );
+        assert!(
+            check_paths(&parse_str(
+                "export --game-dir . --output out --report out/source.png.tmp source.map"
             ))
             .is_ok()
         );

@@ -1,4 +1,5 @@
 //! User templates live outside map files; filenames never come from display names.
+use crate::file_output::StagedFile;
 use anyhow::{Context, Result, ensure};
 use ra2_map_i18n::tr;
 use serde::{Deserialize, Serialize};
@@ -255,40 +256,11 @@ pub fn export_file(path: &Path, bytes: &[u8]) -> Result<()> {
         !bytes.is_empty() && bytes.len() <= 4 * 1024 * 1024,
         tr!(scripting.invalid_package_size)
     );
-    if path.exists() {
+    let replacing = path.try_exists()?;
+    if replacing {
         ensure!(path.is_file(), tr!(scripting.export_destination_not_file));
     }
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let temp = parent.join(format!(".trigger-{stamp:x}.tmp"));
-    let backup = parent.join(format!(".trigger-{stamp:x}.bak"));
-    let result = (|| -> Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        let replacing = path.exists();
-        if replacing {
-            fs::rename(path, &backup)?;
-        }
-        if let Err(error) = fs::rename(&temp, path) {
-            if replacing {
-                let _ = fs::rename(&backup, path);
-            }
-            return Err(error.into());
-        }
-        if replacing {
-            let _ = fs::remove_file(&backup);
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result
+    StagedFile::write(path, bytes)?.publish(replacing)
 }
 
 #[cfg(test)]

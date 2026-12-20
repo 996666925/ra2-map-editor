@@ -4,6 +4,7 @@ pub mod editor_io;
 pub mod batch_validation;
 pub mod campaign;
 pub mod cli;
+mod file_output;
 pub(crate) mod map_input;
 pub mod map_picture;
 pub mod mission_project;

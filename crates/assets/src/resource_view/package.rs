@@ -67,12 +67,12 @@ impl Install {
             let name = "ecache-map-assets.mix";
             let target = scratch.join(name);
             if view.paths.mixes.is_empty() {
-                write_mix_files(&target, &terrain, &|| false)?;
+                write_mix_files(fs::File::create(&target)?, &terrain, &|| false)?;
             } else {
                 let mut archives = Vec::new();
                 if !terrain.is_empty() {
                     let tiles = scratch.join("terrain.mix");
-                    write_mix_files(&tiles, &terrain, &|| false)?;
+                    write_mix_files(fs::File::create(&tiles)?, &terrain, &|| false)?;
                     archives.push(MixArchive::load(&tiles)?);
                 }
                 for path in &view.paths.mixes {

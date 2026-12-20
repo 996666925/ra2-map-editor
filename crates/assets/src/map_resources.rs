@@ -5,7 +5,6 @@ use std::{
     fs::{self, File},
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 pub use crate::resource_config::{
@@ -143,21 +142,20 @@ impl MapResources {
     /// Write frozen sidecar bytes without resolving mutable resource paths again.
     pub fn write_stored(map: &Path, bytes: &[u8]) -> Result<()> {
         Self::validate_stored(bytes)?;
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         let sidecar = Self::sidecar(map);
-        let temp = sidecar.with_extension(format!(
-            "{}-{}.tmp",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = File::create_new(&temp)?;
-        let written = file.write_all(bytes);
-        drop(file);
-        let result = written.and_then(|_| fs::rename(&temp, &sidecar));
-        if result.is_err() {
-            let _ = fs::remove_file(temp);
-        }
-        result.with_context(|| {
+        let parent = sidecar
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let save = || -> std::io::Result<()> {
+            let mut file =
+                tempfile::Builder::new().make_in(parent, |path| File::create_new(path))?;
+            file.write_all(bytes)?;
+            file.as_file().sync_all()?;
+            file.persist(&sidecar).map_err(|e| e.error)?;
+            Ok(())
+        };
+        save().with_context(|| {
             tr!(
                 assets.saving_map_resource_settings_path,
                 path = sidecar.display()
@@ -250,6 +248,18 @@ impl MapResources {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_sidecar_publication_keeps_destination_and_cleans_up() {
+        let root = tempfile::tempdir().unwrap();
+        let map = root.path().join("mission.map");
+        let sidecar = MapResources::sidecar(&map);
+        fs::create_dir(&sidecar).unwrap();
+        let error = MapResources::write_stored(&map, b"{}").unwrap_err();
+        assert!(error.to_string().contains("mission.map.assets.json"));
+        assert!(sidecar.is_dir());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn legacy_art_ini_configuration_keeps_incremental_behavior() {

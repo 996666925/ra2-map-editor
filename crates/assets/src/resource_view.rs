@@ -394,10 +394,9 @@ impl ResourceView {
             overlay_mix(root, &self.directory, "langmd.mix", &archives, cancelled)?;
         }
         if !terrain.is_empty() {
-            let terrain_path = root.join(".editor-terrain-stage.mix");
-            write_mix_files(&terrain_path, &terrain, cancelled)?;
-            let terrain_archive = MixArchive::load(&terrain_path)?;
-            fs::remove_file(terrain_path)?;
+            let mut tiles = tempfile::NamedTempFile::new_in(root)?;
+            write_mix_files(tiles.as_file_mut(), &terrain, cancelled)?;
+            let terrain_archive = MixArchive::load(tiles.path())?;
             let mut archives = vec![terrain_archive];
             for path in &self.paths.mixes {
                 archives.push(MixArchive::load(path).with_context(|| {
@@ -874,16 +873,29 @@ fn overlay_mix(
         .find(|path| path.is_file());
     let original = original_path.map(MixArchive::load).transpose()?;
     let archives = extras.iter().chain(original.as_ref()).collect::<Vec<_>>();
-    let temp = root.join(format!("{name}.tmp"));
-    write_mix(&temp, &archives, cancelled)?;
-    fs::rename(temp, target)?;
-    Ok(())
+    let staged = stage_mix(root, &archives, cancelled)?;
+    // Windows cannot replace the destination while the original MIX is mapped.
+    drop(original);
+    staged.persist(target).map_err(|e| e.error.into())
 }
 pub fn write_mix(
     path: &Path,
     archives: &[&MixArchive],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    stage_mix(parent, archives, cancelled)?
+        .persist(path)
+        .map_err(|e| e.error.into())
+}
+fn stage_mix(
+    parent: &Path,
+    archives: &[&MixArchive],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<tempfile::TempPath> {
     let mut entries = BTreeMap::new();
     for (index, archive) in archives.iter().enumerate() {
         for entry in archive.entries() {
@@ -902,7 +914,8 @@ pub fn write_mix(
         bytes <= u32::MAX as u64,
         tr!(assets.additional_mix_archive_exceeds_4_gi)
     );
-    let mut file = BufWriter::new(fs::File::create(path)?);
+    let mut temp = tempfile::Builder::new().make_in(parent, |path| fs::File::create_new(path))?;
+    let mut file = BufWriter::new(temp.as_file_mut());
     if entries.is_empty() {
         file.write_all(&[0; 4])?;
     }
@@ -924,11 +937,12 @@ pub fn write_mix(
         )?;
     }
     file.flush()?;
-    Ok(())
+    drop(file);
+    Ok(temp.into_temp_path())
 }
 
 fn write_mix_files(
-    path: &Path,
+    output: impl Write,
     files: &[(String, PathBuf)],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
@@ -953,7 +967,7 @@ fn write_mix_files(
         bytes <= u32::MAX as u64,
         tr!(assets.terrain_mix_archive_exceeds_4_gi)
     );
-    let mut file = BufWriter::new(fs::File::create(path)?);
+    let mut file = BufWriter::new(output);
     if entries.is_empty() {
         file.write_all(&[0; 4])?;
     }

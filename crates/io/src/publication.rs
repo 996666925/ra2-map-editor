@@ -1,4 +1,5 @@
 //! Publication uses the same immutable static scene as the interactive renderer.
+use crate::file_output::StagedFile;
 use anyhow::{Context, Result, ensure};
 use ra2_map_assets::assets::Install;
 use ra2_map_assets::map_resources::MapResources;
@@ -8,6 +9,7 @@ use ra2_map_scene::{
     visual::ViewOptions,
 };
 use std::{
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -87,7 +89,7 @@ impl Publisher {
         options: ViewOptions,
     ) -> Result<[u32; 2]> {
         let scene = self.scene(bytes, directory)?;
-        scene_png(&scene, path, max_edge, options)
+        scene_png(&scene, path, max_edge, options, true)
     }
 }
 
@@ -96,11 +98,10 @@ pub(crate) fn scene_png(
     path: &Path,
     max_edge: u32,
     options: ViewOptions,
+    overwrite: bool,
 ) -> Result<[u32; 2]> {
     let (bytes, size) = scene_png_bytes(scene, max_edge, options)?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&temp, bytes)?;
-    std::fs::rename(temp, path)?;
+    StagedFile::write(path, &bytes)?.publish(overwrite)?;
     Ok(size)
 }
 /// Shared static renderer and limits for CLI and prepared batch output.
@@ -156,9 +157,9 @@ pub fn embed_scene_preview(scene: &MapScene) -> Result<Vec<u8>> {
 /// This does not render the map or require game resources.
 pub fn preview_png(bytes: &[u8], path: &Path) -> Result<[u32; 2]> {
     let (png, size) = preview_png_bytes(bytes)?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&temp, png).context(tr!(files.failed_write_exported_png))?;
-    std::fs::rename(temp, path)?;
+    StagedFile::write(path, &png)
+        .context(tr!(files.failed_write_exported_png))?
+        .publish(true)?;
     Ok(size)
 }
 
@@ -178,11 +179,14 @@ pub fn preview_png_bytes(bytes: &[u8]) -> Result<(Vec<u8>, [u32; 2])> {
 }
 
 pub(crate) fn write_png(img: &image::RgbaImage, path: &Path) -> Result<()> {
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    img.save_with_format(&temp, image::ImageFormat::Png)
-        .context(tr!(files.failed_write_exported_png))?;
-    // Replace only a successfully encoded temporary output.
-    std::fs::rename(temp, path)?;
+    StagedFile::write_with(path, |file| {
+        let mut writer = BufWriter::new(file);
+        img.write_to(&mut writer, image::ImageFormat::Png)?;
+        writer.flush()?;
+        Ok(())
+    })
+    .context(tr!(files.failed_write_exported_png))?
+    .publish(true)?;
     Ok(())
 }
 
@@ -192,4 +196,23 @@ pub fn fit(rect: egui::Rect, max_edge: u32) -> [u32; 2] {
         (rect.width() * scale).round().max(1.) as u32,
         (rect.height() * scale).round().max(1.) as u32,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hd_png_is_encoded_before_replacement_and_never_uses_a_fixed_sibling() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preview.png");
+        let old_temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        std::fs::write(&old_temp, b"unrelated file").unwrap();
+        std::fs::write(&path, b"previous").unwrap();
+        let img = image::RgbaImage::from_pixel(2, 1, image::Rgba([10, 20, 30, 255]));
+        write_png(&img, &path).unwrap();
+        assert_eq!(image::open(&path).unwrap().to_rgba8(), img);
+        assert_eq!(std::fs::read(&old_temp).unwrap(), b"unrelated file");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
+    }
 }
