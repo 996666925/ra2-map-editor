@@ -1,5 +1,5 @@
 //! Bounded project input reports and frozen, verified build results.
-use super::{ExtensionConfig, ProjectLanguage, build_modules};
+use super::{ExtensionConfig, build_modules};
 use crate::wasm_mission::{self, ModuleKind};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ pub struct BuiltSnapshot {
     pub report: Value,
     pub modules: Vec<FrozenModule>,
 }
-fn source_files(root: &Path) -> Result<Value> {
+fn source_files(root: &Path, generated_directory: Option<&Path>) -> Result<Value> {
     let mut pending = vec![root.to_owned()];
     let mut entries = Vec::new();
     let mut total = 0u64;
@@ -59,6 +59,12 @@ fn source_files(root: &Path) -> Result<Value> {
                 );
             }
             if metadata.is_dir() {
+                if generated_directory.is_some_and(|generated| {
+                    path.strip_prefix(root)
+                        .is_ok_and(|relative| relative == generated)
+                }) {
+                    continue;
+                }
                 ensure!(
                     path.strip_prefix(root)?.components().count() <= 24,
                     "Project source nesting exceeds 24 levels"
@@ -86,9 +92,12 @@ fn source_files(root: &Path) -> Result<Value> {
     }
     entries.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     let hash = sha256_hex(&serde_json::to_vec(&entries)?);
-    Ok(
-        json!({"files":entries,"bytes":total,"sha256":hash,"scope":"project files excluding hidden entries except .vscode, node_modules/build/dist/bin/obj; external SDK and toolchain contents are not frozen"}),
-    )
+    let scope = if generated_directory.is_some() {
+        "project files excluding hidden entries except .vscode, the SDK-generated source directory, node_modules/build/dist/bin/obj; external SDK and toolchain contents are not frozen"
+    } else {
+        "project files excluding hidden entries except .vscode and node_modules/build/dist/bin/obj; external SDK and toolchain contents are not frozen"
+    };
+    Ok(json!({"files":entries,"bytes":total,"sha256":hash,"scope":scope}))
 }
 pub fn inspect_project(project: &Path) -> Result<Value> {
     ensure!(
@@ -99,35 +108,31 @@ pub fn inspect_project(project: &Path) -> Result<Value> {
         .canonicalize()
         .context("Open the extension project directory")?;
     let config = ExtensionConfig::read(&project)?;
+    let generated_directory = match config.language {
+        super::ProjectLanguage::CSharp => None,
+        super::ProjectLanguage::TypeScript => {
+            Some(super::typescript::generated_directory(&project)?)
+        }
+    };
     let language = match config.language {
-        ProjectLanguage::CSharp => "csharp",
-        ProjectLanguage::TypeScript => "typescript",
+        super::ProjectLanguage::CSharp => "csharp",
+        super::ProjectLanguage::TypeScript => "typescript",
     };
     let modules: Vec<_> = config
         .modules
         .iter()
         .map(|(path, kind)| json!({"kind":kind.kind.as_str(),"path":path}))
         .collect();
-    let builder = project.join("node_modules/@ra2-map-editor/mission-wasm-build/package.json");
-    let builder_status = if config.language == ProjectLanguage::TypeScript {
-        match fs::read(&builder) {
-            Ok(bytes) => {
-                ensure!(
-                    bytes.len() <= 1024 * 1024,
-                    "Build package manifest exceeds 1 MiB"
-                );
-                json!({"path":builder,"installed":true,"sha256":sha256_hex(&bytes),"bytes":bytes.len()})
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                json!({"path":builder,"installed":false,"action":"Run npm install in the selected project"})
-            }
-            Err(error) => return Err(error).context("Inspect project build package"),
+    let builder_status = match config.language {
+        super::ProjectLanguage::CSharp => {
+            json!({"runtime":"dotnet","required_sdk_major":10,"template":"Vera20k.Templates/vera-mod","validation":"actual availability is checked by the existing create/build command"})
         }
-    } else {
-        json!({"runtime":"dotnet","required_sdk_major":10,"template":"Vera20k.Templates/vera-mod","validation":"actual availability is checked by the existing create/build command"})
+        super::ProjectLanguage::TypeScript => {
+            json!({"runtime":"node","template":"create-vera20k","builder":"@vera20k/sdk","command":"node node_modules/@vera20k/sdk/bin/vera20k.js build"})
+        }
     };
     Ok(
-        json!({"project":project,"language":language,"kind":if modules.len()==2{"extension"}else{config.modules[0].1.kind.as_str()},"modules":modules,"inputs":source_files(&project)?,"builder":builder_status}),
+        json!({"project":project,"language":language,"kind":if modules.len()==2{"extension"}else{config.modules[0].1.kind.as_str()},"modules":modules,"inputs":source_files(&project, generated_directory.as_deref())?,"builder":builder_status}),
     )
 }
 pub fn build_snapshot(project: &Path) -> Result<BuiltSnapshot> {
@@ -165,9 +170,11 @@ mod tests {
     fn project_reports_are_content_bound_and_exclude_outputs_dependencies_and_hidden_files() {
         let root = tempfile::tempdir().unwrap();
         let project = root.path().join("中文 extension");
-        super::super::create_project_with_language(&project, ProjectLanguage::TypeScript).unwrap();
+        fs::create_dir_all(project.join("Rules")).unwrap();
+        fs::create_dir_all(project.join("Ui")).unwrap();
+        fs::write(project.join("Mod.slnx"), "fixture").unwrap();
         let before = inspect_project(&project).unwrap();
-        assert_eq!(before["language"], "typescript");
+        assert_eq!(before["language"], "csharp");
         assert_eq!(before["modules"].as_array().unwrap().len(), 2);
         for name in ["dist/generated.wasm", "node_modules/package.json", ".env"] {
             let file = project.join(name);
@@ -178,7 +185,7 @@ mod tests {
             before["inputs"],
             inspect_project(&project).unwrap()["inputs"]
         );
-        fs::write(project.join("rules/src/main.ts"), b"changed input").unwrap();
+        fs::write(project.join("Rules/Rules.csproj"), b"changed input").unwrap();
         assert_ne!(
             before["inputs"]["sha256"],
             inspect_project(&project).unwrap()["inputs"]["sha256"]

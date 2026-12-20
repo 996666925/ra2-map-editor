@@ -2,6 +2,13 @@ use super::*;
 use crate::mission_project::{ProjectKind, build_modules_with, project_type};
 use std::ffi::OsStr;
 
+fn wasm_module(kind: ModuleKind) -> &'static [u8] {
+    match kind {
+        ModuleKind::Rules => b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x02\x16\x01\x0cvera:sim@1.0\x05frame\0\0",
+        ModuleKind::Ui => b"\0asm\x01\0\0\0\x01\x05\x01\x60\0\x01\x7f\x02\x20\x01\x0fvera:client@1.0\x0cclient_frame\0\0",
+    }
+}
+
 fn output(code: u32, stdout: &str, stderr: &str) -> Output {
     #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt;
@@ -261,25 +268,19 @@ fn csharp_build_validates_both_modules_before_publishing() {
     fixture(root.path());
     let built = build_modules_with(
         root.path(),
-        |_, _| panic!("must not run Node.js"),
         |_, output| {
             for kind in [ModuleKind::Rules, ModuleKind::Ui] {
-                fs::write(
-                    output.join(kind.file_name()),
-                    super::super::tests::module(kind),
-                )?;
+                fs::write(output.join(kind.file_name()), wasm_module(kind))?;
             }
             Ok(())
         },
+        |_, _| anyhow::bail!("unexpected TypeScript compiler"),
     )
     .unwrap();
     assert_eq!(built.len(), 2);
     for module in built {
         assert_eq!(module.path.parent().unwrap().file_name().unwrap(), "build");
-        assert_eq!(
-            fs::read(module.path).unwrap(),
-            super::super::tests::module(module.kind)
-        );
+        assert_eq!(fs::read(module.path).unwrap(), wasm_module(module.kind));
     }
 }
 
@@ -295,12 +296,8 @@ fn csharp_build_failures_preserve_both_previous_outputs() {
         }
         let result = build_modules_with(
             root.path(),
-            |_, _| panic!("must not run Node.js"),
             |_, output| {
-                fs::write(
-                    output.join("rules.wasm"),
-                    super::super::tests::module(ModuleKind::Rules),
-                )?;
+                fs::write(output.join("rules.wasm"), wasm_module(ModuleKind::Rules))?;
                 if failure == "compiler" {
                     anyhow::bail!("build failed");
                 }
@@ -309,13 +306,14 @@ fn csharp_build_failures_preserve_both_previous_outputs() {
                         output.join("ui.wasm"),
                         match failure {
                             "invalid-ui" => b"invalid".as_slice(),
-                            "wrong-abi" => super::super::tests::module(ModuleKind::Rules),
-                            _ => super::super::tests::module(ModuleKind::Ui),
+                            "wrong-abi" => wasm_module(ModuleKind::Rules),
+                            _ => wasm_module(ModuleKind::Ui),
                         },
                     )?;
                 }
                 Ok(())
             },
+            |_, _| anyhow::bail!("unexpected TypeScript compiler"),
         );
         assert!(result.is_err(), "{failure}");
         for kind in [ModuleKind::Rules, ModuleKind::Ui] {
@@ -394,26 +392,20 @@ fn csharp_configuration_changes_during_build_do_not_block_publishing() {
     fixture(root.path());
     let built = build_modules_with(
         root.path(),
-        |_, _| panic!("must not run Node.js"),
         |project, output| {
             for kind in [ModuleKind::Rules, ModuleKind::Ui] {
-                fs::write(
-                    output.join(kind.file_name()),
-                    super::super::tests::module(kind),
-                )?;
+                fs::write(output.join(kind.file_name()), wasm_module(kind))?;
             }
             fs::remove_file(project.join("Vera20k.Mod.props"))?;
             fs::write(project.join("Ui/Ui.csproj"), "changed config")?;
             fs::write(project.join("Directory.Build.props"), "new config")?;
             Ok(())
         },
+        |_, _| anyhow::bail!("unexpected TypeScript compiler"),
     )
     .unwrap();
     assert_eq!(built.len(), 2);
     for built in built {
-        assert_eq!(
-            fs::read(built.path).unwrap(),
-            super::super::tests::module(built.kind)
-        );
+        assert_eq!(fs::read(built.path).unwrap(), wasm_module(built.kind));
     }
 }

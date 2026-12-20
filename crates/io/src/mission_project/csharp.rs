@@ -1,6 +1,6 @@
 //! .NET CLI scaffolding and compilation for the SDK's vera-mod template.
 
-use super::{ExtensionConfig, ModuleKind, ProjectConfig, ProjectLanguage, process::command_path};
+use super::{ExtensionConfig, ModuleKind, ProjectConfig, process::command_path};
 use anyhow::{Context, Result, ensure};
 use ra2_map_i18n::tr;
 use std::{
@@ -10,10 +10,6 @@ use std::{
 };
 
 pub(super) const OUTPUT_DIRECTORY: &str = "build";
-
-pub(super) fn is_project(project: &Path) -> Result<bool> {
-    Ok(project.join("Mod.slnx").try_exists()?)
-}
 
 fn dotnet_command() -> Command {
     let mut command = Command::new("dotnet");
@@ -132,9 +128,13 @@ pub(super) fn read_config(project: &Path) -> Result<ExtensionConfig> {
         modules.push((path, ProjectConfig { kind }));
     }
     Ok(ExtensionConfig {
-        language: ProjectLanguage::CSharp,
+        language: super::ProjectLanguage::CSharp,
         modules,
     })
+}
+
+pub(super) fn is_project(project: &Path) -> bool {
+    project.join("Mod.slnx").is_file()
 }
 
 pub(super) fn compile(project: &Path, output: &Path) -> Result<()> {

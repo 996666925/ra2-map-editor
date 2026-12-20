@@ -507,7 +507,10 @@ impl WasmMissionUi {
         self.project_message = match result {
             Ok((target, language)) => {
                 self.selected_project = Some(target);
-                self.selected_project_kind = Some(ProjectKind::Extension);
+                self.selected_project_kind = Some(match language {
+                    ProjectLanguage::CSharp => ProjectKind::Extension,
+                    ProjectLanguage::TypeScript => ProjectKind::Rules,
+                });
                 self.creating_project = false;
                 match language {
                     ProjectLanguage::CSharp => tr!(scripting.project_created).to_owned(),

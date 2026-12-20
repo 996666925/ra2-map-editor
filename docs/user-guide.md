@@ -1,6 +1,6 @@
 # 使用指南
 
-[返回 README](../README.md) · [命令行与批处理](cli.md) · [Wasm 任务 SDK](../crates/vera20k-sdk/README.md)
+[返回 README](../README.md) · [命令行与批处理](cli.md) · [VERA20K TypeScript SDK](https://github.com/YuriPlanet/wasm-sdk/tree/main/typescript)
 
 使用 Agent 编辑地图：点击右上角的 **Agent**，启用连接并将配置添加到客户端。连接后可在客户端中请求编辑、预览、调整和撤销，详见 [Agent 连接指南](agent-guide.md)。
 
@@ -428,23 +428,33 @@
 
 本轮已有一项真实资源无窗口验证通过：将 `target/engine-sync-final-spawn-run/spawnmap.ini` 经 `SourceMap` 载入，追加定时及两级局部变量串联逻辑，保存为 `target/trigger-workspace/real-map-chain.map`，原对象 `records` 保持完全一致。使用 `D:\rc2\Red-Alert-2-Yuris-Revenge` 的实际资源，经 `vera20k_core::headless_scenario::load` 生产无窗口加载路径运行 96 帧，两级局部变量触发通过；日志为 `target/trigger-workspace/commit-review-runtime-final.log`。这是已通过的 1 项定向测试，不是完整回归总数，也不是原版 `gamemd.exe` 或人工视觉试玩。完整库回归已通过 566 项（0 失败、8 项默认忽略），Clippy、格式、本地化和构建通过；但完整游戏任务效果不能由此替代。
 
-在顶栏打开“扩展系统”，点击“新建项目…”，选择项目语言（默认 **C#**，也可选 **TS (AssemblyScript)**），填写项目名称并选择位置，再点击“创建项目”。不需要先打开地图。创建在后台执行，不覆盖已有目录。
+在顶栏打开“扩展系统”，点击“新建项目…”，选择 C# 或 TS (AssemblyScript)，填写项目名称并选择位置，再点击“创建项目”。不需要先打开地图。创建在后台执行，不覆盖已有目录。C# 使用 .NET 模板，TS 通过外部 VERA20K SDK 的 `create-vera20k` CLI 生成。
 
 **C#**：安装 .NET SDK 10 或更新版本，并保留 .NET 10 运行时；创建时先检查模板；缺少时自动从 NuGet 安装当前可用版本（包含预发行版），不固定版本号，也无需手动执行命令。已有模板可离线复用。编辑器通过 `dotnet new vera-mod` 创建 SDK 模板，不复制本地 SDK 源码。逻辑项目为 `Rules/Rules.csproj`，界面项目为 `Ui/Ui.csproj`，解决方案为 `Mod.slnx`。创建后可直接点击“构建”，编辑器调用 `dotnet build Mod.slnx --configuration Release`，首次构建需要联网还原 NuGet 依赖及下载 Binaryen。两种模块校验成功后输出 `build/rules.wasm` 和 `build/ui.wasm`；无需 `npm install`。缺少 CLI 时提示安装 .NET SDK；模板自动安装失败时显示错误，可在恢复网络后重试创建。
 
 C# 项目路径含分号（`;`）时可能导致 .NET 构建失败；失败后编辑器会提示尝试不含分号的路径。
 
-**TS (AssemblyScript)**：使用原有模板，一份根目录 `package.json` 管理依赖，并以 `"vera": { "kind": "extension" }` 标识扩展项目，逻辑入口为 `rules/src/main.ts`，界面入口为 `ui/src/main.ts`，公共协议放在 `shared/protocol.ts`；一次构建输出 `dist/rules.wasm` 和 `dist/ui.wasm`。也可以用 [create-vera-app](../crates/create-vera-app/README.md) 从命令行创建 TS 项目。
+**TS (AssemblyScript)**：编辑器新建项目默认创建一个 `rules` 模块，并直接依赖 `@vera20k/sdk`。安装 Node.js >=20.5 和 npm >=10，创建后在项目目录安装依赖：
 
-编辑器不附带 Node.js 或 AssemblyScript 编译器。安装 Node.js >=22.15（含 npm），在扩展项目根目录执行 `npm install`，再回到编辑器点击“构建”。编辑器使用系统 Node.js 调用项目内的 `@ra2-map-editor/mission-wasm-build` 构建器。
+```sh
+npm create vera20k@latest my-rules -- --kind rules
+cd my-rules
+npm install
+npm run check
+npm run build
+```
+
+SDK 的 `npm run build` 生成 `build/rules.wasm`。完整模板选项和 API 说明见 [VERA20K TypeScript SDK](https://github.com/YuriPlanet/wasm-sdk/tree/main/typescript)。SDK 模板还可独立创建 `ui` 或 `bot` 模块。
+
+编辑器不附带 Node.js 或 AssemblyScript 编译器。依赖安装完成后，可使用 SDK 自带的 `npm run build`，也可在编辑器“扩展系统”中点击“构建”或“构建并嵌入”。编辑器调用项目已安装的 SDK，`rules` 输出到 `build/rules.wasm`。
 
 打开地图后，窗口分别显示 `rules.wasm` 和 `ui.wasm`，可独立导入、导出或移除；“构建并嵌入”会将联合项目的两个模块一起校验并提交，任一失败均不更新地图，一次撤销即可恢复两个模块。单模块项目根据 `vera.json` 类型只更新对应模块，保留另一模块。导入时使用固定引擎的模拟或客户端沙箱校验，更新可整笔撤销。保存地图后，模块随地图进入 VERA20k 的试玩流程。逻辑模块负责同步游戏状态，界面模块只在本机运行；界面要修改游戏状态时，应向逻辑模块发送请求，由逻辑模块校验并执行。编辑器的地图画布、地图导航和传统内嵌预览仍是静态图，不会运行地图中的 Wasm 模块；模块改变的对象外观、门状态和客户端叠加内容不会显示，请在 VERA20k 试玩中确认。
 
 成功导入或“构建并嵌入”后，编辑器会在本次会话中监听对应的 Wasm 源文件。文件内容稳定且校验通过后，提示是否重新导入；选择“暂不导入”后，同一版内容不会重复提示，后续修改仍会提示。关闭扩展窗口不影响监听；移除模块、撤销导致模块被替换、切换或关闭地图后停止对应监听。重新打开地图时需再次导入源文件以建立监听。
 
-TS 项目安装依赖后，也可在扩展项目根目录运行 `npm run check` 检查类型、`npm run build` 构建两个 Wasm，或用 `npm run build:rules`、`npm run build:ui` 单独构建。详见[命令行构建](cli.md#wasm-扩展命令)。
+SDK 模板中的 `npm run check` 检查类型，`npm run build` 构建该项目配置的模块。Rules 和 UI 模块生成的 Wasm 可在编辑器中校验并导入，独立 bot 模块由 VERA20K 运行。详见[命令行构建](cli.md#wasm-扩展命令)。
 
-原生任务表单可创建地图内的 House、航点、触发器、小队和 AI 定义。Wasm 模块可调用现有小队执行增援，也可写入 Local 变量供地图触发器读取。接口和示例见 [引擎 TSSDK 发布包](../crates/vera20k-sdk/README.md)。
+原生任务表单可创建地图内的 House、航点、触发器、小队和 AI 定义。Wasm 模块可调用现有小队执行增援，也可写入 Local 变量供地图触发器读取。TypeScript API 和示例见 [VERA20K TypeScript SDK](https://github.com/YuriPlanet/wasm-sdk/tree/main/typescript)。
 
 ## 保存与恢复
 

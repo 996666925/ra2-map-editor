@@ -35,6 +35,7 @@ pub enum ExtensionOperation {
     ProjectCreate {
         #[schemars(length(min = 1, max = 4096))]
         path: String,
+        #[serde(default)]
         language: ExtensionLanguage,
     },
     ProjectOpen {
@@ -86,9 +87,10 @@ pub enum ExtensionOperation {
     },
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Default, Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtensionLanguage {
+    #[default]
     Csharp,
     Typescript,
 }

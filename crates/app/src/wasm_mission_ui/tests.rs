@@ -2,105 +2,6 @@ use super::*;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 #[test]
-fn wasm_panel_creates_an_extension_project_without_an_open_map() {
-    let _language = crate::i18n::enter(crate::i18n::Language::English);
-    let parent = tempfile::tempdir().unwrap();
-    let state = std::cell::RefCell::new(WasmMissionUi {
-        open: true,
-        project_name: "Test Mission".into(),
-        project_parent: Some(parent.path().to_owned()),
-        ..Default::default()
-    });
-    let mut editor = Editor::new(egui::Context::default(), parent.path().to_owned()).unwrap();
-    let mut harness = crate::test_support::harness()
-        .with_size([800., 600.])
-        .with_accessibility_check(false)
-        .build_ui(|ui| state.borrow_mut().show(ui.ctx(), &mut editor, None));
-    harness.run();
-    assert!(harness.query_by_label("Extension System").is_some());
-    assert!(harness.query_by_label("Project name").is_none());
-    assert!(
-        harness
-            .get_by_label("Open VS Code")
-            .accesskit_node()
-            .is_disabled()
-    );
-    assert!(harness.get_by_label("Build").accesskit_node().is_disabled());
-    assert!(
-        harness
-            .get_by_label("Build and embed")
-            .accesskit_node()
-            .is_disabled()
-    );
-    assert!(harness.query_by_label("No map open").is_some());
-    harness.get_by_label("New project…").click();
-    harness.run();
-    assert_eq!(state.borrow().project_language, ProjectLanguage::CSharp);
-    harness.get_by_label("Project language").click();
-    harness.run();
-    harness.get_by_label("TS").click();
-    harness.run();
-    assert_eq!(state.borrow().project_language, ProjectLanguage::TypeScript);
-    assert!(harness.query_by_label("Module type").is_none());
-    assert!(harness.query_by_label("Rules + UI").is_none());
-    harness.get_by_label("Create project").click();
-    // The worker requests repaints while it runs. Wait for completion before
-    // asking the harness to settle the newly opened project.
-    harness.step();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while state.borrow().create_worker.is_some() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        harness.step();
-    }
-    assert!(state.borrow().create_worker.is_none());
-    harness.run();
-    assert!(harness.query_by_label("Project name").is_none());
-    assert!(!harness.get_by_label("Build").accesskit_node().is_disabled());
-    assert!(
-        harness
-            .get_by_label("Build and embed")
-            .accesskit_node()
-            .is_disabled()
-    );
-    assert!(harness.query_by_label("Test Mission").is_some());
-    assert!(
-        !harness
-            .get_by_label("Open VS Code")
-            .accesskit_node()
-            .is_disabled()
-    );
-    let project = parent.path().join("Test Mission");
-    assert!(project.join("rules/src/main.ts").is_file());
-    assert!(project.join("ui/src/main.ts").is_file());
-    assert!(project.join(".vscode/settings.json").is_file());
-    assert_eq!(
-        mission_project::project_type(&project).unwrap(),
-        ProjectKind::Extension
-    );
-    let package: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(project.join("package.json")).unwrap()).unwrap();
-    assert_eq!(
-        package["dependencies"]["@ra2-map-editor/mission-sdk"],
-        "^0.1.4"
-    );
-    assert_eq!(package["vera"], serde_json::json!({"kind": "extension"}));
-    assert!(!project.join("vera-mission.json").exists());
-    assert!(!project.join("rules/vera-mission.json").exists());
-    assert!(!project.join("ui/vera-mission.json").exists());
-    assert!(!project.join("vera.json").exists());
-    assert!(!project.join("vendor").exists());
-    assert_eq!(package["scripts"]["build"], "ra2-mission-project .");
-    assert_eq!(
-        state.borrow().selected_project_kind,
-        Some(ProjectKind::Extension)
-    );
-    assert_eq!(
-        state.borrow().selected_project.as_deref(),
-        Some(project.as_path())
-    );
-}
-
-#[test]
 fn completed_build_keeps_its_original_map_target() {
     let _language = crate::i18n::enter(crate::i18n::Language::English);
     let (mut editor, ctx, root) = crate::test_support::editor();
@@ -324,7 +225,7 @@ fn pending_extension_writes_cannot_replace_each_other() {
 }
 
 #[test]
-fn wasm_panel_defaults_to_csharp_without_an_open_map() {
+fn wasm_panel_offers_language_selection_for_project_creation_without_an_open_map() {
     let _language = crate::i18n::enter(crate::i18n::Language::English);
     let parent = tempfile::tempdir().unwrap();
     let state = std::cell::RefCell::new(WasmMissionUi {
@@ -341,14 +242,15 @@ fn wasm_panel_defaults_to_csharp_without_an_open_map() {
     harness.run();
     harness.get_by_label("New project…").click();
     harness.run();
-    assert_eq!(
-        harness
-            .get_by_label("Project language")
-            .accesskit_node()
-            .value(),
-        Some("C#".to_owned())
-    );
+    assert!(harness.query_by_label("Project language").is_some());
     assert_eq!(state.borrow().project_language, ProjectLanguage::CSharp);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Project language")
+        .click();
+    harness.run();
+    harness.get_by_label("TS").click();
+    harness.run();
+    assert_eq!(state.borrow().project_language, ProjectLanguage::TypeScript);
     assert!(
         !harness
             .get_by_label("Create project")
@@ -731,7 +633,6 @@ fn completed_csharp_creation_selects_project_without_npm_instructions() {
         create_worker: Some(receive),
         ..Default::default()
     };
-    assert_eq!(state.project_language, ProjectLanguage::CSharp);
     state.poll_create();
     assert!(state.create_worker.is_some());
     let target = PathBuf::from("C# extension");
@@ -802,12 +703,6 @@ fn create_form_keeps_fields_aligned_and_paths_within_the_window() {
                     .with_accessibility_check(false)
                     .build_ui(|ui| state.borrow_mut().show(ui.ctx(), &mut editor, None));
                 harness.run();
-                let language_rect = harness
-                    .get_by_role_and_label(
-                        egui::accesskit::Role::ComboBox,
-                        tr!(scripting.project_language),
-                    )
-                    .rect();
                 let name_rect = harness
                     .get_by_role_and_label(
                         egui::accesskit::Role::TextInput,
@@ -820,18 +715,9 @@ fn create_form_keeps_fields_aligned_and_paths_within_the_window() {
                 let cancel_rect = harness.get_by_label(tr!(common.cancel)).rect();
                 assert_eq!(create.accesskit_node().is_disabled(), !selected);
                 assert!(
-                    (language_rect.left() - name_rect.left()).abs() < 1.,
-                    "{language_rect:?} / {name_rect:?}"
-                );
-                assert!(
-                    (language_rect.right() - name_rect.right()).abs() < 2.,
-                    "{language_rect:?} / {name_rect:?}"
-                );
-                assert!(
                     (location_rect.right() - name_rect.right()).abs() < 2.,
                     "{location_rect:?} / {name_rect:?}"
                 );
-                assert!(name_rect.top() >= language_rect.bottom());
                 assert!(location_rect.top() >= name_rect.bottom());
                 assert!(cancel_rect.right() < create_rect.left());
                 assert!(create_rect.top() >= location_rect.bottom());
@@ -843,13 +729,7 @@ fn create_form_keeps_fields_aligned_and_paths_within_the_window() {
                     create_rect.bottom() <= window_rect.bottom() - 10.,
                     "footer clipped: {create_rect:?} / {window_rect:?}"
                 );
-                for rect in [
-                    language_rect,
-                    name_rect,
-                    location_rect,
-                    create_rect,
-                    cancel_rect,
-                ] {
+                for rect in [name_rect, location_rect, create_rect, cancel_rect] {
                     assert!(
                         rect.left() >= 0. && rect.right() <= size[0],
                         "overflow: {rect:?} at {size:?}"

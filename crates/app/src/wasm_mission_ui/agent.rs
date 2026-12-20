@@ -48,7 +48,7 @@ impl Drop for Worker {
 pub(super) enum Work {
     Create {
         path: PathBuf,
-        language: ProjectLanguage,
+        language: mission_project::ProjectLanguage,
     },
     Open(PathBuf),
     Check(PathBuf),
@@ -726,8 +726,8 @@ impl WasmMissionUi {
             } => Work::Create {
                 path: path(&value)?,
                 language: match language {
-                    ExtensionLanguage::Csharp => ProjectLanguage::CSharp,
-                    ExtensionLanguage::Typescript => ProjectLanguage::TypeScript,
+                    ExtensionLanguage::Csharp => mission_project::ProjectLanguage::CSharp,
+                    ExtensionLanguage::Typescript => mission_project::ProjectLanguage::TypeScript,
                 },
             },
             ExtensionOperation::ProjectOpen { path: value } => Work::Open(path(&value)?),

@@ -13,9 +13,7 @@ use vera20k_core::{
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [root, module] = args.as_slice() else {
-        anyhow::bail!(
-            "usage: wasm_mission_smoke <retail-directory> <compiled engine-check/fixture module>"
-        );
+        anyhow::bail!("usage: wasm_mission_smoke <retail-directory> <compiled wasm module>");
     };
     let root = Path::new(root);
     let module = wasm_mission::read_module(Path::new(module))?;

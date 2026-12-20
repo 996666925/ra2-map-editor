@@ -1,8 +1,0 @@
-{
-  "extends": "@vera20k/sdk/tsconfig.base.json",
-  "files": ["./assemblyscript.d.ts"],
-  "compilerOptions": {
-    "module": "ESNext",
-    "moduleResolution": "Bundler"
-  }
-}

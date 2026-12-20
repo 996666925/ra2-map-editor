@@ -4,7 +4,7 @@
 
 编辑器支持地形与对象编辑、任务制作、保存、试玩和地图交付。游戏资源需自行准备，仓库不包含游戏素材。
 
-[快速开始](#快速开始) · [使用指南](docs/user-guide.md) · [连接 Agent](docs/agent-guide.md) · [命令行与批处理](docs/cli.md) · [扩展开发](crates/create-vera-app/README.md)
+[快速开始](#快速开始) · [使用指南](docs/user-guide.md) · [连接 Agent](docs/agent-guide.md) · [命令行与批处理](docs/cli.md) · [扩展开发](docs/user-guide.md#任务制作)
 
 ## 可以做什么
 
@@ -56,21 +56,23 @@ cargo run --locked
 
 ### 4. 构建扩展项目
 
-在“扩展系统 → 新建项目…”中选择语言，默认 **C#**，也支持 **TS (AssemblyScript)**。编辑器不附带语言工具链。
+在“扩展系统 → 新建项目…”中创建 **C#** 或 **TS (AssemblyScript)** 项目。C# 使用 .NET 模板，TS 使用 VERA20K SDK 提供的 `create-vera20k` 模板。编辑器不附带语言工具链。
 
 C# 项目需要 **.NET SDK 10+** 和 .NET 10 运行时。创建时会检查模板，缺少时自动从 NuGet 安装当前可用版本（包含预发行版），无需手动执行命令。已有模板可离线复用。
 
 编辑器使用 `dotnet new vera-mod` 创建项目，点击“构建”会调用 `dotnet build Mod.slnx --configuration Release`，输出 `build/rules.wasm` 和 `build/ui.wasm`。首次构建需要联网还原依赖。
 
-TS 项目需要 **Node.js >=22.15**（含 npm），在扩展项目根目录运行：
+编辑器中的 TS 新建项目使用 `rules` 单模块模板。也可使用 Node.js 和 npm 创建 `rules`、`ui` 或 `bot` 模块：
 
 ```sh
+npm create vera20k@latest my-rules -- --kind rules
+cd my-rules
 npm install
 npm run check
 npm run build
 ```
 
-TS 项目安装依赖后，也可在编辑器“扩展系统”窗口点击“构建”；编辑器使用系统 Node.js 调用项目内的 `@ra2-map-editor/mission-wasm-build` 构建器。项目结构和嵌入操作见[使用指南](docs/user-guide.md#任务制作)。
+`create-vera20k` 可创建 `rules`、`ui` 或 `bot` 模块。SDK 与模板说明见 [VERA20K TypeScript SDK](https://github.com/YuriPlanet/wasm-sdk/tree/main/typescript)。安装依赖后，可使用 SDK 命令或编辑器“扩展系统”中的构建操作生成 Wasm。项目检查、构建和嵌入操作见[使用指南](docs/user-guide.md#任务制作)。
 
 ### 常用启动命令
 
@@ -120,5 +122,5 @@ Windows 可执行文件位于 `target/release/ra2-map-editor.exe`。也可通过
 | 切换界面语言、维护翻译和添加语言 | [界面语言与翻译](crates/i18n/README.md) |
 | 保存、备份、自动恢复和图片导出 | [保存与恢复](docs/user-guide.md#保存与恢复)、[预览与图片导出](docs/user-guide.md#预览与图片导出) |
 | 试玩参数、分辨率和多显示器 | [在 VERA20k 中试玩](docs/user-guide.md#在-vera20k-中试玩) |
-| 用 AssemblyScript 创建任务项目并查阅 API | [create-vera-app](crates/create-vera-app/README.md) · [引擎 TSSDK npm 包](crates/vera20k-sdk/README.md) |
+| 创建 AssemblyScript 模块并查阅 API | [VERA20K TypeScript SDK 与模板](https://github.com/YuriPlanet/wasm-sdk/tree/main/typescript) |
 | 启动参数、Mod 配置和批量校验、导出、发布 | [命令行与批处理](docs/cli.md) |

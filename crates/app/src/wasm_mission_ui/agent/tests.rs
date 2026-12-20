@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 fn call(tool: &str, arguments: Value) -> Call {
     Call {
@@ -46,17 +47,20 @@ fn module(version: u8) -> Vec<u8> {
 }
 
 #[test]
-fn project_commands_work_without_a_map_and_completed_request_retries_do_not_repeat_creation() {
+fn project_commands_work_without_a_map_and_completed_request_retries_do_not_repeat_open() {
     let root = tempfile::tempdir().unwrap();
     let (mut editor, ctx, _editor_root) = ra2_map_editing::test_support::editor();
     editor.replace_document_for_test(None);
     let journal = Journal::new(root.path().join("receipts"));
     let project = root.path().join("测试项目");
+    fs::create_dir_all(project.join("Rules")).unwrap();
+    fs::create_dir_all(project.join("Ui")).unwrap();
+    fs::write(project.join("Mod.slnx"), b"fixture").unwrap();
     let mut state = WasmMissionUi::default();
     let context = context(&mut state, &editor, None);
     let request = call(
         "editor_extension_edit",
-        json!({"context_id":context,"request_id":"create-one","operation":{"op":"project_create","path":project,"language":"typescript"}}),
+        json!({"context_id":context,"request_id":"open-one","operation":{"op":"project_open","path":project}}),
     );
     assert_eq!(
         state
@@ -66,7 +70,7 @@ fn project_commands_work_without_a_map_and_completed_request_retries_do_not_repe
     );
     let completed = finish(&mut state, &ctx, &mut editor, None);
     assert_eq!(completed["status"], "complete");
-    assert!(project.join("package.json").is_file());
+    assert!(project.join("Mod.slnx").is_file());
     assert_eq!(
         state
             .agent_handle(&request, &journal, &ctx, &mut editor, None)
@@ -126,7 +130,7 @@ fn project_commands_work_without_a_map_and_completed_request_retries_do_not_repe
         .report(
             &request.client,
             ExtensionReport {
-                job_id: "create-one".into(),
+                job_id: "open-one".into(),
                 offset: 0,
             },
             &restarted_journal,
@@ -384,7 +388,7 @@ fn restart_receipt_retains_actual_export_hash_stamp_and_target_after_reports_are
 
 #[test]
 fn completed_result_summary_excludes_unbounded_source_lists_and_binds_actual_build_outputs() {
-    let report = json!({"build":{"project":{"project":"D:/project","language":"typescript","kind":"extension","inputs":{"sha256":"input-hash","bytes":42,"files":[{"path":"large listing","contents":"x".repeat(1024*1024)}]}},"outputs":[{"kind":"rules","path":"D:/project/dist/rules.wasm","bytes":12,"sha256":"actual-rules"},{"kind":"ui","path":"D:/project/dist/ui.wasm","bytes":13,"sha256":"actual-ui"}],"all_modules_verified":true},"embedding":{"modules":[{"kind":"rules","sha256":"actual-rules","bytes":12}]}});
+    let report = json!({"build":{"project":{"project":"D:/project","language":"csharp","kind":"extension","inputs":{"sha256":"input-hash","bytes":42,"files":[{"path":"large listing","contents":"x".repeat(1024*1024)}]}},"outputs":[{"kind":"rules","path":"D:/project/build/rules.wasm","bytes":12,"sha256":"actual-rules"},{"kind":"ui","path":"D:/project/build/ui.wasm","bytes":13,"sha256":"actual-ui"}],"all_modules_verified":true},"embedding":{"modules":[{"kind":"rules","sha256":"actual-rules","bytes":12}]}});
     let result = actual_result(&report);
     assert_eq!(result["built_modules"][0]["sha256"], "actual-rules");
     assert_eq!(result["built_modules"][1]["sha256"], "actual-ui");

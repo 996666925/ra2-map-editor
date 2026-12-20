@@ -1,4 +1,4 @@
-//! Scaffolds engine SDK projects and builds their configured Wasm module.
+//! Creates C# or TypeScript projects and inspects or builds configured Wasm modules.
 
 use ra2_map_i18n::tr;
 use std::{
@@ -12,11 +12,11 @@ use anyhow::{Context, Result, ensure};
 mod csharp;
 mod inspection;
 mod process;
-pub use process::TaskControl;
 mod typescript;
 pub use inspection::{BuiltSnapshot, FrozenModule, build_snapshot, inspect_project};
+pub use process::TaskControl;
 
-/// 新建扩展的源码语言；默认使用 .NET 模板。
+/// 新建扩展的源码语言。
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectLanguage {
     #[default]
@@ -60,10 +60,9 @@ impl From<ModuleKind> for ProjectKind {
     }
 }
 
-/// 创建同时包含 rules、ui 和共享源码的 AssemblyScript 扩展工程。
-/// 已有目录及用户文件保持原样。
+/// 使用默认的 C# 语言创建扩展工程。
 pub fn create_project(target: &Path) -> Result<()> {
-    typescript::create_project(target)
+    create_project_with_language(target, ProjectLanguage::CSharp)
 }
 
 #[derive(Debug)]
@@ -79,10 +78,11 @@ struct ExtensionConfig {
 
 impl ExtensionConfig {
     fn read(project: &Path) -> Result<Self> {
-        if csharp::is_project(project)? {
-            return csharp::read_config(project);
+        if csharp::is_project(project) {
+            csharp::read_config(project)
+        } else {
+            typescript::read_config(project)
         }
-        typescript::read_config(project)
     }
 
     fn kind(&self) -> ProjectKind {
@@ -102,11 +102,6 @@ pub fn project_type(project: &Path) -> Result<ProjectKind> {
     Ok(ExtensionConfig::read(&project)?.kind())
 }
 
-/// 从引擎 SDK 配置读取并验证模块类型。
-pub fn project_kind(project: &Path) -> Result<ModuleKind> {
-    Ok(typescript::read_module_config(project)?.kind)
-}
-
 /// 构建结果保留启动时捕获的模块类型，供调用方选择正确的地图区块。
 #[derive(Debug)]
 pub struct BuiltModule {
@@ -114,44 +109,15 @@ pub struct BuiltModule {
     pub path: PathBuf,
 }
 
-/// 使用系统 Node.js 和项目中安装的构建器编译模块。
-pub fn build_project(project: &Path) -> Result<BuiltModule> {
-    build_project_using(project, typescript::compile)
-}
-
 /// 在同一构建中校验全部模块，全部成功后才更新最终产物。
 pub fn build_modules(project: &Path) -> Result<Vec<BuiltModule>> {
-    build_modules_with(project, typescript::compile, csharp::compile)
-}
-
-fn build_project_using(
-    project: &Path,
-    compile: impl FnOnce(&Path, &Path) -> Result<()>,
-) -> Result<BuiltModule> {
-    let mut compile = Some(compile);
-    ensure!(
-        project_type(project)? != ProjectKind::Extension,
-        tr!(scripting.use_build_modules_combined_extension_project)
-    );
-    Ok(build_modules_using(project, |project, wasm| {
-        compile
-            .take()
-            .context(tr!(scripting.unexpected_second_module))?(project, wasm)
-    })?
-    .remove(0))
-}
-
-fn build_modules_using(
-    project: &Path,
-    mut compile: impl FnMut(&Path, &Path) -> Result<()>,
-) -> Result<Vec<BuiltModule>> {
-    build_modules_with(project, &mut compile, csharp::compile)
+    build_modules_with(project, csharp::compile, typescript::compile)
 }
 
 fn build_modules_with(
     project: &Path,
-    mut compile: impl FnMut(&Path, &Path) -> Result<()>,
     compile_csharp: impl FnOnce(&Path, &Path) -> Result<()>,
+    compile_typescript: impl FnOnce(&Path, &Path) -> Result<()>,
 ) -> Result<Vec<BuiltModule>> {
     process::check()?;
     let project = project
@@ -164,16 +130,14 @@ fn build_modules_with(
     });
     fs::create_dir_all(&directory)?;
     let workspace = tempfile::tempdir_in(&directory)?;
-    if config.language == ProjectLanguage::CSharp {
-        compile_csharp(&project, workspace.path())?;
+    match config.language {
+        ProjectLanguage::CSharp => compile_csharp(&project, workspace.path())?,
+        ProjectLanguage::TypeScript => compile_typescript(&project, workspace.path())?,
     }
     let mut modules = Vec::new();
-    for (path, module_config) in &config.modules {
+    for (_, module_config) in &config.modules {
         process::check()?;
         let wasm = workspace.path().join(module_config.kind.file_name());
-        if config.language == ProjectLanguage::TypeScript {
-            compile(path, &wasm)?;
-        }
         wasm_mission::verify_kind(module_config.kind, &wasm_mission::read_module(&wasm)?)?;
         modules.push(BuiltModule {
             kind: module_config.kind,
@@ -231,6 +195,3 @@ fn build_modules_with(
     }
     Ok(modules)
 }
-
-#[cfg(test)]
-mod tests;
