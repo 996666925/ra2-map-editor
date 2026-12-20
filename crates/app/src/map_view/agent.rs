@@ -873,7 +873,7 @@ impl AgentUi {
             return;
         };
         let terrain_path_call = view.editor.terrain_path_candidate_allowed()
-            && !view.workbench.canvas_pan
+            && !view.workbench.canvas_drag.active()
             && (matches!(
                 call.tool.as_str(),
                 "editor_get_context"

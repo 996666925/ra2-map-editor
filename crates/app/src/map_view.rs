@@ -20,6 +20,7 @@ pub(crate) mod agent;
 #[cfg(test)]
 mod layout_tests;
 mod map_management;
+mod navigation;
 #[cfg(feature = "smoke-test")]
 mod p2_smoke;
 #[cfg(feature = "smoke-test")]
@@ -333,8 +334,7 @@ impl MapView {
         self.workbench.management = Default::default();
         self.workbench.flat_view.invalidate();
         self.workbench.size_guide.invalidate();
-        self.workbench.canvas_pan = false;
-        self.workbench.cancel_secondary = false;
+        self.workbench.canvas_drag = Default::default();
         self.editor.prepare_document_load(directory.clone());
         self.generation += 1;
         self.loading = true;
@@ -422,10 +422,11 @@ impl MapView {
             if let Some(scene) = &self.scene {
                 self.editor.cancel_active(scene);
             }
-            self.workbench.canvas_pan = false;
+            self.workbench.canvas_drag = Default::default();
             self.workbench.mission.base.cancel_drag();
         }
         if let Some((base, meta, path)) = self.editor.restored.take() {
+            self.workbench.canvas_drag = Default::default();
             self.workbench.management = Default::default();
             self.workbench.flat_view.invalidate();
             self.workbench.size_guide.invalidate();
@@ -1011,33 +1012,21 @@ impl MapView {
                 }
             });
         }
-        let (
-            primary_press,
-            primary_down,
-            primary_release,
-            secondary_press,
-            secondary_release,
-            space,
-        ) = ui.input(|i| {
-            (
-                i.pointer.button_pressed(egui::PointerButton::Primary),
-                i.pointer.button_down(egui::PointerButton::Primary),
-                i.pointer.button_released(egui::PointerButton::Primary),
-                i.pointer.button_pressed(egui::PointerButton::Secondary),
-                i.pointer.button_released(egui::PointerButton::Secondary),
-                i.key_down(egui::Key::Space),
-            )
-        });
+        let (primary_press, primary_down, primary_release, secondary_press, space) =
+            ui.input(|i| {
+                (
+                    i.pointer.button_pressed(egui::PointerButton::Primary),
+                    i.pointer.button_down(egui::PointerButton::Primary),
+                    i.pointer.button_released(egui::PointerButton::Primary),
+                    i.pointer.button_pressed(egui::PointerButton::Secondary),
+                    i.key_down(egui::Key::Space),
+                )
+            });
         if primary_press && response.contains_pointer() {
             response.request_focus();
-            if keyboard && space && !self.editor.gesture_active() {
-                self.workbench.canvas_pan = true;
-            }
         }
-        let panning = self.workbench.canvas_pan;
-        if secondary_press
-            && response.contains_pointer()
-            && editing
+        let cancel = editing
+            && self.workbench.canvas_drag.cancel_requested(&response)
             && (self.editor.gesture_active()
                 || matches!(
                     self.editor.tool,
@@ -1048,23 +1037,22 @@ impl MapView {
                         | crate::editing::Tool::Place
                         | crate::editing::Tool::Pick
                         | crate::editing::Tool::Tunnel
-                ))
-        {
+                ));
+        if cancel {
             self.editor.cancel_operation(scene);
-            self.workbench.cancel_secondary = true;
         }
+        let panning = self.workbench.canvas_drag.update(
+            &response,
+            keyboard && space,
+            cancel || secondary_press && self.workbench.management.dragging(),
+        );
         if self.fit {
             let camera = crate::camera::MapCamera::fit(map_bounds, rect.size());
             self.center = camera.center;
             self.zoom = camera.zoom;
             self.fit = false;
         }
-        if response.dragged_by(egui::PointerButton::Middle)
-            || response.dragged_by(egui::PointerButton::Secondary)
-            || panning && response.dragged_by(egui::PointerButton::Primary)
-        {
-            self.center -= response.drag_delta() / self.zoom;
-        }
+        self.center -= self.workbench.canvas_drag.delta(&response) / self.zoom;
         if response.hovered() {
             let delta = ui.input(|i| {
                 if i.modifiers.ctrl || i.modifiers.command {
@@ -1092,7 +1080,9 @@ impl MapView {
                 }
             });
             let next = (self.zoom * (delta * 0.003).exp()).clamp(0.01, 8.);
-            if let Some(pointer) = response.hover_pos() {
+            if next != self.zoom
+                && let Some(pointer) = response.hover_pos()
+            {
                 let mut camera = crate::camera::MapCamera {
                     center: self.center,
                     zoom: self.zoom,
@@ -1152,9 +1142,6 @@ impl MapView {
                         &camera,
                     );
                 }
-                if primary_release || !primary_down {
-                    self.workbench.canvas_pan = false;
-                }
                 return;
             }
         }
@@ -1193,9 +1180,6 @@ impl MapView {
                     &camera,
                 );
             }
-            if primary_release || !primary_down {
-                self.workbench.canvas_pan = false;
-            }
             return;
         }
         if response.hovered() {
@@ -1229,8 +1213,10 @@ impl MapView {
                 scene.pick(world)
             }
         };
-        self.hover = response.hover_pos().and_then(&mut pick);
-        let drag_hit = if response.hover_pos().is_some() {
+        // Don't rebuild a tool preview for every cell that scrolls under the cursor.
+        let hover_pos = response.hover_pos().filter(|_| !panning);
+        self.hover = hover_pos.and_then(&mut pick);
+        let drag_hit = if hover_pos.is_some() {
             self.hover
         } else {
             drag_pos.and_then(pick)
@@ -1259,11 +1245,9 @@ impl MapView {
         // empty canvas. Picking for selection still uses actual terrain.
         let drag_at = drag_hit.map(|i| [scene.cells[i].rx, scene.cells[i].ry]);
         let pointer_at = drag_at.or_else(|| {
-            let draft_pos = (editing
-                && !panning
-                && (projected_cliff_start || self.editor.tracks_projected_hover()))
-            .then(|| response.hover_pos())
-            .flatten();
+            let draft_pos = hover_pos.filter(|_| {
+                editing && (projected_cliff_start || self.editor.tracks_projected_hover())
+            });
             let mut world = camera.world_point(rect, drag_pos.or(draft_pos)?);
             if !self.editor.flat_view {
                 let level = if projected_cliff_start {
@@ -1378,7 +1362,7 @@ impl MapView {
                     egui::Stroke::new(1., egui::Color32::LIGHT_GREEN),
                 ));
             }
-            if editing && !panning && !self.workbench.cancel_secondary {
+            if editing && !panning {
                 self.editor.pointer(
                     scene,
                     pointer_at,
@@ -1429,12 +1413,6 @@ impl MapView {
                 }
             }
             tunnels.paint(&painter, &mut labels);
-            if primary_release || !primary_down {
-                self.workbench.canvas_pan = false;
-            }
-            if secondary_release {
-                self.workbench.cancel_secondary = false;
-            }
             return;
         }
         if !preview_after_pointer {
@@ -1452,14 +1430,14 @@ impl MapView {
             .task_overlay
             .prepare(&self.editor, &mut labels, &camera);
         labels.begin_guides(&painter);
-        let marker =
-            self.editor
-                .draw_markers(&painter, scene, &mut labels, &camera, response.hover_pos());
+        let marker = self
+            .editor
+            .draw_markers(&painter, scene, &mut labels, &camera, hover_pos);
         let selecting_marker = self.editor.tool == crate::editing::Tool::Select && marker.is_some();
         if selecting_marker && editing && !panning && !space {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        let task_hit = tasks.draw(&painter, &mut labels, response.hover_pos());
+        let task_hit = tasks.draw(&painter, &mut labels, hover_pos);
         tunnels.paint(&painter, &mut labels);
         if let Some(mark) = task_hit {
             response.clone().on_hover_ui_at_pointer(|ui| {
@@ -1469,11 +1447,12 @@ impl MapView {
         }
         let task_navigation = !self.workbench.mission.picking()
             && editing
+            && !panning
             && !self.editor.gesture_active()
             && task_hit.is_some()
             && response.contains_pointer()
             && ui.input(|i| i.modifiers.ctrl);
-        if task_navigation && !panning {
+        if task_navigation {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if task_navigation
@@ -1493,7 +1472,7 @@ impl MapView {
             scene,
             &mut labels,
             &camera,
-            response.hover_pos(),
+            hover_pos,
             at,
             press && response.contains_pointer(),
             down,
@@ -1501,10 +1480,8 @@ impl MapView {
             self.workbench.mission.open && !panning && response.contains_pointer(),
         );
         if task_hit.is_none()
-            && !panning
-            && let Some(description) = response
-                .hover_pos()
-                .and_then(|p| self.workbench.mission.base.badge_description(p))
+            && let Some(description) =
+                hover_pos.and_then(|p| self.workbench.mission.base.badge_description(p))
         {
             if self.workbench.mission.base.active {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1512,6 +1489,7 @@ impl MapView {
             response.clone().on_hover_text_at_pointer(description);
         }
         if parameter_pick
+            && !panning
             && !self.workbench.mission.base.active
             && press
             && response.contains_pointer()
@@ -1526,12 +1504,7 @@ impl MapView {
                 self.workbench.mission.pick_canvas(&self.editor, at, marker);
             }
         }
-        if editing
-            && !task_navigation
-            && !parameter_pick
-            && !panning
-            && !self.workbench.cancel_secondary
-        {
+        if editing && !task_navigation && !parameter_pick && !panning {
             if press && response.contains_pointer() {
                 self.editor.region_modifiers(ui.input(|i| i.modifiers));
             }
@@ -1547,18 +1520,11 @@ impl MapView {
         if preview_after_pointer {
             draw_terrain_preview(&mut self.editor, &mut labels);
         }
-        if editing && !panning && !self.workbench.cancel_secondary && !self.editor.gesture_active()
-        {
+        if editing && !panning && !self.editor.gesture_active() {
             if response.secondary_clicked() && marker.is_some() {
                 self.editor.select_from_canvas(marker);
             }
             response.context_menu(|ui| self.editor.context_actions(ui, scene));
-        }
-        if primary_release || !primary_down {
-            self.workbench.canvas_pan = false;
-        }
-        if secondary_release {
-            self.workbench.cancel_secondary = false;
         }
         self.editor
             .draw_region_preview(&painter, scene, &mut labels, &camera, at);

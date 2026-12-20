@@ -153,6 +153,7 @@ mod bridges;
 mod canvas_modes;
 mod cliffs;
 mod interface;
+mod navigation;
 mod panels;
 mod polylines;
 mod repair;

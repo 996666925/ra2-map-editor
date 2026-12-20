@@ -134,7 +134,7 @@ impl MapView {
             !self.editor.gesture_active()
                 && !self.editor.saving
                 && !self.editor.object_properties_dirty()
-                && !self.workbench.canvas_pan
+                && !self.workbench.canvas_drag.active()
                 && !self.workbench.management.dragging()
                 && !ctx.text_edit_focused()
                 && !ctx.input(|i| i.pointer.any_down())

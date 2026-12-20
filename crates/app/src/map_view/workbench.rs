@@ -26,9 +26,8 @@ pub(super) struct Workbench {
     pub(super) random_dialog: random_map_ui::RandomDialog,
     pub(super) random_options: ra2_map_document::random_map::RandomMapOptions,
     pub(super) help: bool,
-    pub(super) canvas_pan: bool,
+    pub(super) canvas_drag: navigation::CanvasDrag,
     pub(super) drag_level: u8,
-    pub(super) cancel_secondary: bool,
     new_options: crate::new_map::NewMapOptions,
     overview: Option<egui::TextureHandle>,
     pub(super) overview_bounds: Option<egui::Rect>,
@@ -620,7 +619,7 @@ impl MapView {
             {
                 self.editor.cancel_active(scene);
             }
-            self.workbench.canvas_pan = false;
+            self.workbench.canvas_drag = Default::default();
             self.hover = None;
         }
     }

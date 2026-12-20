@@ -134,7 +134,7 @@ impl Settings {
         ensure!(
             !view.editor.gesture_active()
                 && !view.editor.object_properties_dirty()
-                && !view.workbench.canvas_pan
+                && !view.workbench.canvas_drag.active()
                 && !view.workbench.management.dragging()
                 && view.pending.is_none()
                 && !ctx.text_edit_focused()

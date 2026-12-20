@@ -764,7 +764,7 @@ impl MapView {
             Some("finish_current_workspace_or_dialog")
         } else if (self.workspace_locked()
             && !(terrain_path_edit_only && !self.editor.object_properties_dirty()))
-            || self.workbench.canvas_pan
+            || self.workbench.canvas_drag.active()
         {
             Some("finish_gesture_or_property_draft")
         } else {
@@ -832,7 +832,7 @@ impl MapView {
             );
             ensure!(
                 !self.editing_blocked()
-                    && !self.workbench.canvas_pan
+                    && !self.workbench.canvas_drag.active()
                     && !self.editor.object_properties_dirty(),
                 "Finish the dialog, property draft or camera drag before cancelling a map interaction"
             );

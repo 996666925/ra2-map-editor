@@ -349,7 +349,11 @@ fn app_history_validates_then_cancels_only_deferred_paths_and_restores_the_map()
         }
         let arguments = json!({"context_ref":current["context_ref"],"direction":direction,"expected_token":token});
         for blocker in ["pan", "saving", "dialog"] {
-            view.workbench.canvas_pan = blocker == "pan";
+            view.workbench.canvas_drag = if blocker == "pan" {
+                navigation::CanvasDrag::pan(egui::PointerButton::Primary)
+            } else {
+                navigation::CanvasDrag::Idle
+            };
             view.editor.saving = blocker == "saving";
             view.workbench.help = blocker == "dialog";
             let refused = request(
@@ -369,7 +373,7 @@ fn app_history_validates_then_cancels_only_deferred_paths_and_restores_the_map()
                 unchanged
             );
         }
-        view.workbench.canvas_pan = false;
+        view.workbench.canvas_drag = Default::default();
         view.editor.saving = false;
         view.workbench.help = false;
         let result = request(&mut agent, &mut view, &ctx, "history_step", arguments);
@@ -603,7 +607,7 @@ fn app_routes_bound_cross_domain_path_descendants_and_rejects_unbound_parents_or
         );
         assert!(result.get("error").is_some(), "{result}");
     }
-    view.workbench.canvas_pan = true;
+    view.workbench.canvas_drag = navigation::CanvasDrag::pan(egui::PointerButton::Primary);
     let camera = request(
         &mut agent,
         &mut view,
@@ -615,7 +619,7 @@ fn app_routes_bound_cross_domain_path_descendants_and_rejects_unbound_parents_or
         }),
     );
     assert_eq!(camera["error"]["code"], "editor_busy", "{camera}");
-    view.workbench.canvas_pan = false;
+    view.workbench.canvas_drag = Default::default();
     view.editor.cancel_operation(view.scene.as_ref().unwrap());
     let narrow_context = request(
         &mut agent,
