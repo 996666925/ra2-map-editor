@@ -909,14 +909,49 @@ impl MapDocument {
         Ok(id)
     }
 
+    /// Number a batch of copies in insertion order, without touching the map.
+    /// Region ghosts and committed records must agree even after a deletion:
+    /// append after the live maximum, skipping any physical keys still on disk.
+    pub fn number_copied_waypoints(&self, records: &mut [Record]) -> Result<()> {
+        let mut copies = records
+            .iter_mut()
+            .filter(|r| r.section == "Waypoints")
+            .peekable();
+        if copies.peek().is_none() {
+            return Ok(());
+        }
+        let first = self
+            .record_iter()
+            .filter(|(_, r)| r.section == "Waypoints")
+            .filter_map(|(_, r)| r.key.parse::<u32>().ok())
+            .max()
+            .map_or(0, |maximum| maximum.saturating_add(1));
+        let reserved: HashSet<_> = self
+            .base
+            .raw
+            .entries("Waypoints")
+            .filter_map(|(_, line)| line.key.as_deref())
+            .collect();
+        let mut keys = (first..=MAX_WAYPOINT_INDEX)
+            .map(|n| n.to_string())
+            .filter(|key| !reserved.contains(key.as_str()));
+        for copy in copies {
+            copy.key = keys.next().context(tr!(document.no_record_ids_available))?;
+        }
+        Ok(())
+    }
+
     /// Allocate and validate a copied group in one pass. Whole-map imports can
     /// contain thousands of trees; scanning every existing record for each tree
     /// or rebuilding the reserved key set for each unit is quadratic.
-    pub fn insert_records(&mut self, records: Vec<Record>) -> Result<Vec<u64>> {
+    pub fn insert_records(&mut self, mut records: Vec<Record>) -> Result<Vec<u64>> {
+        self.number_copied_waypoints(&mut records)?;
         self.atomic(|doc| {
             let mut reserved: BTreeMap<String, HashSet<String>> = BTreeMap::new();
             for line in &doc.base.raw.lines {
-                if let Some(key) = &line.key {
+                if line.section != "Waypoints"
+                    && let Some(key) = &line.key
+                {
                     reserved
                         .entry(line.section.clone())
                         .or_default()
@@ -925,6 +960,9 @@ impl MapDocument {
             }
             let mut trees = HashSet::new();
             for (_, r) in doc.record_iter() {
+                if r.section == "Waypoints" {
+                    continue;
+                }
                 reserved
                     .entry(r.section.clone())
                     .or_default()
@@ -953,30 +991,13 @@ impl MapDocument {
                         trees.insert(Some(at)),
                         tr!(document.cell_contains_terrain_object)
                     );
-                } else {
+                } else if record.section != "Waypoints" {
                     let keys = reserved.entry(record.section.clone()).or_default();
-                    let index = next.entry(record.section.clone()).or_insert_with(|| {
-                        if record.section == "Waypoints" {
-                            // Copies append after the map's current maximum, not
-                            // after every possible multiplayer start slot.
-                            doc.record_iter()
-                                .filter(|(_, r)| r.section == "Waypoints")
-                                .filter_map(|(_, r)| r.key.parse::<u32>().ok())
-                                .max()
-                                .map_or(0, |maximum| maximum.saturating_add(1))
-                        } else {
-                            0
-                        }
-                    });
-                    let limit = if record.section == "Waypoints" {
-                        MAX_WAYPOINT_INDEX + 1
-                    } else {
-                        u32::MAX
-                    };
-                    while *index < limit && keys.contains(&index.to_string()) {
+                    let index = next.entry(record.section.clone()).or_insert(0_u32);
+                    while *index < u32::MAX && keys.contains(&index.to_string()) {
                         *index += 1;
                     }
-                    ensure!(*index < limit, tr!(document.no_record_ids_available));
+                    ensure!(*index < u32::MAX, tr!(document.no_record_ids_available));
                     record.key = index.to_string();
                     keys.insert(record.key.clone());
                     *index += 1;
@@ -1355,13 +1376,15 @@ impl MapDocument {
             .map(|(id, record)| (id, record.clone()))
             .collect()
     }
-    pub fn add_record(
-        &mut self,
+    /// Build the same uncommitted object for a placement preview and a brush
+    /// stroke. Only terrain has a position-dependent key before insertion.
+    pub fn object_template(
+        &self,
         section: &str,
         cell: Cell,
         owner: &str,
         type_id: &str,
-    ) -> Result<u64> {
+    ) -> Result<Record> {
         ensure!([owner,type_id].iter().all(|s|!s.is_empty()&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_')),tr!(document.object_type_house_ascii_ids));
         ensure!(
             matches!(
@@ -1398,6 +1421,41 @@ impl MapDocument {
                     coordinate_radix = coordinate_radix
                 )
             );
+            return Ok(Record {
+                section: section.into(),
+                key: (u32::from(cell[1]) * u32::from(coordinate_radix) + u32::from(cell[0]))
+                    .to_string(),
+                value: type_id.as_bytes().to_vec(),
+                coordinate_radix,
+                derelict: false,
+            });
+        }
+        let prefix = format!("{owner},{type_id},256,{},{}", cell[0], cell[1]);
+        let value = match section {
+            "Infantry" => format!("{prefix},0,Guard,0,None,0,-1,0,1,1"),
+            "Structures" => format!("{prefix},0,None,0,0,1,0,None,None,None,0,0,0"),
+            "Aircraft" => format!("{prefix},0,Guard,None,0,-1,1,1"),
+            "Smudge" => format!("{type_id},{},{},0", cell[0], cell[1]),
+            _ => format!("{prefix},0,Guard,None,0,-1,0,-1,1,1"),
+        };
+        Ok(Record {
+            section: section.into(),
+            key: String::new(),
+            value: value.into_bytes(),
+            coordinate_radix: 1000,
+            derelict: false,
+        })
+    }
+
+    pub fn add_record(
+        &mut self,
+        section: &str,
+        cell: Cell,
+        owner: &str,
+        type_id: &str,
+    ) -> Result<u64> {
+        let mut record = self.object_template(section, cell, owner, type_id)?;
+        if section == "Terrain" {
             let existing = self
                 .record_iter()
                 .find(|(_, r)| r.section == section && r.cell() == Some(cell))
@@ -1406,17 +1464,7 @@ impl MapDocument {
             if existing.is_none() {
                 self.next_record += 1;
             }
-            self.set(
-                Target::Record(id),
-                Some(Value::Record(Record {
-                    section: section.into(),
-                    key: (u32::from(cell[1]) * u32::from(coordinate_radix) + u32::from(cell[0]))
-                        .to_string(),
-                    value: type_id.as_bytes().to_vec(),
-                    coordinate_radix,
-                    derelict: false,
-                })),
-            )?;
+            self.set(Target::Record(id), Some(Value::Record(record)))?;
             return Ok(id);
         }
         // Keep exact key spellings: legacy keys such as "01" do not reserve "1".
@@ -1428,33 +1476,16 @@ impl MapDocument {
             .map(|r| r.key.as_str())
             .collect();
         let mut index = 0;
-        let key = loop {
+        record.key = loop {
             let key = index.to_string();
             if !used_keys.contains(key.as_str()) {
                 break key;
             }
             index += 1;
         };
-        let prefix = format!("{owner},{type_id},256,{},{}", cell[0], cell[1]);
-        let value = match section {
-            "Infantry" => format!("{prefix},0,Guard,0,None,0,-1,0,1,1"),
-            "Structures" => format!("{prefix},0,None,0,0,1,0,None,None,None,0,0,0"),
-            "Aircraft" => format!("{prefix},0,Guard,None,0,-1,1,1"),
-            "Smudge" => format!("{type_id},{},{},0", cell[0], cell[1]),
-            _ => format!("{prefix},0,Guard,None,0,-1,0,-1,1,1"),
-        };
         let id = self.next_record;
         self.next_record += 1;
-        self.set(
-            Target::Record(id),
-            Some(Value::Record(Record {
-                section: section.into(),
-                key,
-                value: value.into_bytes(),
-                coordinate_radix: 1000,
-                derelict: false,
-            })),
-        )?;
+        self.set(Target::Record(id), Some(Value::Record(record)))?;
         Ok(id)
     }
     /// Change only a waypoint's number, preserving its position and record ID.
@@ -1488,7 +1519,7 @@ impl MapDocument {
         self.set(Target::Record(id), Some(Value::Record(record)))
     }
 
-    pub fn waypoint(&mut self, index: u32, cell: Cell) -> Result<()> {
+    pub fn validate_waypoint(index: u32, cell: Cell) -> Result<()> {
         ensure!(
             index <= MAX_WAYPOINT_INDEX,
             tr!(
@@ -1497,6 +1528,11 @@ impl MapDocument {
             )
         );
         ensure!(cell[0] < 1000, tr!(common.waypoint_x_less_than_1000));
+        Ok(())
+    }
+
+    pub fn waypoint(&mut self, index: u32, cell: Cell) -> Result<()> {
+        Self::validate_waypoint(index, cell)?;
         let key = index.to_string();
         let existing = self
             .record_iter()

@@ -272,9 +272,10 @@ impl Editor {
         &mut self,
         painter: &egui::Painter,
         scene: &MapScene,
-        rect: egui::Rect,
+        labels: &mut MarkerLabels,
         camera: &crate::camera::MapCamera,
     ) {
+        let rect = labels.viewport;
         let result = self
             .gesture
             .flatten
@@ -362,27 +363,17 @@ impl Editor {
                         );
                     }
                 }
-                painter.text(
-                    rect.left_top() + egui::vec2(12., 12.),
-                    egui::Align2::LEFT_TOP,
-                    tr!(
+                labels.terrain_hint(
+                    painter,
+                    &tr!(
                         editing.flatten_level_cells_release_apply_esc,
                         arg0 = plan.base,
                         arg1 = plan.edits.len()
                     ),
-                    egui::FontId::proportional(13.),
                     Color32::LIGHT_GREEN,
                 );
             }
-            Err(e) => {
-                painter.text(
-                    rect.left_top() + egui::vec2(12., 12.),
-                    egui::Align2::LEFT_TOP,
-                    e,
-                    egui::FontId::proportional(13.),
-                    Color32::LIGHT_RED,
-                );
-            }
+            Err(e) => labels.terrain_hint(painter, &e, Color32::LIGHT_RED),
         }
     }
 }

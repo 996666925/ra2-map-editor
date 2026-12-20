@@ -7,7 +7,10 @@ use crate::{
     map::MapScene,
 };
 use anyhow::{Context, Result, ensure};
-use eframe::egui::{self, Color32, Stroke};
+use eframe::egui::{self, Color32};
+
+mod markers;
+pub use markers::TunnelMarkers;
 use ra2_map_assets::{catalog::TerrainBrush, terrain_library::TerrainCategory};
 use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
@@ -2037,130 +2040,9 @@ impl TunnelEdit {
         camera: &MapCamera,
         editor: &Editor,
     ) {
-        if !editor.tunnels_visible && editor.tool != Tool::Tunnel {
-            return;
-        }
-        let Some(doc) = &editor.session.document else {
-            return;
-        };
-        let project = |at: Cell| {
-            if editor.flat_view {
-                let world = crate::flat_view::position(at);
-                rect.min + (world - camera.world_rect(rect).min) * camera.zoom
-            } else {
-                let level = ra2_map_scene::terrain_tools::value(doc, scene, at).level;
-                let (x, y) = vera20k_core::map::terrain::iso_to_screen(at[0], at[1], level);
-                let world = egui::pos2(x + 30., y + 15.);
-                rect.min + (world - camera.world_rect(rect).min) * camera.zoom
-            }
-        };
-        let scale = camera.zoom.clamp(0.55, 1.6);
-        let draw_facing = |at: Cell, direction: i32, color: Color32| {
-            let direction = (direction as u32 & 7) as usize;
-            let (dx, dy) = DIRECTIONS[direction];
-            let Some(x) = u16::try_from(i32::from(at[0]) + dx).ok() else {
-                return;
-            };
-            let Some(y) = u16::try_from(i32::from(at[1]) + dy).ok() else {
-                return;
-            };
-            let start = project(at);
-            let end = project([x, y]);
-            let delta = end - start;
-            let length = delta.length();
-            if length < 0.01 {
-                return;
-            }
-            let unit = delta / length;
-            let side = egui::vec2(-unit.y, unit.x);
-            let head = end - unit * (11. * scale);
-            painter.line_segment([start, end], Stroke::new(2.5 * scale, color));
-            painter.line_segment(
-                [end, head + side * (6. * scale)],
-                Stroke::new(2.5 * scale, color),
-            );
-            painter.line_segment(
-                [end, head - side * (6. * scale)],
-                Stroke::new(2.5 * scale, color),
-            );
-        };
-        let replaced_target = self.draft.as_ref().and_then(|draft| draft.replace.as_ref());
-        for entry in rows(doc) {
-            if replaced_target == Some(&entry.target) {
-                continue;
-            }
-            if entry.error.is_some() {
-                continue;
-            }
-            let points = route(entry.entry, &entry.steps);
-            let selected = self.selected.as_ref() == Some(&entry.target);
-            let color = if selected {
-                Color32::from_rgb(255, 242, 96)
-            } else {
-                Color32::from_rgb(80, 230, 230)
-            };
-            for pair in points.windows(2) {
-                painter.line_segment(
-                    [project(pair[0]), project(pair[1])],
-                    Stroke::new(if selected { 3.0 } else { 2.0 } * scale, color),
-                );
-            }
-            let entry_pos = project(entry.entry);
-            let exit_pos = project(entry.exit);
-            painter.circle_filled(entry_pos, 5.0 * scale, Color32::from_rgb(70, 245, 120));
-            painter.circle_filled(exit_pos, 5.0 * scale, Color32::from_rgb(255, 135, 70));
-            let exit_direction = exit_facing(&entry);
-            if let Some(direction) = exit_direction {
-                let facing_color = Color32::from_rgb(255, 125, 70);
-                draw_facing(entry.exit, i32::from(direction), facing_color);
-            }
-            if camera.zoom >= 0.32 || selected {
-                painter.text(
-                    entry_pos + egui::vec2(6., -7.),
-                    egui::Align2::LEFT_BOTTOM,
-                    tr!(terrain.key, key = entry.key),
-                    egui::FontId::proportional(10. * scale),
-                    color,
-                );
-                painter.text(
-                    exit_pos + egui::vec2(6., 7.),
-                    egui::Align2::LEFT_TOP,
-                    exit_direction.map_or_else(
-                        || tr!(terrain.key_out, key = entry.key),
-                        |direction| {
-                            tr!(
-                                terrain.key_out_direction,
-                                key = entry.key,
-                                direction =
-                                    crate::i18n::text(DIRECTION_NAMES[usize::from(direction)])
-                            )
-                        },
-                    ),
-                    egui::FontId::proportional(10. * scale),
-                    color,
-                );
-            }
-        }
-        if let Some(draft) = &self.draft {
-            let color = Color32::YELLOW;
-            for pair in draft.points.windows(2) {
-                painter.line_segment(
-                    [project(pair[0]), project(pair[1])],
-                    Stroke::new(3.0 * scale, color),
-                );
-            }
-            if let Some(&entry) = draft.points.first() {
-                painter.circle_filled(project(entry), 6.0 * scale, Color32::LIGHT_GREEN);
-            }
-            if let Some(&exit) = draft.points.last() {
-                painter.circle_filled(project(exit), 6.0 * scale, color);
-                draw_facing(
-                    exit,
-                    i32::from(draft.direction),
-                    Color32::from_rgb(255, 125, 70),
-                );
-            }
-        }
+        let mut labels = super::MarkerLabels::new(rect);
+        self.prepare(painter, scene, &mut labels, camera, editor)
+            .paint(painter, &mut labels);
     }
 }
 

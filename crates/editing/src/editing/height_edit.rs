@@ -371,10 +371,11 @@ impl Editor {
         &mut self,
         painter: &egui::Painter,
         scene: &MapScene,
-        rect: egui::Rect,
+        labels: &mut MarkerLabels,
         camera: &crate::camera::MapCamera,
         at: Option<Cell>,
     ) {
+        let rect = labels.viewport;
         if !self.gesture_active() && at.is_none() {
             return;
         }
@@ -478,13 +479,7 @@ impl Editor {
             }
             Err(error) => (error, Color32::LIGHT_RED),
         };
-        painter.text(
-            rect.left_top() + egui::vec2(12., 12.),
-            egui::Align2::LEFT_TOP,
-            message,
-            egui::FontId::proportional(13.),
-            color,
-        );
+        labels.terrain_hint(painter, &message, color);
     }
 }
 

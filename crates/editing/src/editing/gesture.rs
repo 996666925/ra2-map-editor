@@ -30,7 +30,14 @@ pub(super) struct GestureState {
     pub(super) brush_ctrl: bool,
     pub(super) brush_shift: bool,
     pub(super) pending_symmetry: Option<(super::SymmetryMode, i16, super::Tool)>,
-    pub(super) move_press: Option<super::Cell>,
+    pub(super) move_pickup: Option<MovePickup>,
+}
+
+/// The terrain under a number or tall sprite need not be its record's cell.
+/// Keep that incidental cell out of the preview until the pointer leaves it.
+pub(super) struct MovePickup {
+    cell: Cell,
+    held: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +85,7 @@ impl GestureState {
         self.feedback.clear();
         self.brush_direction.reset();
         self.pending_symmetry = None;
-        self.move_press = None;
+        self.move_pickup = None;
         self.picking_height = false;
         self.terrain_hover = None;
     }
@@ -96,6 +103,15 @@ impl GestureState {
 }
 
 impl Editor {
+    pub fn over_move_pickup(&self, at: Option<Cell>) -> bool {
+        self.tool == Tool::Move
+            && self
+                .gesture
+                .move_pickup
+                .as_ref()
+                .is_some_and(|pickup| Some(pickup.cell) == at)
+    }
+
     /// Actual transient owners, including tunnel drafts which are not pointer-busy gestures.
     pub fn interaction_state(&self) -> serde_json::Value {
         use serde_json::json;
@@ -358,14 +374,20 @@ impl Editor {
         }
         // A click picks up the object; dragging can also place it on release.
         // Releasing the initial click in the same cell keeps click-to-place active.
-        let finish_move = active.is_none()
-            && release
+        let mut finish_move = false;
+        if active.is_none()
             && self.tool == Tool::Move
-            && self
-                .gesture
-                .move_press
-                .take()
-                .is_some_and(|start| at.is_some_and(|at| at != start));
+            && let Some(pickup) = &mut self.gesture.move_pickup
+        {
+            let left_cell = at != Some(pickup.cell);
+            finish_move = pickup.held && release && left_cell && at.is_some();
+            if release {
+                pickup.held = false;
+            }
+            if press || (!pickup.held && left_cell) {
+                self.gesture.move_pickup = None;
+            }
+        }
         if active.is_none() && (press || finish_move) {
             self.gesture.feedback.clear();
             self.gesture.stroke = Some(BrushStroke::new(StrokeSettings {
@@ -397,15 +419,19 @@ impl Editor {
             }));
             if self.tool == Tool::Select {
                 if self.select_from_canvas(marker)
-                    && self
+                    && let Some(origin) = self
                         .selected
                         .and_then(|id| self.records.get(&id))
                         .and_then(Record::cell)
-                        .is_some()
                 {
                     self.activate_tool(Tool::Move);
                     if self.tool == Tool::Move {
-                        self.gesture.move_press = at;
+                        // A label or sprite may extend beyond the map. Prefer the
+                        // pressed cell so a stationary click never moves the record.
+                        self.gesture.move_pickup = Some(MovePickup {
+                            cell: at.unwrap_or(origin),
+                            held: !release,
+                        });
                         if self.gesture.pending_symmetry.is_none() {
                             self.gesture.pending_symmetry =
                                 Some((self.symmetry, self.symmetry_offset(scene), Tool::Move));
@@ -897,11 +923,31 @@ impl Editor {
         at: Option<Cell>,
         replaces_terrain: bool,
     ) {
+        self.draw_terrain_preview(
+            painter,
+            scene,
+            &mut MarkerLabels::new(rect),
+            camera,
+            at,
+            replaces_terrain,
+        );
+    }
+
+    pub fn draw_terrain_preview(
+        &mut self,
+        painter: &egui::Painter,
+        scene: &MapScene,
+        labels: &mut MarkerLabels,
+        camera: &crate::camera::MapCamera,
+        at: Option<Cell>,
+        replaces_terrain: bool,
+    ) {
+        let rect = labels.viewport;
         self.set_framework(self.framework);
         self.gesture.terrain_hover = at;
         self.paint_symmetry_axis(painter, scene, rect, camera);
         if self.session.document.is_some() && self.raise_lower_preview_active() {
-            self.raise_lower_preview(painter, scene, rect, camera, at);
+            self.raise_lower_preview(painter, scene, labels, camera, at);
             return;
         }
         if self.tool == Tool::Erase {
@@ -912,11 +958,11 @@ impl Editor {
             return;
         }
         if self.gesture.flatten.active() {
-            self.flatten_preview(painter, scene, rect, camera);
+            self.flatten_preview(painter, scene, labels, camera);
             return;
         }
         if self.fill_active_or_requested() {
-            self.fill_preview(painter, scene, rect, camera, at);
+            self.fill_preview(painter, scene, labels, camera, at);
             return;
         }
         let at = if self.gesture_active() && self.uses_brush_direction() {
@@ -931,10 +977,10 @@ impl Editor {
             return;
         };
         if self.terrain_mode.planned() {
-            self.plateau_preview(painter, scene, rect, camera, at, replaces_terrain);
+            self.plateau_preview(painter, scene, labels, camera, at, replaces_terrain);
             return;
         }
-        let mut valid = true;
+        let mut placement_error = None;
         let cells = if self.terrain_mode == TerrainMode::Template {
             let Some(brush) = scene.brushes.get(self.brush) else {
                 return;
@@ -1004,14 +1050,7 @@ impl Editor {
                         .collect()
                 }
                 Err(error) => {
-                    valid = false;
-                    painter.text(
-                        rect.left_top() + egui::vec2(12., 12.),
-                        egui::Align2::LEFT_TOP,
-                        error.to_string(),
-                        egui::FontId::proportional(13.),
-                        Color32::LIGHT_RED,
-                    );
+                    placement_error = Some(error);
                     terrain_tools::footprint(scene, brush, at)
                         .map(|cells| {
                             cells
@@ -1051,14 +1090,7 @@ impl Editor {
                         ) {
                             Ok(v) => level = v.level,
                             Err(error) => {
-                                valid = false;
-                                painter.text(
-                                    rect.left_top() + egui::vec2(12., 12.),
-                                    egui::Align2::LEFT_TOP,
-                                    error.to_string(),
-                                    egui::FontId::proportional(13.),
-                                    Color32::LIGHT_RED,
-                                );
+                                placement_error.get_or_insert(error);
                             }
                         }
                     }
@@ -1066,7 +1098,7 @@ impl Editor {
                 })
                 .collect()
         };
-        let color = if valid {
+        let color = if placement_error.is_none() {
             Color32::from_rgb(80, 220, 170)
         } else {
             Color32::from_rgb(245, 90, 80)
@@ -1100,6 +1132,9 @@ impl Editor {
                     color,
                 );
             }
+        }
+        if let Some(error) = placement_error {
+            labels.terrain_hint(painter, &error.to_string(), Color32::LIGHT_RED);
         }
     }
     fn erase_preview(

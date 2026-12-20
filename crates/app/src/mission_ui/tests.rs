@@ -1,6 +1,65 @@
 use super::*;
 
 #[test]
+fn mission_picks_use_the_visible_markers_cell_except_for_cell_parameters() {
+    use mission::schema::ParameterKind as P;
+
+    let (mut editor, _, root) = crate::test_support::editor();
+    let scene = crate::test_support::terrain_scene();
+    editor.attach(&scene);
+    let origin = [20, 20];
+    let under_pointer = [19, 19];
+    let unit = editor
+        .edit_document(&scene, "offset marker", |doc| {
+            doc.waypoint(42, origin)?;
+            doc.waypoint(43, under_pointer)?;
+            doc.add_record("Units", under_pointer, "Neutral", "HTNK")?;
+            doc.add_record("Units", origin, "Neutral", "MTNK")
+        })
+        .unwrap();
+    let waypoint = editor
+        .marker_geometry()
+        .iter()
+        .find(|m| m.waypoint && m.cell == origin)
+        .unwrap()
+        .id;
+    let pick = |editor: &Editor, kind, marker, expected: Option<&str>| {
+        let mut form = MissionUi {
+            open: true,
+            ..Default::default()
+        };
+        form.load(editor);
+        form.draft.insert("0".into(), "3,old".into());
+        form.pick = Some(forms::Pick {
+            key: "0".into(),
+            row: None,
+            index: 1,
+            kind,
+        });
+        form.pick_canvas(editor, under_pointer, marker);
+        assert_eq!(form.picking(), expected.is_none());
+        assert_eq!(form.draft["0"], format!("3,{}", expected.unwrap_or("old")));
+    };
+    let waypoint_kind = P::Waypoint { letters: false };
+    pick(&editor, P::Type("Foot"), Some(waypoint), Some("MTNK"));
+    pick(&editor, waypoint_kind, Some(unit), Some("42"));
+    pick(&editor, waypoint_kind, None, Some("43"));
+    pick(&editor, P::Cell128, Some(waypoint), Some("2451"));
+    editor.layers[1] = false;
+    pick(&editor, P::Type("Foot"), Some(waypoint), None);
+    editor.layers = [true, true, false];
+    pick(&editor, waypoint_kind, Some(unit), None);
+    editor.layers[2] = true;
+    editor
+        .edit_document(&scene, "stacked", |doc| doc.waypoint(44, origin))
+        .unwrap();
+    pick(&editor, waypoint_kind, Some(unit), None);
+    pick(&editor, waypoint_kind, Some(waypoint), Some("42"));
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn saving_a_focused_task_field_commits_once_and_preserves_text_focus() {
     let (mut editor, ctx, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();

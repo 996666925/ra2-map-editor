@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+fn invalid_subtile_brush_reserves_one_wrapped_warning_for_all_cells() {
+    let (mut editor, ctx, root) = editor();
+    let scene = terrain_scene();
+    editor.attach(&scene);
+    editor.activate_terrain_mode(TerrainMode::Subtile);
+    editor.template_level = Some(128);
+    editor.radius = 3;
+    let _language = crate::i18n::enter(crate::i18n::Language::English);
+    let viewport = egui::Rect::from_min_size(egui::pos2(40., 20.), egui::vec2(180., 300.));
+    let mut labels = MarkerLabels::new(viewport);
+    let camera = crate::camera::MapCamera {
+        center: scene.bounds.center(),
+        zoom: 1.,
+    };
+    let output = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+        editor.draw_terrain_preview(
+            ui.painter(),
+            &scene,
+            &mut labels,
+            &camera,
+            Some([20, 20]),
+            false,
+        );
+    });
+    let mut warnings = output.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(text) => Some(text),
+        _ => None,
+    });
+    let warning = warnings.next().expect("brush error");
+    assert!(warnings.next().is_none());
+    assert!((2..=3).contains(&warning.galley.rows.len()));
+    let caption = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.stroke.color == Color32::LIGHT_RED => Some(r.rect),
+            _ => None,
+        })
+        .expect("warning border");
+    assert!(viewport.contains_rect(caption));
+    let target = egui::Rect::from_center_size(
+        caption.center_bottom() + egui::vec2(0., 10.),
+        egui::Vec2::splat(10.),
+    );
+    let number = labels.place(target, egui::vec2(24., 20.), false).unwrap();
+    assert!(!caption.intersects(number));
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn eraser_hover_previews_the_cells_erased_at_each_brush_size_and_view() {
     let (mut e, ctx, root) = editor();
     let scene = terrain_scene();

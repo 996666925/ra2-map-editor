@@ -39,27 +39,52 @@ pub fn indices(declared: Option<u8>, starts: impl IntoIterator<Item = u8>) -> Ve
     starts.into_iter().filter(|&n| n < limit).collect()
 }
 
-pub fn from_document(doc: &MapDocument) -> Vec<u8> {
-    let maximum = doc.ini_text("Basic", "MaxPlayers");
-    let ini = vera20k_core::rules::ini_parser::IniFile::from_str(&format!(
-        "[Basic]\nMaxPlayers={maximum}\n"
-    ));
-    indices(
-        ini.section_or_empty("Basic")
+/// Keep all eligible slots, including those that only become starts when a
+/// placement completes the declared range. Previews can reuse this snapshot.
+#[derive(Default)]
+pub struct PlayerSlots {
+    declared: Option<u8>,
+    occupied: Vec<u8>,
+}
+
+impl PlayerSlots {
+    pub fn read(doc: &MapDocument) -> Self {
+        let maximum = doc.ini_text("Basic", "MaxPlayers");
+        let ini = vera20k_core::rules::ini_parser::IniFile::from_str(&format!(
+            "[Basic]\nMaxPlayers={maximum}\n"
+        ));
+        let declared = ini
+            .section_or_empty("Basic")
             .read_int("MaxPlayers", 0)
             .try_into()
-            .ok(),
-        doc.record_iter().filter_map(|(_, r)| {
-            if r.section != "Waypoints" {
-                return None;
-            }
-            let slot = r.key.parse::<u8>().ok()?;
-            (r.key == slot.to_string()
-                && r.cell()
-                    .is_some_and(|at| at != [0, 0] && doc.terrain(at).is_some()))
-            .then_some(slot)
-        }),
-    )
+            .ok();
+        let occupied = doc
+            .record_iter()
+            .filter_map(|(_, r)| {
+                if r.section != "Waypoints" {
+                    return None;
+                }
+                let slot = Self::slot(&r.key)?;
+                r.cell()
+                    .is_some_and(|at| at != [0, 0] && doc.terrain(at).is_some())
+                    .then_some(slot)
+            })
+            .collect();
+        Self { declared, occupied }
+    }
+
+    pub fn slot(key: &str) -> Option<u8> {
+        let n = key.parse::<u8>().ok()?;
+        (n < MAX_PLAYERS && key == n.to_string()).then_some(n)
+    }
+
+    pub fn including(&self, incoming: impl IntoIterator<Item = u8>) -> Vec<u8> {
+        indices(self.declared, self.occupied.iter().copied().chain(incoming))
+    }
+}
+
+pub fn from_document(doc: &MapDocument) -> Vec<u8> {
+    PlayerSlots::read(doc).including([])
 }
 
 /// Keep existing positions, fill missing slots and remove only excess starts.

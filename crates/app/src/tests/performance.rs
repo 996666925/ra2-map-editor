@@ -66,18 +66,21 @@ fn real_map_ui_profile() {
                 },
                 |ui| {
                     let start = Instant::now();
-                    editor.markers(ui.painter(), &scene, rect, &camera, Some(rect.center()));
-                    markers_ms = start.elapsed().as_secs_f64() * 1000.;
+                    let mut labels = crate::editing::MarkerLabels::new(rect);
+                    let tasks = overlay.prepare(&editor, &mut labels, &camera);
+                    let prepared = start.elapsed();
                     let start = Instant::now();
-                    overlay.draw(
+                    editor.draw_markers(
                         ui.painter(),
-                        editor.document().unwrap(),
-                        rect,
+                        &scene,
+                        &mut labels,
                         &camera,
                         Some(rect.center()),
-                        true,
                     );
-                    labels_ms = start.elapsed().as_secs_f64() * 1000.;
+                    markers_ms = start.elapsed().as_secs_f64() * 1000.;
+                    let start = Instant::now();
+                    tasks.draw(ui.painter(), &mut labels, Some(rect.center()));
+                    labels_ms = (prepared + start.elapsed()).as_secs_f64() * 1000.;
                 },
             );
             let shapes = output.shapes.len();

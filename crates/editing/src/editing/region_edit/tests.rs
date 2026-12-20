@@ -159,6 +159,233 @@ fn region_drag_crops_outside_size_and_tracks_reentry_in_both_selection_modes() {
 }
 
 #[test]
+fn region_marker_previews_match_the_destination_and_leave_history_untouched() {
+    let (mut e, ctx, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    let source = [20, 20];
+    let target = [22, 20];
+    let doc = e.session.document.as_mut().unwrap();
+    let mut terrain = doc.terrain(source).unwrap();
+    terrain.level = 3;
+    doc.set(Target::Terrain(source), Some(Value::Terrain(terrain)))
+        .unwrap();
+    doc.waypoint(43, source).unwrap();
+    doc.waypoint(42, source).unwrap();
+    doc.waypoint(120, [25, 25]).unwrap();
+    doc.set_ini("CellTags", "20020", Some(b"TAG_SHARED".to_vec()))
+        .unwrap();
+    e.commit(&scene, "marker fixtures");
+    let bytes = e.document().unwrap().snapshot().bytes().unwrap();
+    let history = e.document().unwrap().history_token(false);
+    e.gesture.region.layers.waypoints = true;
+    e.gesture.region.cells.insert(source);
+    e.region_action(&scene, Action::Copy);
+    let rect = egui::Rect::from_min_size(egui::pos2(40., 50.), egui::vec2(600., 420.));
+    let camera = crate::camera::MapCamera {
+        center: object_markers::cell_center(target, terrain.level),
+        zoom: 1.25,
+    };
+    let texts = |e: &mut Editor, at| {
+        let output = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+            e.region_preview(ui.painter(), &scene, rect, &camera, Some(at));
+        });
+        output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    e.region_action(&scene, Action::Move);
+    assert!(texts(&mut e, source).is_empty());
+    assert_eq!(texts(&mut e, target), ["42", "43", "TAG_SHARED"]);
+    e.region_action(&scene, Action::Paste);
+    assert_eq!(texts(&mut e, target), ["121", "122", "TAG_SHARED"]);
+    let preview = e.gesture.region.preview.as_ref().unwrap();
+    assert_eq!(preview.waypoints[&target].origin, camera.center);
+    assert_eq!(preview.cell_tags[0].0, camera.center);
+    e.layers[2] = false;
+    assert_eq!(texts(&mut e, target), ["TAG_SHARED"]);
+    e.task_labels = false;
+    assert!(texts(&mut e, target).is_empty());
+    assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), bytes);
+    assert_eq!(e.document().unwrap().history_token(false), history);
+    e.layers[2] = true;
+    e.task_labels = true;
+    e.pointer(&scene, Some(target), true, false, true, None);
+    for number in [121, 122] {
+        assert_eq!(e.marker_cache.waypoint(number).unwrap().cell, target);
+    }
+    assert_eq!(
+        e.document().unwrap().ini_text("CellTags", "20022"),
+        "TAG_SHARED"
+    );
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn paste_filters_hidden_records_before_validation_and_leaves_the_clipboard_intact() {
+    let (mut e, _, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    let source = [20, 20];
+    let occupied = [22, 20];
+    let free = [24, 20];
+    let doc = e.session.document.as_mut().unwrap();
+    doc.add_record("Units", source, "Neutral", "HTNK").unwrap();
+    doc.add_record("Units", occupied, "Neutral", "HTNK")
+        .unwrap();
+    doc.waypoint(42, source).unwrap();
+    doc.set(Target::Overlay(occupied), Some(Value::Overlay(0, 2)))
+        .unwrap();
+    doc.set_ini("CellTags", "20020", Some(b"CELL".to_vec()))
+        .unwrap();
+    e.commit(&scene, "visible layers");
+    e.gesture.region.layers.waypoints = true;
+    e.gesture.region.cells.insert(source);
+    e.region_action(&scene, Action::Copy);
+    e.region_action(&scene, Action::Paste);
+    let clip = e.region_clipboard_text().unwrap().to_owned();
+    e.layers = [false; 3];
+    let preview = e.make_preview(&scene, occupied).unwrap();
+    assert!(preview.records.is_empty() && preview.waypoints.is_empty());
+    assert_eq!(preview.cell_tags.len(), 1);
+    e.paste_region(&scene, occupied, false).unwrap();
+    let doc = e.document().unwrap();
+    assert_eq!(doc.ini_text("CellTags", "20022"), "CELL");
+    assert_eq!(doc.overlay(occupied), (0, 2));
+    assert_eq!(
+        doc.record_iter()
+            .filter(|(_, r)| r.cell() == Some(occupied))
+            .count(),
+        1
+    );
+    assert!(e.marker_cache.waypoint(43).is_none());
+    assert_eq!(e.region_clipboard_text(), Some(clip.as_str()));
+
+    e.layers = [true; 3];
+    let preview = e.make_preview(&scene, free).unwrap();
+    assert_eq!(preview.records.len(), 1);
+    assert_eq!(preview.waypoints[&free].numbers[0].0, "43");
+    e.paste_region(&scene, free, false).unwrap();
+    assert_eq!(e.marker_cache.waypoint(43).unwrap().cell, free);
+    assert!(
+        e.records()
+            .values()
+            .any(|r| r.section == "Units" && r.cell() == Some(free))
+    );
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn bound_object_previews_keep_the_tag_but_only_moves_keep_the_object_key() {
+    let (mut e, ctx, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    let source = [20, 20];
+    let target = [23, 20];
+    let doc = e.session.document.as_mut().unwrap();
+    let id = doc.add_record("Units", source, "Neutral", "HTNK").unwrap();
+    let record = doc
+        .record(id)
+        .unwrap()
+        .patched(&[(7, "TAG_UNIT".into())])
+        .unwrap();
+    let key = record.key.clone();
+    doc.set(Target::Record(id), Some(Value::Record(record)))
+        .unwrap();
+    e.commit(&scene, "bound unit");
+    let before = e.document().unwrap().snapshot().bytes().unwrap();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500., 400.));
+    let camera = crate::camera::MapCamera {
+        center: object_markers::cell_center(target, 0),
+        zoom: 1.,
+    };
+    let frame = |e: &mut Editor| {
+        crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+            e.region_preview(ui.painter(), &scene, rect, &camera, Some(target));
+        })
+        .shapes
+        .into_iter()
+        .filter_map(|s| match s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    e.select(Some(id));
+    e.activate_tool(Tool::Move);
+    assert_eq!(frame(&mut e), [key.as_str(), "TAG_UNIT"]);
+    e.activate_tool(Tool::Clone);
+    assert_eq!(frame(&mut e), ["TAG_UNIT"]);
+    e.gesture.region.cells.insert(source);
+    e.region_action(&scene, Action::Copy);
+    e.region_action(&scene, Action::Move);
+    assert_eq!(frame(&mut e), [key.as_str(), "TAG_UNIT"]);
+    e.region_action(&scene, Action::Paste);
+    assert_eq!(frame(&mut e), ["TAG_UNIT"]);
+    e.task_labels = false;
+    assert!(frame(&mut e).is_empty());
+    e.task_labels = true;
+    e.layers[1] = false;
+    assert!(frame(&mut e).is_empty());
+    assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), before);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn pasted_objects_without_sprites_have_separate_handles_on_the_visible_layer() {
+    let (mut e, ctx, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    let source = [20, 20];
+    let target = [22, 20];
+    let doc = e.session.document.as_mut().unwrap();
+    for name in ["MISSING_A", "MISSING_B"] {
+        doc.add_record("Units", source, "Neutral", name).unwrap();
+    }
+    let level = doc.terrain(source).unwrap().level;
+    e.commit(&scene, "missing sprites");
+    e.allow_overlap = true;
+    e.gesture.region.cells.insert(source);
+    e.region_action(&scene, Action::Copy);
+    e.region_action(&scene, Action::Paste);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500., 400.));
+    let camera = crate::camera::MapCamera {
+        center: object_markers::cell_center(target, level),
+        zoom: 1.,
+    };
+    let handles = |e: &mut Editor| {
+        let output = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+            e.region_preview(ui.painter(), &scene, rect, &camera, Some(target));
+        });
+        output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(shape) if shape.fill == Color32::from_rgb(90, 225, 170) => {
+                    Some(shape.rect)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let visible = handles(&mut e);
+    assert_eq!(visible.len(), 2);
+    assert!(!visible[0].intersects(visible[1]));
+    e.layers[1] = false;
+    assert!(handles(&mut e).is_empty());
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn water_vehicle_paste_ghost_uses_the_pasted_terrain_and_overlay() {
     use ra2_map_assets::{catalog::Catalog, test_support::Fixture};
     let fixture = Fixture::with_water_vehicle();
@@ -827,6 +1054,12 @@ fn building_ghost_matches_placed_pixels_across_foundations_height_and_zoom() {
                 let output = crate::test_support::run_ui(&ctx, egui::RawInput::default(), |ui| {
                     editor.region_preview(ui.painter(), &scene, rect, &camera, Some(at));
                 });
+                assert!(
+                    !output.shapes.iter().any(|s| matches!(
+                        &s.shape, egui::Shape::Text(text) if text.galley.text() == "Guard"
+                    )),
+                    "a new building has no mission tag"
+                );
                 assert!(
                     editor
                         .gesture

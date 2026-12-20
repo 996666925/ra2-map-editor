@@ -201,6 +201,52 @@ fn bridge_gesture_freezes_type_previews_and_commits_all_rows_once() {
 }
 
 #[test]
+fn repair_hut_captions_keep_their_size_and_separate_when_zoomed_out() {
+    let (mut editor, ctx, root) = editor();
+    let scene = scene();
+    editor.attach(&scene);
+    editor.activate_terrain_mode(TerrainMode::Bridge);
+    editor.bridge_kind = ra2_map_scene::bridge_tools::BridgeKind::LowWood;
+    editor.bridge_repair_huts = true;
+    editor.pointer(&scene, Some([30, 30]), true, true, false, None);
+    let end = [42, 30];
+    editor.pointer(&scene, Some(end), false, true, false, None);
+    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1080., 720.));
+    let mut render = |zoom| {
+        let camera = crate::camera::MapCamera {
+            center: object_markers::cell_center([36, 30], 4),
+            zoom,
+        };
+        let output = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+            editor.plateau_preview(
+                ui.painter(),
+                &scene,
+                &mut MarkerLabels::new(viewport),
+                &camera,
+                end,
+                false,
+            );
+        });
+        let captions: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == tr!(terrain.r) => {
+                    Some(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(captions.len(), 2);
+        assert!(!captions[0].expand(6.).intersects(captions[1].expand(6.)));
+        captions[0].size()
+    };
+    assert!((render(0.04) - render(1.25)).length() < 0.01);
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn bridge_option_adds_two_neutral_repair_huts_in_the_same_undo_step() {
     let (mut editor, _, root) = editor();
     let scene = scene();

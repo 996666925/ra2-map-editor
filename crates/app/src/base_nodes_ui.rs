@@ -1,7 +1,12 @@
 //! Base-plan overlay and a canvas gesture; a drag commits once on release.
 use crate::i18n::tr;
-use crate::{camera::MapCamera, document::Cell, editing::Editor, map::MapScene};
-use eframe::egui::{self, Color32};
+use crate::{
+    camera::MapCamera,
+    document::{Cell, MapDocument},
+    editing::{Editor, MarkerBadge, MarkerIcon, MarkerLabels},
+    map::MapScene,
+};
+use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use ra2_map_document::{
     base_nodes::{self, Node},
     mission::{self, Kind},
@@ -16,14 +21,31 @@ pub(crate) struct BaseNodesUi {
     message: String,
     key: Option<(u64, u64)>,
     marks: Vec<(String, usize, Node)>,
+    visible: Vec<VisibleNode>,
 }
+struct VisibleNode {
+    mark: usize,
+    anchor: Rect,
+    badge: Option<MarkerBadge>,
+    color: Color32,
+}
+
+const PLAN: Color32 = Color32::from_rgb(255, 174, 86);
+const ACTIVE: Color32 = Color32::from_rgb(104, 255, 186);
+
 struct Drag {
     key: (u64, u64),
     index: Option<usize>,
     origin: Cell,
-    start: Cell,
+    start: Option<Cell>,
     at: Option<Cell>,
 }
+fn project(doc: &MapDocument, at: Cell, rect: Rect, camera: &MapCamera) -> Pos2 {
+    let level = doc.terrain(at).map_or(0, |t| t.level);
+    let (x, y) = vera20k_core::map::terrain::iso_to_screen(at[0], at[1], level);
+    rect.center() + (egui::pos2(x + 30., y + 15.) - camera.center) * camera.zoom
+}
+
 impl Default for BaseNodesUi {
     fn default() -> Self {
         Self {
@@ -35,6 +57,7 @@ impl Default for BaseNodesUi {
             message: String::new(),
             key: None,
             marks: Vec::new(),
+            visible: Vec::new(),
         }
     }
 }
@@ -284,21 +307,12 @@ impl BaseNodesUi {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn canvas(
-        &mut self,
-        painter: &egui::Painter,
-        editor: &mut Editor,
-        scene: &MapScene,
-        rect: egui::Rect,
-        camera: &MapCamera,
-        pointer: Option<egui::Pos2>,
-        cell: Option<Cell>,
-        press: bool,
-        down: bool,
-        release: bool,
-        enabled: bool,
-    ) {
+    /// Reserve fixed cell anchors before any layer starts placing text.
+    pub fn prepare(&mut self, editor: &Editor, labels: &mut MarkerLabels, camera: &MapCamera) {
+        self.visible.clear();
+        if !editor.base_nodes_visible && !self.active {
+            return;
+        }
         let Some(doc) = editor.document() else {
             self.stop();
             return;
@@ -321,53 +335,109 @@ impl BaseNodesUi {
             }
             self.key = Some(key);
         }
-        if !editor.base_nodes_visible && !self.active {
-            return;
-        }
-        let world = camera.world_rect(rect);
-        let project = |at: Cell| {
-            let level = doc.terrain(at).map_or(0, |t| t.level);
-            let (x, y) = vera20k_core::map::terrain::iso_to_screen(at[0], at[1], level);
-            rect.min + (egui::pos2(x + 30., y + 15.) - world.min) * camera.zoom
-        };
-        let mut hit = None;
-        let mut distance = f32::INFINITY;
-        for (house, i, node) in &self.marks {
+        let rect = labels.viewport;
+        for (mark, (house, _, node)) in self.marks.iter().enumerate() {
             if self.active && *house != self.house || node.cell == [0, 0] {
                 continue;
             }
-            let pos = project(node.cell);
-            if !rect.expand(30.).contains(pos) {
-                continue;
+            let at = project(doc, node.cell, rect, camera);
+            if rect.contains(at) {
+                let anchor = Rect::from_center_size(at, Vec2::splat(17.));
+                labels.reserve(anchor);
+                self.visible.push(VisibleNode {
+                    mark,
+                    anchor,
+                    badge: None,
+                    color: PLAN,
+                });
             }
+        }
+    }
+
+    pub fn badge_description(&self, pointer: Pos2) -> Option<String> {
+        let visible = self
+            .visible
+            .iter()
+            .rev()
+            .find(|v| v.badge.as_ref().is_some_and(|b| b.rect.contains(pointer)))?;
+        let (house, i, node) = &self.marks[visible.mark];
+        Some(format!(
+            "{house} · {i:03} · {}  ({}, {})",
+            node.building, node.cell[0], node.cell[1]
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn canvas(
+        &mut self,
+        painter: &egui::Painter,
+        editor: &mut Editor,
+        scene: &MapScene,
+        labels: &mut MarkerLabels,
+        camera: &MapCamera,
+        pointer: Option<egui::Pos2>,
+        cell: Option<Cell>,
+        press: bool,
+        down: bool,
+        release: bool,
+        enabled: bool,
+    ) {
+        let Some(doc) = editor.document() else {
+            self.stop();
+            return;
+        };
+        let key = (doc.id, doc.state_id);
+        let nearest = pointer.and_then(|p| {
+            self.visible
+                .iter()
+                .enumerate()
+                .map(|(n, v)| (n, p.distance_sq(v.anchor.center())))
+                .filter(|&(_, d)| d < 14. * 14.)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(n, _)| n)
+        });
+        let mut hovered = nearest;
+        for (n, visible) in self.visible.iter_mut().enumerate() {
+            let (_, i, node) = &self.marks[visible.mark];
             let chosen = self.active && self.selected == Some(*i);
-            let color = if chosen {
-                Color32::WHITE
-            } else {
-                Color32::from_rgb(255, 170, 60)
-            };
-            let r = egui::Rect::from_center_size(pos, egui::vec2(15., 15.));
-            painter.rect_stroke(
-                r,
-                0.,
-                egui::Stroke::new(2., color),
-                egui::StrokeKind::Outside,
-            );
-            if camera.zoom >= 0.35 || chosen {
-                painter.text(
-                    pos + egui::vec2(12., 8.),
-                    egui::Align2::LEFT_TOP,
-                    format!("{house} {i:03} {}", node.building),
-                    egui::FontId::proportional(11.),
-                    color,
-                );
+            if chosen {
+                visible.color = ACTIVE;
             }
-            if let Some(p) = pointer {
-                let d = p.distance(pos);
-                if d < 14. && d < distance {
-                    hit = Some((*i, node.cell));
-                    distance = d;
+            let required = chosen || nearest == Some(n);
+            if self.active || camera.zoom >= 0.35 || required {
+                visible.badge = MarkerBadge::place(
+                    painter,
+                    labels,
+                    visible.anchor,
+                    None,
+                    Some(&format!("{i:03}")),
+                    &node.building,
+                    required,
+                );
+                if let Some(badge) = &visible.badge
+                    && pointer.is_some_and(|p| badge.rect.contains(p))
+                {
+                    hovered = Some(n);
                 }
+            }
+        }
+        let hit = hovered.map(|n| {
+            let v = &mut self.visible[n];
+            if self.drag.is_none() {
+                v.color = Color32::WHITE;
+            }
+            let (_, i, node) = &self.marks[v.mark];
+            (*i, node.cell)
+        });
+        for v in &self.visible {
+            if let Some(badge) = &v.badge {
+                badge.connect(painter, labels, v.anchor.center(), 7., v.color);
+            }
+            MarkerBadge::frame(painter, v.anchor, v.color);
+        }
+        for v in &self.visible {
+            if let Some(badge) = &v.badge {
+                badge.paint(painter, MarkerIcon::Building, v.color);
             }
         }
         if !self.active {
@@ -389,38 +459,62 @@ impl BaseNodesUi {
         }
         if enabled
             && press
-            && let Some(at) = cell
+            && let Some(origin) = hit.map(|(_, at)| at).or(cell)
         {
             self.selected = hit.map(|(i, _)| i);
             self.drag = Some(Drag {
                 key,
                 index: self.selected,
-                origin: hit.map_or(at, |(_, c)| c),
-                start: at,
-                at: Some(hit.map_or(at, |(_, c)| c)),
+                origin,
+                start: cell,
+                at: Some(origin),
             });
         }
         if let Some(drag) = &mut self.drag {
             if enabled && (down || release) {
+                // An off-map badge has no pickup cell. Use zero offset so
+                // dragging onto terrain places the node under the pointer.
+                let start = drag.start.unwrap_or(drag.origin);
                 drag.at = cell.and_then(|at| {
-                    let x = i32::from(drag.origin[0]) + i32::from(at[0]) - i32::from(drag.start[0]);
-                    let y = i32::from(drag.origin[1]) + i32::from(at[1]) - i32::from(drag.start[1]);
+                    let x = i32::from(drag.origin[0]) + i32::from(at[0]) - i32::from(start[0]);
+                    let y = i32::from(drag.origin[1]) + i32::from(at[1]) - i32::from(start[1]);
                     let moved = [u16::try_from(x).ok()?, u16::try_from(y).ok()?];
                     doc.terrain(moved).map(|_| moved)
                 });
             }
-            if let Some(at) = drag.at {
-                painter.circle_stroke(project(at), 12., egui::Stroke::new(2., Color32::YELLOW));
+            if let Some(at) = drag.at
+                && (drag.index.is_none() || at != drag.origin)
+            {
+                let rect = labels.viewport;
+                let target = project(doc, at, rect, camera);
+                if drag.index.is_some() {
+                    labels.leader(
+                        painter,
+                        project(doc, drag.origin, rect, camera),
+                        target,
+                        ACTIVE,
+                    );
+                }
+                MarkerBadge::frame(
+                    painter,
+                    Rect::from_center_size(target, Vec2::splat(21.)),
+                    ACTIVE,
+                );
             }
         }
         if (release || !down)
             && let Some(drag) = self.drag.take()
         {
-            if !enabled || drag.at.is_none() {
-                self.message = tr!(workspace.released_outside_valid_map_cells_node).into();
+            let Some(at) = drag.at.filter(|_| enabled) else {
+                // Pressing and releasing an off-map badge only selects it.
+                if !enabled || drag.start.is_some() {
+                    self.message = tr!(workspace.released_outside_valid_map_cells_node).into();
+                }
+                return;
+            };
+            if drag.index.is_some() && drag.origin == at {
                 return;
             }
-            let at = drag.at.unwrap();
             let result = if let Some(i) = drag.index {
                 editor.edit_document(
                     scene,
@@ -449,3 +543,6 @@ impl BaseNodesUi {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

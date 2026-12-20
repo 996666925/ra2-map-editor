@@ -28,6 +28,89 @@ fn draw_test_tunnel(editor: &mut Editor, scene: &MapScene, points: Vec<Cell>) {
 }
 
 #[test]
+fn portal_badges_avoid_existing_labels_and_follow_layer_projection_and_draft() {
+    use crate::editing::{MarkerLabels, object_markers::cell_center};
+    use egui::{Pos2, Rect, vec2};
+
+    let (mut e, ctx, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    let at = [20, 20];
+    draw_test_tunnel(&mut e, &scene, vec![at, [21, 20], [22, 20]]);
+    let original = e.document().unwrap().snapshot().bytes().unwrap();
+    let viewport = Rect::from_min_size(Pos2::ZERO, vec2(600., 400.));
+    let occupied = Rect::from_center_size(viewport.center() - vec2(0., 21.), vec2(120., 20.));
+    let render = |editor: &Editor, zoom| {
+        let camera = MapCamera {
+            center: if editor.flat_view {
+                crate::flat_view::position(at)
+            } else {
+                cell_center(
+                    at,
+                    ra2_map_scene::terrain_tools::value(editor.document().unwrap(), &scene, at)
+                        .level,
+                )
+            },
+            zoom,
+        };
+        let output = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+            let mut labels = MarkerLabels::new(viewport);
+            let tunnels = editor.prepare_tunnels(ui.painter(), &scene, &mut labels, &camera);
+            labels.reserve(occupied);
+            tunnels.paint(ui.painter(), &mut labels);
+        });
+        let mut texts = Vec::new();
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let bounds = Rect::from_min_size(text.pos, text.galley.size());
+                assert!(viewport.contains_rect(bounds) && !bounds.intersects(occupied));
+                texts.push((text.galley.text().to_owned(), bounds));
+            }
+        }
+        texts
+    };
+    e.tunnels_visible = true;
+    let saved = render(&e, 1.);
+    assert_eq!(saved.len(), 2);
+    assert!(!saved[0].1.intersects(saved[1].1));
+    assert!(saved[1].0.contains(crate::i18n::text(DIRECTION_NAMES[2])));
+    e.flat_view = true;
+    let reduced = render(&e, 0.2);
+    assert_eq!(
+        reduced.len(),
+        2,
+        "selected portals stay legible at overview zoom"
+    );
+    assert_eq!(saved[0].1.size(), reduced[0].1.size());
+    let selected = e.gesture.tunnel_edit.selected.take();
+    assert!(render(&e, 0.2).is_empty());
+    e.tunnels_visible = false;
+    e.tool = Tool::Select;
+    assert!(render(&e, 1.).is_empty());
+    e.tool = Tool::Tunnel;
+    e.gesture.tunnel_edit.draft = Some(TunnelDraft {
+        interaction_id: ra2_map_mcp::identity("interaction"),
+        replace: selected,
+        points: vec![at],
+        direction: 4,
+    });
+    let draft = render(&e, 1.);
+    assert_eq!(draft.len(), 1, "a single point is only an entrance");
+    assert_eq!(draft[0].0, tr!(terrain.key, key = "…"));
+    e.gesture
+        .tunnel_edit
+        .draft
+        .as_mut()
+        .unwrap()
+        .points
+        .push([20, 21]);
+    assert_eq!(render(&e, 1.).len(), 2);
+    assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), original);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn draft_commands_use_actual_selection_redraw_and_gui_route_interpolation() {
     use ra2_map_mcp::contracts::{TunnelArt, TunnelConfiguration, TunnelDraftOperation as Op};
     let (mut e, _, root) = editor();

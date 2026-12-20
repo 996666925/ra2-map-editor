@@ -338,27 +338,37 @@ impl MissionUi {
             self.pick = None;
             return;
         }
+        // A badge or sprite can extend over an unrelated cell. A cross-layer
+        // pick may resolve only a unique target at the hit record's own cell.
+        let pick_record = |waypoint: bool| {
+            if !editor.layers[if waypoint { 2 } else { 1 }] {
+                return None;
+            }
+            let cell = if let Some(id) = marker {
+                let record = doc.record(id)?;
+                if (record.section == "Waypoints") == waypoint {
+                    return Some(record);
+                }
+                record.cell()?
+            } else {
+                at
+            };
+            let mut candidates = editor
+                .marker_geometry()
+                .iter()
+                .filter(|m| m.waypoint == waypoint && m.cell == cell);
+            let candidate = candidates.next()?;
+            if candidates.next().is_some() {
+                return None;
+            }
+            doc.record(candidate.id)
+        };
         let result = (|| -> anyhow::Result<String> {
             match pick.kind {
                 mission::schema::ParameterKind::Waypoint { letters } => {
-                    let records = doc.records();
-                    let candidates: Vec<_> = records
-                        .values()
-                        .filter(|r| r.section == "Waypoints" && r.cell() == Some(at))
-                        .collect();
-                    let r = marker
-                        .and_then(|id| records.get(&id))
-                        .filter(|r| r.section == "Waypoints")
-                        .or_else(|| {
-                            if candidates.len() == 1 {
-                                Some(candidates[0])
-                            } else {
-                                None
-                            }
-                        })
-                        .ok_or_else(|| {
-                            anyhow::anyhow!(tr!(mission.click_unambiguous_waypoint_waypoint_marker))
-                        })?;
+                    let r = pick_record(true).ok_or_else(|| {
+                        anyhow::anyhow!(tr!(mission.click_unambiguous_waypoint_waypoint_marker))
+                    })?;
                     Ok(if letters {
                         mission::schema::waypoint_token(r.key.parse()?)?
                     } else {
@@ -366,24 +376,9 @@ impl MissionUi {
                     })
                 }
                 mission::schema::ParameterKind::Type(section) => {
-                    let records = doc.records();
-                    let objects: Vec<_> = records
-                        .values()
-                        .filter(|r| r.section != "Waypoints" && r.cell() == Some(at))
-                        .collect();
-                    let r = marker
-                        .and_then(|id| records.get(&id))
-                        .filter(|r| r.section != "Waypoints")
-                        .or_else(|| {
-                            if objects.len() == 1 {
-                                Some(objects[0])
-                            } else {
-                                None
-                            }
-                        })
-                        .ok_or_else(|| {
-                            anyhow::anyhow!(tr!(mission.click_unambiguous_object_object_marker))
-                        })?;
+                    let r = pick_record(false).ok_or_else(|| {
+                        anyhow::anyhow!(tr!(mission.click_unambiguous_object_object_marker))
+                    })?;
                     anyhow::ensure!(
                         section != "Foot"
                             || matches!(r.section.as_str(), "Infantry" | "Units" | "Aircraft"),

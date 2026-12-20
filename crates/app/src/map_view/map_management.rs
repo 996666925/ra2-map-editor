@@ -908,6 +908,8 @@ impl MapManagement {
         rect: egui::Rect,
         camera: &crate::camera::MapCamera,
     ) {
+        use crate::editing::MarkerLabels;
+
         let p = &self.workspace.as_ref().unwrap().pieces[self.selected];
         let [min, max] = p.projected_bounds();
         let b = egui::Rect::from_min_max(
@@ -922,19 +924,42 @@ impl MapManagement {
             egui::Stroke::new(2., theme::ACCENT),
             egui::StrokeKind::Inside,
         );
-        painter.text(
-            outline.left_top() + egui::vec2(5., 5.),
-            egui::Align2::LEFT_TOP,
-            &p.name,
-            egui::FontId::proportional(13.),
-            theme::ACCENT,
-        );
-        painter.text(
-            rect.left_bottom() + egui::vec2(12., -10.),
+        // Keep the title and the drag instructions in separate rows, even
+        // when only a corner of the selected layer is still on screen.
+        let visible = rect.intersect(outline).is_positive();
+        let mut area = rect.shrink(8.);
+        let hint_area = if visible {
+            area.with_min_y(area.top() + 28.)
+        } else {
+            area
+        };
+        if let Some(hint) = MarkerLabels::caption(
+            painter,
+            hint_area,
             egui::Align2::LEFT_BOTTOM,
             tr!(map.drag_whole_map_esc_right_click),
-            egui::FontId::proportional(12.),
             theme::TEXT,
+        ) {
+            area.max.y = hint.top() - 5.;
+        }
+        if !visible || !area.is_positive() {
+            return;
+        }
+        // The layer number still distinguishes names with identical prefixes.
+        let title = format!("#{}  {}", self.selected + 1, p.name);
+        let text =
+            painter.layout_no_wrap(title.clone(), egui::FontId::proportional(12.), theme::TEXT);
+        let size = (text.size() + egui::vec2(16., 8.))
+            .min(egui::vec2(320., 28.))
+            .min(area.size());
+        let origin =
+            (outline.min + egui::vec2(6., 6.)).clamp(area.min, (area.max - size).max(area.min));
+        MarkerLabels::caption(
+            painter,
+            egui::Rect::from_min_size(origin, size),
+            egui::Align2::LEFT_TOP,
+            &title,
+            theme::ACCENT,
         );
     }
 }

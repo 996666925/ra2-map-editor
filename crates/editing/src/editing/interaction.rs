@@ -179,7 +179,7 @@ impl Editor {
         }
         self.tool = tool;
         self.gesture.pending_symmetry = None;
-        self.gesture.move_press = None;
+        self.gesture.move_pickup = None;
         if tool == Tool::Tunnel && !self.gesture.tunnel_edit.has_draft() {
             self.gesture.tunnel_edit.begin_new();
         }

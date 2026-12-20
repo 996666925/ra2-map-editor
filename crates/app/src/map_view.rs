@@ -1301,50 +1301,59 @@ impl MapView {
             }
         }
         let cut_preview = &mut self.cut_preview;
-        let mut draw_terrain_preview = |editor: &mut crate::editing::Editor| {
-            if let Some((slot, gpu, state, target)) = terrain_slot {
-                let patch = if let Some(plan) = editor.cut_terrain_preview(scene, pointer_at) {
-                    if cut_preview.as_ref().is_none_or(|cached| {
-                        cached.plan.as_ptr() != Arc::as_ptr(&plan)
-                            || cached.target.as_ptr() != Arc::as_ptr(target)
-                    }) {
-                        *cut_preview = scene
-                            .visual
-                            .terrain_preview(&scene.palette, &plan.edits)
-                            .and_then(|preview| {
-                                gpu.prepare_terrain_preview(
-                                    &state.device,
-                                    &state.queue,
-                                    target,
-                                    preview,
-                                )
-                                .ok()
-                            })
-                            .map(|gpu| CutPreview {
-                                plan: Arc::downgrade(&plan),
-                                target: Arc::downgrade(target),
-                                gpu,
-                            });
+        let mut draw_terrain_preview =
+            |editor: &mut crate::editing::Editor, labels: &mut crate::editing::MarkerLabels| {
+                if let Some((slot, gpu, state, target)) = terrain_slot {
+                    let patch = if let Some(plan) = editor.cut_terrain_preview(scene, pointer_at) {
+                        if cut_preview.as_ref().is_none_or(|cached| {
+                            cached.plan.as_ptr() != Arc::as_ptr(&plan)
+                                || cached.target.as_ptr() != Arc::as_ptr(target)
+                        }) {
+                            *cut_preview = scene
+                                .visual
+                                .terrain_preview(&scene.palette, &plan.edits)
+                                .and_then(|preview| {
+                                    gpu.prepare_terrain_preview(
+                                        &state.device,
+                                        &state.queue,
+                                        target,
+                                        preview,
+                                    )
+                                    .ok()
+                                })
+                                .map(|gpu| CutPreview {
+                                    plan: Arc::downgrade(&plan),
+                                    target: Arc::downgrade(target),
+                                    gpu,
+                                });
+                        }
+                        cut_preview.as_ref().map(|cached| cached.gpu.clone())
+                    } else {
+                        if !editor.gesture_active() {
+                            *cut_preview = None;
+                        }
+                        None
+                    };
+                    let replaced = patch.is_some();
+                    painter.set(
+                        slot,
+                        gpu.preview_callback(
+                            rect,
+                            target.clone(),
+                            world,
+                            editor.view_options(),
+                            patch,
+                        ),
+                    );
+                    if replaced {
+                        editor.draw_terrain_preview(
+                            &painter, scene, labels, &camera, pointer_at, true,
+                        );
+                        return;
                     }
-                    cut_preview.as_ref().map(|cached| cached.gpu.clone())
-                } else {
-                    if !editor.gesture_active() {
-                        *cut_preview = None;
-                    }
-                    None
-                };
-                let replaced = patch.is_some();
-                painter.set(
-                    slot,
-                    gpu.preview_callback(rect, target.clone(), world, editor.view_options(), patch),
-                );
-                if replaced {
-                    editor.paint_terrain_preview(&painter, scene, rect, &camera, pointer_at, true);
-                    return;
                 }
-            }
-            editor.terrain_preview(&painter, scene, rect, &camera, pointer_at);
-        };
+                editor.draw_terrain_preview(&painter, scene, labels, &camera, pointer_at, false);
+            };
         // These guides need the press or drag sample from the current frame.
         let preview_after_pointer = self.editor.tool == crate::editing::Tool::Erase
             || self.editor.rectangular_plateau_cut_selected()
@@ -1355,11 +1364,14 @@ impl MapView {
                     ra2_map_scene::terrain_tools::TerrainMode::ShoreRepair
                         | ra2_map_scene::terrain_tools::TerrainMode::CliffRepair
                 ));
+        let mut labels = crate::editing::MarkerLabels::new(rect);
         if self.editor.flat_view {
             if !preview_after_pointer {
-                draw_terrain_preview(&mut self.editor);
+                draw_terrain_preview(&mut self.editor, &mut labels);
             }
-            self.editor.tunnel_preview(&painter, scene, rect, &camera);
+            let tunnels = self
+                .editor
+                .prepare_tunnels(&painter, scene, &mut labels, &camera);
             for &cell in self.editor.feedback() {
                 painter.add(egui::Shape::closed_line(
                     crate::flat_view::points(cell, rect, &camera).to_vec(),
@@ -1377,7 +1389,7 @@ impl MapView {
                 );
             }
             if preview_after_pointer {
-                draw_terrain_preview(&mut self.editor);
+                draw_terrain_preview(&mut self.editor, &mut labels);
             }
             for (index, color) in [
                 (self.hover, egui::Color32::YELLOW),
@@ -1394,10 +1406,11 @@ impl MapView {
                 && let Some(doc) = self.editor.document()
             {
                 let v = ra2_map_scene::terrain_tools::value(doc, scene, at);
-                painter.text(
-                    rect.left_bottom() + egui::vec2(12., -12.),
+                if let Some(hint) = crate::editing::MarkerLabels::caption(
+                    &painter,
+                    rect.shrink(10.),
                     egui::Align2::LEFT_BOTTOM,
-                    tr!(
+                    &tr!(
                         workspace.value_2d_height_template,
                         arg0 = at[0],
                         arg1 = at[1],
@@ -1410,10 +1423,12 @@ impl MapView {
                             .map_or(v.tile, i32::from),
                         arg4 = v.sub
                     ),
-                    egui::FontId::monospace(12.),
-                    egui::Color32::WHITE,
-                );
+                    egui::Color32::LIGHT_BLUE,
+                ) {
+                    labels.reserve(hint);
+                }
             }
+            tunnels.paint(&painter, &mut labels);
             if primary_release || !primary_down {
                 self.workbench.canvas_pan = false;
             }
@@ -1423,30 +1438,34 @@ impl MapView {
             return;
         }
         if !preview_after_pointer {
-            draw_terrain_preview(&mut self.editor);
+            draw_terrain_preview(&mut self.editor, &mut labels);
         }
-        self.editor.tunnel_preview(&painter, scene, rect, &camera);
-        let marker = self
+        let tunnels = self
             .editor
-            .markers(&painter, scene, rect, &camera, response.hover_pos());
-        let task_hit = if self.editor.task_labels {
-            self.editor.document().and_then(|doc| {
-                self.workbench.task_overlay.draw(
-                    &painter,
-                    doc,
-                    rect,
-                    &camera,
-                    response.hover_pos(),
-                    self.editor.layers[1],
-                )
-            })
-        } else {
-            None
-        };
-        if task_hit.is_some() {
-            response
-                .clone()
-                .on_hover_text(tr!(workspace.ctrl_click_mission_marker_edit_trigger));
+            .prepare_tunnels(&painter, scene, &mut labels, &camera);
+        self.workbench
+            .mission
+            .base
+            .prepare(&self.editor, &mut labels, &camera);
+        let tasks = self
+            .workbench
+            .task_overlay
+            .prepare(&self.editor, &mut labels, &camera);
+        labels.begin_guides(&painter);
+        let marker =
+            self.editor
+                .draw_markers(&painter, scene, &mut labels, &camera, response.hover_pos());
+        let selecting_marker = self.editor.tool == crate::editing::Tool::Select && marker.is_some();
+        if selecting_marker && editing && !panning && !space {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let task_hit = tasks.draw(&painter, &mut labels, response.hover_pos());
+        tunnels.paint(&painter, &mut labels);
+        if let Some(mark) = task_hit {
+            response.clone().on_hover_ui_at_pointer(|ui| {
+                ui.strong(&mark.description);
+                ui.weak(tr!(workspace.ctrl_click_mission_marker_edit_trigger));
+            });
         }
         let task_navigation = !self.workbench.mission.picking()
             && editing
@@ -1454,10 +1473,14 @@ impl MapView {
             && task_hit.is_some()
             && response.contains_pointer()
             && ui.input(|i| i.modifiers.ctrl);
+        if task_navigation && !panning {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         if task_navigation
             && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
-            && let Some((kind, id)) = task_hit
+            && let Some(mark) = task_hit
         {
+            let (kind, id) = mark.target();
             self.workbench
                 .mission
                 .open_map_logic(&self.editor, kind, id);
@@ -1468,7 +1491,7 @@ impl MapView {
             &painter,
             &mut self.editor,
             scene,
-            rect,
+            &mut labels,
             &camera,
             response.hover_pos(),
             at,
@@ -1477,11 +1500,23 @@ impl MapView {
             release,
             self.workbench.mission.open && !panning && response.contains_pointer(),
         );
+        if task_hit.is_none()
+            && !panning
+            && let Some(description) = response
+                .hover_pos()
+                .and_then(|p| self.workbench.mission.base.badge_description(p))
+        {
+            if self.workbench.mission.base.active {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            response.clone().on_hover_text_at_pointer(description);
+        }
         if parameter_pick
             && !self.workbench.mission.base.active
             && press
             && response.contains_pointer()
-            && let Some(at) = at
+            && let Some(at) =
+                at.or_else(|| marker.and_then(|id| self.editor.records().get(&id)?.cell()))
         {
             if self.workbench.mission.binding_pick() {
                 self.workbench
@@ -1510,7 +1545,7 @@ impl MapView {
             );
         }
         if preview_after_pointer {
-            draw_terrain_preview(&mut self.editor);
+            draw_terrain_preview(&mut self.editor, &mut labels);
         }
         if editing && !panning && !self.workbench.cancel_secondary && !self.editor.gesture_active()
         {
@@ -1526,21 +1561,33 @@ impl MapView {
             self.workbench.cancel_secondary = false;
         }
         self.editor
-            .region_preview(&painter, scene, rect, &camera, at);
+            .draw_region_preview(&painter, scene, &mut labels, &camera, at);
+        // A number or a sprite can sit over a different tile than its anchor.
+        // Don't highlight the incidental cell beneath a marker being picked.
         for (index, color) in [
-            (self.hover, egui::Color32::YELLOW),
-            (self.selected, egui::Color32::from_rgb(70, 230, 250)),
+            (
+                self.hover
+                    .filter(|_| !selecting_marker && !self.editor.over_move_pickup(at)),
+                egui::Color32::YELLOW,
+            ),
+            (
+                self.selected.filter(|_| {
+                    self.editor.selected.is_none() && !self.workbench.mission.base.active
+                }),
+                egui::Color32::from_rgb(70, 230, 250),
+            ),
         ] {
             if let Some(c) = index.and_then(|i| scene.cells.get(i)) {
                 let origin = egui::pos2(c.screen_x, c.screen_y);
                 let points = [[30., 0.], [60., 15.], [30., 30.], [0., 15.], [30., 0.]]
                     .map(|p| rect.min + (origin + egui::vec2(p[0], p[1]) - world.min) * self.zoom);
-                painter.add(egui::Shape::line(
-                    points.to_vec(),
-                    egui::Stroke::new(1.5, color),
-                ));
+                labels.guide(
+                    &painter,
+                    egui::Shape::line(points.to_vec(), egui::Stroke::new(1.5, color)),
+                );
             }
         }
+        labels.finish_guides(&painter);
     }
     fn leave(&mut self, action: Leave, ctx: &egui::Context) {
         if self.resource_committing {

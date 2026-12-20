@@ -88,7 +88,7 @@ mod tool_state;
 pub use cliff_edit::TerrainPathDraft;
 pub(crate) use cliff_edit::{PreparedTerrainPath, TerrainPathCompletion};
 pub use playtest_ui::SPEEDS;
-pub use tunnel_edit::TunnelEdit;
+pub use tunnel_edit::{TunnelEdit, TunnelMarkers};
 
 pub struct Editor {
     pub play_options: ra2_map_io::playtest::PlayOptions,
@@ -186,7 +186,7 @@ pub struct Editor {
     pub(crate) save_requested: Option<bool>,
     property_error: String,
 }
-pub use object_markers::Marker;
+pub use object_markers::{Marker, MarkerBadge, MarkerIcon, MarkerLabels};
 
 impl Editor {
     /// Cached records matching the current document and scene.
@@ -1586,12 +1586,7 @@ impl Editor {
             let spatial = doc
                 .pending_targets()
                 .chain(doc.history_targets(redo))
-                .any(|target| {
-                    matches!(
-                        target,
-                        Target::Record(_) | Target::Terrain(_) | Target::Overlay(_)
-                    )
-                });
+                .any(|target| object_markers::MarkerCache::affected_by(doc, target));
             let baseline = doc.base.clone();
             let changed = if redo { doc.redo() } else { doc.undo() };
             let structural = !Arc::ptr_eq(&baseline, &doc.base);
@@ -1640,12 +1635,9 @@ impl Editor {
     pub fn commit(&mut self, scene: &MapScene, name: impl Into<HistoryName>) {
         self.apply_pending_symmetry(scene);
         if let Some(doc) = &mut self.session.document {
-            let spatial = doc.pending_targets().any(|target| {
-                matches!(
-                    target,
-                    Target::Record(_) | Target::Terrain(_) | Target::Overlay(_)
-                )
-            });
+            let spatial = doc
+                .pending_targets()
+                .any(|target| object_markers::MarkerCache::affected_by(doc, target));
             if doc.commit(name) {
                 self.changed(scene, spatial);
             }
@@ -1767,141 +1759,6 @@ impl Editor {
                 Err(e) => self.status = e.to_string(),
             }
         }
-    }
-    pub fn markers(
-        &mut self,
-        painter: &egui::Painter,
-        scene: &MapScene,
-        rect: egui::Rect,
-        camera: &crate::camera::MapCamera,
-        pointer: Option<egui::Pos2>,
-    ) -> Option<u64> {
-        let world = camera.world_rect(rect);
-        let zoom = camera.zoom;
-        let document = self.session.document.as_ref();
-        let project = |at: Cell| {
-            let level = document
-                .and_then(|d| d.terrain(at))
-                .map_or(scene.source.header.level as u8, |v| v.level) as i8;
-            let p = egui::pos2(
-                (f32::from(at[0]) - f32::from(at[1])) * 30.,
-                (f32::from(at[0]) + f32::from(at[1])) * 15. + 30. - f32::from(level) * 15.,
-            );
-            rect.min + (p - world.min) * zoom
-        };
-        for &at in &self.gesture.feedback {
-            let p = project(at);
-            if rect.expand(50.).contains(p) {
-                let points = vec![
-                    p + egui::vec2(0., -15.) * zoom,
-                    p + egui::vec2(30., 0.) * zoom,
-                    p + egui::vec2(0., 15.) * zoom,
-                    p + egui::vec2(-30., 0.) * zoom,
-                ];
-                painter.add(egui::Shape::convex_polygon(
-                    points,
-                    Color32::from_rgba_unmultiplied(70, 220, 180, 55),
-                    egui::Stroke::new(1., Color32::LIGHT_GREEN),
-                ));
-            }
-        }
-        let mut hit = None;
-        let mut distance = 18. * 18.;
-        let mut waypoint_hit = None;
-        let mut waypoint_distance = 18. * 18.;
-        for marker in &self.marker_cache.markers {
-            let waypoint = marker.waypoint;
-            if (waypoint && !self.layers[2]) || (!waypoint && !self.layers[1]) {
-                continue;
-            }
-            let id = marker.id;
-            let origin = rect.min + (marker.origin - world.min) * zoom;
-            let slot = usize::from(self.layers[1]) * marker.slots[0]
-                + usize::from(self.layers[2]) * marker.slots[1];
-            let p = origin - egui::vec2(0., slot as f32 * 18.);
-            let image = marker.image.as_ref();
-            let image_rect = marker.image_rect.map(|bounds| {
-                egui::Rect::from_min_size(
-                    rect.min + (bounds.min - world.min) * zoom,
-                    bounds.size() * zoom,
-                )
-            });
-            if !rect.expand(30.).contains(p)
-                && image_rect.is_none_or(|image| !image.intersects(rect))
-            {
-                continue;
-            }
-            let selected = self.selected == Some(id);
-            let color = if selected {
-                Color32::WHITE
-            } else if waypoint {
-                Color32::from_rgb(90, 225, 255)
-            } else {
-                Color32::from_rgb(255, 160, 70)
-            };
-            let r = if waypoint { 8. } else { 5. };
-            if p != origin {
-                painter.line_segment(
-                    [origin, p],
-                    egui::Stroke::new(0.7, color.gamma_multiply(0.5)),
-                );
-            }
-            if !waypoint
-                && let (Some(image), Some(target)) = (image, image_rect)
-                && let Some(pointer) = pointer.filter(|p| target.contains(*p))
-            {
-                let pixel = (pointer - target.min) / zoom;
-                let offset =
-                    ((pixel.y as usize * image.info.width as usize + pixel.x as usize) * 4) + 3;
-                if image.rgba.get(offset).is_some_and(|a| *a != 0) {
-                    hit = Some(id);
-                    distance = 0.;
-                }
-            }
-            let hovered = hit == Some(id)
-                || pointer.is_some_and(|pointer| pointer.distance_sq(p) < 18. * 18.);
-            if waypoint || image.is_none() || selected || hovered {
-                painter.circle_filled(p, r, Color32::from_black_alpha(210));
-                painter.circle_stroke(p, r, egui::Stroke::new(1.5, color));
-            }
-            if waypoint || selected || hovered || image.is_none() && zoom > 0.30 {
-                painter.text(
-                    p + egui::vec2(9., -3.),
-                    egui::Align2::LEFT_BOTTOM,
-                    &marker.label,
-                    egui::FontId::proportional(11.),
-                    color,
-                );
-            }
-            if let Some(pointer) = pointer {
-                let d = pointer.distance_sq(p);
-                if waypoint && (d < waypoint_distance || (d == waypoint_distance && selected)) {
-                    waypoint_distance = d;
-                    waypoint_hit = Some(id);
-                }
-                if d < distance || (d == distance && selected) {
-                    distance = d;
-                    hit = Some(id);
-                }
-            }
-        }
-        // Waypoint handles are drawn over sprites and must remain clickable
-        // when a unit or building occupies the same screen position.
-        if waypoint_hit.is_some() {
-            return waypoint_hit;
-        }
-        if let Some(pointer) = pointer {
-            if let Some(id) = scene
-                .visual
-                .sample(camera.world_point(rect, pointer), self.view_options())
-                .1
-            {
-                hit = self.marker_cache.owners.get(&id).copied();
-            } else if distance == 0. {
-                hit = None;
-            }
-        }
-        hit
     }
 }
 mod cliff_edit;

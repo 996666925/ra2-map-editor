@@ -1,6 +1,7 @@
 //! Region interaction and overlays; document transforms and placement rules live below app.
 use super::*;
 use crate::i18n::tr;
+use ra2_map_document::player_starts::PlayerSlots;
 use ra2_map_document::region::{self, Clipboard, RegionLayers};
 use ra2_map_scene::placement;
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
@@ -37,19 +38,22 @@ struct SelectionDrag {
     custom: bool,
 }
 
-type PreviewGeometry = (
-    Vec<(Cell, u8)>,
-    Vec<PreviewRecord>,
-    Vec<(Cell, crate::document::TerrainValue)>,
-);
+#[derive(Default)]
 struct Preview {
     key: String,
     cells: Vec<(Cell, u8)>,
     records: Vec<PreviewRecord>,
     ground: Vec<(Cell, crate::document::TerrainValue)>,
+    waypoints: BTreeMap<Cell, PreviewWaypoints>,
+    cell_tags: Vec<(egui::Pos2, String)>,
     error: Option<String>,
 }
+struct PreviewWaypoints {
+    origin: egui::Pos2,
+    numbers: Vec<(String, bool)>,
+}
 struct PreviewRecord {
+    binding: Option<(MarkerIcon, String)>,
     record: Record,
     at: Cell,
     ground: crate::document::TerrainValue,
@@ -295,32 +299,44 @@ impl Editor {
         self.gesture.region.preview = None;
         self.gesture.region.revision += 1;
     }
-    fn paste_region(&mut self, scene: &MapScene, at: Cell, moving: bool) -> Result<()> {
-        let layers = self
+    /// Apply current visibility to a private copy before both validation and
+    /// insertion. Turning a layer back on must restore the clipboard contents.
+    fn transfer_clipboard(&self, doc: &MapDocument, moving: bool) -> Result<Clipboard> {
+        if moving {
+            return Clipboard::capture(
+                doc,
+                &self.gesture.region.cells,
+                self.region_operation_layers(),
+            );
+        }
+        let mut clip = self
             .gesture
             .region
+            .clipboard
+            .as_deref()
+            .context(tr!(editing.copy_region_first))?
+            .clone();
+        clip.layers = clip
             .layers
             .visible(self.layers)
             .with_cell_tags_visible(self.task_labels);
-        let mut clip = if moving {
-            Clipboard::capture(
-                self.session
-                    .document
-                    .as_ref()
-                    .context(tr!(common.no_editable_map))?,
-                &self.gesture.region.cells,
-                layers,
-            )?
-        } else {
-            self.gesture
-                .region
-                .clipboard
+        clip.records
+            .retain(|(_, r)| clip.layers.includes(&r.section));
+        if !clip.layers.overlays {
+            for cell in &mut clip.cells {
+                cell.overlay = None;
+            }
+        }
+        Ok(clip)
+    }
+    fn paste_region(&mut self, scene: &MapScene, at: Cell, moving: bool) -> Result<()> {
+        let clip = self.transfer_clipboard(
+            self.session
+                .document
                 .as_ref()
-                .context(tr!(editing.copy_region_first))?
-                .as_ref()
-                .clone()
-        };
-        clip.layers.cell_tags &= self.task_labels;
+                .context(tr!(common.no_editable_map))?,
+            moving,
+        )?;
         let result = transfer::paste(
             self.session
                 .document
@@ -595,27 +611,19 @@ impl Editor {
         }
         self.publish_region_options(layers, custom, op);
     }
-    fn make_preview(&self, scene: &MapScene, at: Cell) -> Result<PreviewGeometry> {
+    fn make_preview(&self, scene: &MapScene, at: Cell) -> Result<Preview> {
         let doc = self.session.document.as_ref().context(tr!(common.no_map))?;
         if matches!(self.tool, Tool::Paste | Tool::RegionMove) {
-            let mut clip = if self.tool == Tool::RegionMove {
-                Clipboard::capture(
-                    doc,
-                    &self.gesture.region.cells,
-                    self.region_operation_layers(),
-                )?
-            } else {
-                self.gesture
-                    .region
-                    .clipboard
-                    .as_ref()
-                    .context(tr!(editing.copy_region_first))?
-                    .as_ref()
-                    .clone()
-            };
-            clip.layers.cell_tags &= self.task_labels;
+            let clip = self.transfer_clipboard(doc, self.tool == Tool::RegionMove)?;
+            if self.tool == Tool::RegionMove && at == clip.origin {
+                // The selection outline and the original markers are already visible.
+                return Ok(Preview::default());
+            }
             let plan = clip.plan(doc, at)?;
-            let records: Vec<_> = plan.records.iter().map(|(_, r)| r.clone()).collect();
+            let mut records: Vec<_> = plan.records.into_iter().map(|(_, r)| r).collect();
+            if self.tool == Tool::Paste {
+                doc.number_copied_waypoints(&mut records)?;
+            }
             let ground = plan
                 .cells
                 .iter()
@@ -627,18 +635,23 @@ impl Editor {
                 BTreeSet::new()
             };
             placement::validate(doc, scene, &records, &ignored, self.allow_overlap, &ground)?;
-            let mut cells: Vec<_> = plan
-                .cells
-                .iter()
-                .map(|c| {
-                    (
-                        c.at,
-                        c.terrain
-                            .unwrap_or_else(|| terrain_tools::value(doc, scene, c.at))
-                            .level,
-                    )
-                })
-                .collect();
+            let mut cells = Vec::with_capacity(plan.cells.len());
+            let mut cell_tags = Vec::new();
+            for c in &plan.cells {
+                let level = c
+                    .terrain
+                    .unwrap_or_else(|| terrain_tools::value(doc, scene, c.at))
+                    .level;
+                cells.push((c.at, level));
+                if plan.cell_tags
+                    && let Some(tag) = &c.cell_tag
+                {
+                    cell_tags.push((
+                        object_markers::cell_center(c.at, level),
+                        String::from_utf8_lossy(tag).into_owned(),
+                    ));
+                }
+            }
             for r in &records {
                 for at in placement::footprint(scene, r)? {
                     cells.push((
@@ -695,11 +708,20 @@ impl Editor {
                     .copied()
                     .unwrap_or_else(|| doc.overlay(at).0)
             };
+            let mut waypoints = BTreeMap::new();
             let records = records
                 .into_iter()
                 .filter_map(|record| {
                     let at = record.cell()?;
                     let ground = terrain_at(at)?;
+                    if record.section == "Waypoints" {
+                        let group = waypoints.entry(at).or_insert_with(|| PreviewWaypoints {
+                            origin: object_markers::cell_center(at, ground.level),
+                            numbers: Vec::new(),
+                        });
+                        group.numbers.push((record.key, false));
+                        return None;
+                    }
                     let world_z = terrain_tools::preview_region_object_world_z(
                         scene,
                         at,
@@ -708,6 +730,10 @@ impl Editor {
                         overlay_at,
                     );
                     Some(PreviewRecord {
+                        binding: self
+                            .task_labels
+                            .then(|| MarkerIcon::binding(&record))
+                            .flatten(),
                         record,
                         at,
                         ground,
@@ -716,34 +742,24 @@ impl Editor {
                     })
                 })
                 .collect();
-            return Ok((cells, records, ground.into_iter().collect()));
+            if !waypoints.is_empty() {
+                self.classify_preview_waypoints(&mut waypoints);
+            }
+            return Ok(Preview {
+                cells,
+                records,
+                ground: ground.into_iter().collect(),
+                waypoints,
+                cell_tags,
+                ..Default::default()
+            });
         }
         let (record, ignored) = if self.tool == Tool::Place {
-            let value = if self.section == "Terrain" {
-                self.type_id.clone()
-            } else if self.section == "Smudge" {
-                format!("{},{},{},0", self.type_id, at[0], at[1])
-            } else if self.section == "Infantry" {
-                format!(
-                    "{},{},256,{},{},{},Guard,0,None,0,-1,0,1,1",
-                    self.owner, self.type_id, at[0], at[1], self.infantry_subcell
-                )
-            } else {
-                format!(
-                    "{},{},256,{},{},0,Guard,None,0,-1,0,-1,1,1",
-                    self.owner, self.type_id, at[0], at[1]
-                )
-            };
-            (
-                Record {
-                    section: self.section.clone(),
-                    key: (u32::from(at[1]) * 1000 + u32::from(at[0])).to_string(),
-                    value: value.into_bytes(),
-                    coordinate_radix: 1000,
-                    derelict: false,
-                },
-                BTreeSet::new(),
-            )
+            let mut record = doc.object_template(&self.section, at, &self.owner, &self.type_id)?;
+            if self.section == "Infantry" {
+                record = record.patched(&[(5, self.infantry_subcell.to_string())])?;
+            }
+            (record, BTreeSet::new())
         } else {
             let id = self.selected.context(tr!(editing.select_object_first))?;
             let record = self
@@ -784,17 +800,36 @@ impl Editor {
             terrain_at,
             overlay_at,
         );
-        Ok((
+        Ok(Preview {
             cells,
-            vec![PreviewRecord {
+            records: vec![PreviewRecord {
+                binding: (self.task_labels && self.layers[1])
+                    .then(|| MarkerIcon::binding(&record))
+                    .flatten(),
                 record,
                 at,
                 ground: terrain_at(at),
                 overlay: overlay_at(at),
                 world_z,
             }],
-            Vec::new(),
-        ))
+            ..Default::default()
+        })
+    }
+    fn classify_preview_waypoints(&self, groups: &mut BTreeMap<Cell, PreviewWaypoints>) {
+        // A copied batch may fill the last slot of an extended MaxPlayers range.
+        let incoming = groups
+            .values()
+            .flat_map(|g| g.numbers.iter())
+            .filter_map(|(key, _)| PlayerSlots::slot(key));
+        let starts = self.marker_cache.player_slots.including(incoming);
+        for group in groups.values_mut() {
+            group
+                .numbers
+                .sort_by_key(|(key, _)| key.parse::<u32>().unwrap_or(u32::MAX));
+            for (key, start) in &mut group.numbers {
+                *start = PlayerSlots::slot(key).is_some_and(|n| starts.contains(&n));
+            }
+        }
     }
     pub fn region_preview(
         &mut self,
@@ -804,31 +839,70 @@ impl Editor {
         camera: &crate::camera::MapCamera,
         at: Option<Cell>,
     ) {
+        self.draw_region_preview(painter, scene, &mut MarkerLabels::new(rect), camera, at);
+    }
+    /// Reuse the canvas layout so the moving number avoids existing labels.
+    pub fn draw_region_preview(
+        &mut self,
+        painter: &egui::Painter,
+        scene: &MapScene,
+        labels: &mut MarkerLabels,
+        camera: &crate::camera::MapCamera,
+        at: Option<Cell>,
+    ) {
+        let rect = labels.viewport;
         self.object_brush_preview(painter, rect, camera);
-        if self.gesture.object_brush.active() {
+        if self.gesture.object_brush.active() || self.over_move_pickup(at) {
             return;
         }
         let Some(doc) = self.session.document.as_ref() else {
             return;
         };
         let world = camera.world_rect(rect);
-        let outline = |cell: Cell, level: u8, color: Color32| {
-            let (x, y) = vera20k_core::map::terrain::iso_to_screen(cell[0], cell[1], level);
-            let center = rect.min + (egui::pos2(x + 30., y + 15.) - world.min) * camera.zoom;
+        let project = |cell: Cell| {
+            let level = terrain_tools::value(doc, scene, cell).level;
+            rect.min + (object_markers::cell_center(cell, level) - world.min) * camera.zoom
+        };
+        let outline = |labels: &mut MarkerLabels, cell: Cell, level: u8, color: Color32| {
+            let center =
+                rect.min + (object_markers::cell_center(cell, level) - world.min) * camera.zoom;
             if !rect.expand(50.).contains(center) {
                 return;
             }
             let points = [[0., -15.], [30., 0.], [0., 15.], [-30., 0.]]
                 .map(|[x, y]| center + egui::vec2(x, y) * camera.zoom);
-            painter.add(egui::Shape::convex_polygon(
-                points.to_vec(),
-                color.gamma_multiply(0.12),
-                egui::Stroke::new(1., color),
-            ));
+            labels.guide(
+                painter,
+                egui::Shape::convex_polygon(
+                    points.to_vec(),
+                    color.gamma_multiply(0.12),
+                    egui::Stroke::new(1., color),
+                ),
+            );
         };
+        if self.tool == Tool::Waypoint
+            && let Some(at) = at
+        {
+            // Placement keeps the tool and number active after the click.
+            let existing = self.marker_cache.waypoint(self.waypoint);
+            if self.layers[2] && existing.is_some_and(|m| m.cell == at) {
+                return;
+            }
+            let number = self.waypoint.to_string();
+            let start = PlayerSlots::slot(&number)
+                .is_some_and(|n| self.marker_cache.player_slots.including([n]).contains(&n));
+            let color = if MapDocument::validate_waypoint(self.waypoint, at).is_ok() {
+                Color32::from_rgb(90, 225, 170)
+            } else {
+                Color32::LIGHT_RED
+            };
+            object_markers::waypoint_preview(painter, labels, project(at), &number, start, color);
+            return;
+        }
         if matches!(self.tool, Tool::Region | Tool::RegionMove) {
             for &cell in &self.gesture.region.cells {
                 outline(
+                    labels,
                     cell,
                     terrain_tools::value(doc, scene, cell).level,
                     Color32::from_rgb(90, 190, 255),
@@ -865,30 +939,13 @@ impl Editor {
             .is_none_or(|p| p.key != key)
         {
             self.gesture.region.preview = Some(match self.make_preview(scene, at) {
-                Ok((cells, records, ground)) => Preview {
-                    key,
-                    cells,
-                    records,
-                    ground,
-                    error: None,
-                },
+                Ok(preview) => Preview { key, ..preview },
                 Err(e) => {
                     // Keep a red spatial outline even if one destination is invalid.
                     let cells = if matches!(self.tool, Tool::Paste | Tool::RegionMove) {
-                        let clip = if self.tool == Tool::RegionMove {
-                            Clipboard::capture(
-                                doc,
-                                &self.gesture.region.cells,
-                                self.gesture
-                                    .region
-                                    .layers
-                                    .visible(self.layers)
-                                    .with_cell_tags_visible(self.task_labels),
-                            )
-                            .ok()
-                        } else {
-                            self.gesture.region.clipboard.as_deref().cloned()
-                        };
+                        let clip = self
+                            .transfer_clipboard(doc, self.tool == Tool::RegionMove)
+                            .ok();
                         clip.map(|clip| {
                             clip.cells
                                 .iter()
@@ -933,9 +990,8 @@ impl Editor {
                     Preview {
                         key,
                         cells,
-                        records: Vec::new(),
-                        ground: Vec::new(),
                         error: Some(e.to_string()),
+                        ..Default::default()
                     }
                 }
             });
@@ -951,19 +1007,24 @@ impl Editor {
             && let Some(record) = self.selected.and_then(|id| self.records.get(&id))
             && let Some(origin) = record.cell()
         {
-            let project = |cell: Cell| {
-                let level = terrain_tools::value(doc, scene, cell).level;
-                let (x, y) = vera20k_core::map::terrain::iso_to_screen(cell[0], cell[1], level);
-                rect.min + (egui::pos2(x + 30., y + 15.) - world.min) * camera.zoom
-            };
+            if origin == at {
+                return;
+            }
             let target = project(at);
-            painter.line_segment([project(origin), target], egui::Stroke::new(1.5, color));
+            labels.leader(painter, project(origin), target, color);
             if record.section == "Waypoints" {
-                painter.text(
-                    target + egui::vec2(10., -18.),
-                    egui::Align2::LEFT_BOTTOM,
-                    record.type_id(),
-                    egui::FontId::proportional(12.),
+                let start = record
+                    .key
+                    .parse()
+                    .ok()
+                    .and_then(|n| self.marker_cache.waypoint(n))
+                    .is_some_and(|m| m.player_start && Some(m.id) == self.selected);
+                object_markers::waypoint_preview(
+                    painter,
+                    labels,
+                    target,
+                    &record.key,
+                    start,
                     color,
                 );
             }
@@ -1024,41 +1085,121 @@ impl Editor {
             }
         }
         for &(cell, level) in &preview.cells {
-            outline(cell, level, color);
+            outline(labels, cell, level, color);
         }
+        let screen = |origin: egui::Pos2| rect.min + (origin - world.min) * camera.zoom;
+        for origin in preview
+            .waypoints
+            .values()
+            .map(|g| g.origin)
+            .chain(preview.cell_tags.iter().map(|(origin, _)| *origin))
+            .chain(
+                preview
+                    .records
+                    .iter()
+                    .filter(|g| g.binding.is_some())
+                    .map(|g| object_markers::cell_center(g.at, g.ground.level)),
+            )
+        {
+            let center = screen(origin);
+            if rect.contains(center) {
+                labels.reserve(egui::Rect::from_center_size(center, egui::Vec2::splat(12.)));
+            }
+        }
+        let mut missing = BTreeMap::new();
+        let mut bindings = Vec::new();
+        let moving = matches!(self.tool, Tool::Move | Tool::RegionMove);
         for ghost in &preview.records {
             let r = &ghost.record;
             let at = ghost.at;
-            let Some(appearance) =
-                scene.object_sprite_for_record_terrain(r, ghost.ground, ghost.overlay)
-            else {
+            if r.section == "Waypoints" {
+                // A single waypoint move is painted with its guide above.
                 continue;
-            };
-            let facing = r
-                .fields()
-                .get(if r.section == "Infantry" { 7 } else { 5 })
-                .and_then(|f| f.parse().ok())
-                .unwrap_or(0);
-            let image = appearance.image_at(facing, at);
-            let point = ra2_map_scene::visual::object_anchor(r, appearance, ghost.world_z);
-            let position = ra2_map_scene::visual::sprite_position(point, image);
-            let target = egui::Rect::from_min_size(
-                rect.min + (position - world.min) * camera.zoom,
-                egui::vec2(image.info.width as f32, image.info.height as f32) * camera.zoom,
-            );
-            if target.intersects(rect) {
-                let texture = editing_ui::map_sprite_texture(
-                    &mut self.ui_state.map_sprites,
-                    painter.ctx(),
-                    image,
-                );
-                painter.image(
-                    texture,
-                    target,
-                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                    Color32::from_white_alpha(160),
-                );
             }
+            let sprite = if let Some(appearance) =
+                scene.object_sprite_for_record_terrain(r, ghost.ground, ghost.overlay)
+            {
+                let facing = r
+                    .fields()
+                    .get(if r.section == "Infantry" { 7 } else { 5 })
+                    .and_then(|f| f.parse().ok())
+                    .unwrap_or(0);
+                let image = appearance.image_at(facing, at);
+                let point = ra2_map_scene::visual::object_anchor(r, appearance, ghost.world_z);
+                let position = ra2_map_scene::visual::sprite_position(point, image);
+                let target = egui::Rect::from_min_size(
+                    screen(position),
+                    egui::vec2(image.info.width as f32, image.info.height as f32) * camera.zoom,
+                );
+                if target.intersects(rect) {
+                    let texture = editing_ui::map_sprite_texture(
+                        &mut self.ui_state.map_sprites,
+                        painter.ctx(),
+                        image,
+                    );
+                    painter.image(
+                        texture,
+                        target,
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                        Color32::from_white_alpha(160),
+                    );
+                }
+                Some(target)
+            } else {
+                let origin = screen(object_markers::cell_center(at, ghost.ground.level));
+                if rect.contains(origin) {
+                    missing.entry(at).or_insert((origin, 0_usize)).1 += 1;
+                }
+                None
+            };
+            if let Some((subject, tag)) = &ghost.binding {
+                let origin = screen(object_markers::cell_center(at, ghost.ground.level));
+                // A copy gets its own key when inserted. Only moves retain the source key.
+                let number = moving.then_some(r.key.as_str());
+                bindings.push((origin, sprite, *subject, number, tag));
+            }
+        }
+        for (cell, (origin, count)) in missing {
+            for index in 0..count {
+                let preferred = if count > 1 || preview.waypoints.contains_key(&cell) {
+                    let slot = index as f32 - (count as f32 - 1.) * 0.5;
+                    origin + egui::vec2(slot * 14., 14.)
+                } else {
+                    origin
+                };
+                let handle = labels.place_handle(origin, preferred);
+                if handle != origin {
+                    labels.guide(
+                        painter,
+                        egui::Shape::line_segment([origin, handle], egui::Stroke::new(1., color)),
+                    );
+                }
+                object_markers::preview_handle(painter, handle, camera.zoom, color);
+            }
+        }
+        let mut numbers = Vec::new();
+        for group in preview.waypoints.values() {
+            let at = screen(group.origin);
+            if !rect.contains(at) {
+                continue;
+            }
+            numbers.clear();
+            numbers.extend(group.numbers.iter().map(|(n, start)| (n.as_str(), *start)));
+            object_markers::waypoint_group_preview(painter, labels, at, &numbers, color);
+        }
+        for (origin, tag) in &preview.cell_tags {
+            object_markers::preview_tag(
+                painter,
+                labels,
+                screen(*origin),
+                None,
+                MarkerIcon::Cell,
+                None,
+                tag,
+            );
+        }
+        for (at, sprite, subject, number, tag) in bindings {
+            object_markers::preview_tag(painter, labels, at, sprite, subject, number, tag);
         }
     }
 }

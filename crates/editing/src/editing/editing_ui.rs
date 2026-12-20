@@ -602,20 +602,17 @@ impl Editor {
                         .color(theme::MUTED)
                         .size(11.),
                 );
-                let entries: Vec<_> = self
-                    .records
-                    .iter()
-                    .filter(|(_, r)| r.section == "Waypoints" && r.cell().is_some())
-                    .map(|(&id, r)| (id, r.key.clone(), r.cell().unwrap()))
-                    .collect();
+                let count = self.marker_cache.waypoint_count();
                 egui::ScrollArea::vertical()
                     .id_salt("waypoint-palette")
                     // Keep the catalog reachable by the outer sidebar scroll,
                     // even when the tool parameters use the available height.
                     .max_height((ui.clip_rect().bottom() - ui.cursor().top() - 12.).max(90.))
-                    .show_rows(ui, 28., entries.len(), |ui, rows| {
+                    .show_rows(ui, 28., count, |ui, rows| {
                         for index in rows {
-                            let (id, key, cell) = &entries[index];
+                            let marker = self.marker_cache.waypoint_at_row(index);
+                            let (id, cell) = (marker.id, marker.cell);
+                            let key = &self.records[&id].key;
                             if ui
                                 .add_sized(
                                     [ui.available_width(), 28.],
@@ -626,12 +623,12 @@ impl Editor {
                                             arg0 = cell[0],
                                             arg1 = cell[1]
                                         ),
-                                        self.selected == Some(*id),
+                                        self.selected == Some(id),
                                     ),
                                 )
                                 .clicked()
                             {
-                                self.select_from_canvas(Some(*id));
+                                self.select_from_canvas(Some(id));
                                 self.tool = Tool::Select;
                             }
                         }
@@ -965,7 +962,7 @@ impl Editor {
         }
     }
 }
-fn category(section: Option<&str>) -> &str {
+pub(super) fn category(section: Option<&str>) -> &str {
     match section {
         None => tr!(common.all),
         Some("Structures") => tr!(common.buildings),

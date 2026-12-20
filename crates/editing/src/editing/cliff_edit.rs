@@ -976,11 +976,12 @@ impl Editor {
         &mut self,
         painter: &egui::Painter,
         scene: &MapScene,
-        rect: egui::Rect,
+        labels: &mut MarkerLabels,
         camera: &crate::camera::MapCamera,
         at: Cell,
         replaces_terrain: bool,
     ) {
+        let rect = labels.viewport;
         let Some(doc) = self.session.document.as_ref() else {
             return;
         };
@@ -1026,9 +1027,8 @@ impl Editor {
                     brush_guide(cell, valid_color);
                 }
             }
-            painter.text(
-                rect.left_top() + egui::vec2(12., 12.),
-                egui::Align2::LEFT_TOP,
+            labels.terrain_hint(
+                painter,
                 if self.gesture.picking_height {
                     tr!(terrain.click_cliff_ground_cell_pick_height)
                 } else if self.two_point_cut_selected() {
@@ -1042,7 +1042,6 @@ impl Editor {
                 } else {
                     crate::i18n::text(self.terrain_mode.name())
                 },
-                egui::FontId::proportional(13.),
                 Color32::LIGHT_GREEN,
             );
             return;
@@ -1057,11 +1056,9 @@ impl Editor {
         {
             let surface = cell_center(at, terrain_tools::value(doc, scene, at).level);
             painter.circle_filled(surface, 3., valid_color);
-            painter.text(
-                rect.left_top() + egui::vec2(12., 12.),
-                egui::Align2::LEFT_TOP,
+            labels.terrain_hint(
+                painter,
                 tr!(terrain.move_pointer_so_line_crosses_cliff),
-                egui::FontId::proportional(13.),
                 Color32::LIGHT_GREEN,
             );
             return;
@@ -1332,34 +1329,6 @@ impl Editor {
                         }
                     }
                 }
-                if let Some(preview) = &self.gesture.plateau.preview {
-                    for record in &preview.bridge_repair_huts {
-                        let Some(at) = record.cell() else { continue };
-                        let level = plan
-                            .edits
-                            .get(&at)
-                            .copied()
-                            .unwrap_or_else(|| terrain_tools::value(doc, scene, at))
-                            .level;
-                        let center = cell_center(at, level);
-                        if rect.expand(12. * camera.zoom).contains(center) {
-                            let radius = (5. * camera.zoom).max(2.);
-                            painter.circle_filled(center, radius, Color32::from_rgb(34, 88, 72));
-                            painter.circle_stroke(
-                                center,
-                                radius,
-                                egui::Stroke::new(1., valid_color),
-                            );
-                            painter.text(
-                                center,
-                                egui::Align2::CENTER_CENTER,
-                                tr!(terrain.r),
-                                egui::FontId::proportional((9. * camera.zoom).max(7.)),
-                                Color32::WHITE,
-                            );
-                        }
-                    }
-                }
                 let g = self.gesture.plateau.gesture.as_ref().unwrap();
                 let heights = if g.mode == TerrainMode::CliffHeightRepair {
                     tr!(
@@ -1406,10 +1375,9 @@ impl Editor {
                         arg1 = plan.base + 4
                     )
                 };
-                painter.text(
-                    rect.left_top() + egui::vec2(12., 12.),
-                    egui::Align2::LEFT_TOP,
-                    error
+                labels.terrain_hint(
+                    painter,
+                    &error
                         .as_ref()
                         .map(|e| {
                             if road_draft {
@@ -1446,13 +1414,48 @@ impl Editor {
                                 )
                             }
                         }),
-                    egui::FontId::proportional(13.),
                     if error.is_some() {
                         Color32::LIGHT_RED
                     } else {
                         Color32::LIGHT_GREEN
                     },
                 );
+                if let Some(preview) = &self.gesture.plateau.preview
+                    && !preview.bridge_repair_huts.is_empty()
+                {
+                    // Reserve both bridgeheads (and their mirrors) before placing captions.
+                    let mut anchors = Vec::new();
+                    for record in &preview.bridge_repair_huts {
+                        let Some(at) = record.cell() else { continue };
+                        let level = plan
+                            .edits
+                            .get(&at)
+                            .copied()
+                            .unwrap_or_else(|| terrain_tools::value(doc, scene, at))
+                            .level;
+                        let center = cell_center(at, level);
+                        if rect.contains(center) {
+                            let anchor =
+                                egui::Rect::from_center_size(center, egui::Vec2::splat(12.));
+                            labels.reserve(anchor);
+                            anchors.push(anchor);
+                        }
+                    }
+                    for anchor in anchors {
+                        let center = anchor.center();
+                        if let Some(bounds) = labels.place(anchor, egui::vec2(32., 22.), false) {
+                            labels.leader(painter, center, bounds.center(), valid_color);
+                            MarkerLabels::caption(
+                                painter,
+                                bounds,
+                                egui::Align2::CENTER_CENTER,
+                                tr!(terrain.r),
+                                valid_color,
+                            );
+                        }
+                        object_markers::preview_handle(painter, center, 1., valid_color);
+                    }
+                }
             }
             None => {
                 let g = self.gesture.plateau.gesture.as_ref().unwrap();
@@ -1485,17 +1488,15 @@ impl Editor {
                         }
                     }
                 }
-                painter.text(
-                    rect.left_top() + egui::vec2(12., 12.),
-                    egui::Align2::LEFT_TOP,
-                    error.unwrap_or_else(|| {
+                labels.terrain_hint(
+                    painter,
+                    &error.unwrap_or_else(|| {
                         if starting_road {
                             tr!(terrain.click_drag_add_road_segments_enter).into()
                         } else {
                             tr!(terrain.cannot_generate_preview).into()
                         }
                     }),
-                    egui::FontId::proportional(13.),
                     guide_color,
                 );
             }
