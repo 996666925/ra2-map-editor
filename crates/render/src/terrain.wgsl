@@ -21,13 +21,17 @@ struct TerrainPixel { @location(0) color:vec4<f32>, @builtin(frag_depth) depth:f
     out.depth=f32(word)/65535.;return out;
 }
 @group(1) @binding(0) var rendered: texture_2d<f32>;
+@group(1) @binding(1) var<uniform> crop: vec4<i32>;
 struct QuadVertex { @builtin(position) position:vec4<f32>, @location(0) uv:vec2<f32> }
 @vertex fn quad_vertex(@builtin(vertex_index) v:u32)->QuadVertex {
     var out:QuadVertex;let p=corners[v];out.position=vec4(p.x*2.-1.,1.-p.y*2.,0.,1.);out.uv=p;return out;
 }
 fn linear(c:vec3<f32>)->vec3<f32> {return select(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),c>vec3(0.04045));}
 @fragment fn quad_pixel(input:QuadVertex)->@location(0) vec4<f32> {
-    let size=textureDimensions(rendered);let pos=min(vec2<u32>(input.uv*vec2<f32>(size)),size-vec2<u32>(1));
-    let color=textureLoad(rendered,vec2<i32>(pos),0);
+    let size=vec2<i32>(textureDimensions(rendered));
+    let extent=select(size,crop.zw,crop.z>0);
+    let pos=crop.xy+min(vec2<i32>(input.uv*vec2<f32>(extent)),extent-vec2<i32>(1));
+    var color=vec4(11.,15.,20.,255.)/255.;
+    if all(pos>=vec2<i32>(0)) && all(pos<size) {color=textureLoad(rendered,pos,0);}
     if TARGET_SRGB {return vec4(linear(color.rgb),color.a);}return color;
 }

@@ -1030,14 +1030,9 @@ impl Editor {
             }
         }
         if preview.error.is_none() && !preview.ground.is_empty() {
-            let raw: HashMap<_, _> = scene
-                .catalog
-                .raw_tiles
-                .iter()
-                .map(|(&tile, &raw)| (raw, tile))
-                .collect();
+            terrain_ui::sync_palette(&mut self.ui_state, scene);
             for &(at, v) in &preview.ground {
-                let Some(&tile_id) = raw.get(&v.tile) else {
+                let Some(&tile_id) = scene.palette.raw_ids.get(&v.tile) else {
                     continue;
                 };
                 let key = vera20k_core::map::theater::TileKey {

@@ -56,12 +56,42 @@ impl VisibilityIndex {
         }
         node
     }
+    pub fn intersects(&self, viewport: Rect) -> bool {
+        self.nodes
+            .first()
+            .is_some_and(|root| root.bounds.intersects(viewport))
+    }
+    pub fn bounds(&self) -> Option<Rect> {
+        self.nodes.first().map(|node| node.bounds)
+    }
     pub fn visible(&self, viewport: Rect) -> Vec<u32> {
-        let mut ids = Vec::new();
-        if !self.nodes.is_empty() {
-            self.query(0, viewport, &mut ids);
+        let Some(root) = self.nodes.first() else {
+            return Vec::new();
+        };
+        if viewport.contains_rect(root.bounds) {
+            return (0..self.entries.len() as u32).collect();
         }
-        ids.sort_unstable();
+        let mut ids = Vec::new();
+        self.query(0, viewport, &mut ids);
+        // A zoomed-out pan can return most of a large map in spatial order.
+        // Each draw occurs exactly once, so a bit per draw restores painter
+        // order in linear time. Keep sparse queries independent of map size.
+        let words = self.entries.len().div_ceil(64);
+        if ids.len() < 1024 || ids.len() < words {
+            ids.sort_unstable();
+        } else {
+            let mut bits = vec![0u64; words];
+            for &id in &ids {
+                bits[id as usize / 64] |= 1 << (id % 64);
+            }
+            ids.clear();
+            for (word, mut mask) in bits.into_iter().enumerate() {
+                while mask != 0 {
+                    ids.push(word as u32 * 64 + mask.trailing_zeros());
+                    mask &= mask - 1;
+                }
+            }
+        }
         ids
     }
     fn query(&self, node: usize, viewport: Rect, ids: &mut Vec<u32>) {

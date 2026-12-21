@@ -14,7 +14,7 @@
     "files_playtesting": "Files and playtesting",
     "losing_window_focus_cancels_unfinished": "Losing window focus cancels unfinished strokes; completed changes are kept",
     "map_tool_shortcuts_pause_editing_text": "Map tool shortcuts pause while editing text, opening menus, or using settings windows",
-    "middle_right_drag_space_left_drag": "Right-drag, middle-drag, or Space + left-drag to move the map with the pointer. At the canvas edge, the pointer wraps to the opposite side so you can keep dragging.",
+    "middle_right_drag_space_left_drag": "Drag with the right or middle mouse button, or hold Space and drag with the left button. The pointer stays where you started. Release the mouse button to stop panning.",
     "object_properties_mission_parameters": "Object properties, mission parameters, and lighting apply after input; undo restores changes",
     "right_click_action_menu_right_drag": "When idle, right-click for the action menu or right-drag to pan.",
     "scroll_zoom_around_pointer_home_fit": "Scroll: zoom around pointer; Home: fit map; 1: native pixel scale",

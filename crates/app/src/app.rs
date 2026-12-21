@@ -126,6 +126,7 @@ pub struct EditorApp {
     agent_surface: agent::Surface,
     ctx: egui::Context,
     map: crate::map_view::MapView,
+    pan_capture: crate::map_view::PanCapture,
     show_map: bool,
     workspace: crate::workspace::Workspace,
     browser: crate::asset_preview::Browser,
@@ -227,6 +228,12 @@ impl EditorApp {
             agent_surface: agent::Surface::default(),
             ctx: cc.egui_ctx.clone(),
             map: crate::map_view::MapView::new(cc.egui_ctx.clone(), gpu.clone(), editor_data)?,
+            // Scripted smoke gestures should never grab the user's mouse.
+            pan_capture: crate::map_view::PanCapture::new(if smoke_mode {
+                None
+            } else {
+                cc.winit_window()
+            }),
             show_map,
             workspace: crate::workspace::Workspace::restore(if !smoke_mode {
                 cc.storage
@@ -385,9 +392,13 @@ impl EditorApp {
 }
 
 impl eframe::App for EditorApp {
+    fn output_hook(&mut self, _: &egui::Context, _: &mut egui::FullOutput) {
+        if !self.show_map || !self.map.pan_active() {
+            self.pan_capture.release();
+        }
+    }
+
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        #[cfg(not(feature = "smoke-test"))]
-        let _ = (ctx, raw_input);
         #[cfg(feature = "smoke-test")]
         {
             if let Some(audio) = self
@@ -426,6 +437,11 @@ impl eframe::App for EditorApp {
             if self.smoke.preview_building.is_some() {
                 self.browser.smoke_building_input(ctx, raw_input);
             }
+        }
+        if self.show_map {
+            self.map.pan_input(&mut self.pan_capture, ctx, raw_input);
+        } else {
+            self.pan_capture.release();
         }
     }
 

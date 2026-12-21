@@ -208,12 +208,8 @@ fn terrain_refresh_reuses_atlas_and_only_uploads_changed_instance_chunks() {
     assert_eq!(render(&fallback_gpu), incremental_pixels);
 }
 
-#[test]
-#[ignore = "requires a GPU adapter; uses synthetic assets only"]
-fn framework_digit_magnification_matches_cpu_coverage() {
-    let (device, queue) = gpu_device();
-    let fixture = ra2_map_assets::test_support::Fixture::new();
-    // Full-size clear diamond so the real generated 36 label is present.
+// The default 4x2 test tile can disappear entirely at overview scales.
+fn full_size_clear_tile(fixture: &ra2_map_assets::test_support::Fixture) {
     let mut tmp: Vec<u8> = [1u32, 1, 60, 30, 20]
         .into_iter()
         .flat_map(u32::to_le_bytes)
@@ -221,6 +217,14 @@ fn framework_digit_magnification_matches_cpu_coverage() {
     tmp.resize(20 + 52, 0);
     tmp.resize(20 + 52 + 900, 1);
     std::fs::write(fixture.0.join("clear01.tem"), tmp).unwrap();
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; uses synthetic assets only"]
+fn framework_digit_magnification_matches_cpu_coverage() {
+    let (device, queue) = gpu_device();
+    let fixture = ra2_map_assets::test_support::Fixture::new();
+    full_size_clear_tile(&fixture);
     let mut install = fixture.install();
     install.catalog = ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
     let scene = ra2_map_scene::map::load_scene_bytes(
@@ -802,4 +806,297 @@ fn lamp_and_mip_sampling_matches_cpu_across_zoom_levels() {
             .unwrap();
         assert!(error <= 2, "zoom {zoom}, max error {error}");
     }
+}
+
+fn pan_scene(side: u16) -> MapScene {
+    use ra2_map_document::{document::MapDocument, new_map::NewMapOptions, source::SourceMap};
+    let fixture = ra2_map_assets::test_support::Fixture::with_shp_turret();
+    full_size_clear_tile(&fixture);
+    let mut install = fixture.install();
+    install.catalog = ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
+    let bytes = NewMapOptions {
+        width: side,
+        height: side,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let (source, _) = SourceMap::parse("pan.map".into(), "test".into(), bytes).unwrap();
+    let mut doc = MapDocument::new(source.edit_base.unwrap());
+    doc.add_record("Structures", [side, side], "Neutral", "GUN")
+        .unwrap();
+    doc.commit("place building");
+    ra2_map_scene::map::load_scene_bytes(
+        &mut install,
+        "pan.map",
+        "test".into(),
+        doc.snapshot().bytes().unwrap(),
+        std::time::Instant::now(),
+    )
+    .unwrap()
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; uses synthetic assets only"]
+fn dense_pan_reuses_draws_without_changing_pixels() {
+    let (device, queue) = gpu_device();
+    let scene = pan_scene(96);
+    let gpu = TerrainGpu::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &scene,
+        &mut None,
+    )
+    .unwrap();
+    let size = [900, 600];
+    let target = gpu.target(&device, size);
+    // Move the building into view and compare each pan to a new, tightly
+    // culled target, including a layer change and a jump out of the map.
+    let render = |target: &Target, rect, options| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        gpu.world
+            .render(&mut encoder, &queue, target, rect, options);
+        queue.submit([encoder.finish()]);
+        target.read_region(&device, &queue, [0, 0], size).unwrap()
+    };
+    let mut reuses = target.viewport_stats().visibility_reuses;
+    for (offset, objects, reuse) in [
+        (1500., true, false),
+        (1420., true, false),
+        (1300.5, true, true),
+        (1240., false, false),
+        (1190., true, false),
+        (-30., true, false),
+        (-35., true, true),
+        (10000., true, false),
+        (0., true, false),
+    ] {
+        let rect = egui::Rect::from_center_size(
+            scene.bounds.center() + egui::vec2(offset + 0.137, 0.137),
+            egui::vec2(2700., 1800.),
+        );
+        let options = ViewOptions {
+            objects,
+            ..Default::default()
+        };
+        let actual = render(&target, rect, options);
+        let fresh = render(&gpu.target(&device, size), rect, options);
+        assert!(actual == fresh, "pan offset={offset}, objects={objects}");
+        reuses += usize::from(reuse);
+        assert_eq!(target.viewport_stats().visibility_reuses, reuses);
+    }
+    // Sparse views should keep tight culling even on consecutive small moves.
+    for dx in [0., 10., 20.] {
+        let rect = egui::Rect::from_center_size(
+            scene.bounds.center() + egui::vec2(dx, 0.),
+            egui::vec2(900., 600.),
+        );
+        render(&target, rect, ViewOptions::default());
+        assert_eq!(target.viewport_stats().visibility_reuses, reuses);
+    }
+}
+
+fn composite(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    framebuffer: &Target,
+    draw: &Draw,
+) -> Vec<u8> {
+    use egui_wgpu::CallbackTrait;
+    let size = framebuffer.size;
+    let viewport =
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32));
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut resources = egui_wgpu::CallbackResources::default();
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: size,
+        pixels_per_point: 1.,
+    };
+    draw.prepare(device, queue, &screen, &mut encoder, &mut resources);
+    {
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &framebuffer.color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Default::default(),
+                })],
+                ..Default::default()
+            })
+            .forget_lifetime();
+        draw.paint(
+            egui::PaintCallbackInfo {
+                viewport,
+                clip_rect: viewport,
+                pixels_per_point: 1.,
+                screen_size_px: size,
+            },
+            &mut pass,
+            &resources,
+        );
+    }
+    queue.submit([encoder.finish()]);
+    framebuffer
+        .read_region(device, queue, [0, 0], size)
+        .unwrap()
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; uses synthetic assets only"]
+fn fractional_zoom_pan_preserves_the_exact_camera() {
+    let (device, queue) = gpu_device();
+    let scene = pan_scene(96);
+    let gpu = TerrainGpu::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &scene,
+        &mut None,
+    )
+    .unwrap();
+    let size = [1698, 1000];
+    let framebuffer = gpu.target(&device, size);
+    let target = gpu.target(&device, size);
+    // 70% at 1.75 pixels per point. Reverse direction across fractional pixel
+    // boundaries, then stay still and toggle a layer at the same position.
+    let extent = egui::vec2(size[0] as f32, size[1] as f32) / 0.70;
+    let mut renders = 0;
+    let mut hits = 0;
+    for (step, objects, changed) in [
+        (0., true, true),
+        (1., true, true),
+        (-1., true, true),
+        (-1., true, false),
+        (-1., false, true),
+        (1., true, true),
+    ] {
+        let center = scene.bounds.center() + egui::vec2(86., 39.) * (step / 0.4);
+        let world = egui::Rect::from_center_size(center, extent);
+        let options = ViewOptions {
+            objects,
+            ..Default::default()
+        };
+        let draw = gpu.pan_draw(&device, target.clone(), world, options);
+        assert!(draw.crop.is_none());
+        assert_eq!(draw.world, world);
+        let actual = composite(&device, &queue, &framebuffer, &draw);
+        renders += usize::from(changed);
+        hits += usize::from(!changed);
+        assert_eq!(target.viewport_stats().scene_renders, renders);
+        assert_eq!(target.viewport_stats().cache_hits, hits);
+        let reference = Draw {
+            gpu: gpu.clone(),
+            target: gpu.target(&device, size),
+            world,
+            options,
+            preview: None,
+            transparent: false,
+            crop: None,
+        };
+        let expected = composite(&device, &queue, &framebuffer, &reference);
+        assert!(actual == expected, "step={step}, objects={objects}");
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; uses synthetic assets only"]
+fn zoomed_out_pan_composites_the_cached_projection_without_repainting() {
+    let (device, queue) = gpu_device();
+    let scene = pan_scene(200);
+    let gpu = TerrainGpu::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &scene,
+        &mut None,
+    )
+    .unwrap();
+    let size = [768, 384];
+    let extent = egui::vec2(768., 384.);
+    let framebuffer = gpu.target(&device, size);
+    let fresh = gpu.target(&device, size);
+    let target = gpu.target(&device, size);
+    let render = |draw: &Draw| composite(&device, &queue, &framebuffer, draw);
+    let normal = |target: &Arc<Target>, world, options| Draw {
+        gpu: gpu.clone(),
+        target: target.clone(),
+        world,
+        options,
+        preview: None,
+        transparent: false,
+        crop: None,
+    };
+    // Both the fitted viewport and a view that needs a larger projection.
+    let pan = |world, options| {
+        let draw = gpu.pan_draw(&device, target.clone(), world, options);
+        assert!(draw.crop.is_some(), "dense view");
+        draw
+    };
+    for pixel in [16., 14., 15.] {
+        let center = scene.bounds.center() + egui::vec2(0.25, 0.25);
+        let rect = egui::Rect::from_center_size(center, extent * pixel);
+        let options = ViewOptions::default();
+        let initial = render(&normal(&target, rect, options));
+        let mut renders = None;
+        for [x, y] in [[53., -26.], [-87., 19.], [920., 0.], [0., 0.]] {
+            let world = rect.translate(egui::vec2(x, y) * pixel);
+            let draw = pan(world, options);
+            assert_eq!(Arc::ptr_eq(&draw.target, &target), pixel == 16.);
+            let actual = render(&draw);
+            let expected = render(&normal(&fresh, world, options));
+            assert!(actual == expected, "pixel={pixel} offset={x},{y}");
+            let n = draw.target.viewport_stats().scene_renders;
+            assert_eq!(*renders.get_or_insert(n), n);
+        }
+        let layers = ViewOptions {
+            objects: false,
+            ..options
+        };
+        let draw = pan(rect, layers);
+        assert!(render(&draw) == render(&normal(&fresh, rect, layers)));
+        assert_eq!(
+            draw.target.viewport_stats().scene_renders,
+            renders.unwrap() + 1
+        );
+        // Release with a fractional offset. The original viewport must no
+        // longer sample a cropped image and must use the exact camera again.
+        // Include a map edge so that even a uniform test tile changes pixels.
+        let moved = rect.translate(egui::vec2(128. * pixel + 10.3, 3.));
+        let _ = render(&pan(moved, options));
+        assert!(render(&normal(&target, rect, options)) == initial);
+        let _ = render(&pan(moved, options));
+        let released = render(&normal(&target, moved, options));
+        assert!(released == render(&normal(&fresh, moved, options)));
+        assert!(released != initial, "pixel={pixel}");
+        if pixel == 14. {
+            // A new drag after a fractional release must keep the allocation
+            // while sampling on the new pixel grid, including at map edges.
+            let shifted = rect.translate(egui::vec2(5.5, 3.));
+            let _ = render(&normal(&target, shifted, options));
+            let next = shifted.translate(egui::vec2(82., -16.) * pixel);
+            let resumed = pan(next, options);
+            assert!(Arc::ptr_eq(&draw.target, &resumed.target));
+            assert!(render(&resumed) == render(&normal(&fresh, next, options)));
+        }
+        assert!(
+            gpu.pan_draw(
+                &device,
+                target.clone(),
+                egui::Rect::from_center_size(center, extent),
+                options
+            )
+            .crop
+            .is_none()
+        );
+    }
+    let native = egui::Rect::from_center_size(scene.bounds.center(), extent);
+    let options = ViewOptions::default();
+    let _ = render(&normal(&target, native, options));
+    assert!(
+        gpu.pan_draw(&device, target, native, options)
+            .crop
+            .is_none()
+    );
 }

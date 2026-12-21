@@ -16,19 +16,50 @@ struct FrameKey {
 #[derive(Clone, Copy, Default, serde::Serialize)]
 pub struct ViewportStats {
     pub total_instances: usize,
+    /// Submitted instances, including the narrow margin retained while panning.
     pub visible_instances: usize,
     pub draw_calls: usize,
     pub scene_renders: usize,
     pub cache_hits: usize,
+    pub visibility_reuses: usize,
 }
 #[derive(Default)]
 pub(crate) struct WorldCache {
     key: Option<FrameKey>,
+    selection: Option<DrawList>,
     pub stats: ViewportStats,
 }
+struct DrawList {
+    coverage: egui::Rect,
+    visible: Vec<u32>,
+    commands: Vec<Command>,
+    preview_count: usize,
+}
 impl WorldCache {
+    pub(crate) fn opaque_view(&self) -> Option<egui::Rect> {
+        self.key
+            .filter(|key| !key.transparent && key.preview.is_none())
+            .map(|key| key.rect)
+    }
+
     pub fn invalidate(&mut self) {
         self.key = None;
+        self.selection = None;
+    }
+
+    fn dense_pan(&self, key: FrameKey) -> bool {
+        // Native-scale views typically submit only 1–2k tiles. For those a
+        // fresh tight query costs less than processing a border on the GPU.
+        const MIN_INSTANCES: usize = 4096;
+        self.stats.visible_instances >= MIN_INSTANCES
+            && self.key.is_some_and(|last| {
+                key.preview.is_none()
+                    && last.preview.is_none()
+                    && last.flags == key.flags
+                    && last.transparent == key.transparent
+                    // Extents can differ by a few ulps after moving the camera.
+                    && (last.rect.size() - key.rect.size()).abs().max_elem() < 0.01
+            })
     }
 }
 #[derive(Clone, Copy)]
@@ -158,6 +189,66 @@ impl Instance {
             tint: [r, g, b, if s.framework.is_empty() { 0. } else { 1. }],
         }
     }
+}
+
+fn scene_instances(
+    scene: &VisualScene,
+    placements: &[(usize, [u32; 2])],
+) -> (Vec<Instance>, Vec<Batch>) {
+    let mut instances = Vec::with_capacity(scene.draws.len());
+    let mut batches = Vec::with_capacity(scene.draws.len());
+    for d in &scene.draws {
+        let (page, atlas) = placements[d.surface];
+        instances.push(Instance::new(scene, d, atlas));
+        batches.push(Batch {
+            page,
+            pipeline: if d.layer == 0 {
+                0
+            } else if d.writes {
+                1
+            } else {
+                2
+            },
+            layer: d.layer | (u32::from(scene.surfaces[d.surface].blend) << 8),
+        });
+    }
+    (instances, batches)
+}
+
+fn visibility_index(instances: &[Instance]) -> VisibilityIndex {
+    VisibilityIndex::new(
+        instances
+            .iter()
+            .map(|i| egui::Rect::from_min_size(i.position.into(), i.size.into())),
+    )
+}
+
+/// A packed draw needs the preceding color under its entire footprint.
+/// Round outwards so a partially covered edge pixel is never omitted.
+fn packed_region(
+    instance: &Instance,
+    rect: egui::Rect,
+    size: [u32; 2],
+) -> Option<(wgpu::Origin3d, wgpu::Extent3d)> {
+    let pixels = egui::vec2(size[0] as f32, size[1] as f32);
+    let project = |p: egui::Pos2| (p - rect.min) / rect.size() * pixels;
+    let position = egui::Pos2::from(instance.position);
+    let min = project(position).floor().max(egui::Vec2::ZERO);
+    let max = project(position + egui::Vec2::from(instance.size)).ceil();
+    let (x, y) = (min.x as u32, min.y as u32);
+    let right = (max.x as u32).min(size[0]);
+    let bottom = (max.y as u32).min(size[1]);
+    if right <= x || bottom <= y {
+        return None;
+    }
+    Some((
+        wgpu::Origin3d { x, y, z: 0 },
+        wgpu::Extent3d {
+            width: right - x,
+            height: bottom - y,
+            depth_or_array_layers: 1,
+        },
+    ))
 }
 
 #[derive(Clone)]
@@ -293,6 +384,10 @@ impl TerrainPreviewGpu {
 }
 
 impl WorldGpu {
+    pub(crate) fn bounds(&self) -> Option<egui::Rect> {
+        self.visibility.bounds()
+    }
+
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -477,30 +572,8 @@ impl WorldGpu {
                 ),
             });
         }
-        let mut instances = Vec::new();
-        let mut batches = Vec::new();
-        for d in &scene.draws {
-            let (page, atlas) = placements[d.surface];
-            let s = &scene.surfaces[d.surface];
-            instances.push(Instance::new(scene, d, atlas));
-            let pipe = if d.layer == 0 {
-                0
-            } else if d.writes {
-                1
-            } else {
-                2
-            };
-            batches.push(Batch {
-                page,
-                pipeline: pipe,
-                layer: d.layer | (u32::from(s.blend) << 8),
-            });
-        }
-        let visibility = VisibilityIndex::new(
-            instances
-                .iter()
-                .map(|i| egui::Rect::from_min_size(i.position.into(), i.size.into())),
-        );
+        let (instances, batches) = scene_instances(scene, &placements);
+        let visibility = visibility_index(&instances);
         let gpu_instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Static scene instances"),
             contents: if instances.is_empty() {
@@ -565,23 +638,7 @@ impl WorldGpu {
             );
             pages.extend(extra.pages);
         }
-        let mut next = Vec::with_capacity(scene.draws.len());
-        let mut batches = Vec::with_capacity(scene.draws.len());
-        for d in &scene.draws {
-            let (page, atlas) = placements[d.surface];
-            next.push(Instance::new(scene, d, atlas));
-            batches.push(Batch {
-                page,
-                pipeline: if d.layer == 0 {
-                    0
-                } else if d.writes {
-                    1
-                } else {
-                    2
-                },
-                layer: d.layer | (u32::from(scene.surfaces[d.surface].blend) << 8),
-            });
-        }
+        let (next, batches) = scene_instances(scene, &placements);
         let stride = std::mem::size_of::<Instance>();
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Replacement scene instances"),
@@ -618,10 +675,7 @@ impl WorldGpu {
         // together without overwriting a dirty upload or the previous scene.
         queue.submit([encoder.finish()]);
         Some(Self {
-            visibility: VisibilityIndex::new(
-                next.iter()
-                    .map(|i| egui::Rect::from_min_size(i.position.into(), i.size.into())),
-            ),
+            visibility: visibility_index(&next),
             cpu_instances: next,
             lamps: LampTexture::upload(device, queue, scene, Some(&self.lamps)),
             uploaded_bytes,
@@ -649,6 +703,10 @@ impl WorldGpu {
         visible: &wgpu::Buffer,
         destination: &wgpu::Texture,
     ) -> Vec<wgpu::BindGroup> {
+        if self.pages.is_empty() {
+            return Vec::new();
+        }
+        let destination_view = destination.create_view(&Default::default());
         self.pages
             .iter()
             .map(|p| {
@@ -694,9 +752,7 @@ impl WorldGpu {
                         },
                         wgpu::BindGroupEntry {
                             binding: 7,
-                            resource: wgpu::BindingResource::TextureView(
-                                &destination.create_view(&Default::default()),
-                            ),
+                            resource: wgpu::BindingResource::TextureView(&destination_view),
                         },
                         wgpu::BindGroupEntry {
                             binding: 9,
@@ -770,6 +826,55 @@ impl WorldGpu {
             cache.stats.cache_hits += 1;
             return;
         }
+        // A pan changes the projection, but not painter order or the scene's
+        // buffers. On consecutive moves keep a small border for the next few
+        // frames. The GPU clips it to the exact viewport. Zoom changes and
+        // preview replacements start with an exact query again.
+        let pan = cache.dense_pan(key) && self.visibility.intersects(rect);
+        if pan
+            && cache
+                .selection
+                .as_ref()
+                .is_some_and(|list| list.coverage.contains_rect(rect))
+        {
+            cache.stats.visibility_reuses += 1;
+        } else {
+            let coverage = if pan {
+                rect.expand2(rect.size() * 0.125)
+            } else {
+                rect
+            };
+            cache.selection = Some(self.prepare_draws(queue, target, coverage, options, preview));
+        }
+        queue.write_buffer(
+            &target.uniform,
+            0,
+            bytemuck::bytes_of(&View {
+                origin: rect.min.into(),
+                extent: rect.size().into(),
+                flags: key.flags,
+            }),
+        );
+        let list = cache.selection.as_ref().unwrap();
+        let draw_count = self.encode_draws(encoder, target, rect, transparent, preview, list);
+        // Only packed commands are skipped and each contains one instance.
+        let skipped = list.commands.len() - draw_count;
+        let visible_count = list.visible.len() + list.preview_count - skipped;
+        cache.key = Some(key);
+        cache.stats.total_instances = self.batches.len();
+        cache.stats.visible_instances = visible_count;
+        cache.stats.draw_calls = draw_count;
+        cache.stats.scene_renders += 1;
+    }
+
+    fn prepare_draws(
+        &self,
+        queue: &wgpu::Queue,
+        target: &super::terrain_gpu::Target,
+        rect: egui::Rect,
+        options: ViewOptions,
+        preview: Option<&TerrainPreviewGpu>,
+    ) -> DrawList {
         let mut visible = self.visibility.visible(rect);
         visible.retain(|&id| match self.batches[id as usize].layer & 255 {
             0 => preview.is_none_or(|p| p.replaced.binary_search(&id).is_err()),
@@ -798,77 +903,68 @@ impl WorldGpu {
             // resident. Keep painter order for shadows and non-writing bodies.
             queue.write_buffer(&target.world_visible, 0, bytemuck::cast_slice(&visible));
         }
-        queue.write_buffer(
-            &target.uniform,
-            0,
-            bytemuck::bytes_of(&View {
-                origin: rect.min.into(),
-                extent: rect.size().into(),
-                flags: key.flags,
-            }),
-        );
-        let color = target.color.create_view(&Default::default());
-        let depth = target.depth.create_view(&Default::default());
+        DrawList {
+            coverage: rect,
+            visible,
+            commands,
+            preview_count,
+        }
+    }
+
+    fn encode_draws(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &super::terrain_gpu::Target,
+        rect: egui::Rect,
+        transparent: bool,
+        preview: Option<&TerrainPreviewGpu>,
+        list: &DrawList,
+    ) -> usize {
+        let DrawList {
+            visible, commands, ..
+        } = list;
         let mut cursor = 0;
         let mut first = true;
+        let mut next_copy = None;
+        let mut draw_count = 0;
         loop {
             let start = cursor;
-            let packed = commands
-                .get(start)
-                .is_some_and(|command| command.batch.layer >= 256);
-            if packed && !first {
-                // A native translucent leaf reads the preceding framebuffer,
-                // including any earlier overlapping turret. Snapshot each such
-                // draw; ordinary opaque batches retain the single-pass path.
-                let instance =
-                    self.cpu_instances[visible[commands[start].range.start as usize] as usize];
-                let scale = egui::vec2(
-                    target.size[0] as f32 / rect.width(),
-                    target.size[1] as f32 / rect.height(),
+            if let Some((origin, size)) = next_copy.take() {
+                encoder.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        origin,
+                        ..target.color.as_image_copy()
+                    },
+                    wgpu::TexelCopyTextureInfo {
+                        origin,
+                        ..target.destination.as_image_copy()
+                    },
+                    size,
                 );
-                let position =
-                    (egui::pos2(instance.position[0], instance.position[1]) - rect.min) * scale;
-                let end = position + egui::vec2(instance.size[0], instance.size[1]) * scale;
-                let min = [
-                    position.x.floor().max(0.) as u32,
-                    position.y.floor().max(0.) as u32,
-                ];
-                let max = [
-                    (end.x.ceil().max(0.) as u32).min(target.size[0]),
-                    (end.y.ceil().max(0.) as u32).min(target.size[1]),
-                ];
-                if max[0] > min[0] && max[1] > min[1] {
-                    let origin = wgpu::Origin3d {
-                        x: min[0],
-                        y: min[1],
-                        z: 0,
-                    };
-                    encoder.copy_texture_to_texture(
-                        wgpu::TexelCopyTextureInfo {
-                            origin,
-                            ..target.color.as_image_copy()
-                        },
-                        wgpu::TexelCopyTextureInfo {
-                            origin,
-                            ..target.destination.as_image_copy()
-                        },
-                        wgpu::Extent3d {
-                            width: max[0] - min[0],
-                            height: max[1] - min[1],
-                            depth_or_array_layers: 1,
-                        },
-                    );
+                cursor += 1;
+            }
+            while cursor < commands.len() && commands[cursor].batch.layer < 256 {
+                cursor += 1;
+            }
+            let end = cursor;
+            // Look ahead before choosing the depth store op. The pan margin
+            // can contain packed draws entirely outside the actual viewport.
+            while let Some(command) = commands.get(cursor)
+                && command.batch.layer >= 256
+            {
+                let instance = &self.cpu_instances[visible[command.range.start as usize] as usize];
+                next_copy = packed_region(instance, rect, target.size);
+                if next_copy.is_some() {
+                    break;
                 }
                 cursor += 1;
-            } else if !packed {
-                while cursor < commands.len() && commands[cursor].batch.layer < 256 {
-                    cursor += 1;
-                }
             }
+            // The first pass clears even when all draws are clipped, or the
+            // very first visible draw needs to snapshot the background.
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Static scene shared depth pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &color,
+                    view: &target.color_view,
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
@@ -888,20 +984,26 @@ impl WorldGpu {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth,
+                    view: &target.depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: if first {
                             wgpu::LoadOp::Clear(1.)
                         } else {
                             wgpu::LoadOp::Load
                         },
-                        store: wgpu::StoreOp::Store,
+                        // Packed alpha draws need their predecessors' depth,
+                        // but the final composite only samples color.
+                        store: if cursor == commands.len() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
             });
-            for command in &commands[start..cursor] {
+            for command in &commands[start..end] {
                 pass.set_pipeline(&self.pipelines[command.batch.pipeline]);
                 let bindings = if command.preview {
                     &preview.unwrap().bindings
@@ -911,17 +1013,14 @@ impl WorldGpu {
                 pass.set_bind_group(0, &bindings[command.batch.page], &[]);
                 pass.draw(0..6, command.range.clone());
             }
+            draw_count += end - start;
             drop(pass);
             first = false;
             if cursor == commands.len() {
                 break;
             }
         }
-        cache.key = Some(key);
-        cache.stats.total_instances = self.batches.len();
-        cache.stats.visible_instances = visible.len() + preview_count;
-        cache.stats.draw_calls = commands.len();
-        cache.stats.scene_renders += 1;
+        draw_count
     }
 }
 
@@ -1036,6 +1135,26 @@ pub(crate) fn pipelines(device: &wgpu::Device) -> std::sync::Arc<[wgpu::RenderPi
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn packed_region_clips_the_pan_margin_but_keeps_partial_edge_pixels() {
+        let rect = egui::Rect::from_min_max(egui::pos2(-20., -8.), egui::pos2(20., 8.));
+        let region = |x, y| {
+            let instance = Instance {
+                position: [x, y],
+                size: [2., 2.],
+                ..bytemuck::Zeroable::zeroed()
+            };
+            packed_region(&instance, rect, [20, 8])
+                .map(|(p, size)| [p.x, p.y, size.width, size.height])
+        };
+        for (x, y) in [(-22., 0.), (20., 0.), (0., -10.), (0., 8.)] {
+            assert_eq!(region(x, y), None);
+        }
+        assert_eq!(region(-21., -9.), Some([0, 0, 1, 1]));
+        assert_eq!(region(19., 7.), Some([19, 7, 1, 1]));
+        assert_eq!(region(1., 1.), Some([10, 4, 2, 2]));
+    }
+
     #[test]
     fn visible_batches_keep_order_across_pages_and_depth_modes() {
         let batches = [

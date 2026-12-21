@@ -1,4 +1,20 @@
 #[test]
+fn indexed_sections_keep_physical_order_and_exact_names_across_repeated_headers() {
+    let raw = super::RawIni::parse(super::Arc::from(
+        b"orphan=1\n[Tubes]\n;skip=0\n0=first\n[IsoMapPack5]\n1=AA\n[tubes]\n0=lower\n[Tubes]\n0=last\n[Tubes]\n1=end"
+            .as_slice(),
+    ))
+    .unwrap();
+    let indices = |name: &str| raw.entries(name).map(|(i, _)| i).collect::<Vec<_>>();
+    assert_eq!(indices(""), [0]);
+    assert_eq!(indices("Tubes"), [3, 9, 11]);
+    assert_eq!(indices("tubes"), [7]);
+    assert_eq!(indices("IsoMapPack5"), [5]);
+    assert!(indices("TunnelReverse").is_empty());
+    assert_eq!(raw.value(9), b"last");
+}
+
+#[test]
 fn resource_selected_ares_dialect_survives_edits_history_and_structural_replacement() {
     let mut bytes = crate::new_map::NewMapOptions {
         title: "First".into(),

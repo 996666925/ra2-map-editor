@@ -357,6 +357,7 @@ impl Editor {
         self.gesture.reset_document();
         self.ui_state.textures.clear();
         self.ui_state.template_textures.clear();
+        self.ui_state.terrain_choices = Default::default();
         self.ui_state.terrain_group = None;
         self.template_level = None;
         self.cliff_repair_base = 0;

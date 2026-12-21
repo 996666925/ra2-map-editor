@@ -4,14 +4,35 @@ use crate::i18n::tr;
 use crate::ui_theme as theme;
 use egui::{RichText, TextureHandle};
 use ra2_map_assets::{catalog::TerrainBrush, terrain_library::TerrainCategory};
+use std::sync::Weak;
 use vera20k_core::map::theater::TileKey;
 
-fn sync_palette(state: &mut editing_ui::EditorUi, scene: &MapScene) {
-    let source = Arc::as_ptr(&scene.palette) as usize;
-    if state.terrain_palette != source {
+// The library and the template inspector can both be visible. Keep their
+// last results independently so neither evicts the other on each repaint.
+#[derive(Default)]
+pub(super) struct TerrainChoices {
+    palette: Weak<ra2_map_assets::catalog::TerrainPalette>,
+    brush_count: usize,
+    library: Option<(egui::Id, Arc<[usize]>)>,
+    siblings: Option<(u16, Vec<usize>)>,
+    fill: Option<FillChoices>,
+    cards: HashMap<usize, TerrainCard>,
+    framework_subtiles: HashMap<(u16, u8, u8), TextureHandle>,
+}
+
+pub(super) fn sync_palette(state: &mut editing_ui::EditorUi, scene: &MapScene) {
+    // Scene brushes are cloned from the immutable palette. A weak reference
+    // prevents address reuse after reloading resources without retaining them.
+    if state.terrain_choices.palette.as_ptr() != Arc::as_ptr(&scene.palette)
+        || state.terrain_choices.brush_count != scene.brushes.len()
+    {
         state.textures.clear();
         state.template_textures.clear();
-        state.terrain_palette = source;
+        state.terrain_choices = TerrainChoices {
+            palette: Arc::downgrade(&scene.palette),
+            brush_count: scene.brushes.len(),
+            ..Default::default()
+        };
     }
 }
 
@@ -22,25 +43,44 @@ pub(super) fn subtile_texture(
     key: TileKey,
 ) -> Option<TextureHandle> {
     sync_palette(state, scene);
-    let cache_key = (key.tile_id, key.sub_tile, key.variant);
-    if !state.textures.contains_key(&cache_key) {
-        let image = scene.palette.images.get(&key)?;
-        if state.textures.len() >= 192 {
-            state.textures.clear();
-        }
-        state.textures.insert(
-            cache_key,
-            ctx.load_texture(
-                format!("tile-{cache_key:?}"),
-                egui::ColorImage::from_rgba_unmultiplied(
-                    [image.info.width as usize, image.info.height as usize],
-                    &image.rgba,
-                ),
-                egui::TextureOptions::NEAREST,
-            ),
-        );
+    cached_subtile(state, ctx, scene, key, false)
+}
+
+fn cached_subtile(
+    state: &mut editing_ui::EditorUi,
+    ctx: &egui::Context,
+    scene: &MapScene,
+    key: TileKey,
+    framework: bool,
+) -> Option<TextureHandle> {
+    // A canvas preview can still request the original image while the
+    // terrain library displays framework thumbnails.
+    let (cache, images) = if framework {
+        (
+            &mut state.terrain_choices.framework_subtiles,
+            &scene.palette.framework_images,
+        )
+    } else {
+        (&mut state.textures, &scene.palette.images)
+    };
+    let id = (key.tile_id, key.sub_tile, key.variant);
+    if let Some(texture) = cache.get(&id) {
+        return Some(texture.clone());
     }
-    state.textures.get(&cache_key).cloned()
+    let image = images.get(&key)?;
+    if cache.len() >= 192 {
+        cache.clear();
+    }
+    let texture = ctx.load_texture(
+        format!("tile-{id:?}"),
+        egui::ColorImage::from_rgba_unmultiplied(
+            [image.info.width as usize, image.info.height as usize],
+            &image.rgba,
+        ),
+        egui::TextureOptions::NEAREST,
+    );
+    cache.insert(id, texture.clone());
+    Some(texture)
 }
 
 pub(super) fn template_texture(
@@ -149,17 +189,214 @@ pub(super) fn choices(
         .collect()
 }
 
-fn fill_choices(scene: &MapScene) -> Vec<usize> {
-    scene
-        .brushes
-        .iter()
-        .enumerate()
-        .filter_map(|(index, brush)| {
-            ra2_map_scene::fill_tools::material(scene, brush)
-                .is_ok()
-                .then_some(index)
+#[derive(Default)]
+struct FillChoices {
+    items: Vec<usize>,
+    groups: BTreeSet<u16>,
+}
+
+impl TerrainChoices {
+    fn fill(&mut self, scene: &MapScene) -> &FillChoices {
+        self.fill.get_or_insert_with(|| {
+            let mut fill = FillChoices::default();
+            for (i, brush) in scene.brushes.iter().enumerate() {
+                if ra2_map_scene::fill_tools::material(scene, brush).is_ok() {
+                    fill.items.push(i);
+                    if let Some(group) = scene.palette.groups.get(&brush.key.tile_id) {
+                        fill.groups.insert(group.id);
+                    }
+                }
+            }
+            fill
         })
-        .collect()
+    }
+
+    fn siblings(&mut self, scene: &MapScene, group: u16) -> &[usize] {
+        if self.siblings.as_ref().is_some_and(|(id, _)| *id != group) {
+            self.siblings = None;
+        }
+        &self
+            .siblings
+            .get_or_insert_with(|| (group, choices(scene, None, Some(group), false, false, "")))
+            .1
+    }
+}
+
+impl editing_ui::EditorUi {
+    pub(super) fn terrain_matches(
+        &mut self,
+        scene: &MapScene,
+        filling: bool,
+    ) -> (Arc<[usize]>, bool) {
+        sync_palette(self, scene);
+        let filter = self.filters[0].trim().to_ascii_lowercase();
+        let category = self.terrain_category;
+        let group = self.terrain_group;
+        let subtiles = self.terrain_subtiles && !filling;
+        let query = egui::Id::unique((
+            "terrain-library-query",
+            crate::i18n::selected_language().code(),
+            &filter,
+            category.map(|c| c as u8),
+            group,
+            subtiles,
+            self.terrain_variants,
+            filling,
+        ));
+        let cache = &mut self.terrain_choices;
+        if let Some((previous, items)) = &cache.library
+            && *previous == query
+        {
+            return (items.clone(), false);
+        }
+        let items: Arc<[usize]> = if filling {
+            cache
+                .fill(scene)
+                .items
+                .iter()
+                .copied()
+                .filter(|&i| matches_brush(scene, &scene.brushes[i], category, group, &filter))
+                .collect()
+        } else {
+            choices(
+                scene,
+                category,
+                group,
+                subtiles,
+                self.terrain_variants,
+                &filter,
+            )
+            .into()
+        };
+        // A new query may change language, card format and placement hints.
+        // Populate only cards encountered as the user scrolls this result.
+        cache.cards.clear();
+        cache.library = Some((query, items.clone()));
+        (items, true)
+    }
+
+    fn terrain_card(&mut self, scene: &MapScene, index: usize, filling: bool) -> &TerrainCard {
+        self.terrain_choices.cards.entry(index).or_insert_with(|| {
+            TerrainCard::new(
+                scene,
+                index,
+                self.terrain_subtiles && !filling,
+                self.terrain_variants,
+                filling,
+            )
+        })
+    }
+}
+
+struct TerrainCard {
+    title: String,
+    accessible_name: String,
+    caption: String,
+    hint: String,
+}
+
+impl TerrainCard {
+    fn new(scene: &MapScene, index: usize, subtiles: bool, variants: bool, filling: bool) -> Self {
+        let brush = &scene.brushes[index];
+        let key = brush.key;
+        let brush_label = crate::labels::terrain_brush(&brush.label);
+        let accessible_name = tr!(
+            terrain.terrain_tile_id_name,
+            id = format!("{}:{}:v{}", key.tile_id, key.sub_tile, key.variant),
+            name = brush_label
+        );
+        let mut label = if subtiles {
+            format!("{}:{}", key.tile_id, key.sub_tile)
+        } else {
+            format!("#{}", key.tile_id)
+        };
+        if !filling && variants {
+            label.push_str(&format!(" v{}", key.variant));
+        }
+        if let Some(group) = scene.palette.groups.get(&key.tile_id) {
+            label.push_str(" · ");
+            label.push_str(&crate::labels::terrain(&group.name));
+        }
+        let t = scene.palette.templates.get(&(key.tile_id, key.variant));
+        let hint = format!(
+            "{}\n{}\n{}",
+            brush_label,
+            t.map(|t| tr!(
+                terrain.valid_subtiles,
+                arg0 = t.width,
+                arg1 = t.height,
+                arg2 = t.cells.iter().flatten().count()
+            ))
+            .unwrap_or_default(),
+            if filling {
+                tr!(terrain.click_select_fill_material_keep_fill)
+            } else if subtiles {
+                tr!(terrain.click_use_subtile_brush)
+            } else {
+                tr!(terrain.click_place_full_terrain_adjust_templates)
+            }
+        );
+
+        Self {
+            title: brush_label.into_owned(),
+            accessible_name,
+            caption: label,
+            hint,
+        }
+    }
+
+    fn paint(
+        &self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        texture: Option<TextureHandle>,
+        selected: bool,
+    ) {
+        let p = ui.painter().with_clip_rect(rect);
+        let image_rect = egui::Rect::from_min_max(
+            rect.min + egui::vec2(4., 4.),
+            rect.max - egui::vec2(4., 22.),
+        );
+        p.rect_filled(image_rect, 0, theme::BACKGROUND);
+        if let Some(texture) = texture {
+            let size = texture.resolution_vec2();
+            let factor = (image_rect.width() / size.x)
+                .min(image_rect.height() / size.y)
+                .min(2.);
+            p.image(
+                texture.id(),
+                egui::Rect::from_center_size(image_rect.center(), size * factor),
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                Color32::WHITE,
+            );
+        }
+        // Paint last so edge-filling thumbnails cannot hide selection.
+        if selected {
+            p.rect_stroke(
+                image_rect,
+                0,
+                egui::Stroke::new(1., theme::ACCENT),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let caption_color = if selected {
+            theme::ACCENT
+        } else {
+            theme::MUTED
+        };
+        let mut caption = egui::text::LayoutJob::simple(
+            self.caption.clone(),
+            egui::FontId::proportional(11.),
+            caption_color,
+            (rect.width() - 8.).max(0.),
+        );
+        caption.wrap.max_rows = 1;
+        caption.wrap.break_anywhere = true;
+        let galley = p.layout_job(caption);
+        let pos =
+            rect.center_bottom() - egui::vec2(galley.size().x / 2., 10. + galley.size().y / 2.);
+        p.galley(pos, galley, caption_color);
+    }
 }
 
 impl Editor {
@@ -271,7 +508,7 @@ impl Editor {
         self.framework = enabled;
         if self.ui_state.framework != enabled {
             self.ui_state.framework = enabled;
-            self.ui_state.textures.clear();
+            // Only template previews share cache keys between display modes.
             self.ui_state.template_textures.clear();
         }
     }
@@ -336,256 +573,18 @@ impl Editor {
         sync_palette(&mut self.ui_state, scene);
         self.set_framework(self.framework);
         let filling = self.terrain_mode == TerrainMode::Fill && self.tool == Tool::Terrain;
-        let fill_items = filling.then(|| fill_choices(scene));
-        let fill_groups: BTreeSet<_> = fill_items
-            .iter()
-            .flatten()
-            .filter_map(|&i| {
-                scene
-                    .palette
-                    .groups
-                    .get(&scene.brushes[i].key.tile_id)
-                    .map(|g| g.id)
-            })
-            .collect();
-        let (matching, subtiles) = ui
+        let (matching, reset_scroll) = ui
             .horizontal(|ui| {
                 header(ui);
                 if !enabled {
                     ui.disable();
                 }
-                let filtered = !self.ui_state.filters[0].trim().is_empty()
-                    || self.ui_state.terrain_category.is_some()
-                    || self.ui_state.terrain_group.is_some();
-                let filter_label = if filtered {
-                    tr!(terrain.filtered)
-                } else {
-                    tr!(common.filter)
-                };
-                // Reserve the filter button before sizing the search field.
-                // Optional count/selection text yields first on narrow panes.
-                let filter_width = ui
-                    .painter()
-                    .layout_no_wrap(
-                        filter_label.into(),
-                        egui::TextStyle::Button.resolve(ui.style()),
-                        ui.visuals().text_color(),
-                    )
-                    .size()
-                    .x
-                    + ui.spacing().button_padding.x * 2.;
-                let search_width =
-                    (ui.available_width() - filter_width - ui.spacing().item_spacing.x * 2. - 4.)
-                        .clamp(24., 240.);
-                let can_clear_inline = search_width >= 90.;
-                let mut input = egui::TextEdit::singleline(&mut self.ui_state.filters[0])
-                    .align(egui::Align2::LEFT_CENTER)
-                    .hint_text(tr!(common.filter_name_id))
-                    .desired_width(search_width)
-                    .min_size(egui::vec2(0., ui.spacing().interact_size.y));
-                if can_clear_inline {
-                    input = input.margin(egui::Margin {
-                        left: 4,
-                        right: 30,
-                        top: 4,
-                        bottom: 4,
-                    });
-                }
-                let search = ui
-                    .add(input)
-                    .accessible_name(tr!(terrain.search_terrain_tiles))
-                    .on_hover_text(tr!(common.filter_name_id));
-                if can_clear_inline && !self.ui_state.filters[0].is_empty() {
-                    let clear_rect = egui::Rect::from_min_max(
-                        egui::pos2(search.rect.right() - 28., search.rect.top()),
-                        search.rect.right_bottom(),
-                    );
-                    if ui
-                        .put(clear_rect, egui::Button::new("×").frame(false))
-                        .on_hover_text(tr!(common.clear_search))
-                        .accessible_name(tr!(common.clear_search))
-                        .clicked()
-                    {
-                        self.ui_state.filters[0].clear();
-                        search.request_focus();
-                    }
-                }
-                let text = RichText::new(filter_label);
-                ui.menu_button(
-                    if filtered {
-                        text.color(theme::ACCENT)
-                    } else {
-                        text
-                    },
-                    |ui| {
-                        ui.set_min_width(220.);
-                        if ui
-                            .add_enabled(
-                                filtered,
-                                egui::Button::new(tr!(terrain.reset_terrain_filters)),
-                            )
-                            .clicked()
-                        {
-                            self.reset_terrain_filters();
-                        }
-                        ui.separator();
-                        egui::ComboBox::from_id_salt("terrain-category")
-                            .width(ui.available_width())
-                            .selected_text(
-                                self.ui_state
-                                    .terrain_category
-                                    .map_or(tr!(terrain.all_terrain), |category| {
-                                        crate::i18n::text(category.name())
-                                    }),
-                            )
-                            .show_ui(ui, |ui| {
-                                let old = self.ui_state.terrain_category;
-                                ui.selectable_value(
-                                    &mut self.ui_state.terrain_category,
-                                    None,
-                                    tr!(terrain.all_terrain),
-                                );
-                                for category in TerrainCategory::ALL {
-                                    if scene.palette.groups.values().any(|g| {
-                                        g.category == category
-                                            && (!filling || fill_groups.contains(&g.id))
-                                    }) {
-                                        ui.selectable_value(
-                                            &mut self.ui_state.terrain_category,
-                                            Some(category),
-                                            crate::i18n::text(category.name()),
-                                        );
-                                    }
-                                }
-                                if old != self.ui_state.terrain_category {
-                                    self.ui_state.terrain_group = None;
-                                }
-                            });
-                        let groups: BTreeMap<_, _> = scene
-                            .palette
-                            .groups
-                            .values()
-                            .filter(|g| !filling || fill_groups.contains(&g.id))
-                            .filter(|g| {
-                                self.ui_state
-                                    .terrain_category
-                                    .is_none_or(|c| c == g.category)
-                            })
-                            .map(|g| (g.id, g.name.as_str()))
-                            .collect();
-                        egui::ComboBox::from_id_salt("terrain-group")
-                            .width(ui.available_width())
-                            .selected_text(
-                                self.ui_state
-                                    .terrain_group
-                                    .and_then(|id| groups.get(&id))
-                                    .copied()
-                                    .map(crate::labels::terrain)
-                                    .unwrap_or_else(|| tr!(terrain.all_terrain_groups).into()),
-                            )
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.ui_state.terrain_group,
-                                    None,
-                                    tr!(terrain.all_terrain_groups),
-                                );
-                                for (id, name) in &groups {
-                                    ui.selectable_value(
-                                        &mut self.ui_state.terrain_group,
-                                        Some(*id),
-                                        format!("{} · #{id}", crate::labels::terrain(name)),
-                                    )
-                                    .on_hover_text(*name);
-                                }
-                            });
-                        ui.add_enabled_ui(!filling, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.selectable_value(
-                                    &mut self.ui_state.terrain_subtiles,
-                                    false,
-                                    tr!(terrain.full_terrain),
-                                );
-                                ui.selectable_value(
-                                    &mut self.ui_state.terrain_subtiles,
-                                    true,
-                                    tr!(common.subtile),
-                                );
-                                ui.checkbox(
-                                    &mut self.ui_state.terrain_variants,
-                                    tr!(terrain.variants),
-                                );
-                            });
-                        });
-                    },
-                )
-                .response
-                .on_hover_text(tr!(terrain.categories_template_options))
-                .accessible_name(tr!(terrain.categories_template_options));
-                let filter = self.ui_state.filters[0].trim().to_ascii_lowercase();
-                let subtiles = self.ui_state.terrain_subtiles && !filling;
-                let category = self.ui_state.terrain_category;
-                let group = self.ui_state.terrain_group;
-                let matching = if let Some(mut items) = fill_items {
-                    items.retain(|&index| {
-                        matches_brush(scene, &scene.brushes[index], category, group, &filter)
-                    });
-                    items
-                } else {
-                    choices(
-                        scene,
-                        category,
-                        group,
-                        subtiles,
-                        self.ui_state.terrain_variants,
-                        &filter,
-                    )
-                };
-                if ui.available_width() > 80. {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(tr!(
-                                terrain.item_count,
-                                arg0 = matching.len(),
-                                arg1 = if filling {
-                                    tr!(terrain.tileable_surfaces)
-                                } else if subtiles {
-                                    tr!(common.subtile)
-                                } else {
-                                    tr!(terrain.full_templates)
-                                }
-                            ))
-                            .small(),
-                        )
-                        .truncate(),
-                    );
-                }
-                if ui.available_width() > 80.
-                    && let Some(brush) = scene.brushes.get(self.brush)
-                {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(crate::labels::terrain_brush(&brush.label))
-                                .size(10.)
-                                .color(theme::MUTED),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(&brush.label);
-                }
-                (matching, subtiles)
+                self.terrain_search(ui, scene, filling);
+                let (matching, reset_scroll) = self.ui_state.terrain_matches(scene, filling);
+                self.terrain_summary(ui, scene, filling, matching.len());
+                (matching, reset_scroll)
             })
             .inner;
-        let query = egui::Id::unique((
-            "terrain-library-query",
-            self.ui_state.terrain_palette,
-            self.ui_state.filters[0].trim().to_ascii_lowercase(),
-            self.ui_state.terrain_category.map(|c| c as u8),
-            self.ui_state.terrain_group,
-            subtiles,
-            self.ui_state.terrain_variants,
-            filling,
-        ));
-        let reset_scroll = self.ui_state.terrain_query.replace(query) != Some(query);
         ui.add_enabled_ui(enabled, |ui| {
             if matching.is_empty() {
                 ui.label(tr!(terrain.no_matching_terrain_clear_search_select));
@@ -608,144 +607,276 @@ impl Editor {
                 for row in rows {
                     ui.horizontal(|ui| {
                         for &index in matching.iter().skip(row * columns).take(columns) {
-                            let brush = &scene.brushes[index];
-                            let key = brush.key;
-                            let selected = self.tool == Tool::Terrain
-                                && scene.brushes.get(self.brush).is_some_and(|b| {
-                                    if subtiles {
-                                        b.key == key
-                                    } else {
-                                        b.key.tile_id == key.tile_id && b.key.variant == key.variant
-                                    }
-                                });
-                            let texture = if subtiles {
-                                let cache_key = (key.tile_id, key.sub_tile, key.variant);
-                                if !self.ui_state.textures.contains_key(&cache_key)
-                                    && let Some(image) = if self.framework {
-                                        &scene.palette.framework_images
-                                    } else {
-                                        &scene.palette.images
-                                    }
-                                    .get(&key)
-                                {
-                                    if self.ui_state.textures.len() >= 192 {
-                                        self.ui_state.textures.clear();
-                                    }
-                                    self.ui_state.textures.insert(
-                                        cache_key,
-                                        ui.ctx().load_texture(
-                                            format!("tile-{cache_key:?}"),
-                                            egui::ColorImage::from_rgba_unmultiplied(
-                                                [
-                                                    image.info.width as usize,
-                                                    image.info.height as usize,
-                                                ],
-                                                &image.rgba,
-                                            ),
-                                            egui::TextureOptions::NEAREST,
-                                        ),
-                                    );
-                                }
-                                self.ui_state.textures.get(&cache_key).cloned()
-                            } else {
-                                template_texture(&mut self.ui_state, ui.ctx(), scene, key)
-                            };
-                            let response =
-                                ui.add_sized([width, 94.], egui::Button::selectable(selected, ""));
-                            let response = response.accessible_name(tr!(
-                                terrain.terrain_tile_id_name,
-                                id = format!("{}:{}:v{}", key.tile_id, key.sub_tile, key.variant),
-                                name = crate::labels::terrain_brush(&brush.label)
-                            ));
-                            let p = ui.painter().with_clip_rect(response.rect);
-                            let image_rect = egui::Rect::from_min_max(
-                                response.rect.min + egui::vec2(4., 4.),
-                                response.rect.max - egui::vec2(4., 22.),
-                            );
-                            p.rect_filled(image_rect, 0, theme::BACKGROUND);
-                            if let Some(texture) = texture {
-                                let size = texture.resolution_vec2();
-                                let factor = (image_rect.width() / size.x)
-                                    .min(image_rect.height() / size.y)
-                                    .min(2.);
-                                p.image(
-                                    texture.id(),
-                                    egui::Rect::from_center_size(
-                                        image_rect.center(),
-                                        size * factor,
-                                    ),
-                                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                                    Color32::WHITE,
-                                );
-                            }
-                            // Paint last so edge-filling thumbnails cannot hide selection.
-                            if selected {
-                                p.rect_stroke(
-                                    image_rect,
-                                    0,
-                                    egui::Stroke::new(1., theme::ACCENT),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-                            let mut label = if subtiles {
-                                format!("{}:{}", key.tile_id, key.sub_tile)
-                            } else {
-                                format!("#{}", key.tile_id)
-                            };
-                            if !filling && self.ui_state.terrain_variants {
-                                label.push_str(&format!(" v{}", key.variant));
-                            }
-                            if let Some(group) = scene.palette.groups.get(&key.tile_id) {
-                                label.push_str(" · ");
-                                label.push_str(&crate::labels::terrain(&group.name));
-                            }
-                            let caption_color = if selected {
-                                theme::ACCENT
-                            } else {
-                                theme::MUTED
-                            };
-                            let mut caption = egui::text::LayoutJob::simple(
-                                label,
-                                egui::FontId::proportional(11.),
-                                caption_color,
-                                (response.rect.width() - 8.).max(0.),
-                            );
-                            caption.wrap.max_rows = 1;
-                            caption.wrap.break_anywhere = true;
-                            let galley = p.layout_job(caption);
-                            let pos = response.rect.center_bottom()
-                                - egui::vec2(galley.size().x / 2., 10. + galley.size().y / 2.);
-                            p.galley(pos, galley, caption_color);
-                            let t = scene.palette.templates.get(&(key.tile_id, key.variant));
-                            let hint = format!(
-                                "{}\n{}\n{}",
-                                crate::labels::terrain_brush(&brush.label),
-                                t.map(|t| tr!(
-                                    terrain.valid_subtiles,
-                                    arg0 = t.width,
-                                    arg1 = t.height,
-                                    arg2 = t.cells.iter().flatten().count()
-                                ))
-                                .unwrap_or_default(),
-                                if filling {
-                                    tr!(terrain.click_select_fill_material_keep_fill)
-                                } else if subtiles {
-                                    tr!(terrain.click_use_subtile_brush)
-                                } else {
-                                    tr!(terrain.click_place_full_terrain_adjust_templates)
-                                }
-                            );
-                            if response.on_hover_text(hint).clicked()
-                                && let Err(error) =
-                                    self.select_prepared_terrain_material(scene, index, subtiles)
-                            {
-                                self.status = error.to_string();
-                            }
+                            self.terrain_button(ui, scene, index, width, filling);
                         }
                     });
                 }
             });
         });
+    }
+
+    fn terrain_search(&mut self, ui: &mut egui::Ui, scene: &MapScene, filling: bool) {
+        let filtered = !self.ui_state.filters[0].trim().is_empty()
+            || self.ui_state.terrain_category.is_some()
+            || self.ui_state.terrain_group.is_some();
+        let filter_label = if filtered {
+            tr!(terrain.filtered)
+        } else {
+            tr!(common.filter)
+        };
+        // Reserve the filter button before sizing the search field.
+        // Optional count/selection text yields first on narrow panes.
+        let filter_width = ui
+            .painter()
+            .layout_no_wrap(
+                filter_label.into(),
+                egui::TextStyle::Button.resolve(ui.style()),
+                ui.visuals().text_color(),
+            )
+            .size()
+            .x
+            + ui.spacing().button_padding.x * 2.;
+        let search_width =
+            (ui.available_width() - filter_width - ui.spacing().item_spacing.x * 2. - 4.)
+                .clamp(24., 240.);
+        let can_clear_inline = search_width >= 90.;
+        let mut input = egui::TextEdit::singleline(&mut self.ui_state.filters[0])
+            .align(egui::Align2::LEFT_CENTER)
+            .hint_text(tr!(common.filter_name_id))
+            .desired_width(search_width)
+            .min_size(egui::vec2(0., ui.spacing().interact_size.y));
+        if can_clear_inline {
+            input = input.margin(egui::Margin {
+                left: 4,
+                right: 30,
+                top: 4,
+                bottom: 4,
+            });
+        }
+        let search = ui
+            .add(input)
+            .accessible_name(tr!(terrain.search_terrain_tiles))
+            .on_hover_text(tr!(common.filter_name_id));
+        if can_clear_inline && !self.ui_state.filters[0].is_empty() {
+            let clear_rect = egui::Rect::from_min_max(
+                egui::pos2(search.rect.right() - 28., search.rect.top()),
+                search.rect.right_bottom(),
+            );
+            if ui
+                .put(clear_rect, egui::Button::new("×").frame(false))
+                .on_hover_text(tr!(common.clear_search))
+                .accessible_name(tr!(common.clear_search))
+                .clicked()
+            {
+                self.ui_state.filters[0].clear();
+                search.request_focus();
+            }
+        }
+        let text = RichText::new(filter_label);
+        ui.menu_button(
+            if filtered {
+                text.color(theme::ACCENT)
+            } else {
+                text
+            },
+            |ui| self.terrain_filter_menu(ui, scene, filtered, filling),
+        )
+        .response
+        .on_hover_text(tr!(terrain.categories_template_options))
+        .accessible_name(tr!(terrain.categories_template_options));
+    }
+
+    fn terrain_filter_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        scene: &MapScene,
+        filtered: bool,
+        filling: bool,
+    ) {
+        ui.set_min_width(220.);
+        if ui
+            .add_enabled(
+                filtered,
+                egui::Button::new(tr!(terrain.reset_terrain_filters)),
+            )
+            .clicked()
+        {
+            self.reset_terrain_filters();
+        }
+        ui.separator();
+        let fill_groups = if filling {
+            Some(&self.ui_state.terrain_choices.fill(scene).groups)
+        } else {
+            None
+        };
+        let allowed = |id| fill_groups.is_none_or(|groups| groups.contains(&id));
+        egui::ComboBox::from_id_salt("terrain-category")
+            .width(ui.available_width())
+            .selected_text(
+                self.ui_state
+                    .terrain_category
+                    .map_or(tr!(terrain.all_terrain), |category| {
+                        crate::i18n::text(category.name())
+                    }),
+            )
+            .show_ui(ui, |ui| {
+                let old = self.ui_state.terrain_category;
+                ui.selectable_value(
+                    &mut self.ui_state.terrain_category,
+                    None,
+                    tr!(terrain.all_terrain),
+                );
+                for category in TerrainCategory::ALL {
+                    if scene
+                        .palette
+                        .groups
+                        .values()
+                        .any(|g| g.category == category && allowed(g.id))
+                    {
+                        ui.selectable_value(
+                            &mut self.ui_state.terrain_category,
+                            Some(category),
+                            crate::i18n::text(category.name()),
+                        );
+                    }
+                }
+                if old != self.ui_state.terrain_category {
+                    self.ui_state.terrain_group = None;
+                }
+            });
+        let groups: BTreeMap<_, _> = scene
+            .palette
+            .groups
+            .values()
+            .filter(|g| allowed(g.id))
+            .filter(|g| {
+                self.ui_state
+                    .terrain_category
+                    .is_none_or(|c| c == g.category)
+            })
+            .map(|g| (g.id, g.name.as_str()))
+            .collect();
+        egui::ComboBox::from_id_salt("terrain-group")
+            .width(ui.available_width())
+            .selected_text(
+                self.ui_state
+                    .terrain_group
+                    .and_then(|id| groups.get(&id))
+                    .copied()
+                    .map(crate::labels::terrain)
+                    .unwrap_or_else(|| tr!(terrain.all_terrain_groups).into()),
+            )
+            .show_ui(ui, |ui| {
+                ui.selectable_value(
+                    &mut self.ui_state.terrain_group,
+                    None,
+                    tr!(terrain.all_terrain_groups),
+                );
+                for (id, name) in &groups {
+                    ui.selectable_value(
+                        &mut self.ui_state.terrain_group,
+                        Some(*id),
+                        format!("{} · #{id}", crate::labels::terrain(name)),
+                    )
+                    .on_hover_text(*name);
+                }
+            });
+        ui.add_enabled_ui(!filling, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(
+                    &mut self.ui_state.terrain_subtiles,
+                    false,
+                    tr!(terrain.full_terrain),
+                );
+                ui.selectable_value(
+                    &mut self.ui_state.terrain_subtiles,
+                    true,
+                    tr!(common.subtile),
+                );
+                ui.checkbox(&mut self.ui_state.terrain_variants, tr!(terrain.variants));
+            });
+        });
+    }
+
+    fn terrain_summary(
+        &mut self,
+        ui: &mut egui::Ui,
+        scene: &MapScene,
+        filling: bool,
+        count: usize,
+    ) {
+        let subtiles = self.ui_state.terrain_subtiles && !filling;
+        if ui.available_width() > 80. {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tr!(
+                        terrain.item_count,
+                        arg0 = count,
+                        arg1 = if filling {
+                            tr!(terrain.tileable_surfaces)
+                        } else if subtiles {
+                            tr!(common.subtile)
+                        } else {
+                            tr!(terrain.full_templates)
+                        }
+                    ))
+                    .small(),
+                )
+                .truncate(),
+            );
+        }
+        if ui.available_width() > 80.
+            && let Some(brush) = scene.brushes.get(self.brush)
+        {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&self.ui_state.terrain_card(scene, self.brush, filling).title)
+                        .size(10.)
+                        .color(theme::MUTED),
+                )
+                .truncate(),
+            )
+            .on_hover_text(&brush.label);
+        }
+    }
+
+    fn terrain_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        scene: &MapScene,
+        index: usize,
+        width: f32,
+        filling: bool,
+    ) {
+        let key = scene.brushes[index].key;
+        let subtiles = self.ui_state.terrain_subtiles && !filling;
+        let selected = self.tool == Tool::Terrain
+            && scene.brushes.get(self.brush).is_some_and(|b| {
+                b.key.tile_id == key.tile_id
+                    && b.key.variant == key.variant
+                    && (!subtiles || b.key.sub_tile == key.sub_tile)
+            });
+        let response = ui.add_sized([width, 94.], egui::Button::selectable(selected, ""));
+        // show_rows can include a clipped row. Keep widget IDs, accessibility
+        // and keyboard activation, but skip its uploads and text layout.
+        let visible = ui.is_rect_visible(response.rect);
+        let texture = if !visible {
+            None
+        } else if subtiles {
+            cached_subtile(&mut self.ui_state, ui.ctx(), scene, key, self.framework)
+        } else {
+            template_texture(&mut self.ui_state, ui.ctx(), scene, key)
+        };
+        let card = self.ui_state.terrain_card(scene, index, filling);
+        let response = response.accessible_name(&card.accessible_name);
+        if visible {
+            card.paint(ui, response.rect, texture, selected);
+        }
+        if response.on_hover_text(&card.hint).clicked()
+            && let Err(error) = self.select_prepared_terrain_material(scene, index, subtiles)
+        {
+            self.status = error.to_string();
+        }
     }
 
     pub(super) fn terrain_template_options(&mut self, ui: &mut egui::Ui, scene: &MapScene) {
@@ -761,7 +892,8 @@ impl Editor {
                 crate::labels::terrain(&group.name)
             ))
             .on_hover_text(&group.name);
-            let siblings = choices(scene, None, Some(group.id), false, false, "");
+            sync_palette(&mut self.ui_state, scene);
+            let siblings = self.ui_state.terrain_choices.siblings(scene, group.id);
             if let Some(pos) = siblings
                 .iter()
                 .position(|&i| scene.brushes[i].key.tile_id == brush.key.tile_id)
@@ -800,15 +932,13 @@ impl Editor {
                 arg2 = t.cells.iter().flatten().count()
             ),
         );
-        let heights: Vec<_> = t.cells.iter().flatten().map(|s| s.height).collect();
+        let mut heights = t.cells.iter().flatten().map(|s| s.height);
+        let first = heights.next().unwrap_or(0);
+        let (min, max) = heights.fold((first, first), |(min, max), h| (min.min(h), max.max(h)));
         theme::field(
             ui,
             tr!(terrain.relative_height),
-            tr!(
-                terrain.min_max,
-                min = heights.iter().min().unwrap_or(&0),
-                max = heights.iter().max().unwrap_or(&0)
-            ),
+            tr!(terrain.min_max, min = min, max = max),
         );
         let mut fixed = self.template_level.is_some();
         ui.small(tr!(editing.page_up_page_down_adjusts_placement));
@@ -899,5 +1029,80 @@ impl Editor {
         if group.is_some_and(|g| g.category == TerrainCategory::Bridge) {
             ui.small(tr!(terrain.places_terrain_templates_use_bridge_tool));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn framework_toggle_keeps_subtiles_separate_and_refreshes_templates() {
+        let scene = crate::test_support::terrain_scene();
+        let (mut editor, ctx, root) = crate::test_support::editor();
+        let key = scene.brushes[0].key;
+        let original = subtile_texture(&mut editor.ui_state, &ctx, &scene, key).unwrap();
+        let preview = template_texture(&mut editor.ui_state, &ctx, &scene, key).unwrap();
+
+        editor.set_framework(true);
+        let schematic = cached_subtile(&mut editor.ui_state, &ctx, &scene, key, true).unwrap();
+        assert_ne!(schematic.id(), original.id());
+        assert_eq!(
+            subtile_texture(&mut editor.ui_state, &ctx, &scene, key)
+                .unwrap()
+                .id(),
+            original.id()
+        );
+        assert_ne!(
+            template_texture(&mut editor.ui_state, &ctx, &scene, key)
+                .unwrap()
+                .id(),
+            preview.id()
+        );
+        drop(editor);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn terrain_cards_follow_the_current_query_and_language() {
+        let mut scene = crate::test_support::terrain_scene();
+        scene.brushes[0].label = "Water Cliffs · cliff01.tem · 0:0 · v0".into();
+        let mut state = editing_ui::EditorUi::default();
+        state.terrain_matches(&scene, false);
+        assert!(state.terrain_choices.cards.is_empty());
+        let card = state.terrain_card(&scene, 0, false);
+        assert!(card.accessible_name.contains("水面悬崖"));
+        assert!(
+            card.hint
+                .contains(tr!(terrain.click_place_full_terrain_adjust_templates))
+        );
+        assert!(card.caption.starts_with('#'));
+        let caption = card.caption.as_ptr();
+        state.terrain_matches(&scene, false);
+        assert_eq!(
+            state.terrain_card(&scene, 0, false).caption.as_ptr(),
+            caption
+        );
+        state.terrain_subtiles = true;
+        state.terrain_variants = true;
+        state.terrain_matches(&scene, false);
+        let card = state.terrain_card(&scene, 0, false);
+        assert!(card.caption.contains(":0 v0"));
+        assert!(card.hint.contains(tr!(terrain.click_use_subtile_brush)));
+        state.terrain_matches(&scene, true);
+        let card = state.terrain_card(&scene, 0, true);
+        assert!(!card.caption.contains(" v0"));
+        assert!(
+            card.hint
+                .contains(tr!(terrain.click_select_fill_material_keep_fill))
+        );
+        let _english = crate::i18n::enter(crate::i18n::Language::English);
+        state.terrain_matches(&scene, true);
+        let card = state.terrain_card(&scene, 0, true);
+        assert!(card.accessible_name.contains("Water Cliffs"));
+        assert!(
+            card.hint
+                .contains(tr!(terrain.click_select_fill_material_keep_fill))
+        );
     }
 }

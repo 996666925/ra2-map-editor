@@ -1,6 +1,55 @@
 use super::*;
 
 #[test]
+fn terrain_library_reuses_results_until_filters_language_or_resources_change() {
+    let mut scene = terrain_scene();
+    let mut original = scene.brushes[0].clone();
+    original.label = "Water Cliffs · cliff01.tem · 0:0 · v0".into();
+    let mut sub = original.clone();
+    sub.key.sub_tile = 1;
+    let mut variant = original.clone();
+    variant.key.variant = 1;
+    scene.brushes = vec![original, sub, variant];
+    let mut state = editing_ui::EditorUi::default();
+    let (first, reset) = state.terrain_matches(&scene, false);
+    assert!(reset);
+    assert_eq!(&*first, &[0]);
+    let (next, reset) = state.terrain_matches(&scene, false);
+    assert!(!reset);
+    assert!(Arc::ptr_eq(&first, &next));
+
+    state.terrain_subtiles = true;
+    assert_eq!(&*state.terrain_matches(&scene, false).0, &[0, 1]);
+    state.terrain_variants = true;
+    assert_eq!(&*state.terrain_matches(&scene, false).0, &[0, 1, 2]);
+    let (fill, reset) = state.terrain_matches(&scene, true);
+    assert!(reset);
+    assert_eq!(&*fill, &[0]);
+    assert!(Arc::ptr_eq(&fill, &state.terrain_matches(&scene, true).0));
+    state.filters[0] = "  CLIFF01  ".into();
+    let (matches, _) = state.terrain_matches(&scene, false);
+    assert_eq!(&*matches, &[0, 1, 2]);
+    state.filters[0] = "cliff01".into();
+    assert!(Arc::ptr_eq(
+        &matches,
+        &state.terrain_matches(&scene, false).0
+    ));
+    state.filters[0] = "水面悬崖".into();
+    assert_eq!(&*state.terrain_matches(&scene, false).0, &[0, 1, 2]);
+    {
+        let _english = crate::i18n::enter(crate::i18n::Language::English);
+        assert!(state.terrain_matches(&scene, false).0.is_empty());
+    }
+    assert_eq!(&*state.terrain_matches(&scene, false).0, &[0, 1, 2]);
+    let replacement = terrain_scene();
+    scene.palette = replacement.palette;
+    scene.brushes[0].label = "Other".into();
+    assert_eq!(&*state.terrain_matches(&scene, false).0, &[1, 2]);
+    scene.brushes.truncate(1);
+    assert!(state.terrain_matches(&scene, false).0.is_empty());
+}
+
+#[test]
 fn material_selection_errors_keep_asset_ids_intact_in_both_languages() {
     let scene = terrain_scene();
     let (mut editor, _, root) = editor();

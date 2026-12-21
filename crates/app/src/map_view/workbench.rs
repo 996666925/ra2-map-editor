@@ -27,6 +27,8 @@ pub(super) struct Workbench {
     pub(super) random_options: ra2_map_document::random_map::RandomMapOptions,
     pub(super) help: bool,
     pub(super) canvas_drag: navigation::CanvasDrag,
+    pub(super) pan_region: Option<(egui::Rect, egui::LayerId)>,
+    pub(super) pan_motion: Option<pan_capture::PanMotion>,
     pub(super) drag_level: u8,
     new_options: crate::new_map::NewMapOptions,
     overview: Option<egui::TextureHandle>,
@@ -606,6 +608,7 @@ impl MapView {
 
     pub(crate) fn clear_workspace_rects(&mut self) {
         self.workbench.canvas_rect = None;
+        self.workbench.pan_region = None;
         // The navigator precedes the canvas in the default layout and needs
         // the previous frame's precise extent, not the whole window size.
         self.workbench.overview_rect = None;

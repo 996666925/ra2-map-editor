@@ -16,13 +16,12 @@ pub(super) struct EditorUi {
     pub sprites: HashMap<(String, String), TextureHandle>,
     pub map_sprites: HashMap<usize, TextureHandle>,
     pub textures: HashMap<(u16, u8, u8), TextureHandle>,
-    pub terrain_palette: usize,
+    pub terrain_choices: terrain_ui::TerrainChoices,
     pub template_textures: HashMap<(u16, u8), TextureHandle>,
     pub terrain_category: Option<ra2_map_assets::terrain_library::TerrainCategory>,
     pub terrain_group: Option<u16>,
     pub terrain_subtiles: bool,
     pub terrain_variants: bool,
-    pub terrain_query: Option<egui::Id>,
 }
 
 pub(super) fn map_sprite_texture(

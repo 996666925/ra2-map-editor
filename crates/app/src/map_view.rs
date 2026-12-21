@@ -17,10 +17,13 @@ use std::{
     time::{Duration, Instant},
 };
 pub(crate) mod agent;
+mod canvas;
 #[cfg(test)]
 mod layout_tests;
 mod map_management;
 mod navigation;
+mod pan_capture;
+pub(crate) use pan_capture::PanCapture;
 #[cfg(feature = "smoke-test")]
 mod p2_smoke;
 #[cfg(feature = "smoke-test")]
@@ -935,6 +938,9 @@ impl MapView {
         );
         self.workbench.canvas_extent = Some(rect.size());
         self.workbench.canvas_rect = Some(rect);
+        self.workbench.pan_region = response
+            .enabled()
+            .then_some((response.interact_rect, response.layer_id));
         let keyboard = ui.is_enabled()
             && (editing || self.workbench.management.open)
             && !ui.ctx().text_edit_focused()
@@ -966,7 +972,6 @@ impl MapView {
             self.editor.activate_tool(crate::editing::Tool::Terrain);
         }
         presentation::set_mode(&mut self.editor, scene, &mut self.center, flat, framework);
-        self.workbench.flat_view.prepare(scene);
         let map_bounds = if self.workbench.management.presenting_layers() {
             self.workbench
                 .management
@@ -977,6 +982,7 @@ impl MapView {
                         + self.workbench.management.presentation_shift(),
                 ))
         } else if self.editor.flat_view {
+            self.workbench.flat_view.prepare(scene);
             self.workbench.flat_view.bounds
         } else {
             scene.bounds
@@ -987,7 +993,7 @@ impl MapView {
                     self.fit = true;
                 }
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::Num1) {
-                    self.zoom = 1. / ui.ctx().pixels_per_point();
+                    self.zoom = 1. / i.pixels_per_point();
                     self.fit = false;
                 }
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::F) {
@@ -1026,7 +1032,10 @@ impl MapView {
             response.request_focus();
         }
         let cancel = editing
-            && self.workbench.canvas_drag.cancel_requested(&response)
+            && self
+                .workbench
+                .canvas_drag
+                .cancel_requested(&response, self.workbench.pan_motion)
             && (self.editor.gesture_active()
                 || matches!(
                     self.editor.tool,
@@ -1041,61 +1050,23 @@ impl MapView {
         if cancel {
             self.editor.cancel_operation(scene);
         }
-        let panning = self.workbench.canvas_drag.update(
-            &response,
-            keyboard && space,
-            cancel || secondary_press && self.workbench.management.dragging(),
-        );
-        if self.fit {
-            let camera = crate::camera::MapCamera::fit(map_bounds, rect.size());
-            self.center = camera.center;
-            self.zoom = camera.zoom;
-            self.fit = false;
-        }
-        self.center -= self.workbench.canvas_drag.delta(&response) / self.zoom;
-        if response.hovered() {
-            let delta = ui.input(|i| {
-                if i.modifiers.ctrl || i.modifiers.command {
-                    // egui consumes Ctrl+wheel as a zoom gesture rather than
-                    // exposing it through smooth_scroll_delta.
-                    i.events
-                        .iter()
-                        .filter_map(|event| {
-                            if let egui::Event::MouseWheel { unit, delta, .. } = event {
-                                Some(
-                                    delta.y
-                                        * match unit {
-                                            egui::MouseWheelUnit::Point => 1.,
-                                            egui::MouseWheelUnit::Line => 50.,
-                                            egui::MouseWheelUnit::Page => rect.height(),
-                                        },
-                                )
-                            } else {
-                                None
-                            }
-                        })
-                        .sum()
-                } else {
-                    i.smooth_scroll_delta.y
-                }
-            });
-            let next = (self.zoom * (delta * 0.003).exp()).clamp(0.01, 8.);
-            if next != self.zoom
-                && let Some(pointer) = response.hover_pos()
-            {
-                let mut camera = crate::camera::MapCamera {
-                    center: self.center,
-                    zoom: self.zoom,
-                };
-                camera.zoom_at(rect, pointer, next);
-                self.center = camera.center;
+        let mut camera = if std::mem::take(&mut self.fit) {
+            crate::camera::MapCamera::fit(map_bounds, rect.size())
+        } else {
+            crate::camera::MapCamera {
+                center: self.center,
+                zoom: self.zoom,
             }
-            self.zoom = next;
-        }
-        let camera = crate::camera::MapCamera {
-            center: self.center,
-            zoom: self.zoom,
         };
+        let drag = self.workbench.canvas_drag.navigate(
+            &response,
+            cancel || secondary_press && self.workbench.management.dragging(),
+            &mut camera,
+            self.workbench.pan_motion,
+        );
+        self.center = camera.center;
+        self.zoom = camera.zoom;
+        let panning = drag != navigation::DragFrame::Free;
         let world =
             camera
                 .world_rect(rect)
@@ -1169,7 +1140,15 @@ impl MapView {
             } else {
                 // Keep the shared terrain/depth pass beneath the preview guides,
                 // while using the cut geometry from this frame's pointer sample.
-                terrain_slot = Some((ui.painter().add(egui::Shape::Noop), gpu, state, target));
+                terrain_slot = Some(canvas::TerrainPass {
+                    slot: ui.painter().add(egui::Shape::Noop),
+                    gpu,
+                    state,
+                    target,
+                    rect,
+                    world,
+                    drag,
+                });
             }
         }
         if self.workbench.management.presenting_layers() {
@@ -1193,45 +1172,22 @@ impl MapView {
                 egui::CursorIcon::Crosshair
             });
         }
-        let continuing_drag = editing
-            && !panning
-            && self.editor.tracks_projected_drag()
-            && !primary_press
-            && (primary_down || primary_release);
-        let drag_pos = continuing_drag
-            .then(|| ui.input(|i| i.pointer.interact_pos()))
-            .flatten()
-            .filter(|&pos| !self.editor.fill_brushing() || rect.contains(pos));
-        let mut pick = |p| {
-            let world = camera.world_point(rect, p);
-            if self.editor.flat_view {
-                self.workbench.flat_view.pick(world)
-            } else if let Some(at) = self.editor.flatten_hover(scene, world) {
-                self.workbench.flat_view.prepare(scene);
-                self.workbench.flat_view.cell_index(at)
-            } else {
-                scene.pick(world)
-            }
-        };
-        // Don't rebuild a tool preview for every cell that scrolls under the cursor.
-        let hover_pos = response.hover_pos().filter(|_| !panning);
-        self.hover = hover_pos.and_then(&mut pick);
-        let drag_hit = if hover_pos.is_some() {
-            self.hover
+        // Navigation has no tool hit. Preserve drafts and draw their guides,
+        // but don't project a new edit under every passing cell.
+        let hit = if panning {
+            canvas::Hit::default()
         } else {
-            drag_pos.and_then(pick)
+            self.workbench
+                .canvas_hit(&self.editor, scene, &camera, &response, editing)
         };
-        let cliff_polyline = self.editor.cliff_polyline_selected();
-        let projected_cliff_start = cliff_polyline && !self.editor.gesture_active();
-        // Keep the projection plane fixed for off-map cliff vertices so
-        // returning to the first point still closes a draft over uneven land.
-        if let Some(index) = drag_hit
-            && (!cliff_polyline || projected_cliff_start)
-            && (continuing_drag || primary_press && response.contains_pointer())
+        self.hover = hit.hover;
+        let hover_pos = hit.hover_pos;
+        let pointer_at = hit.pointer_at;
+        // A focused canvas also receives a keyboard click on Space.
+        if !panning
+            && response.clicked()
+            && (primary_release || !ui.input(|i| i.key_pressed(egui::Key::Space)))
         {
-            self.workbench.drag_level = scene.cells[index].z;
-        }
-        if response.clicked() && !panning {
             self.selected = self.hover;
         }
         let painter = ui.painter().with_clip_rect(rect);
@@ -1241,28 +1197,6 @@ impl MapView {
                 .draw(&painter, scene, self.editor.flat_view, rect, &camera);
         }
         let at = self.hover.map(|i| [scene.cells[i].rx, scene.cells[i].ry]);
-        // Ongoing gestures and cliff polyline starts also accept points on
-        // empty canvas. Picking for selection still uses actual terrain.
-        let drag_at = drag_hit.map(|i| [scene.cells[i].rx, scene.cells[i].ry]);
-        let pointer_at = drag_at.or_else(|| {
-            let draft_pos = hover_pos.filter(|_| {
-                editing && (projected_cliff_start || self.editor.tracks_projected_hover())
-            });
-            let mut world = camera.world_point(rect, drag_pos.or(draft_pos)?);
-            if !self.editor.flat_view {
-                let level = if projected_cliff_start {
-                    let flat = self.editor.projected_drag_cell(world)?;
-                    self.editor.cliff_polyline_reference_level(scene, flat)
-                } else {
-                    self.workbench.drag_level
-                };
-                world.y += f32::from(level as i8) * vera20k_core::map::terrain::HEIGHT_STEP;
-                if projected_cliff_start && primary_press && response.contains_pointer() {
-                    self.workbench.drag_level = level;
-                }
-            }
-            self.editor.projected_drag_cell(world)
-        });
         self.editor.brush_modifiers(ui.input(|i| i.modifiers));
         if keyboard
             && !panning
@@ -1287,56 +1221,10 @@ impl MapView {
         let cut_preview = &mut self.cut_preview;
         let mut draw_terrain_preview =
             |editor: &mut crate::editing::Editor, labels: &mut crate::editing::MarkerLabels| {
-                if let Some((slot, gpu, state, target)) = terrain_slot {
-                    let patch = if let Some(plan) = editor.cut_terrain_preview(scene, pointer_at) {
-                        if cut_preview.as_ref().is_none_or(|cached| {
-                            cached.plan.as_ptr() != Arc::as_ptr(&plan)
-                                || cached.target.as_ptr() != Arc::as_ptr(target)
-                        }) {
-                            *cut_preview = scene
-                                .visual
-                                .terrain_preview(&scene.palette, &plan.edits)
-                                .and_then(|preview| {
-                                    gpu.prepare_terrain_preview(
-                                        &state.device,
-                                        &state.queue,
-                                        target,
-                                        preview,
-                                    )
-                                    .ok()
-                                })
-                                .map(|gpu| CutPreview {
-                                    plan: Arc::downgrade(&plan),
-                                    target: Arc::downgrade(target),
-                                    gpu,
-                                });
-                        }
-                        cut_preview.as_ref().map(|cached| cached.gpu.clone())
-                    } else {
-                        if !editor.gesture_active() {
-                            *cut_preview = None;
-                        }
-                        None
-                    };
-                    let replaced = patch.is_some();
-                    painter.set(
-                        slot,
-                        gpu.preview_callback(
-                            rect,
-                            target.clone(),
-                            world,
-                            editor.view_options(),
-                            patch,
-                        ),
-                    );
-                    if replaced {
-                        editor.draw_terrain_preview(
-                            &painter, scene, labels, &camera, pointer_at, true,
-                        );
-                        return;
-                    }
-                }
-                editor.draw_terrain_preview(&painter, scene, labels, &camera, pointer_at, false);
+                let replaced = terrain_slot.as_ref().is_some_and(|pass| {
+                    pass.paint(&painter, scene, editor, pointer_at, cut_preview)
+                });
+                editor.draw_terrain_preview(&painter, scene, labels, &camera, pointer_at, replaced);
             };
         // These guides need the press or drag sample from the current frame.
         let preview_after_pointer = self.editor.tool == crate::editing::Tool::Erase

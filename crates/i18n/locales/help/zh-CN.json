@@ -14,7 +14,7 @@
     "files_playtesting": "文件与试玩",
     "losing_window_focus_cancels_unfinished": "窗口失去焦点时取消未完成的一笔，已完成的修改保留",
     "map_tool_shortcuts_pause_editing_text": "编辑文字、下拉菜单和浮动设置窗口时，地图工具快捷键暂停",
-    "middle_right_drag_space_left_drag": "右键、中键或空格 + 左键拖动时，地图跟随鼠标移动。拖到画布边缘可从对侧接着拖",
+    "middle_right_drag_space_left_drag": "按住右键、中键或空格 + 左键拖动地图。光标保持在按下位置，可连续平移，松开鼠标按键结束",
     "object_properties_mission_parameters": "对象属性、任务参数和光照结束输入后自动生效；撤销可恢复修改",
     "right_click_action_menu_right_drag": "空闲时单击右键打开常用操作菜单，右键拖动平移地图",
     "scroll_zoom_around_pointer_home_fit": "滚轮：围绕鼠标缩放；Home：适应地图；1：原始像素比例",

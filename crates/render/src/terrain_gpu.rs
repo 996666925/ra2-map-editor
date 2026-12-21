@@ -11,6 +11,8 @@ use std::sync::{
 };
 use vera20k_core::map::theater::{TileImage, TileKey};
 
+mod pan;
+
 fn pack_pixels(
     images: &HashMap<TileKey, Arc<TileImage>>,
     placements: &HashMap<TileKey, [u32; 2]>,
@@ -183,13 +185,16 @@ impl TerrainGpu {
 pub struct Target {
     pub color: wgpu::Texture,
     pub(crate) destination: wgpu::Texture,
-    pub(crate) depth: wgpu::Texture,
+    pub(crate) color_view: wgpu::TextureView,
+    pub(crate) depth_view: wgpu::TextureView,
     pub(crate) uniform: wgpu::Buffer,
     pub(crate) world_bind: Vec<wgpu::BindGroup>,
     pub(crate) world_visible: wgpu::Buffer,
     pub(crate) world_cache: std::sync::Mutex<crate::world_gpu::WorldCache>,
     terrain_bind: wgpu::BindGroup,
     quad_bind: wgpu::BindGroup,
+    crop: wgpu::Buffer,
+    pan: std::sync::Mutex<pan::Cache>,
     pub size: [u32; 2],
 }
 impl Target {
@@ -300,14 +305,6 @@ impl TerrainGpu {
             .get_or_insert_with(|| Arc::new(TerrainPipelines::new(device, format)))
             .clone();
         let previous = previous.filter(|old| Arc::ptr_eq(&old.pipelines, &pipelines));
-        let limit = device.limits().max_texture_dimension_2d.min(8192);
-        let mut keys: Vec<_> = scene.images.keys().copied().collect();
-        keys.sort_by_key(|k| (k.tile_id, k.sub_tile, k.variant));
-        let atlas_images: Arc<[(TileKey, Arc<TileImage>)]> = keys
-            .iter()
-            .map(|key| (*key, scene.images[key].clone()))
-            .collect::<Vec<_>>()
-            .into();
         let atlas_reused = previous.is_some_and(|old| old.atlas_matches(&scene.images));
         let (
             atlas,
@@ -332,6 +329,14 @@ impl TerrainGpu {
                 0.,
             )
         } else {
+            let limit = device.limits().max_texture_dimension_2d.min(8192);
+            let mut keys: Vec<_> = scene.images.keys().copied().collect();
+            keys.sort_by_key(|k| (k.tile_id, k.sub_tile, k.variant));
+            let atlas_images: Arc<[(TileKey, Arc<TileImage>)]> = keys
+                .iter()
+                .map(|key| (*key, scene.images[key].clone()))
+                .collect::<Vec<_>>()
+                .into();
             let layout = std::time::Instant::now();
             let (width, placements, height) = [2048, 4096, 8192]
                 .into_iter()
@@ -523,10 +528,12 @@ impl TerrainGpu {
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
         );
-        let depth = create(
+        let color_view = color.create_view(&Default::default());
+        let depth_view = create(
             wgpu::TextureFormat::Depth32Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
-        );
+        )
+        .create_view(&Default::default());
         let destination = create(
             wgpu::TextureFormat::Rgba8Unorm,
             wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -563,15 +570,25 @@ impl TerrainGpu {
                 },
             ],
         });
+        let crop = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Map viewport crop"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let quad_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.pipelines.quad.get_bind_group_layout(1),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(
-                    &color.create_view(&Default::default()),
-                ),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&color_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: crop.as_entire_binding(),
+                },
+            ],
         });
         let world_visible = self.world.visible_buffer(device);
         Arc::new(Target {
@@ -582,10 +599,13 @@ impl TerrainGpu {
             world_cache: Default::default(),
             color,
             destination,
-            depth,
+            color_view,
+            depth_view,
             uniform,
             terrain_bind,
             quad_bind,
+            crop,
+            pan: Default::default(),
             size,
         })
     }
@@ -606,7 +626,7 @@ impl TerrainGpu {
             }),
         );
         let colors = [Some(wgpu::RenderPassColorAttachment {
-            view: &target.color.create_view(&Default::default()),
+            view: &target.color_view,
             resolve_target: None,
             depth_slice: None,
             ops: wgpu::Operations {
@@ -623,7 +643,7 @@ impl TerrainGpu {
             label: Some("P1 terrain Z pass"),
             color_attachments: &colors,
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &target.depth.create_view(&Default::default()),
+                view: &target.depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.),
                     store: wgpu::StoreOp::Discard,
@@ -679,6 +699,7 @@ impl TerrainGpu {
                 target,
                 world,
                 transparent: false,
+                crop: None,
                 preview,
             },
         )
@@ -700,6 +721,7 @@ impl TerrainGpu {
                 target,
                 world,
                 transparent: true,
+                crop: None,
                 preview: None,
             },
         )
@@ -800,6 +822,7 @@ struct Draw {
     target: Arc<Target>,
     world: egui::Rect,
     transparent: bool,
+    crop: Option<[i32; 4]>,
     preview: Option<Arc<TerrainPreviewGpu>>,
 }
 impl egui_wgpu::CallbackTrait for Draw {
@@ -811,6 +834,7 @@ impl egui_wgpu::CallbackTrait for Draw {
         encoder: &mut wgpu::CommandEncoder,
         _: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
+        self.update_crop(queue);
         self.gpu.world.render_layer(
             encoder,
             queue,

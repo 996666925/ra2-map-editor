@@ -16,6 +16,9 @@ pub struct RawIni {
     pub bytes: Arc<[u8]>,
     pub lines: Vec<Line>,
     pub newline: Vec<u8>,
+    // Keep physical runs in file order, including repeated section names.
+    // The canvas queries small sections such as Tubes on every camera move.
+    sections: BTreeMap<String, Vec<Range<usize>>>,
 }
 
 /// Codec used by a native RA2 packed-data reader. The editor keeps this
@@ -81,20 +84,34 @@ impl RawIni {
         } else {
             b"\n".to_vec()
         };
+        let mut sections = BTreeMap::<String, Vec<Range<usize>>>::new();
+        let mut first = 0;
+        for run in lines.chunk_by(|a, b| a.section == b.section) {
+            let end = first + run.len();
+            sections
+                .entry(run[0].section.clone())
+                .or_default()
+                .push(first..end);
+            first = end;
+        }
         Ok(Self {
             bytes,
             lines,
             newline,
+            sections,
         })
     }
     pub fn value(&self, line: usize) -> &[u8] {
         &self.bytes[self.lines[line].value.clone()]
     }
     pub fn entries<'a>(&'a self, section: &'a str) -> impl Iterator<Item = (usize, &'a Line)> + 'a {
-        self.lines
-            .iter()
-            .enumerate()
-            .filter(move |(_, line)| line.section == section && line.key.is_some())
+        self.sections
+            .get(section)
+            .into_iter()
+            .flatten()
+            .flat_map(|range| range.clone())
+            .map(|index| (index, &self.lines[index]))
+            .filter(|(_, line)| line.key.is_some())
     }
     pub fn packed(&self, section: &str) -> Result<Vec<u8>> {
         use vera20k_core::{rules::ini_parser::IniFile, util::base64::base64_decode};
