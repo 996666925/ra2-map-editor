@@ -4709,7 +4709,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "ra2-map-app"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -4744,7 +4744,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-assets"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "crc",
@@ -4767,7 +4767,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-document"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "flate2",
@@ -4781,7 +4781,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-editing"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -4803,7 +4803,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-editor"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -4818,7 +4818,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-i18n"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "regex",
  "rust-i18n",
@@ -4828,7 +4828,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-io"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -4852,7 +4852,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-mcp"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -4868,7 +4868,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-release"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "semver",
@@ -4880,7 +4880,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-render"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -4901,7 +4901,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-scene"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "egui",
@@ -4919,7 +4919,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-ui"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "eframe",
@@ -4938,7 +4938,7 @@ dependencies = [
 
 [[package]]
 name = "ra2-map-voxel"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "log",
  "pollster 0.4.0",
