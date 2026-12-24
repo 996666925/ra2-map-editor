@@ -202,29 +202,27 @@ fn stale_resource_and_theater_references_are_rejected_on_query_write_and_symmetr
     Arc::make_mut(&mut other.revision)
         .resources
         .push_str("-changed");
-    for changed in [&other] {
-        let error = terrain_catalog::details(changed, reference).unwrap_err();
-        assert_eq!(
-            error
-                .downcast_ref::<terrain_catalog::ReferenceError>()
-                .unwrap()
-                .code,
-            "stale_catalog"
-        );
-        assert!(terrain_catalog::AtlasSnapshot::capture(changed, &[reference.into()]).is_err());
-        assert!(
-            terrain_catalog::catalog(
-                changed,
-                terrain_catalog::CatalogOptions {
-                    view: "materials",
-                    expected_catalog: Some(old_catalog),
-                    limit: 12,
-                    ..Default::default()
-                }
-            )
-            .is_err()
-        );
-    }
+    let error = terrain_catalog::details(&other, reference).unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<terrain_catalog::ReferenceError>()
+            .unwrap()
+            .code,
+        "stale_catalog"
+    );
+    assert!(terrain_catalog::AtlasSnapshot::capture(&other, &[reference.into()]).is_err());
+    assert!(
+        terrain_catalog::catalog(
+            &other,
+            terrain_catalog::CatalogOptions {
+                view: "materials",
+                expected_catalog: Some(old_catalog),
+                limit: 12,
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
     // Resource IDs alone are insufficient: identical resource sets may serve another theater.
     scene.source.header.theater = "SNOW".into();
     assert!(terrain_catalog::ground_brush(&scene, None, Some(reference)).is_err());
