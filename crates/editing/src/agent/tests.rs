@@ -5,6 +5,7 @@ mod diagnostics;
 mod inspect;
 mod physical_ini;
 mod retention;
+mod terrain_discovery;
 
 mod clipboard_paste;
 mod object_move_metadata;

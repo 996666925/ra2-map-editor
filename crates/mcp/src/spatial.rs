@@ -321,7 +321,10 @@ pub enum TerrainOperation {
     /// quadrants or other bounded regions. AutoLAT may also change neighboring
     /// transition cells, subject to scope_policy and mission protection.
     Ground {
-        material: i32,
+        /// Legacy raw material ID. Supply exactly one of material and material_ref.
+        material: Option<i32>,
+        #[schemars(length(min = 1, max = 512))]
+        material_ref: Option<String>,
         #[serde(default = "yes")]
         auto_lat: bool,
         #[serde(default)]
@@ -334,7 +337,9 @@ pub enum TerrainOperation {
     /// when the full connected region is intended. AutoLAT may affect edges.
     GroundFill {
         seed: [u16; 2],
-        material: i32,
+        material: Option<i32>,
+        #[schemars(length(min = 1, max = 512))]
+        material_ref: Option<String>,
         #[serde(default = "yes")]
         auto_lat: bool,
         #[serde(default)]
@@ -343,11 +348,14 @@ pub enum TerrainOperation {
     /// Place an exact terrain template. For a new cliff or plateau, prefer Plateau or
     /// CliffPolyline so the GUI planner chooses complete cliff pieces and corners.
     Stamp {
-        tile_id: u16,
-        #[serde(default)]
-        variant: u8,
-        #[serde(default)]
-        subtile: u8,
+        /// Supply tile_id or template_ref, never both. References bind the resource snapshot.
+        tile_id: Option<u16>,
+        #[schemars(length(min = 1, max = 512))]
+        template_ref: Option<String>,
+        variant: Option<u8>,
+        /// Selected anchor subtile; cell is its map position, not necessarily the template origin.
+        /// With template_ref, omission chooses the default valid anchor from terrain_details.
+        subtile: Option<u8>,
         cell: [u16; 2],
         #[serde(default = "yes")]
         whole_template: bool,

@@ -137,6 +137,61 @@ pub fn call<C: RpcClient>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn terrain_discovery_uses_document_scope_and_preserves_refs_and_preview_snapshot() {
+        use super::*;
+        for kind in [
+            PreviewKind::Domain,
+            PreviewKind::Document,
+            PreviewKind::Structure,
+        ] {
+            let session = Mutex::new(Session::default());
+            let preview_id = session.lock().unwrap().register_preview(PreviewHandle {
+                plan_id: "exact-terrain-candidate".into(),
+                generation: 1,
+                context_id: "original".into(),
+                kind,
+            });
+            for (query, internal) in [
+                (
+                    json!({"kind":"terrain_catalog","view":"materials","filter":"沙地"}),
+                    "editor_query",
+                ),
+                (
+                    json!({"kind":"terrain_details","reference":"returned-material-ref"}),
+                    "editor_query",
+                ),
+                (
+                    json!({"kind":"terrain_atlas","references":["returned-material-ref"]}),
+                    "editor_terrain_atlas",
+                ),
+                (
+                    json!({"kind":"terrain_atlas","references":["returned-template-ref"],"mode":"geometry"}),
+                    "editor_terrain_atlas",
+                ),
+            ] {
+                let mut rpc = MockRpc::with_responses(vec![
+                    json!({"context_ref":"resource-context"}),
+                    json!({"ok":true}),
+                ]);
+                let mut args = query.clone();
+                args["preview_id"] = json!(preview_id);
+                let result = call(&session, &mut rpc, "query_map", args);
+                assert_eq!(result["ok"], true, "{result}");
+                assert_eq!(rpc.calls[0].0, "editor_get_context");
+                assert_eq!(rpc.calls[0].1["scope"], json!({"kind":"document"}));
+                assert_eq!(
+                    rpc.calls[0].1["candidate"],
+                    json!({"plan_id":"exact-terrain-candidate","generation":1})
+                );
+                assert_eq!(rpc.calls[1].0, internal);
+                assert_eq!(rpc.calls[1].1["query"], query);
+                assert_eq!(rpc.calls[1].1["candidate"], rpc.calls[0].1["candidate"]);
+                assert_eq!(rpc.calls[1].1["limit"], 12);
+                crate::tools::validate(internal, &rpc.calls[1].1).unwrap();
+            }
+        }
+    }
     use super::*;
     use serde_json::json;
     use std::collections::VecDeque;

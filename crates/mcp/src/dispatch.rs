@@ -216,7 +216,11 @@ fn handle_query_map<C: RpcClient>(session: &Mutex<Session>, rpc: &mut C, args: &
         Err(e) => return e,
     };
 
-    let default_scope = json!({"kind": "whole_map"});
+    let resource_query = matches!(
+        kind,
+        "terrain_catalog" | "terrain_details" | "terrain_atlas"
+    );
+    let default_scope = json!({"kind": if resource_query { "document" } else { "whole_map" }});
     let scope = Some(args.get("scope").unwrap_or(&default_scope));
     if kind == "cells" {
         let ctx = match get_map_context(rpc, scope, preview.as_ref()) {
@@ -271,12 +275,19 @@ fn handle_query_map<C: RpcClient>(session: &Mutex<Session>, rpc: &mut C, args: &
         "context_id": context_id,
         "query": Value::Object(query_obj),
         "offset": args["offset"].as_u64().unwrap_or(0),
-        "limit": args["limit"].as_u64().unwrap_or(50),
+        "limit": args["limit"].as_u64().unwrap_or(if resource_query {12} else {50}),
     });
     if let Some(p) = &preview {
         req["candidate"] = json!({"plan_id": p.plan_id, "generation": p.generation});
     }
-    rpc.call("editor_query", req)
+    rpc.call(
+        if kind == "terrain_atlas" {
+            "editor_terrain_atlas"
+        } else {
+            "editor_query"
+        },
+        req,
+    )
 }
 
 fn handle_render_map<C: RpcClient>(session: &Mutex<Session>, rpc: &mut C, args: &Value) -> Value {

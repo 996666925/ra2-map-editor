@@ -48,6 +48,7 @@ fn setup() -> (MapDocument, MapScene, TerrainBrush) {
                 id: 4000,
                 name: "Rough".into(),
                 category: TerrainCategory::Ground,
+                classification_source: "unknown",
             },
         );
         p.raw_ids.insert(i32::from(id), id);

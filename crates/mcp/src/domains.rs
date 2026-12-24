@@ -706,6 +706,30 @@ pub enum Query {
         filter: Option<String>,
     },
     TerrainMaterials,
+    /// Current-resource terrain discovery. Page by catalog_ref; templates are complete, not subtiles.
+    TerrainCatalog {
+        #[serde(default)]
+        view: TerrainCatalogView,
+        category: Option<TerrainCategory>,
+        group_id: Option<u16>,
+        for_operation: Option<TerrainUse>,
+        #[schemars(length(max = 256))]
+        filter: Option<String>,
+        #[schemars(length(min = 1, max = 512))]
+        catalog_ref: Option<String>,
+    },
+    /// Geometry, anchors and supported uses for one returned material_ref or template_ref.
+    TerrainDetails {
+        #[schemars(length(min = 1, max = 512))]
+        reference: String,
+    },
+    /// Numbered PNG. Appearance shows artwork; geometry shows logical cells, holes, heights and the anchor.
+    TerrainAtlas {
+        #[schemars(length(min = 1, max = 24))]
+        references: Vec<String>,
+        #[serde(default)]
+        mode: TerrainAtlasMode,
+    },
     OverlayTypes {
         #[schemars(length(max = 256))]
         filter: Option<String>,
@@ -767,6 +791,45 @@ pub enum Query {
     IniEntries {
         section: String,
     },
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TerrainCatalogView {
+    #[default]
+    Summary,
+    Groups,
+    Materials,
+    Templates,
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TerrainAtlasMode {
+    #[default]
+    Appearance,
+    Geometry,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TerrainCategory {
+    Ground,
+    Cliff,
+    Ramp,
+    Road,
+    Water,
+    Shore,
+    Bridge,
+    Tunnel,
+    Other,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TerrainUse {
+    Ground,
+    GroundFill,
+    Stamp,
+    Road,
+    RoadSegment,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

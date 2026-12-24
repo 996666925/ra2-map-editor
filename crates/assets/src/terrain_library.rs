@@ -20,6 +20,20 @@ pub enum TerrainCategory {
     Other,
 }
 impl TerrainCategory {
+    /// Stable wire key, independent of the editor language.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Ground => "ground",
+            Self::Cliff => "cliff",
+            Self::Ramp => "ramp",
+            Self::Road => "road",
+            Self::Water => "water",
+            Self::Shore => "shore",
+            Self::Bridge => "bridge",
+            Self::Tunnel => "tunnel",
+            Self::Other => "other",
+        }
+    }
     pub const ALL: [Self; 9] = [
         Self::Ground,
         Self::Cliff,
@@ -51,6 +65,7 @@ pub struct TerrainGroup {
     pub id: u16,
     pub name: String,
     pub category: TerrainCategory,
+    pub classification_source: &'static str,
 }
 
 /// Numeric theater declarations take precedence over display-name heuristics.
@@ -103,14 +118,19 @@ pub fn groups(theater: &TheaterData) -> HashMap<u16, TerrainGroup> {
     for id in 0..theater.lookup.bounds().len() {
         let id = id as u16;
         let name = theater.lookup.set_name(id).unwrap_or("No Name").to_owned();
-        let category = declarations
-            .iter()
-            .find_map(|(category, keys)| {
-                keys.iter()
-                    .any(|key| general.read_int(key, -1) == i32::from(id))
-                    .then_some(*category)
-            })
-            .unwrap_or_else(|| classify_name(&name));
+        let declared = declarations.iter().find_map(|(category, keys)| {
+            keys.iter()
+                .any(|key| general.read_int(key, -1) == i32::from(id))
+                .then_some(*category)
+        });
+        let category = declared.unwrap_or_else(|| classify_name(&name));
+        let classification_source = if declared.is_some() {
+            "theater_declaration"
+        } else if category == Other {
+            "unknown"
+        } else {
+            "name_heuristic"
+        };
         let bounds = theater.lookup.bounds()[usize::from(id)];
         for tile in bounds.start..bounds.start.saturating_add(bounds.count) {
             out.insert(
@@ -119,6 +139,7 @@ pub fn groups(theater: &TheaterData) -> HashMap<u16, TerrainGroup> {
                     id,
                     name: name.clone(),
                     category,
+                    classification_source,
                 },
             );
         }
@@ -241,12 +262,14 @@ mod tests {
         let install = fixture.install();
         let groups = groups(&install.theater);
         assert_eq!(groups[&1].category, TerrainCategory::Cliff);
+        assert_eq!(groups[&1].classification_source, "theater_declaration");
         assert_eq!(groups[&3].id, 1);
         assert_eq!(groups[&4].category, TerrainCategory::Ramp);
         assert_eq!(groups[&6].category, TerrainCategory::Tunnel);
         assert_eq!(groups[&9].category, TerrainCategory::Tunnel);
         assert_eq!(groups[&10].category, TerrainCategory::Other);
         assert_eq!(groups[&10].name, "Alien Surface");
+        assert_eq!(groups[&10].classification_source, "unknown");
         assert_eq!(classify_name("Water Cliffs"), TerrainCategory::Cliff);
         assert_eq!(classify_name("Cliff Ramps"), TerrainCategory::Ramp);
         assert_eq!(classify_name("Track Tunnels"), TerrainCategory::Tunnel);

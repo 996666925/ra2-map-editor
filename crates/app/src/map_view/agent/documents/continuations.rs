@@ -735,6 +735,83 @@ mod tests {
     use super::super::tests::{apply, blank, request, wait};
     use super::*;
 
+    #[test]
+    fn terrain_catalog_and_atlas_use_unpublished_root_and_nested_resource_snapshot() {
+        let fixture = ra2_map_assets::test_support::Fixture::with_startup_archives();
+        let (mut view, _directory) = super::super::super::super::test_support::view();
+        view.editor.prepare_document_load(fixture.0.clone());
+        view.scene = None;
+        let mut service = Documents::default();
+        let root = prepared(
+            &mut service,
+            &mut view,
+            blank(&fixture.0, "Terrain discovery"),
+        );
+        let original = service
+            .plans
+            .iter()
+            .find(|p| p.id == root)
+            .unwrap()
+            .request
+            .arguments["context_id"]
+            .clone();
+        let read = Call {
+            client: "documents-test".into(),
+            tool: "editor_query".into(),
+            arguments: json!({
+            "context_id":original,"candidate":{"plan_id":root,"generation":1},"query":{"kind":"terrain_catalog","view":"materials"}}),
+        };
+        let catalog = service.query_candidate(&read, &view).unwrap();
+        let reference = catalog["items"][0]["material_ref"].as_str().unwrap();
+        let mut atlas = read.clone();
+        atlas.tool = "editor_terrain_atlas".into();
+        atlas.arguments["query"] = json!({"kind":"terrain_atlas","references":[reference]});
+        let snapshot = service
+            .terrain_atlas(&atlas, &mut view, &egui::Context::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            snapshot.catalog_ref,
+            catalog["catalog_ref"].as_str().unwrap()
+        );
+        let context = capture(
+            &mut service,
+            &mut view,
+            &root,
+            Some(json!({"kind":"document"})),
+        );
+        let child = edit(
+            &mut service,
+            &mut view,
+            &context,
+            "map_settings_edit",
+            json!([{"op":"author","author":"Nested terrain read"}]),
+        );
+        let nested = query(
+            &mut service,
+            &mut view,
+            &child["context"],
+            json!({"kind":"terrain_catalog","view":"materials"}),
+        );
+        assert_eq!(nested["items"][0]["material_ref"], reference);
+        atlas.arguments["context_id"] = child["context"]["context_ref"].clone();
+        atlas.arguments["candidate"] = json!({"plan_id":child["plan_id"],"generation":1});
+        let nested_snapshot = service
+            .terrain_atlas(&atlas, &mut view, &egui::Context::default())
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&snapshot.palette, &nested_snapshot.palette));
+        assert!(view.scene.is_none());
+        assert!(view.editor.document().is_none());
+        atlas.arguments["candidate"]["generation"] = json!(2);
+        assert!(
+            service
+                .terrain_atlas(&atlas, &mut view, &egui::Context::default())
+                .unwrap()
+                .is_err()
+        );
+    }
+
     fn capture(
         service: &mut Documents,
         view: &mut MapView,
@@ -1204,6 +1281,38 @@ mod tests {
         );
         assert_eq!(context["map"]["theater"], "SNOW");
         assert_ne!(context["resource_revision"], live_revision);
+        let terrain = query(
+            &mut service,
+            &mut view,
+            &context,
+            json!({"kind":"terrain_catalog","view":"materials"}),
+        );
+        assert_eq!(terrain["theater"], "SNOW");
+        let reference = terrain["items"][0]["material_ref"].as_str().unwrap();
+        let atlas_call = Call {
+            client: "documents-test".into(),
+            tool: "editor_terrain_atlas".into(),
+            arguments: json!({
+            "context_id":context["context_ref"],"candidate":{"plan_id":root,"generation":1},
+            "query":{"kind":"terrain_atlas","references":[reference]}}),
+        };
+        let atlas = service
+            .terrain_atlas(&atlas_call, &mut view, &egui::Context::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(atlas.theater, "SNOW");
+        assert_eq!(
+            atlas.resource_revision,
+            context["resource_revision"].as_str().unwrap()
+        );
+        assert!(
+            ra2_map_scene::terrain_catalog::ground_brush(
+                view.scene.as_ref().unwrap(),
+                None,
+                Some(reference)
+            )
+            .is_err()
+        );
         let types = query(
             &mut service,
             &mut view,

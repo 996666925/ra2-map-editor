@@ -65,10 +65,16 @@ fn apply_ordinary(
 ) -> Result<bool> {
     match operation {
         TerrainOperation::Ground {
-            material, auto_lat, ..
+            material,
+            material_ref,
+            auto_lat,
+            ..
         }
         | TerrainOperation::GroundFill {
-            material, auto_lat, ..
+            material,
+            material_ref,
+            auto_lat,
+            ..
         } => {
             let seed = match operation {
                 TerrainOperation::GroundFill { seed, .. } => Some(*seed),
@@ -80,11 +86,7 @@ fn apply_ordinary(
                     "Ground fill seed must be inside the frozen scope"
                 );
             }
-            let brush = scene
-                .brushes
-                .iter()
-                .find(|brush| brush.raw == *material && brush.key.sub_tile == 0)
-                .context("Unknown ground material; query terrain_materials")?;
+            let brush = terrain_catalog::ground_brush(scene, *material, material_ref.as_deref())?;
             // Validate the captured input even if the source plan has no writable cells.
             let _ = expanded_cells(doc, scene, cells.clone(), mode, offset)?;
             let selected = if let Some(seed) = seed {
@@ -99,6 +101,7 @@ fn apply_ordinary(
         }
         TerrainOperation::Stamp {
             tile_id,
+            template_ref,
             variant,
             subtile,
             cell,
@@ -107,15 +110,13 @@ fn apply_ordinary(
             auto_lat,
             ..
         } => {
-            let brush = scene
-                .brushes
-                .iter()
-                .find(|brush| {
-                    brush.key.tile_id == *tile_id
-                        && brush.key.variant == *variant
-                        && brush.key.sub_tile == *subtile
-                })
-                .context("Unknown tile/variant/subtile; query terrain_templates")?;
+            let brush = terrain_catalog::stamp_brush(
+                scene,
+                *tile_id,
+                *variant,
+                *subtile,
+                template_ref.as_deref(),
+            )?;
             let source_edits: BTreeMap<_, _> = if *whole_template {
                 terrain_tools::template_placement(doc, scene, brush, *cell, *base_level)?
                     .into_iter()

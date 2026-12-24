@@ -7,7 +7,7 @@ pub fn instructions() -> String {
     concat!(
         "RA2 Map Editor MCP Server (15 tools). ",
         "Workflow: 1) Call `get_editor_state` first to see the open map and its diamond geometry. ",
-        "2) Use `query_map` to inspect cells, materials, object types, or settings before editing. ",
+        "2) Use `query_map(kind='terrain_catalog')` for current terrain capabilities and references; terrain_details explains usage and terrain_atlas shows numbered template images. Inspect cells, object types, or settings before editing. ",
         "3) Call `edit_terrain`, `edit_objects`, `edit_region`, `edit_map_settings`, `edit_mission`, or `edit_ui` directly — ",
         "contexts, request IDs, and async polling are handled automatically. ",
         "4) Whenever you are unsure of an operation's exact fields, call `help(topic=..., op=...)` instead of guessing. ",
@@ -69,7 +69,8 @@ pub fn query(arguments: &Value) -> Value {
                 "topic": topic,
                 "op": op_name,
                 "schema": op_schema,
-                "example": op_example(topic, op_name)
+                "example": op_example(topic, op_name),
+                "example_note": "Static schema illustration; IDs and coordinates are not verified for the current map. Terrain references and resource-checked usage come from query_map(kind='terrain_catalog'/'terrain_details')."
             });
         }
         return json!({
@@ -85,7 +86,7 @@ pub fn query(arguments: &Value) -> Value {
             "topic": "overview",
             "quick_start": [
                 "1. Call get_editor_state() to inspect the open map, diamond geometry, and selection.",
-                "2. Call query_map(kind='terrain_materials' | 'object_types' | 'cells', ...) to discover valid IDs and current contents.",
+                "2. Call query_map(kind='terrain_catalog') for current-resource terrain capabilities; use view='materials' for material_ref, terrain_details for anchors, terrain_atlas for appearance. Query object_types or cells as needed.",
                 "3. Call edit_* tools with `op` + fields (or `operations: [...]`). Default mode is 'apply'; pass mode='preview' to stage without committing.",
                 "4. Call render_map(rectangle=[[x1,y1],[x2,y2]]) to visually inspect your work.",
                 "5. Call validate_and_playtest(op='validate') and save_or_export(op='save_map', path=...) to verify and save."
@@ -113,6 +114,17 @@ pub fn query(arguments: &Value) -> Value {
         "terrain" => json!({
             "topic": "terrain",
             "tool": "edit_terrain",
+            "discovery": {
+                "start": {"kind":"terrain_catalog"},
+                "materials": {"kind":"terrain_catalog","view":"materials","for_operation":"ground"},
+                "details":"query_map(kind='terrain_details', reference=<returned material_ref or template_ref>)",
+                "appearance":"query_map(kind='terrain_atlas', references=[<returned refs>]); 1..24 complete templates, one numbered PNG",
+                "geometry":"query_map(kind='terrain_atlas', references=[<returned refs>], mode='geometry'); logical grid, holes, default anchor, relative heights and slope markers. Read terrain_details for exact values.",
+                "references":"ground/ground_fill accept material_ref instead of material; stamp accepts template_ref instead of tile_id/variant. Copy references unchanged; they expire on resource/theater changes.",
+                "placement":"Support and appearance are not placement validation. Use mode='preview', inspect, then apply the same preview.",
+                "continuation":"For edits on a candidate pass parent_preview_id; preview_id is for query_map/render_map and preview lifecycle operations. For example, create a plateau preview, then create a ramp preview with parent_preview_id set to that plateau preview.",
+                "paging":"Pass catalog_ref on subsequent catalog pages. Default 12 entries, maximum 24. Classification provenance is separate from actual tool support."
+            },
             "guidance": {
                 "cliff_and_plateau": crate::tools::CLIFF_AUTHORING_GUIDANCE,
                 "ground": crate::tools::GROUND_AUTHORING_GUIDANCE
@@ -124,7 +136,7 @@ pub fn query(arguments: &Value) -> Value {
                 {"op": "ground", "scope": {"rectangle": [[40, 40], [60, 60]]}, "material": 1, "auto_lat": true},
                 {"op": "resources", "scope": {"rectangle": [[44, 44], [52, 52]]}, "resource": "ore", "quantity": {"mode": "count", "count": 25}}
             ],
-            "tip": "Call help(topic='terrain', op='<name>') for the full JSON schema of any op."
+            "tip": "Examples below illustrate schema only; numeric IDs and coordinates are not verified for your map. Use terrain_catalog and its returned references. Call help(topic='terrain', op='<name>') for exact fields."
         }),
         "objects" => json!({
             "topic": "objects",

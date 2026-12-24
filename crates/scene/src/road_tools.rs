@@ -420,6 +420,27 @@ fn stock_group_start(scene: &MapScene, name: &str) -> Option<u16> {
         .min()
 }
 
+// The planner writes complete templates. A geometry-only kit would advertise
+// support for pieces that fail later when their images or save IDs are missing.
+fn complete_resource(scene: &MapScene, tile: u16) -> bool {
+    scene.catalog.raw_tiles.contains_key(&tile)
+        && scene.palette.templates.get(&(tile, 0)).is_some_and(|t| {
+            t.cells.iter().enumerate().all(|(sub, c)| {
+                c.is_none()
+                    || u8::try_from(sub).is_ok_and(|sub_tile| {
+                        scene
+                            .palette
+                            .images
+                            .contains_key(&vera20k_core::map::theater::TileKey {
+                                tile_id: tile,
+                                variant: 0,
+                                sub_tile,
+                            })
+                    })
+            })
+        })
+}
+
 impl RoadKit {
     fn load(scene: &MapScene, style: RoadStyle) -> Option<Self> {
         let width = if style == RoadStyle::Paved { 3 } else { 2 };
@@ -434,7 +455,8 @@ impl RoadKit {
             |start: u16, index: u16, ports: u8, anchor: [i32; 2], size: [u16; 2]| -> Option<()> {
                 let tile = start.checked_add(index)?;
                 let template = scene.palette.templates.get(&(tile, 0))?;
-                if scene.palette.groups.get(&tile)?.id != scene.palette.groups.get(&start)?.id
+                if !complete_resource(scene, tile)
+                    || scene.palette.groups.get(&tile)?.id != scene.palette.groups.get(&start)?.id
                     || [template.width, template.height] != size
                     || template.cells.len() != usize::from(size[0]) * usize::from(size[1])
                     || !template
@@ -516,6 +538,9 @@ impl RoadKit {
             {
                 continue;
             }
+            if !complete_resource(scene, tile) {
+                continue;
+            }
             if let Some(slope) = scene
                 .palette
                 .templates
@@ -554,6 +579,33 @@ pub fn supported_styles(scene: &MapScene) -> impl Iterator<Item = RoadStyle> + '
     [RoadStyle::Paved, RoadStyle::Dirt]
         .into_iter()
         .filter(|&style| RoadKit::load(scene, style).is_some())
+}
+
+/// Read-only inspection of the same kit used by network planning.
+pub struct RoadCapability {
+    pub style: RoadStyle,
+    pub width: u16,
+    pub templates: BTreeSet<u16>,
+    pub slope_directions: Vec<u8>,
+}
+pub fn inspect_style(scene: &MapScene, style: RoadStyle) -> Option<RoadCapability> {
+    let kit = RoadKit::load(scene, style)?;
+    Some(RoadCapability {
+        style,
+        width: kit.width,
+        templates: kit
+            .pieces
+            .keys()
+            .chain(kit.slopes.keys())
+            .copied()
+            .collect(),
+        slope_directions: kit
+            .slope_choices
+            .iter()
+            .enumerate()
+            .filter_map(|(i, tile)| tile.map(|_| i as u8 + 1))
+            .collect(),
+    })
 }
 
 fn slope_ports(slope: u8) -> u8 {

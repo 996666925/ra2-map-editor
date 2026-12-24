@@ -121,13 +121,13 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "query_map",
-            "Read map data, catalogs, INI, mission definitions, VeraUI, or inspect cells in pages. Supports querying either the live map or a staged preview_id. Call help(topic='overview') or pass a valid `kind`.",
+            "Read map data or a preview_id. For terrain, start with terrain_catalog to discover current-resource capabilities and material_ref/template_ref, inspect terrain_details, and request terrain_atlas for a numbered PNG. Call help(topic='query', op='<kind>') for kind-specific fields.",
             obj(
                 json!({
                     "kind": {
                         "type": "string",
                         "enum": [
-                            "cells", "terrain_materials", "terrain_templates", "overlay_types",
+                            "cells", "terrain_materials", "terrain_templates", "terrain_catalog", "terrain_details", "terrain_atlas", "overlay_types",
                             "object_types", "object_properties", "objects",
                             "map_settings", "room_options", "production", "base_nodes", "information_fields",
                             "ini_sections", "ini_fields", "ini_entries",

@@ -52,13 +52,31 @@ MCP 服务自动管理上下文（`context_id`）、幂等请求 ID（`request_i
 3. 直接调用 `edit_*` 工具，内联传入 `scope`（支持 `'whole_map'`、`'selection'` 或 `{rectangle: [[x1,y1],[x2,y2]]}`），默认立即应用（`mode='apply'`）；需要分步预览时传 `mode='preview'` 并用 `manage_document(op='apply_preview', preview_id=...)` 提交。
 4. 地图修改可用 Ctrl+Z 或 `manage_document(op='undo')` 撤销。
 
-例如，先用 `query_map(kind='terrain_materials')` 确认材质编号，再调用：
+地形编辑先查询当前资源支持的操作和素材：
 
 ```json
-{"op":"ground","material":1,"auto_lat":true,"scope":{"rectangle":[[40,40],[55,55]]}}
+{"kind":"terrain_catalog"}
 ```
 
-以上参数传给 `edit_terrain`。一次调用只使用顶层 `op` 或 `operations` 数组中的一种写法；批量操作中的字段仍会按精确业务合同校验。
+以上参数传给 `query_map`。继续用 `{"kind":"terrain_catalog","view":"materials","for_operation":"ground","filter":"沙地"}` 找铺地材质，或用 `view='groups'`、`view='templates'` 浏览完整模板。目录按完整模板去重，默认每页 12 项、最多 24 项，条目文字预算为 8 KiB，超限会减少本页条目；后续页必须携带首屏返回的 `catalog_ref` 和 `next_offset`，也应保留原筛选条件。
+
+从结果复制 `material_ref` 或 `template_ref`，传给 `query_map(kind='terrain_details', reference=...)` 查看用途、几何、锚点和操作参数。`query_map(kind='terrain_atlas', references=[...])` 接受 1..24 个返回的引用，提供一张完整模板外观 PNG 和面板映射。图中的数字只是本张图的面板编号，不能用作素材编号；无视觉能力的客户端可继续读取文字详情。
+
+特殊模板可再请求 `query_map(kind='terrain_atlas', references=[...], mode='geometry')`：逻辑网格的 +x 向右、+y 向下，黄框标出默认锚点，叉格表示空槽，格内数字为相对高度，青色角标表示坡面。它不是等距外观图；格子过小时会省略高度数字，完整数值见详情。详情同时提供锚点偏移、模板原点与高度计算规则。几何图不要求外观图片齐全，也不证明模板能够放置。
+
+`edit_terrain` 的 `ground`、`ground_fill` 可用 `material_ref` 代替 `material`；`stamp` 可用 `template_ref` 代替 `tile_id`／`variant`。两种选择方式互斥。引用绑定资源版本和战区，资源切换后返回 `stale_catalog`，需要重新查询。旧数字参数和 `terrain_materials`／`terrain_templates` 查询仍兼容。
+
+`stamp.cell` 是选中子块的地图位置，不一定是模板原点。使用引用且省略 `subtile` 时，默认选用详情返回的有效锚点；旧数字调用仍默认 `subtile=0`。`base_level` 指模板基准高度。地图不保存视觉 variant，外观变体能否放置还取决于它是否兼容基础模板的几何。
+
+目录里的分类来源、实际工具支持和当前位置适用性分别返回。道路能力来自现有规划器的完整配套检查，并非按名字判断。优先用 `road` 自动选部件；外观像道路的模组模板也可能只能手工 `stamp`。当前能力摘要检测铺地及道路，其他类别的推荐操作只作使用引导。图册是资源原始外观，不能证明当前地图上可以放置，也不代表当前地图光照。
+
+道路配套检查同时验证图片和保存编号；缺少必需的平地部件时不报告支持，缺少可选坡道时仅减少 `slope_directions`。悬崖、坡道、水域和桥的详情提供对应领域操作、必填输入和帮助入口，并标记 `resource_support='unknown'`；这些操作自行选择部件，不能把正在查看的 `template_ref` 当作其参数。
+
+地形建议先用 `mode='preview'`，通过 `render_map` 和查询检查，再提交同一个预览。目录、详情、图册均支持 `preview_id`，读取该候选的资源快照；不会修改地图、脏标记、撤销历史、选区或候选写入范围。
+
+继续编辑候选时，`edit_*` 使用 `parent_preview_id`；读取候选时，`query_map`／`render_map` 使用 `preview_id`。例如先生成高台预览，再以该预览作为 `parent_preview_id` 添加坡道，检查并提交最后返回的预览。
+
+一次编辑调用只使用顶层 `op` 或 `operations` 数组中的一种写法；批量操作中的字段仍会按精确业务合同校验。
 
 操作自身带有 `mode`、`scope` 或 `label` 等同名字段时，使用 `operations` 数组。例如预览设置高度：`{"mode":"preview","scope":{"rectangle":[[40,40],[45,45]]},"operations":[{"op":"height","mode":"set","change":{"op":"to","level":4}}]}`。
 

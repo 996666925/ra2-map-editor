@@ -30,6 +30,7 @@ fn setup() -> MapScene {
             id: 1,
             name: "Pave".into(),
             category: TerrainCategory::Ground,
+            classification_source: "unknown",
         },
     );
     p.images.insert(brush.key, p.images[&original.key].clone());
@@ -549,6 +550,7 @@ fn ice_scene() -> MapScene {
                 id: 84,
                 name: "VERA Ice 1".into(),
                 category: TerrainCategory::Other,
+                classification_source: "unknown",
             },
         );
         scene.brushes.push(ra2_map_assets::catalog::TerrainBrush {

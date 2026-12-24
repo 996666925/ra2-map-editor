@@ -22,6 +22,7 @@ mod diagnostics;
 mod domains;
 mod mission_reuse;
 mod spatial;
+mod terrain_discovery;
 
 #[derive(Clone)]
 struct ContextRef {
@@ -669,6 +670,15 @@ impl Agent {
         scene: &MapScene,
         request: &ra2_map_mcp::domains::EditorQuery,
     ) -> Result<Json> {
+        if let Some(result) = terrain_discovery::query(scene, request) {
+            let mut result = match result {
+                Ok(result) => result,
+                Err(error) => return Ok(ra2_map_scene::terrain_catalog::failure(error)),
+            };
+            result["candidate"] = json!(request.candidate);
+            result["source"] = json!("exact_prepared_document");
+            return Ok(result);
+        }
         let base = scene
             .source
             .edit_base
@@ -1041,8 +1051,7 @@ impl Agent {
                 let request: EditorQuery = serde_json::from_value(a.clone())?;
                 let document = doc(editor)?;
                 self.context(client, &request.context_id, document, scene)?;
-                let mut scratch;
-                let source = if let Some(candidate) = &request.candidate {
+                if let Some(candidate) = &request.candidate {
                     ensure!(candidate.generation == 1, "Candidate generation mismatch");
                     ensure!(
                         self.candidate_current(
@@ -1053,6 +1062,16 @@ impl Agent {
                         ),
                         "Candidate is stale, committed or discarded"
                     );
+                }
+                if let Some(result) = terrain_discovery::query(scene, &request) {
+                    let mut result = result?;
+                    result["document_id"] = json!(document.id.to_string());
+                    result["document_revision"] = json!(document.edit_revision().to_string());
+                    result["candidate"] = json!(request.candidate);
+                    return Ok(result);
+                }
+                let mut scratch;
+                let source = if let Some(candidate) = &request.candidate {
                     scratch = document.fork();
                     set_changes(
                         &mut scratch,

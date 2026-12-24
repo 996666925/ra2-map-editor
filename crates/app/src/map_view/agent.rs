@@ -18,6 +18,7 @@ mod mission_library;
 mod playtest;
 mod playtest_runs;
 mod random;
+mod terrain_atlas;
 #[cfg(test)]
 mod terrain_path_tests;
 mod validation;
@@ -31,6 +32,7 @@ pub(crate) struct AgentUi {
     state: Agent,
     jobs: jobs::Registry,
     worker: Option<(mpsc::SyncSender<Render>, mpsc::Receiver<Rendered>)>,
+    atlas_worker: Option<terrain_atlas::Worker>,
     error: String,
     last_client: String,
     recent_clients: std::collections::VecDeque<String>,
@@ -241,6 +243,12 @@ impl AgentUi {
                 }
             }
         }
+        if self.atlas_worker.is_none() && self.server.is_some() {
+            match terrain_atlas::start(ctx.clone()) {
+                Ok(worker) => self.atlas_worker = Some(worker),
+                Err(error) => self.error = format!("Terrain atlas worker: {error:#}"),
+            }
+        }
     }
 }
 
@@ -276,6 +284,13 @@ impl AgentUi {
                 self.state
                     .update_result(&done.call.client, request, done.result.clone());
             }
+            let _ = done.reply.send(done.result);
+        }
+        while let Some(done) = self
+            .atlas_worker
+            .as_ref()
+            .and_then(|(_, r)| r.try_recv().ok())
+        {
             let _ = done.reply.send(done.result);
         }
         // Process at most one queued command per UI tick to keep input responsive.
@@ -714,6 +729,54 @@ impl AgentUi {
             let _ = reply.send(result);
             return;
         }
+        if call.tool == "editor_terrain_atlas" {
+            let prepared = (|| -> Result<_> {
+                ra2_map_mcp::tools::validate(&call.tool, &call.arguments)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                if let Some(snapshot) = self.documents.terrain_atlas(&call, view, ctx) {
+                    return snapshot;
+                }
+                ensure!(
+                    !view.loading
+                        && !view.sprite_library_pending
+                        && !view.editor.refresh
+                        && !view.editor.structural_refresh_pending()
+                        && view.pending.is_none(),
+                    "Wait for the current scene to finish loading"
+                );
+                let request = serde_json::from_value(call.arguments.clone())?;
+                let scene = view.scene.as_ref().context("Open an editable map first")?;
+                self.state
+                    .terrain_atlas(&call.client, &request, &view.editor, scene)
+            })();
+            match prepared {
+                Ok(snapshot) => {
+                    let job = terrain_atlas::Request {
+                        snapshot,
+                        call,
+                        reply,
+                    };
+                    if let Some((worker, _)) = &self.atlas_worker {
+                        if let Err(error) = worker.try_send(job) {
+                            let (mpsc::TrySendError::Full(job)
+                            | mpsc::TrySendError::Disconnected(job)) = error;
+                            let _ = job
+                                .reply
+                                .send(failure("image_queue_busy", "Retry terrain_atlas shortly"));
+                        }
+                    } else {
+                        let _ = job.reply.send(failure(
+                            "image_unavailable",
+                            "Terrain atlas worker unavailable",
+                        ));
+                    }
+                }
+                Err(error) => {
+                    let _ = reply.send(ra2_map_scene::terrain_catalog::failure(error));
+                }
+            }
+            return;
+        }
         if self.documents.handles_shadow(&call) {
             let result = match &resolved {
                 Some(resolved) => self
@@ -1077,6 +1140,113 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn public_terrain_discovery_delivers_atlas_png_through_transport_and_ui_worker() {
+        struct Rpc<'a> {
+            agent: &'a mut AgentUi,
+            view: &'a mut MapView,
+        }
+        impl ra2_map_mcp::session::RpcClient for Rpc<'_> {
+            fn call(&mut self, tool: &str, arguments: Value) -> Value {
+                let endpoint = self.agent.server.as_ref().unwrap().endpoint.clone();
+                let call = Call {
+                    client: "atlas-transport".into(),
+                    tool: tool.into(),
+                    arguments,
+                };
+                let pending =
+                    std::thread::spawn(move || transport::request(&endpoint, call).unwrap());
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !pending.is_finished() && Instant::now() < deadline {
+                    self.agent.poll(self.view, &egui::Context::default());
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert!(pending.is_finished(), "Terrain RPC timed out: {tool}");
+                pending.join().unwrap()
+            }
+            fn list_sessions(&mut self) -> Value {
+                json!([])
+            }
+        }
+        let fixture = ra2_map_assets::test_support::Fixture::with_startup_archives();
+        let mut install = fixture.install();
+        install.catalog =
+            ra2_map_assets::catalog::Catalog::load(&install.manager, &install.theater);
+        let scene = ra2_map_scene::map::load_scene_bytes(
+            &mut install,
+            "atlas-transport.map",
+            "test".into(),
+            crate::new_map::NewMapOptions {
+                width: 20,
+                height: 20,
+                ..Default::default()
+            }
+            .bytes()
+            .unwrap(),
+            Instant::now(),
+        )
+        .unwrap();
+        let (mut view, _root) = super::super::test_support::view();
+        view.editor.attach(&scene);
+        view.scene = Some(scene);
+        let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
+        let history = view.editor.document().unwrap().history_token(false);
+        let dirty = view.editor.dirty();
+        let discovery = tempfile::tempdir().unwrap();
+        let mut agent = AgentUi {
+            enabled: true,
+            server: Some(Server::start(discovery.path(), || {}).unwrap()),
+            ..Default::default()
+        };
+        let session = std::sync::Mutex::new(ra2_map_mcp::session::Session::default());
+        let mut rpc = Rpc {
+            agent: &mut agent,
+            view: &mut view,
+        };
+        let catalog = ra2_map_mcp::session::call(
+            &session,
+            &mut rpc,
+            "query_map",
+            json!({"kind":"terrain_catalog","view":"materials"}),
+        );
+        assert!(catalog.get("error").is_none(), "{catalog}");
+        let reference = &catalog["items"][0]["material_ref"];
+        let atlas = ra2_map_mcp::session::call(
+            &session,
+            &mut rpc,
+            "query_map",
+            json!({"kind":"terrain_atlas","references":[reference]}),
+        );
+        assert!(atlas.get("error").is_none(), "{atlas}");
+        assert_eq!(atlas["items"][0]["reference"], *reference);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(atlas["image"]["data"].as_str().unwrap())
+            .unwrap();
+        let image = image::load_from_memory(&bytes).unwrap();
+        assert_eq!(
+            image.width(),
+            atlas["image"]["width"].as_u64().unwrap() as u32
+        );
+        let geometry = ra2_map_mcp::session::call(
+            &session,
+            &mut rpc,
+            "query_map",
+            json!({"kind":"terrain_atlas","references":[reference],"mode":"geometry"}),
+        );
+        assert!(geometry.get("error").is_none(), "{geometry}");
+        assert_eq!(geometry["mode"], "geometry");
+        assert_ne!(geometry["image"]["data"], atlas["image"]["data"]);
+        assert!(geometry["items"][0]["logical_grid_rectangle"].is_array());
+        assert_eq!(
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
+            before
+        );
+        assert_eq!(
+            view.editor.document().unwrap().history_token(false),
+            history
+        );
+        assert_eq!(view.editor.dirty(), dirty);
+    }
     #[test]
     fn read_only_source_exports_use_application_context_and_reject_changed_sources() {
         fn request(

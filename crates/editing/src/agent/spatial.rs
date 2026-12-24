@@ -12,7 +12,7 @@ use ra2_map_mcp::{
 };
 use ra2_map_scene::{
     bridge_tools, cliff_authoring, cliff_tools::PlateauPlan, coastal_cliffs, height_tools,
-    ice_tools, road_tools, shore_tools,
+    ice_tools, road_tools, shore_tools, terrain_catalog,
 };
 use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
@@ -719,18 +719,15 @@ pub(super) fn terrain_with_path(
                 crate::editing::tunnel_edit::delete(doc, scene, key, *reciprocal)?
             }
             TerrainOperation::Ground {
-                material, auto_lat, ..
+                material, material_ref, auto_lat, ..
             } => {
-                let brush = scene
-                    .brushes
-                    .iter()
-                    .find(|b| b.raw == *material && b.key.sub_tile == 0)
-                    .context("Unknown ground material; query terrain_materials")?;
+                let brush = terrain_catalog::ground_brush(scene, *material, material_ref.as_deref())?;
                 fill_tools::plan(doc, scene, brush, cells.clone(), *auto_lat)?.apply(doc)?;
             }
             TerrainOperation::GroundFill {
                 seed,
                 material,
+                material_ref,
                 auto_lat,
                 ..
             } => {
@@ -738,16 +735,13 @@ pub(super) fn terrain_with_path(
                     cells.contains(seed),
                     "Ground fill seed must be inside the frozen scope"
                 );
-                let brush = scene
-                    .brushes
-                    .iter()
-                    .find(|b| b.raw == *material && b.key.sub_tile == 0)
-                    .context("Unknown ground material; query terrain_materials")?;
+                let brush = terrain_catalog::ground_brush(scene, *material, material_ref.as_deref())?;
                 let connected = fill_tools::connected(doc, scene, *seed)?;
                 fill_tools::plan(doc, scene, brush, connected, *auto_lat)?.apply(doc)?;
             }
             TerrainOperation::Stamp {
                 tile_id,
+                template_ref,
                 variant,
                 subtile,
                 cell,
@@ -756,15 +750,7 @@ pub(super) fn terrain_with_path(
                 auto_lat,
                 ..
             } => {
-                let brush = scene
-                    .brushes
-                    .iter()
-                    .find(|b| {
-                        b.key.tile_id == *tile_id
-                            && b.key.variant == *variant
-                            && b.key.sub_tile == *subtile
-                    })
-                    .context("Unknown tile/variant/subtile; query terrain_templates")?;
+                let brush = terrain_catalog::stamp_brush(scene, *tile_id, *variant, *subtile, template_ref.as_deref())?;
                 let touched = terrain_tools::stamp_at_height(
                     doc,
                     scene,

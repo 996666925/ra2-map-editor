@@ -81,6 +81,13 @@ impl std::error::Error for ScopeExpansion {}
 
 pub(super) fn failure(error: anyhow::Error, call: &Call) -> Json {
     let mut result = ra2_map_mcp::failure("edit_rejected", format!("{error:#}"));
+    if let Some(reference) = error.downcast_ref::<ra2_map_scene::terrain_catalog::ReferenceError>()
+    {
+        result["error"]["code"] = json!(reference.code);
+        result["error"]["reason"] = json!(reference.code);
+        result["error"]["recovery"] =
+            json!({"tool":"query_map","arguments":{"kind":"terrain_catalog"}});
+    }
     if let Some(scope) = error.downcast_ref::<ScopeExpansion>() {
         result["error"]["reason"] = json!("scope_expansion_required");
         result["error"]["scope_cells"] = json!(scope.scope_cells);

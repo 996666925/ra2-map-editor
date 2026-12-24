@@ -87,6 +87,14 @@ static class AgentSmoke
         JsonNode Tool(string name, JsonObject arguments, bool expectError = false)
         {
             var response = Rpc("tools/call", Obj("name", name, "arguments", arguments));
+            // Writes can return before the following scene refresh has finished.
+            // Only retry the explicit preflight rejection; uncertain writes are never retried.
+            var readyDeadline = DateTime.UtcNow.AddSeconds(15);
+            while (!expectError && response["structuredContent"]?["error"]?["code"]?.GetValue<string>() == "editor_busy" && DateTime.UtcNow < readyDeadline)
+            {
+                Thread.Sleep(50);
+                response = Rpc("tools/call", Obj("name", name, "arguments", arguments));
+            }
             var value = response["structuredContent"]?.DeepClone()
                 ?? JsonNode.Parse(S(A(response, "content").First(c => S(c, "type") == "text"), "text"))!;
             Require((response["isError"]?.GetValue<bool>() == true) == expectError, response.ToJsonString());
@@ -103,6 +111,17 @@ static class AgentSmoke
         }
         static JsonArray Rectangle() => new(new JsonArray(100, 100), new JsonArray(102, 102));
         static JsonObject Scope() => Obj("rectangle", Rectangle());
+        void WaitReady()
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(20);
+            while (DateTime.UtcNow < deadline)
+            {
+                var state = Tool("get_editor_state", new JsonObject());
+                if (state["busy"] is JsonObject busy && busy.All(p => p.Value?.GetValue<bool>() == false)) return;
+                Thread.Sleep(50);
+            }
+            throw new TimeoutException("Editor did not finish refreshing");
+        }
         try
         {
             report["server"] = Rpc("initialize", Obj("protocolVersion", "2025-11-25", "capabilities", new JsonObject(), "clientInfo", Obj("name", "ra2-mcp-smoke", "version", "2")));
@@ -118,7 +137,7 @@ static class AgentSmoke
                 var guide = Tool("help", Obj("topic", topic));
                 Check("help_" + topic, S(guide, "topic") == topic);
             }
-            foreach (var pair in new[] { ("terrain", "plateau"), ("objects", "waypoint"), ("document", "new_blank"), ("files", "save_map"), ("playtest", "playtest_run"), ("extension", "project_build") })
+            foreach (var pair in new[] { ("terrain", "plateau"), ("objects", "waypoint"), ("document", "new_blank"), ("files", "save_map"), ("playtest", "playtest_run"), ("extension", "project_build"), ("query", "terrain_catalog"), ("query", "terrain_details"), ("query", "terrain_atlas") })
             {
                 var schema = Tool("help", Obj("topic", pair.Item1, "op", pair.Item2));
                 Check("schema_" + pair.Item2, schema["schema"] is JsonObject && schema["warning"] == null);
@@ -137,6 +156,18 @@ static class AgentSmoke
                 Check("new_document_applied", S(created, "status") == "applied");
                 Check("diamond_geometry_available", Tool("get_editor_state", new JsonObject())["geometry"] is JsonObject);
                 Tool("query_map", Obj("kind", "terrain_materials"));
+                var catalog = Tool("query_map", Obj("kind", "terrain_catalog", "view", "materials"));
+                string materialRef = S(A(catalog, "items").First(), "material_ref");
+                var details = Tool("query_map", Obj("kind", "terrain_details", "reference", materialRef));
+                Check("terrain_details_resolve_reference", S(A(details, "items").First(), "usage.operation.op") == "ground");
+                foreach (string atlasMode in new[] { "appearance", "geometry" })
+                {
+                    var atlas = Tool("query_map", Obj("kind", "terrain_atlas", "mode", atlasMode, "references", new JsonArray(materialRef)));
+                    Check("terrain_atlas_" + atlasMode, atlas["saved_image"] != null && S(atlas, "mode") == atlasMode);
+                }
+                var groundPreview = Tool("edit_terrain", Obj("op", "ground", "material_ref", materialRef, "auto_lat", false, "mode", "preview", "scope", Scope()));
+                Check("terrain_reference_prepares_preview", groundPreview["preview_id"] != null && !B(groundPreview, "applied"));
+                Tool("manage_document", Obj("op", "discard_preview", "preview_id", S(groundPreview, "preview_id")));
                 var preview = Tool("edit_terrain", Obj("mode", "preview", "operations", new JsonArray(Obj("op", "height", "mode", "set", "change", Obj("op", "to", "level", 2))), "scope", Scope()));
                 string previewId = S(preview, "preview_id");
                 Check("preview_retained", S(Tool("manage_document", Obj("op", "preview_status", "preview_id", previewId)), "status") == "ready");
@@ -146,9 +177,10 @@ static class AgentSmoke
                 Check("terrain_committed", B(height, "applied"));
                 Tool("manage_document", Obj("op", "undo"));
                 Tool("manage_document", Obj("op", "redo"));
-                Tool("edit_region", Obj("op", "copy", "scope", Scope(), "anchor", new JsonArray(105, 100), "layers", Obj("terrain", true)));
-                Tool("edit_objects", Obj("op", "waypoint", "index", 0, "cell", new JsonArray(100, 100), "scope", Scope()));
+                Tool("edit_region", Obj("op", "copy", "scope", Scope(), "scope_policy", "expand", "anchor", new JsonArray(105, 100), "layers", Obj("terrain", true)));
+                Tool("edit_objects", Obj("op", "waypoint", "index", 0, "cell", new JsonArray(100, 100), "scope", Scope(), "scope_policy", "expand", "protection_policy", "allow_mission"));
                 Tool("edit_map_settings", Obj("op", "rename", "title", "MCP verified"));
+                WaitReady();
                 Tool("edit_mission", Obj("op", "graph_state"));
                 Tool("edit_ui", Obj("op", "view_state"));
                 Tool("editor_view", Obj("op", "view_state"));

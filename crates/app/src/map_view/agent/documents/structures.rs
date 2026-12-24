@@ -379,6 +379,38 @@ mod tests {
         let queried = service.query_candidate(&query, &view).unwrap();
         assert_eq!(queried["items"][0]["size"], json!([24, 24]));
         assert_eq!(queried["source"], "exact_prepared_document");
+        let mut terrain_query = query.clone();
+        terrain_query.arguments["query"] = json!({"kind":"terrain_catalog","view":"materials"});
+        let terrain = service.query_candidate(&terrain_query, &view).unwrap();
+        assert!(!terrain["items"].as_array().unwrap().is_empty());
+        let mut atlas_query = terrain_query.clone();
+        atlas_query.tool = "editor_terrain_atlas".into();
+        atlas_query.arguments["query"] =
+            json!({"kind":"terrain_atlas","references":[terrain["items"][0]["material_ref"]]});
+        let atlas = service
+            .terrain_atlas(&atlas_query, &mut view, &ctx)
+            .unwrap()
+            .unwrap();
+        assert_eq!(atlas.catalog_ref, terrain["catalog_ref"].as_str().unwrap());
+        assert!(Arc::ptr_eq(
+            &atlas.palette,
+            &service
+                .plans
+                .iter()
+                .find(|p| p.id == id)
+                .unwrap()
+                .prepared
+                .as_ref()
+                .unwrap()
+                .result
+                .as_ref()
+                .unwrap()
+                .palette
+        ));
+        assert_eq!(
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
+            before
+        );
         let image = Call {
             client: call.client.clone(),
             tool: "editor_image".into(),

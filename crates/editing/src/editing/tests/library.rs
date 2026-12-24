@@ -231,6 +231,7 @@ fn terrain_library_groups_templates_and_preserves_subtiles_and_variants_on_reque
             id: 7,
             name: "Custom Cliff".into(),
             category: TerrainCategory::Cliff,
+            classification_source: "unknown",
         },
     );
     let mut sub = original.clone();

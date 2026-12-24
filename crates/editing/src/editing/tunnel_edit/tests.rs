@@ -849,6 +849,7 @@ fn add_tunnel_art(scene: &mut MapScene) {
                 id: 42,
                 name: "Tunnels".into(),
                 category: TerrainCategory::Tunnel,
+                classification_source: "unknown",
             },
         );
         let raw = 1600 + i32::from(tile_id);

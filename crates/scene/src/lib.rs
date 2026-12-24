@@ -15,6 +15,7 @@ pub mod radar;
 pub mod random_map;
 pub mod road_tools;
 pub mod shore_tools;
+pub mod terrain_catalog;
 pub mod terrain_tools;
 
 pub mod visual;

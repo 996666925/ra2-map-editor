@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 pub const CLIFF_AUTHORING_GUIDANCE: &str = "悬崖/高地：新建封闭高地优先使用 edit_terrain.plateau（scope 为完整内部区域），或一条闭合的 cliff_polyline（末点重复首点，高侧朝内）。两者都一次生成崖边并将内部填到 base+4，base 是低地高度。不要拆成多条开放崖边后再用 height/height_fill 填高内部；这两个高度工具用于单独调高或修补已有地形。";
 
-pub const GROUND_AUTHORING_GUIDANCE: &str = "铺地：矩形、四分区等限定范围使用 ground，材质先查 terrain_materials。ground_fill 会沿种子所在的同类连通地表扩展，scope 不会截断填充，空白地图可能整张连通。默认 strict 越界会拒绝；只有确实要填完整连通区才使用 expand。AutoLAT 可能调整相邻过渡格。";
+pub const GROUND_AUTHORING_GUIDANCE: &str = "铺地：矩形、四分区等限定范围使用 ground，材质先查 terrain_catalog(view='materials') 并使用 material_ref；旧 terrain_materials 数字参数仍兼容。terrain_details 解释用途，terrain_atlas 展示完整模板。ground_fill 会沿种子所在的同类连通地表扩展，scope 不会截断填充，空白地图可能整张连通。默认 strict 越界会拒绝；只有确实要填完整连通区才使用 expand。AutoLAT 可能调整相邻过渡格。";
 
 /// Validate the exact published contract before routing or returning a receipt.
 /// Schemas are local, compiled once, and cannot retrieve files or URLs.
@@ -239,6 +239,12 @@ fn all_tools() -> Vec<Value> {
             false,
         ),
         (
+            "editor_terrain_atlas",
+            "Read-only terrain appearance atlas on an image worker. Same context/candidate validation as editor_query; query.kind must be terrain_atlas with 1..24 returned references. Returns one PNG and exact panel/reference mapping. No map or history changes.",
+            schema::<EditorQuery>(),
+            true,
+        ),
+        (
             "editor_query",
             "Read map or candidate data in pages using total and next_offset. context_id must match the map context_ref; candidates share its baseline. recoveries uses application_context_id and works without an open map. query.kind follows the full schema. Reads include ini_sections/ini_fields/ini_entries (including duplicate physical keys), map_settings/room_options/production/base_nodes, mission_definitions/mission_fields/mission_references/mission_diagnostics, script_opcodes/mission_opcodes/trigger_colors/trigger_markers, object_types/object_properties/objects, terrain_templates/terrain_materials/overlay_types, tunnels/tunnel_art_families, map_ui_tree/map_ui_art/map_ui_geometry, and symmetry_mapping. Use mission_template_preview or mission_package_preview before importing; previews report requirements, external references, and allocations but do not import. Library previews require an ID and hash and do not write files. mission_package_export returns ordered base64 chunks; join them before preview/import or writing the package.",
             schema::<EditorQuery>(),
@@ -440,7 +446,7 @@ mod tests {
             .map(|t| t["name"].as_str().unwrap())
             .collect();
         assert_eq!(names.len(), catalog.len());
-        assert_eq!(names.len(), 46);
+        assert_eq!(names.len(), 47);
         for tool in &catalog {
             jsonschema::validator_for(&tool["inputSchema"]).unwrap();
             if let Some(schema) = crate::output::schema(tool["name"].as_str().unwrap()) {

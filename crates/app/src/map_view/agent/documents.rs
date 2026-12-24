@@ -79,6 +79,54 @@ pub(super) struct Documents {
 }
 
 impl Documents {
+    /// Authenticate through existing root/shadow query routing, then capture
+    /// that exact root's immutable palette (sparse descendants share resources).
+    pub(super) fn terrain_atlas(
+        &mut self,
+        call: &Call,
+        view: &mut MapView,
+        ctx: &egui::Context,
+    ) -> Option<Result<ra2_map_scene::terrain_catalog::AtlasSnapshot>> {
+        let context = call.arguments["context_id"].as_str().unwrap_or("");
+        let index = call.arguments["candidate"]["plan_id"]
+            .as_str()
+            .and_then(|id| self.shadow_root(&call.client, id))
+            .or_else(|| self.context_root(&call.client, context))?;
+        Some((|| {
+            let request: ra2_map_mcp::domains::EditorQuery =
+                serde_json::from_value(call.arguments.clone())?;
+            let ra2_map_mcp::domains::Query::TerrainAtlas { references, mode } = request.query
+            else {
+                anyhow::bail!("Expected terrain_atlas query")
+            };
+            let mut read = call.clone();
+            read.tool = "editor_query".into();
+            read.arguments["query"] = json!({"kind":"terrain_catalog"});
+            read.arguments["offset"] = json!(0);
+            read.arguments["limit"] = json!(1);
+            let result = if self.handles_shadow(&read) {
+                self.handle_shadow(&read, view, ctx)?
+            } else {
+                self.query_candidate(&read, view)?
+            };
+            ensure!(
+                result.get("error").is_none(),
+                "Candidate atlas query rejected: {result}"
+            );
+            let scene = self.plans[index]
+                .prepared
+                .as_ref()
+                .context("Prepared scene unavailable")?
+                .result
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("{e:#}"))?;
+            ra2_map_scene::terrain_catalog::AtlasSnapshot::capture_mode(
+                scene,
+                &references,
+                matches!(mode, ra2_map_mcp::domains::TerrainAtlasMode::Geometry),
+            )
+        })())
+    }
     pub(super) fn job_id(&self, client: &str, reference: &str) -> Option<String> {
         self.plans
             .iter()
