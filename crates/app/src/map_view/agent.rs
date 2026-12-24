@@ -578,10 +578,6 @@ impl AgentUi {
             let _ = reply.send(result);
             return;
         }
-        if call.tool == "editor_capabilities" {
-            let _ = reply.send(ra2_map_mcp::capabilities::query(&call.arguments));
-            return;
-        }
         if call.tool == "editor_get_state" {
             let mut result = json!({
                 "status":if view.loading {"loading"} else if view.scene.is_some() {"ready"} else {"no_document"},
@@ -592,7 +588,7 @@ impl AgentUi {
                 "selection":{"cells":view.editor.agent_selection()},
                 "busy":{"loading":view.loading,"assets":view.sprite_library_pending,"gesture":view.editor.gesture_active(),"refresh":view.editor.refresh||view.editor.structural_refresh_pending(),"dialog":view.editing_blocked(),"saving":view.editor.saving},
                 "last_error":view.error,
-                "capabilities_tool":"editor_capabilities"
+                "help_tool":"help"
             });
             result["retention"] = self.state.retention();
             if call.arguments["capture_context"] == true {

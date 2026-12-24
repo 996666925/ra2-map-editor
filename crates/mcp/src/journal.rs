@@ -366,8 +366,7 @@ mod tests {
         );
         assert_eq!(conflict["error"]["original_receipt"]["applied"], true);
         let recovery = &conflict["error"]["recovery"];
-        crate::tools::validate_public(recovery["tool"].as_str().unwrap(), &recovery["arguments"])
-            .unwrap();
+        crate::tools::validate(recovery["tool"].as_str().unwrap(), &recovery["arguments"]).unwrap();
         assert_eq!(
             restarted
                 .lookup(&call.client, "save-one", Some(&call))

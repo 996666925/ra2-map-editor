@@ -117,21 +117,11 @@ fn rejected_road_reports_the_operation_and_conflict_cell_without_publishing() {
 
 #[test]
 fn published_plateau_examples_build_cliffs_and_fill_interiors_in_one_edit() {
-    let catalog = ra2_map_mcp::tools::list();
-    let examples = catalog
-        .iter()
-        .find(|tool| tool["name"] == "terrain_edit")
-        .unwrap()["inputSchema"]["examples"]
-        .as_array()
-        .unwrap();
+    let help = ra2_map_mcp::help::query(&json!({"topic": "terrain"}));
+    let examples = help["examples"].as_array().unwrap();
     let examples: Vec<_> = examples
         .iter()
-        .filter(|example| {
-            matches!(
-                example["operations"][0]["op"].as_str(),
-                Some("plateau" | "cliff_polyline")
-            )
-        })
+        .filter(|example| matches!(example["op"].as_str(), Some("plateau" | "cliff_polyline")))
         .collect();
     assert_eq!(examples.len(), 2);
     for example in examples {
@@ -154,9 +144,15 @@ fn published_plateau_examples_build_cliffs_and_fill_interiors_in_one_edit() {
             context["terrain_authoring"],
             ra2_map_mcp::tools::CLIFF_AUTHORING_GUIDANCE
         );
-        assert_eq!(example["operations"].as_array().unwrap().len(), 1);
-        let mut request = example.clone();
-        request["context_id"] = context["context_ref"].clone();
+        let mut op = example.as_object().unwrap().clone();
+        op.remove("scope");
+        let request = json!({
+            "context_id": context["context_ref"],
+            "request_id": format!("example-{}", op["op"].as_str().unwrap()),
+            "mode": "apply",
+            "scope_policy": "expand",
+            "operations": [op],
+        });
         let applied = success(invoke(
             &mut agent,
             &mut editor,

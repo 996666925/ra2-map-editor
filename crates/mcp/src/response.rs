@@ -24,47 +24,6 @@ fn supported(name: &str) -> bool {
     )
 }
 
-pub(crate) fn configure(tool: &mut Value) {
-    let name = tool["name"].as_str().unwrap();
-    if !supported(name) {
-        return;
-    }
-    let paged = matches!(name, "edit_status" | "editor_job");
-    let job = name == "editor_job";
-    let properties = json!({
-        "verbosity":{"type":"string","enum":["summary","full"],"default":"summary","description":"Summary omits operation echoes and shortens coordinate lists. Full returns the retained response. This option does not change request identity."}
-    });
-    fn inject(schema: &mut Value, properties: &Value) {
-        if let Some(object) = schema.as_object_mut() {
-            if let Some(Value::Object(fields)) = object.get_mut("properties") {
-                fields.extend(properties.as_object().unwrap().clone());
-            }
-            if let Some(Value::Array(variants)) = object.get_mut("oneOf") {
-                for variant in variants {
-                    inject(variant, properties);
-                }
-            }
-        }
-    }
-    let mut properties = properties;
-    if paged {
-        properties["result_page"] = json!({"type":"object","additionalProperties":false,"required":["path"],"properties":{
-            "path":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^/","description":"JSON Pointer to a retained result array, e.g. /results/0/result/cells. For editor_job, use op=get."},
-            "offset":{"type":"integer","minimum":0,"maximum":u32::MAX,"default":0},
-            "limit":{"type":"integer","minimum":1,"maximum":128,"default":64},
-            "sha256":{"type":"string","pattern":"^[0-9a-f]{64}$","description":"Use the returned hash on subsequent pages; changed results are rejected."}
-        }});
-    }
-    inject(&mut tool["inputSchema"], &properties);
-    if job {
-        tool["inputSchema"]["allOf"] = json!([{"if":{"required":["result_page"]},"then":{"properties":{"op":{"const":"get"}}}}]);
-    }
-    let description = tool["description"].as_str().unwrap().to_owned();
-    tool["description"] = json!(format!(
-        "{description} Returns summary by default; verbosity=full reads all details. Large result arrays include result_page queries."
-    ));
-}
-
 #[derive(Default)]
 pub struct Options {
     full: bool,
@@ -79,6 +38,15 @@ struct Page {
     limit: u16,
     sha256: Option<String>,
 }
+
+pub(crate) fn page_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["path"],"properties":{
+        "path":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^/"},
+        "offset":{"type":"integer","minimum":0,"maximum":u32::MAX,"default":0},
+        "limit":{"type":"integer","minimum":1,"maximum":128,"default":64},
+        "sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}
+    }})
+}
 fn page_limit() -> u16 {
     64
 }
@@ -90,7 +58,17 @@ impl Options {
             return Ok(Self::default());
         }
         let fields = arguments.as_object_mut().unwrap();
-        let full = fields.remove("verbosity").is_some_and(|v| v == "full");
+        let full = match fields.remove("verbosity") {
+            None => false,
+            Some(Value::String(value)) if value == "summary" => false,
+            Some(Value::String(value)) if value == "full" => true,
+            _ => {
+                return Err(crate::failure(
+                    "invalid_arguments",
+                    "verbosity must be summary or full",
+                ));
+            }
+        };
         let page = fields
             .remove("result_page")
             .map(serde_json::from_value::<Page>)
@@ -136,9 +114,13 @@ impl Options {
         }
         if !omitted.is_empty() {
             let query = if let Some(plan) = value.get("plan_id").filter(|id| id.is_string()) {
-                Some(json!({"tool":"edit_status","arguments":{"plan_id":plan}}))
+                Some(
+                    json!({"tool":"manage_document","arguments":{"op":"job_status","reference":plan}}),
+                )
             } else if name == "editor_job" {
-                Some(json!({"tool":"editor_job","arguments":arguments}))
+                Some(
+                    json!({"tool":"manage_document","arguments":{"op":"job_status","reference":arguments["reference"]}}),
+                )
             } else {
                 None
             };
@@ -152,7 +134,7 @@ impl Options {
             }
         }
         if value.get("results").is_some() || !omitted.is_empty() {
-            value["response_details"] = json!({"verbosity":"summary","operation_echoes_omitted":true,"arrays":omitted,"full_details":"Use verbosity=full on edit_status or editor_job get."});
+            value["response_details"] = json!({"verbosity":"summary","operation_echoes_omitted":true,"arrays":omitted,"full_details":"Use manage_document(op='job_status', reference=plan_id or job_id, verbosity='full')."});
         }
         value
     }
@@ -203,7 +185,7 @@ fn shorten(value: &mut Value, path: &str, omitted: &mut Vec<Value>) {
         }
     }
 }
-fn read_page(name: &str, arguments: &Value, value: &Value, mut page: Page) -> Value {
+fn read_page(_name: &str, arguments: &Value, value: &Value, mut page: Page) -> Value {
     let Some(items) = value.pointer(&page.path).and_then(Value::as_array) else {
         return crate::failure(
             "invalid_result_path",
@@ -231,12 +213,13 @@ fn read_page(name: &str, arguments: &Value, value: &Value, mut page: Page) -> Va
     loop {
         let next = (end < items.len()).then_some(end);
         page.sha256 = Some(digest.clone());
-        let mut next_arguments = arguments.clone();
+        let mut next_arguments = json!({"op":"job_status","reference":
+            arguments.get("reference").or_else(|| arguments.get("plan_id"))});
         if let Some(next) = next {
             page.offset = next as u32;
         }
         next_arguments["result_page"] = serde_json::to_value(&page).unwrap();
-        let result = json!({"path":page.path,"items":&items[offset..end],"total":items.len(),"offset":offset,"next_offset":next,"sha256":digest,"next_arguments":next.map(|_|next_arguments),"tool":name});
+        let result = json!({"path":page.path,"items":&items[offset..end],"total":items.len(),"offset":offset,"next_offset":next,"sha256":digest,"next_arguments":next.map(|_|next_arguments),"tool":"manage_document"});
         if serde_json::to_vec(&result).unwrap().len() <= PAGE_BYTES {
             return result;
         }
@@ -255,7 +238,13 @@ mod tests {
     use super::*;
 
     fn format(name: &str, mut arguments: Value, value: Value) -> Value {
-        crate::tools::validate_public(name, &arguments).unwrap();
+        let name = if arguments["op"] == "job_status" {
+            crate::session::validate_public("manage_document", &arguments).unwrap();
+            arguments["op"] = json!("get");
+            "editor_job"
+        } else {
+            name
+        };
         let options = Options::take(name, &mut arguments).unwrap();
         crate::tools::validate(name, &arguments).unwrap();
         options.format(name, &arguments, value)
@@ -326,27 +315,21 @@ mod tests {
     #[test]
     fn public_options_validate_and_never_reach_edit_identity_or_hide_errors() {
         let mut args = json!({"context_id":"c","request_id":"r","mode":"apply","operations":[{"op":"height_fill","seed":[20,20],"level":4}],"verbosity":"full"});
-        crate::tools::validate_public("terrain_edit", &args).unwrap();
         Options::take("terrain_edit", &mut args).unwrap();
         assert!(args.get("verbosity").is_none());
         crate::tools::validate("terrain_edit", &args).unwrap();
-        for args in [
+        for mut job_args in [
             json!({"op":"get","reference":"r","verbosity":"full"}),
             json!({"op":"get","reference":"r","result_page":{"path":"/results"}}),
         ] {
-            crate::tools::validate_public("editor_job", &args).unwrap();
+            Options::take("editor_job", &mut job_args).unwrap();
+            crate::tools::validate("editor_job", &job_args).unwrap();
         }
         let mut cancel = json!({"op":"cancel","reference":"r","request_id":"cancel","result_page":{"path":"/results"}});
-        assert!(crate::tools::validate_public("editor_job", &cancel).is_err());
         assert!(Options::take("editor_job", &mut cancel).is_err());
         let error = json!({"error":{"code":"edit_rejected","operation_index":28,"path":"/operations/28/type_id","type_id":"GAAIRP"}});
         assert_eq!(format("terrain_edit", args, error.clone()), error);
-        assert!(
-            crate::tools::validate_public(
-                "edit_status",
-                &json!({"plan_id":"p","verbosity":"tiny"})
-            )
-            .is_err()
-        );
+        let mut bad = json!({"plan_id":"p","verbosity":"tiny"});
+        assert!(Options::take("edit_status", &mut bad).is_err());
     }
 }

@@ -1,10 +1,13 @@
 //! Bounded local RPC and MCP data contracts. No editor, engine, UI or GPU dependency.
-pub mod capabilities;
+pub mod catalog;
 pub mod contracts;
+pub mod dispatch;
 pub mod domains;
+pub mod help;
 pub mod journal;
 pub mod output;
 pub mod response;
+pub mod session;
 pub mod spatial;
 pub mod tools;
 pub mod transport;

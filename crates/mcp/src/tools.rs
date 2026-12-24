@@ -1,10 +1,9 @@
-//! Versioned tool descriptions, shared by the standalone bridge and protocol tests.
+//! Internal editor RPC contracts. The public MCP catalog lives in `catalog`.
 use crate::domains;
-use rmcp::schemars;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
 
-pub const CLIFF_AUTHORING_GUIDANCE: &str = "悬崖/高地：新建封闭高地优先使用 terrain_edit.plateau（scope 为完整内部区域），或一条闭合的 cliff_polyline（末点重复首点，高侧朝内）。两者都一次生成崖边并将内部填到 base+4，base 是低地高度。不要拆成多条开放崖边后再用 height/height_fill 填高内部；这两个高度工具用于单独调高或修补已有地形。";
+pub const CLIFF_AUTHORING_GUIDANCE: &str = "悬崖/高地：新建封闭高地优先使用 edit_terrain.plateau（scope 为完整内部区域），或一条闭合的 cliff_polyline（末点重复首点，高侧朝内）。两者都一次生成崖边并将内部填到 base+4，base 是低地高度。不要拆成多条开放崖边后再用 height/height_fill 填高内部；这两个高度工具用于单独调高或修补已有地形。";
 
 pub const GROUND_AUTHORING_GUIDANCE: &str = "铺地：矩形、四分区等限定范围使用 ground，材质先查 terrain_materials。ground_fill 会沿种子所在的同类连通地表扩展，scope 不会截断填充，空白地图可能整张连通。默认 strict 越界会拒绝；只有确实要填完整连通区才使用 expand。AutoLAT 可能调整相邻过渡格。";
 
@@ -31,38 +30,17 @@ pub fn validate(name: &str, arguments: &Value) -> Result<(), Value> {
     Ok(())
 }
 
-/// The stdio bridge accepts presentation options, then removes them before RPC.
-pub fn validate_public(name: &str, arguments: &Value) -> Result<(), Value> {
-    static VALIDATORS: LazyLock<BTreeMap<String, jsonschema::Validator>> = LazyLock::new(|| {
-        list()
-            .into_iter()
-            .map(|tool| {
-                (
-                    tool["name"].as_str().unwrap().to_owned(),
-                    jsonschema::validator_for(&tool["inputSchema"])
-                        .expect("public tool schema must compile"),
-                )
-            })
-            .collect()
-    });
-    let validator = VALIDATORS
-        .get(name)
-        .ok_or_else(|| crate::failure("unknown_tool", name))?;
-    validator.validate(arguments).map_err(|error| {
-        json!({"error":{"code":"invalid_arguments","message":error.to_string(),"path":error.instance_path().to_string()}})
-    })
-}
-
 /// Check typed output contracts without replacing evidence of an applied effect.
 pub fn validate_output(name: &str, result: &Value) -> Result<(), Value> {
     static VALIDATORS: LazyLock<BTreeMap<String, jsonschema::Validator>> = LazyLock::new(|| {
-        list()
+        all()
             .into_iter()
             .filter_map(|tool| {
-                let schema = tool.get("outputSchema")?;
+                let name = tool["name"].as_str().unwrap();
+                let schema = crate::output::schema(name)?;
                 Some((
-                    tool["name"].as_str().unwrap().into(),
-                    jsonschema::validator_for(schema).expect("output schema compiles"),
+                    name.into(),
+                    jsonschema::validator_for(&schema).expect("output schema compiles"),
                 ))
             })
             .collect()
@@ -73,75 +51,16 @@ pub fn validate_output(name: &str, result: &Value) -> Result<(), Value> {
     Ok(())
 }
 
-/// The Agent interface focuses on creating, validating, testing, and delivering
-/// maps, plus authoring WASM extensions. Other editor services remain available
-/// to the native UI without expanding the MCP tool catalog.
 fn all() -> Vec<Value> {
-    all_tools()
+    static CONTRACTS: LazyLock<Vec<Value>> = LazyLock::new(all_tools);
+    CONTRACTS.clone()
 }
 
-pub fn list() -> Vec<Value> {
-    static CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
-        all_tools()
-            .into_iter()
-            .map(|mut tool| {
-                if tool["name"] == "file_prepare" {
-                    tool["inputSchema"] =
-                        serde_json::to_value(rmcp::schemars::schema_for!(MapFilePrepare))
-                            .expect("map file schema serializes");
-                }
-                crate::response::configure(&mut tool);
-                if let Some(schema) = crate::output::schema(tool["name"].as_str().unwrap()) {
-                    tool["outputSchema"] = schema;
-                }
-                tool
-            })
-            .collect()
-    });
-    CATALOG.clone()
-}
-
-#[derive(schemars::JsonSchema)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-#[allow(dead_code)] // This type exists only to publish the narrowed MCP schema.
-enum MapFileOperation {
-    ExportHdPreview {
-        #[schemars(length(min = 1, max = 32767))]
-        path: String,
-        overwrite: crate::contracts::Overwrite,
-        #[schemars(length(min = 1, max = 32767))]
-        engine: String,
-    },
-    ImportUiPng {
-        #[schemars(length(min = 1, max = 32767))]
-        source: String,
-    },
-    SaveMap {
-        #[schemars(length(min = 1, max = 32767))]
-        path: String,
-        overwrite: crate::contracts::Overwrite,
-    },
-    ExportLoadedOriginal {
-        #[schemars(length(min = 1, max = 32767))]
-        path: String,
-        overwrite: crate::contracts::Overwrite,
-    },
-    ExportPreviewPack {
-        #[schemars(length(min = 1, max = 32767))]
-        path: String,
-        overwrite: crate::contracts::Overwrite,
-    },
-}
-
-#[derive(schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[allow(dead_code)] // This type exists only to publish the narrowed MCP schema.
-struct MapFilePrepare {
-    #[schemars(length(min = 1, max = 256))]
-    context_id: String,
-    #[schemars(length(min = 1, max = 256))]
-    request_id: String,
-    operation: MapFileOperation,
+pub(crate) fn input_schema(name: &str) -> Option<Value> {
+    all()
+        .into_iter()
+        .find(|tool| tool["name"] == name)
+        .map(|tool| tool["inputSchema"].clone())
 }
 
 fn object(properties: Value, required: &[&str]) -> Value {
@@ -216,15 +135,6 @@ fn all_tools() -> Vec<Value> {
             "Read the open document, current selection, and any blocking work. This tool also works when no map is open. Set capture_context to true to include an editing context with map.geometry and scope bounds when the editor is ready. Set instance_id only when more than one editor is running.",
             object(
                 json!({"instance_id":text(),"capture_context":{"type":"boolean"},"scope":scope()}),
-                &[],
-            ),
-            true,
-        ),
-        (
-            "editor_capabilities",
-            "Search the capability list and see each item's implementation status. This works without an open map. A partial group can still list callable actions under implemented_actions; partial means the group is incomplete, not that its listed actions are unavailable. Planned actions are not callable.",
-            object(
-                json!({"domain":text(),"query":{"type":"string","maxLength":256},"status":{"type":"string","enum":["planned","partial","implemented"]},"offset":{"type":"integer","minimum":0}}),
                 &[],
             ),
             true,
@@ -306,7 +216,7 @@ fn all_tools() -> Vec<Value> {
         ),
         (
             "terrain_edit",
-            "Create complete cliff terrain with the GUI planner. plateau with cut=false creates or extends high ground from the frozen scope's full interior area: it builds connected cliff edges AND fills the interior to base+4 in one operation. For an outline, use ONE cliff_polyline with its first vertex repeated at the end and the high side facing inward; it also fills the interior to base+4. base is the low/exterior height, not the top height. For path [[40,40],[64,40],[64,64],[40,64],[40,40]], high_left=false creates high ground; reversing the path requires high_left=true. An outward high side creates a pit at base-4. Only use an open path when the user wants an open cliff edge; it does not fill either side. Do not build a new enclosed plateau as separate open edges followed by height or height_fill; those tools are for standalone height edits or repairs. Repair uses cliff_repair or cliff_height_repair; cutting an existing wall uses cliff_cut_line or plateau_cut_rectangle. Only when explicit symmetry is requested, open or pit cliff paths must use the GUI draft sequence: editor_map_view_edit terrain_path new/configuration and path, editor_map_view_state to read draft.id and content_id, then terrain_edit with only {op:path_draft,source_draft_id,source_content_id}. Without symmetry, send open and pit paths directly as cliff_polyline. Coordinates are logical map cells. The edit preserves mission data unless protection_policy is allow_mission. Spatial edits require an explicit frozen context scope; use scope_policy expand when planner effects can extend outside it. For other terrain work, use the matching operation in this tool; editor_capabilities can check availability. ground_fill follows connected terrain from its seed. Resource percent counts floor(eligible cells × percent / 100) after exclusions; requests over 1,000 resources or available capacity fail. resources_only preserves other overlays. Tunnel edits may bind to an unchanged GUI tunnel draft with source_draft_id; path_draft requires current draft and content identities and must be the only root operation. A parent candidate combines the exact child candidates.",
+            "Create complete cliff terrain with the GUI planner. plateau with cut=false creates or extends high ground from the frozen scope's full interior area: it builds connected cliff edges AND fills the interior to base+4 in one operation. For an outline, use ONE cliff_polyline with its first vertex repeated at the end and the high side facing inward; it also fills the interior to base+4. base is the low/exterior height, not the top height. For path [[40,40],[64,40],[64,64],[40,64],[40,40]], high_left=false creates high ground; reversing the path requires high_left=true. An outward high side creates a pit at base-4. Only use an open path when the user wants an open cliff edge; it does not fill either side. Do not build a new enclosed plateau as separate open edges followed by height or height_fill; those tools are for standalone height edits or repairs. Repair uses cliff_repair or cliff_height_repair; cutting an existing wall uses cliff_cut_line or plateau_cut_rectangle. Only when explicit symmetry is requested, open or pit cliff paths must use the GUI draft sequence: editor_map_view_edit terrain_path new/configuration and path, editor_map_view_state to read draft.id and content_id, then terrain_edit with only {op:path_draft,source_draft_id,source_content_id}. Without symmetry, send open and pit paths directly as cliff_polyline. Coordinates are logical map cells. The edit preserves mission data unless protection_policy is allow_mission. Spatial edits require an explicit frozen context scope; use scope_policy expand when planner effects can extend outside it. For other terrain work, use the matching operation in this tool; help(topic=terrain) lists available operations. ground_fill follows connected terrain from its seed. Resource percent counts floor(eligible cells × percent / 100) after exclusions; requests over 1,000 resources or available capacity fail. resources_only preserves other overlays. Tunnel edits may bind to an unchanged GUI tunnel draft with source_draft_id; path_draft requires current draft and content identities and must be the only root operation. A parent candidate combines the exact child candidates.",
             terrain_edit_schema(),
             false,
         ),
@@ -524,33 +434,28 @@ mod tests {
     #[test]
     fn catalog_contracts_compile_and_cached_definitions_cannot_be_mutated() {
         use super::*;
-        let catalog = list();
+        let catalog = all();
         let names: std::collections::BTreeSet<_> = catalog
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
         assert_eq!(names.len(), catalog.len());
-        assert_eq!(names.len(), 47);
-        let typed = catalog
-            .iter()
-            .filter(|t| t.get("outputSchema").is_some())
-            .count();
-        assert_eq!(typed, 11);
+        assert_eq!(names.len(), 46);
         for tool in &catalog {
             jsonschema::validator_for(&tool["inputSchema"]).unwrap();
-            if let Some(schema) = tool.get("outputSchema") {
-                jsonschema::validator_for(schema).unwrap();
+            if let Some(schema) = crate::output::schema(tool["name"].as_str().unwrap()) {
+                jsonschema::validator_for(&schema).unwrap();
             }
         }
-        let mut changed = list();
+        let mut changed = all();
         changed[0]["name"] = json!("modified");
-        assert_eq!(list(), catalog);
+        assert_eq!(all(), catalog);
     }
     #[test]
     fn published_tools_explain_when_to_use_cliff_operations() {
         use super::*;
 
-        let catalog = list();
+        let catalog = all();
         let tool = catalog
             .iter()
             .find(|tool| tool["name"] == "terrain_edit")
@@ -582,17 +487,6 @@ mod tests {
         let view_description = view["description"].as_str().unwrap();
         assert!(view_description.contains("terrain_path"));
         assert!(view["inputSchema"].to_string().contains("terrain_path"));
-
-        let capabilities = catalog
-            .iter()
-            .find(|tool| tool["name"] == "editor_capabilities")
-            .unwrap();
-        assert!(
-            capabilities["description"]
-                .as_str()
-                .unwrap()
-                .contains("partial group can still list callable actions")
-        );
 
         let objects = catalog
             .iter()

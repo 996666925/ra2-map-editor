@@ -2,7 +2,9 @@
 use anyhow::Result;
 use clap::Parser;
 use ra2_map_mcp::{
-    Call, failure, tools,
+    Call, failure,
+    session::{self, RpcClient, Session},
+    tools,
     transport::{self, Endpoint},
 };
 use rmcp::{
@@ -11,128 +13,172 @@ use rmcp::{
     service::{RequestContext, RoleServer},
 };
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 struct Bridge {
     client: String,
     bound: Arc<Mutex<Option<Endpoint>>>,
+    session: Arc<Mutex<Session>>,
 }
 
 fn definitions() -> Vec<Tool> {
-    tools::list()
+    session::tools()
         .into_iter()
         .map(|v| serde_json::from_value(v).expect("static tool schema"))
         .collect()
 }
-fn call(
-    name: &str,
-    mut arguments: Value,
-    client: &str,
-    binding: &Mutex<Option<Endpoint>>,
-) -> Value {
-    if let Err(error) = tools::validate_public(name, &arguments) {
-        return error;
-    }
-    let options = match ra2_map_mcp::response::Options::take(name, &mut arguments) {
-        Ok(options) => options,
-        Err(error) => return error,
-    };
-    let result = execute(name, arguments.clone(), client, binding);
-    let mut result = options.format(name, &arguments, result);
-    if let Err(warning) = tools::validate_output(name, &result) {
-        // Retain the operation evidence even if an editor/bridge contract drifts.
-        result["contract_warning"] = warning;
-    }
-    result
+
+struct TransportRpc<'a> {
+    client: &'a str,
+    binding: &'a Mutex<Option<Endpoint>>,
+    discovery_root: &'a Path,
 }
-fn execute(
-    name: &str,
-    mut arguments: Value,
-    client: &str,
-    binding: &Mutex<Option<Endpoint>>,
-) -> Value {
-    if let Err(error) = tools::validate(name, &arguments) {
-        return error;
-    }
-    if name == "file_prepare"
-        && !matches!(
-            arguments["operation"]["op"].as_str(),
-            Some(
-                "export_hd_preview"
-                    | "import_ui_png"
-                    | "save_map"
-                    | "export_loaded_original"
-                    | "export_preview_pack"
-            )
-        )
-    {
-        return failure(
-            "unknown_tool",
-            "This file operation is outside the map and WASM MCP interface",
-        );
-    }
-    if name == "editor_list_sessions" {
-        return json!({"sessions":transport::sessions(&transport::discovery_root()).iter().map(Endpoint::public).collect::<Vec<_>>()});
-    }
-    if !tools::list().iter().any(|tool| tool["name"] == name) {
-        return failure("unknown_tool", name);
-    }
-    let selected = if matches!(name, "editor_get_context" | "editor_get_state") {
-        arguments
-            .as_object_mut()
-            .and_then(|v| v.remove("instance_id"))
-            .and_then(|v| v.as_str().map(str::to_owned))
-    } else {
-        None
-    };
-    let mut bound = binding.lock().unwrap();
-    if matches!(name, "editor_get_context" | "editor_get_state") || bound.is_none() {
-        let sessions = transport::sessions(&transport::discovery_root());
-        if bound
-            .as_ref()
-            .is_some_and(|old| !sessions.iter().any(|s| s.instance_id == old.instance_id))
-        {
-            *bound = None;
+
+impl<'a> RpcClient for TransportRpc<'a> {
+    fn call(&mut self, name: &str, mut arguments: Value) -> Value {
+        if let Err(error) = tools::validate(name, &arguments) {
+            return error;
         }
-        if let Some(id) = selected {
-            *bound = sessions.iter().find(|v| v.instance_id == id).cloned();
-            if bound.is_none() {
-                return failure(
-                    "instance_missing",
-                    "Selected editor has closed; select again",
-                );
+        if name == "file_prepare"
+            && !matches!(
+                arguments["operation"]["op"].as_str(),
+                Some(
+                    "export_hd_preview"
+                        | "import_ui_png"
+                        | "save_map"
+                        | "export_loaded_original"
+                        | "export_preview_pack"
+                )
+            )
+        {
+            return failure(
+                "unknown_tool",
+                "This file operation is outside the map and WASM MCP interface",
+            );
+        }
+        let selected = if matches!(name, "editor_get_context" | "editor_get_state") {
+            arguments
+                .as_object_mut()
+                .and_then(|v| v.remove("instance_id"))
+                .and_then(|v| v.as_str().map(str::to_owned))
+        } else {
+            None
+        };
+        let mut bound = self.binding.lock().unwrap();
+        if matches!(name, "editor_get_context" | "editor_get_state") || bound.is_none() {
+            let sessions = transport::sessions(self.discovery_root);
+            if bound
+                .as_ref()
+                .is_some_and(|old| !sessions.iter().any(|s| s.instance_id == old.instance_id))
+            {
+                *bound = None;
             }
-        } else if bound.is_none() {
-            match sessions.as_slice() {
-                [endpoint] => *bound = Some(endpoint.clone()),
-                [] => {
+            if let Some(id) = selected {
+                *bound = sessions.iter().find(|v| v.instance_id == id).cloned();
+                if bound.is_none() {
                     return failure(
-                        "editor_not_running",
-                        "Open the map editor and enable Agent access",
+                        "instance_missing",
+                        "Selected editor has closed; select again",
                     );
                 }
-                _ => {
-                    return json!({"error":{"code":"choose_instance","message":"Several editors are open; call editor_get_context with instance_id"},"sessions":sessions.iter().map(Endpoint::public).collect::<Vec<_>>()});
+            } else if bound.is_none() {
+                match sessions.as_slice() {
+                    [endpoint] => *bound = Some(endpoint.clone()),
+                    [] => {
+                        return failure(
+                            "editor_not_running",
+                            "Open the map editor and enable Agent access",
+                        );
+                    }
+                    _ => {
+                        return json!({
+                            "error": {
+                                "code": "choose_instance",
+                                "message": "Several editors are open; call get_editor_state with instance_id"
+                            },
+                            "sessions": sessions.iter().map(Endpoint::public).collect::<Vec<_>>()
+                        });
+                    }
                 }
             }
         }
+        let endpoint = bound.as_ref().unwrap().clone();
+        drop(bound);
+        if endpoint.protocol != ra2_map_mcp::PROTOCOL {
+            return json!({
+                "error": {
+                    "code": "protocol_incompatible",
+                    "message": "Update the complete editor and MCP bridge package, then restart your Agent"
+                },
+                "editor_protocol": endpoint.protocol,
+                "bridge_protocol": ra2_map_mcp::PROTOCOL,
+                "editor_version": endpoint.version,
+                "instance_id": endpoint.instance_id
+            });
+        }
+        let request_id = arguments.get("request_id").cloned();
+        let mut result = transport::request(
+            &endpoint,
+            Call {
+                client: self.client.into(),
+                tool: name.into(),
+                arguments,
+            },
+        )
+        .unwrap_or_else(|e| {
+            let mut error = failure(
+                "connection_error",
+                format!("{e:#}; check get_editor_state before retrying"),
+            );
+            if let Some(reference) = request_id {
+                error["request_id"] = reference.clone();
+                error["error"]["recovery"] = json!({"tool":"manage_document","arguments":{"op":"job_status","reference":reference},"instruction":"Inspect the original request outcome before submitting another edit."});
+            }
+            error
+        });
+        if let Err(warning) = tools::validate_output(name, &result) {
+            result["contract_warning"] = warning;
+        }
+        result
     }
-    let endpoint = bound.as_ref().unwrap().clone();
-    drop(bound);
-    if endpoint.protocol != ra2_map_mcp::PROTOCOL {
-        return json!({"error":{"code":"protocol_incompatible","message":"Update the complete editor and MCP bridge package, then restart your Agent","editor_protocol":endpoint.protocol,"bridge_protocol":ra2_map_mcp::PROTOCOL,"editor_version":endpoint.version,"instance_id":endpoint.instance_id}});
+
+    fn list_sessions(&mut self) -> Value {
+        json!(
+            transport::sessions(self.discovery_root)
+                .iter()
+                .map(Endpoint::public)
+                .collect::<Vec<_>>()
+        )
     }
-    transport::request(&endpoint, Call {client:client.into(),tool:name.into(),arguments})
-        .unwrap_or_else(|e| failure("connection_error", format!("{e:#}; query the original request_id before retrying an edit. If the editor restarted, obtain a new context first")))
+}
+
+fn call(
+    name: &str,
+    arguments: Value,
+    client: &str,
+    binding: &Mutex<Option<Endpoint>>,
+    session: &Mutex<Session>,
+    discovery_root: &Path,
+) -> Value {
+    let mut rpc = TransportRpc {
+        client,
+        binding,
+        discovery_root,
+    };
+    session::call(session, &mut rpc, name, arguments)
 }
 
 impl ServerHandler for Bridge {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("ra2-map-editor", env!("CARGO_PKG_VERSION")))
-            .with_instructions(format!("{} {}", tools::CLIFF_AUTHORING_GUIDANCE,
-                "This server supports map creation, editing, validation, testing, delivery, and WASM extension authoring. Act on the user's request by calling the matching tools; do not wait for a separate request to use them. Start with editor_get_state and editor_get_context. RA2 Size width and height describe a diamond-shaped playable area, not a rectangular [0,width) x [0,height) grid. Read map.geometry.boundary and cell_grid_side from the editor context; its coordinate rule and grid limit define legal cells, while scope.bounds is only an enclosing rectangle. Do not infer legal coordinates from Size text or a short whole_map sample. whole_map captures the complete playable-cell scope; its cells list is only a preview, and truncated=true means that preview was shortened. Use map_inspect with next_offset to read full data. map_structure_edit prepares a resize, translation, or crop; it is not a read-only size query. Spatial edits need an explicit frozen scope. For cliff cuts, use cliff_cut_line or plateau_cut_rectangle; cliff_repair and cliff_height_repair repair cliffs. Use an editor_map_view_edit terrain_path draft, read its draft and content ids with editor_map_view_state, then submit terrain_edit.path_draft only when an open or pit path needs explicit symmetry. A partial capability group may still list callable actions under implemented_actions. Use editor_capabilities when the requested operation is unclear or you need to check availability. Preview when asked; otherwise apply the requested change directly. If editor_busy, read editor_get_state and wait for blocking work to finish. If a context expires, reacquire context for the same live map or candidate; do not restart or replace the map to rediscover its bounds. After a connection error, query the original request_id before retrying; retries must use the exact original arguments and context. Use the latest returned context only for a new operation. A map image failure does not reverse an applied map edit."
+            .with_server_info(Implementation::new(
+                "ra2-map-editor",
+                env!("CARGO_PKG_VERSION"),
             ))
+            .with_instructions(session::instructions())
     }
     async fn list_tools(
         &self,
@@ -151,12 +197,16 @@ impl ServerHandler for Bridge {
     ) -> Result<CallToolResponse, ErrorData> {
         let client = self.client.clone();
         let bound = self.bound.clone();
+        let session = self.session.clone();
         let mut value = tokio::task::spawn_blocking(move || {
+            let root = transport::discovery_root();
             call(
                 &request.name,
                 Value::Object(request.arguments.unwrap_or_default()),
                 &client,
                 &bound,
+                &session,
+                &root,
             )
         })
         .await
@@ -207,6 +257,7 @@ async fn main() -> Result<()> {
     Bridge {
         client: cli.client_id,
         bound: Arc::new(Mutex::new(None)),
+        session: Arc::new(Mutex::new(Session::default())),
     }
     .serve(rmcp::transport::stdio())
     .await?
@@ -236,19 +287,26 @@ mod tests {
     }
 
     #[test]
-    fn mcp_catalog_contains_only_map_and_wasm_workflows() {
+    fn mcp_catalog_exposes_15_ai_first_tools() {
         let catalog = definitions();
         let names: Vec<_> = catalog.iter().map(|tool| tool.name.clone()).collect();
-        assert_eq!(names.len(), 47, "update the public count in the guides");
+        assert_eq!(names.len(), 15, "update the public count in the guides");
         for required in [
-            "terrain_edit",
-            "objects_edit",
-            "mission_edit",
-            "document_edit",
-            "editor_validate",
-            "editor_validation_report",
-            "editor_extension_edit",
-            "editor_playtest_prepare",
+            "help",
+            "get_editor_state",
+            "query_map",
+            "render_map",
+            "edit_terrain",
+            "edit_objects",
+            "edit_region",
+            "edit_map_settings",
+            "edit_mission",
+            "edit_ui",
+            "manage_document",
+            "save_or_export",
+            "validate_and_playtest",
+            "editor_view",
+            "wasm_extension",
         ] {
             assert!(
                 names.iter().any(|name| name == required),
@@ -258,88 +316,143 @@ mod tests {
     }
 
     #[test]
-    fn response_options_do_not_change_the_request_sent_to_the_editor() {
+    fn edit_terrain_orchestrates_context_and_summary_over_loopback() {
         let root = tempfile::tempdir().unwrap();
         let server = transport::Server::start(root.path(), || {}).unwrap();
         let bound = Arc::new(Mutex::new(Some(server.endpoint.clone())));
-        let arguments = json!({"context_id":"c","request_id":"same-edit","mode":"apply","operations":[{"op":"height_fill","seed":[20,20],"level":4}]});
-        let response = ra2_map_mcp::output::value(ra2_map_mcp::output::EditReceipt {
-            request_id: "same-edit".into(),
-            job_ref: "same-edit".into(),
-            basis_ref: "p".into(),
-            candidate_ref: None,
-            plan_id: "p".into(),
-            generation: 1,
-            applied: true,
-            changed_targets: 1000,
-            placed: 1000,
-            preview_status: ra2_map_mcp::output::ImageState::NotRequested,
-            transaction_ref: Some("tx".into()),
-            ancestors: vec![],
-            results: vec![
-                json!({"operation":arguments["operations"][0],"result":{"cells":vec![[20,20];1000],"placed":1000}}),
-            ],
-        });
-        for verbosity in ["summary", "full"] {
-            let mut wire = arguments.clone();
-            wire["verbosity"] = json!(verbosity);
-            let binding = bound.clone();
-            let task = std::thread::spawn(move || call("terrain_edit", wire, "test", &binding));
-            let pending = server
+        let session = Arc::new(Mutex::new(Session::default()));
+        let handle = std::thread::spawn(move || {
+            let ctx_req = server
                 .requests
                 .recv_timeout(std::time::Duration::from_secs(3))
                 .unwrap();
-            assert_eq!(pending.call.arguments, arguments);
-            pending.reply.send(response.clone()).unwrap();
-            let result = task.join().unwrap();
-            if verbosity == "full" {
-                assert_eq!(result, response);
-            } else {
-                assert_eq!(
-                    result["results"][0]["result"]["cells"]
-                        .as_array()
-                        .unwrap()
-                        .len(),
-                    8
-                );
-            }
-        }
+            assert_eq!(ctx_req.call.tool, "editor_get_context");
+            assert_eq!(ctx_req.call.arguments["scope"]["kind"], "rectangle");
+            ctx_req
+                .reply
+                .send(json!({"context_ref": "ctx-loopback"}))
+                .unwrap();
+
+            let edit_req = server
+                .requests
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap();
+            assert_eq!(edit_req.call.tool, "terrain_edit");
+            assert_eq!(edit_req.call.arguments["context_id"], "ctx-loopback");
+            assert_eq!(edit_req.call.arguments["mode"], "apply");
+            assert_eq!(edit_req.call.arguments["scope_policy"], "expand");
+            edit_req
+                .reply
+                .send(json!({
+                    "request_id": edit_req.call.arguments["request_id"],
+                    "job_ref": "job",
+                    "basis_ref": "basis",
+                    "candidate_ref": null,
+                    "plan_id": "plan",
+                    "generation": 1,
+                    "applied": true,
+                    "changed_targets": 9,
+                    "placed": 0,
+                    "preview_status": "not_requested",
+                    "transaction_ref": "tx",
+                    "results": [{
+                        "operation": {"op": "height_fill", "seed": [20, 20], "level": 4},
+                        "result": {"cells": [[1,1],[2,2],[3,3],[4,4],[5,5],[6,6],[7,7],[8,8],[9,9]]}
+                    }],
+                    "ancestors": []
+                }))
+                .unwrap();
+        });
+        let result = call(
+            "edit_terrain",
+            json!({
+                "op": "height_fill",
+                "scope": {"rectangle": [[1, 1], [9, 9]]},
+                "seed": [20, 20],
+                "level": 4
+            }),
+            "test-client",
+            &bound,
+            &session,
+            root.path(),
+        );
+        handle.join().unwrap();
+        assert_eq!(result["applied"], true, "{result}");
+        assert!(result["results"][0].get("operation").is_none());
+        assert_eq!(result["results"][0]["op"], "height_fill");
+        assert_eq!(
+            result["results"][0]["result"]["cells"]
+                .as_array()
+                .unwrap()
+                .len(),
+            8
+        );
     }
 
     #[test]
-    fn receipt_query_can_finish_while_another_call_waits_for_an_image() {
+    fn concurrent_call_can_finish_while_render_map_waits_for_image() {
         let root = tempfile::tempdir().unwrap();
         let server = transport::Server::start(root.path(), || {}).unwrap();
         let bound = Arc::new(Mutex::new(Some(server.endpoint.clone())));
-        let first_binding = bound.clone();
+        let session = Arc::new(Mutex::new(Session::default()));
+
+        let first_bound = bound.clone();
+        let first_session = session.clone();
+        let first_root = root.path().to_path_buf();
         let first = std::thread::spawn(move || {
             call(
-                "editor_image",
-                json!({"context_id":"test","rectangle":[[0,0],[1,1]]}),
+                "render_map",
+                json!({"rectangle": [[0, 0], [1, 1]]}),
                 "test",
-                &first_binding,
+                &first_bound,
+                &first_session,
+                &first_root,
             )
         });
-        let image = server
+        let ctx_req = server
             .requests
             .recv_timeout(std::time::Duration::from_secs(3))
             .unwrap();
-        let query = std::thread::spawn(move || {
+        assert_eq!(ctx_req.call.tool, "editor_get_context");
+        ctx_req
+            .reply
+            .send(json!({"context_ref": "map-ctx"}))
+            .unwrap();
+
+        let image_req = server
+            .requests
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        assert_eq!(image_req.call.tool, "editor_image");
+
+        let second_bound = bound.clone();
+        let second_session = session.clone();
+        let second_root = root.path().to_path_buf();
+        let second = std::thread::spawn(move || {
             call(
-                "editor_job",
-                json!({"op":"get","reference":"test"}),
+                "editor_view",
+                json!({"op": "view_state"}),
                 "test",
-                &bound,
+                &second_bound,
+                &second_session,
+                &second_root,
             )
         });
-        let recovery = server
+        let view_req = server
             .requests
             .recv_timeout(std::time::Duration::from_secs(3))
             .unwrap();
-        assert_eq!(recovery.call.tool, "editor_job");
-        recovery.reply.send(json!({"applied":true})).unwrap();
-        assert_eq!(query.join().unwrap()["applied"], true);
-        image.reply.send(json!({"preview_status":"ready"})).unwrap();
+        assert_eq!(view_req.call.tool, "editor_map_view_state");
+        view_req
+            .reply
+            .send(json!({"active_tool": "select"}))
+            .unwrap();
+        assert_eq!(second.join().unwrap()["active_tool"], "select");
+
+        image_req
+            .reply
+            .send(json!({"preview_status": "ready"}))
+            .unwrap();
         assert_eq!(first.join().unwrap()["preview_status"], "ready");
     }
 }
