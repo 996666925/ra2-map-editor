@@ -44,7 +44,9 @@ impl Publisher {
             resources.as_ref(),
             snapshot.resource_profile.as_deref(),
         )?;
-        let scene = self.scene_with_resources(snapshot.bytes()?, directory, resources.clone())?;
+        let compiled = crate::map_ui_text::compile(&snapshot.bytes()?)?;
+        let scene =
+            self.scene_with_resources(compiled.bytes.clone(), directory, resources.clone())?;
         let bytes = embed_scene_preview(&scene)?;
         drop(scene);
         let map = validate(&bytes)?;
@@ -58,7 +60,12 @@ impl Publisher {
             tr!(files.resources_changed_refresh_map_try_again)
         );
         let scratch = tempfile::tempdir()?;
-        let files = install.package_files(&map, scratch.path())?;
+        let mut files = install.package_files(&map, scratch.path())?;
+        for (name, bytes) in compiled.resources(&install.manager)? {
+            let target = scratch.path().join(&name);
+            fs::write(&target, bytes)?;
+            files.insert(name, target);
+        }
         let stem = source
             .unwrap_or(path)
             .file_stem()
@@ -357,6 +364,71 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert!(safe_name("../file").is_err());
         assert!(safe_name("side/MOD.INI").is_err());
+    }
+
+    #[test]
+    fn publish_zip_compiles_chinese_map_ui_into_the_root_csf_table() {
+        let game = Fixture::with_startup_archives();
+        let mut csf = b" FSC".to_vec();
+        for word in [3u32, 1, 1, 0, 9] {
+            csf.extend(word.to_le_bytes());
+        }
+        csf.extend_from_slice(b" LBL");
+        csf.extend_from_slice(&1u32.to_le_bytes());
+        csf.extend_from_slice(&6u32.to_le_bytes());
+        csf.extend_from_slice(b"GUI:OK");
+        csf.extend_from_slice(b" RTS");
+        csf.extend_from_slice(&2u32.to_le_bytes());
+        csf.extend("OK".encode_utf16().flat_map(|unit| (!unit).to_le_bytes()));
+        fs::write(game.0.join("ra2md.csf"), csf).unwrap();
+
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("chinese.yrm");
+        let mut doc = document();
+        doc.set(
+            ra2_map_document::document::Target::IniNew("VeraUI".into(), "Parts".into()),
+            Some(ra2_map_document::document::Value::Ini(b"Caption".to_vec())),
+        )
+        .unwrap();
+        for (key, value) in [("Type", "Text"), ("Label", "战役开始")] {
+            doc.set(
+                ra2_map_document::document::Target::IniNew("VeraUI.Caption".into(), key.into()),
+                Some(ra2_map_document::document::Value::Ini(
+                    value.as_bytes().to_vec(),
+                )),
+            )
+            .unwrap();
+        }
+        doc.commit("Chinese map UI");
+        fs::write(&source, doc.snapshot().bytes().unwrap()).unwrap();
+        let path = root.path().join("chinese.zip");
+        Publisher::default()
+            .publish_zip(doc.snapshot(), &game.0, Some(&source), &path)
+            .unwrap();
+
+        let mut zip = ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        zip.by_name("chinese.yrm")
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        let map = validate(&bytes).unwrap();
+        let compiled = crate::map_ui_text::compile(&doc.snapshot().bytes().unwrap()).unwrap();
+        let (label, text) = compiled.strings.iter().next().unwrap();
+        assert_eq!(
+            map.ini
+                .section_or_empty("VeraUI.Caption")
+                .read_string("Label", "", 128),
+            *label
+        );
+        let mut csf = Vec::new();
+        zip.by_name("ra2md.csf")
+            .unwrap()
+            .read_to_end(&mut csf)
+            .unwrap();
+        let table = vera20k_core::assets::csf_file::CsfFile::from_bytes(&csf).unwrap();
+        assert_eq!(table.get(label), Some(text.as_str()));
+        assert_eq!(table.get("GUI:OK"), Some("OK"));
     }
 
     #[test]

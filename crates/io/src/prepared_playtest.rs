@@ -118,11 +118,11 @@ pub(crate) fn prepare_with_resources(
         .tempdir_in(root.join("playtest"))?;
     let session = resources.prepare(bytes, folder.path(), options)?;
     let spawn = session.spawn_ini(options)?;
-    fs::write(folder.path().join("spawnmap.ini"), bytes)?;
+    fs::write(folder.path().join("spawnmap.ini"), &session.bytes)?;
     fs::write(folder.path().join("spawn.ini"), spawn)?;
     crate::provenance::write(
         &folder.path().join("editor-session.json"),
-        bytes,
+        &session.bytes,
         &resources.revision,
         Some(&engine),
     )?;
@@ -136,7 +136,7 @@ pub(crate) fn prepare_with_resources(
         tr!(playtest.game_executable_changed_during_preparation)
     );
     let report = json!({"source":"map_bytes","folder":folder.path(),"engine_path":engine,"engine_sha256":engine_sha256,
-        "snapshot_sha256":sha256_hex(bytes),"byte_length":bytes.len(),"resource_revision":resources.revision.id(),
+        "snapshot_sha256":sha256_hex(&session.bytes),"byte_length":session.bytes.len(),"resource_revision":resources.revision.id(),
         "options":options,"files":files,"manifest_scope":"launch_control_files","game_directory":session.directory,
         "resource_policy":"Existing resource materialization; shared and staged resources are rechecked before launch","staged_resource_revision":staged_revision.id(),"process_started":false});
     Ok(PreparedPlaytest {

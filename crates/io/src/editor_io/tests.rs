@@ -284,6 +284,21 @@ fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
     use ra2_map_assets::map_resources::{MapResources, ResourcePath};
 
     let game = ra2_map_assets::test_support::Fixture::new();
+    let stock_csf = {
+        let mut bytes = b" FSC".to_vec();
+        for word in [3u32, 1, 1, 0, 9] {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.extend_from_slice(b" LBL");
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&6u32.to_le_bytes());
+        bytes.extend_from_slice(b"GUI:OK");
+        bytes.extend_from_slice(b" RTS");
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend("OK".encode_utf16().flat_map(|unit| (!unit).to_le_bytes()));
+        bytes
+    };
+    fs::write(game.0.join("ra2md.csf"), stock_csf).unwrap();
     for archive in [
         "ra2md.mix",
         "ra2.mix",
@@ -300,13 +315,16 @@ fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
     }
     let root = root();
     let source = root.join("mission.yrm");
-    let bytes = ra2_map_document::new_map::NewMapOptions {
+    let mut bytes = ra2_map_document::new_map::NewMapOptions {
         width: 40,
         height: 25,
         ..Default::default()
     }
     .bytes()
     .unwrap();
+    bytes.extend_from_slice(
+        "\n[VeraUI]\nParts=Caption\n[VeraUI.Caption]\nType=Text\nLabel=中文按钮\n".as_bytes(),
+    );
     fs::write(&source, &bytes).unwrap();
 
     let mod_root = root.join("RedOpenSource");
@@ -398,7 +416,17 @@ fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
         manager.get_ref("mod-probe.bin"),
         Some(&b"from selected mod archive"[..])
     );
-
+    let compiled = crate::map_ui_text::compile(&bytes).unwrap();
+    let (label, text) = compiled.strings.iter().next().unwrap();
+    for table in [
+        prepared.directory.join("ra2md.csf"),
+        staged_mod.join("ra2md.csf"),
+    ] {
+        let bytes = fs::read(table).unwrap();
+        let strings = vera20k_core::assets::csf_file::CsfFile::from_bytes(&bytes).unwrap();
+        assert_eq!(strings.get(label), Some(text.as_str()));
+        assert_eq!(strings.get("GUI:OK"), Some("OK"));
+    }
     drop(session);
     fs::remove_dir_all(root).unwrap();
 }

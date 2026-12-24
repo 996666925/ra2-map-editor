@@ -742,6 +742,7 @@ pub(crate) struct PreparedSession {
     pub ares: vera20k_core::util::ares_launch::AresSetting,
     pub extensions: [(&'static str, ra2_map_assets::map_resources::ExtensionMode); 3],
     pub map: vera20k_core::map::map_file::MapFile,
+    pub bytes: Vec<u8>,
 }
 
 impl PreparedSession {
@@ -809,7 +810,8 @@ impl SessionResources {
         // Another editor tab may have changed the process launch default.
         let reads_ares = view.ares == vera20k_core::util::ares_launch::AresSetting::On;
         let _dialect = vera20k_core::rules::ares_switch::read_ares_way(reads_ares);
-        let map = validate(bytes)?;
+        let compiled = crate::map_ui_text::compile(bytes)?;
+        let map = validate(&compiled.bytes)?;
         crate::wasm_mission::verify_map(&map.ini)?;
         let bot = options.load_bot()?;
         let root = view.materialize(&map.header.theater, &|| false)?;
@@ -821,12 +823,16 @@ impl SessionResources {
                 &map.header.theater,
             );
         let mod_root = self.selected_mod_root()?;
-        let payload = std::collections::BTreeMap::new();
+        let payload = if compiled.strings.is_empty() {
+            std::collections::BTreeMap::new()
+        } else {
+            compiled.resources(&view.manager_for_theater(&map.header.theater)?)?
+        };
         let directory = prepare_playtest_files(
             folder,
             &self.directory,
             (root != self.directory && !separate_art).then_some(root.as_path()),
-            payload,
+            payload.clone(),
             options,
         )?;
         if let Some(bot) = &bot {
@@ -851,6 +857,9 @@ impl SessionResources {
                     )?;
                 }
                 pin_playtest_mod_loading(&target)?;
+            }
+            if !payload.is_empty() {
+                stage_session_assets(&target, &[], payload)?;
             }
         }
         let settings = folder.join("settings/VERA.INI");
@@ -892,6 +901,7 @@ impl SessionResources {
             ares: view.ares,
             extensions: view.config_extension_modes(),
             map,
+            bytes: compiled.bytes,
         })
     }
 
