@@ -46,13 +46,19 @@ fn call(agent: &mut Agent, editor: &mut Editor, scene: &MapScene, tool: &str, ar
 }
 
 #[test]
-fn inspect_reads_exact_spatial_candidate_only_under_its_original_scope() {
+fn inspect_reads_candidate_across_map_without_expanding_write_scope() {
     let (_fixture, scene) = scene();
     let (mut editor, _, root) = crate::test_support::editor();
     editor.attach(&scene);
     let mut agent = Agent::default();
     let context = scoped(&mut agent, &mut editor, &scene, &[[20, 20], [21, 20]]);
     let before = doc(&editor).unwrap().snapshot().bytes().unwrap();
+    let history = doc(&editor).unwrap().history_token(false);
+    let outside_terrain = json!(terrain_tools::value(
+        doc(&editor).unwrap(),
+        &scene,
+        [22, 20]
+    ));
     let preview = invoke(
         &mut agent,
         &mut editor,
@@ -144,23 +150,95 @@ fn inspect_reads_exact_spatial_candidate_only_under_its_original_scope() {
     assert_eq!(scoped_terrain[0]["terrain"]["level"], 3);
     for requested_scope in [
         json!({"kind":"cells","cells":[[22,20]]}),
+        json!({"kind":"rectangle","rectangle":[[20,20],[22,20]]}),
         json!({"kind":"whole_map"}),
     ] {
-        let rejected = agent.capture_candidate_context_scoped(
-            "test",
-            &ra2_map_mcp::domains::PlanIdentity {
-                plan_id: preview["plan_id"].as_str().unwrap().to_owned(),
-                generation: 1,
-            },
-            Some(&requested_scope),
-            &editor,
-            &scene,
+        let read_context = agent
+            .capture_candidate_context_scoped(
+                "test",
+                &ra2_map_mcp::domains::PlanIdentity {
+                    plan_id: preview["plan_id"].as_str().unwrap().to_owned(),
+                    generation: 1,
+                },
+                Some(&requested_scope),
+                &editor,
+                &scene,
+            )
+            .unwrap();
+        let mut offset = 0;
+        let mut items = Vec::new();
+        loop {
+            let result = invoke(
+                &mut agent,
+                &mut editor,
+                &scene,
+                "map_inspect",
+                json!({"context_ref":read_context["context_ref"],"candidate":identity,"offset":offset}),
+            );
+            items.extend(result["items"].as_array().unwrap().iter().cloned());
+            let Some(next) = result["next_offset"].as_u64() else {
+                break;
+            };
+            offset = next;
+        }
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item.get("terrain").is_some())
+                .count() as u64,
+            read_context["scope"]["count"].as_u64().unwrap()
         );
         assert!(
-            rejected.is_err(),
-            "scope {requested_scope} escaped candidate authorization"
+            items
+                .iter()
+                .any(|item| item["cell"] == json!([22, 20]) && item["terrain"] == outside_terrain)
+        );
+        if requested_scope["kind"] != "cells" {
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item["cell"] == json!([20, 20]) && item["terrain"]["level"] == 3)
+            );
+        }
+        let picture = agent.image(
+            "test",
+            &serde_json::from_value(json!({"context_id":read_context["context_ref"],"candidate":identity,"rectangle":[[22,20],[22,20]]})).unwrap(),
+            &editor, &scene,
+        ).unwrap();
+        assert_eq!(picture.cells, BTreeSet::from([[22, 20]]));
+        let exported = agent
+            .export_candidate(
+                "test",
+                preview["plan_id"].as_str().unwrap(),
+                &editor,
+                &scene,
+            )
+            .unwrap();
+        assert_eq!(picture.bytes, exported.bytes);
+        assert_eq!(
+            agent
+                .plan("test", preview["plan_id"].as_str().unwrap())
+                .unwrap()
+                .cells,
+            scoped_cells
         );
     }
+    let rejected_write = call(
+        &mut agent,
+        &mut editor,
+        &scene,
+        "objects_edit",
+        json!({"context_id":context["context_ref"],"request_id":"outside-write-after-read","mode":"preview","operations":[{"op":"place","section":"Terrain","type_id":"TREE01","cell":[22,20]}]}),
+    );
+    assert!(
+        rejected_write["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("scope_expansion_required"),
+        "{rejected_write}"
+    );
+    assert_eq!(doc(&editor).unwrap().snapshot().bytes().unwrap(), before);
+    assert_eq!(doc(&editor).unwrap().history_token(false), history);
     let rejected_generation = agent.capture_candidate_context_scoped(
         "test",
         &ra2_map_mcp::domains::PlanIdentity {

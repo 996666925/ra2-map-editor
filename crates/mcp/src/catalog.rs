@@ -141,7 +141,7 @@ pub fn tools() -> Vec<Value> {
                         "description": "What to query. Use 'cells' to inspect objects and terrain inside `scope`."
                     },
                     "scope": scope_schema(),
-                    "preview_id": {"type": "string", "description": "Optional preview_id to inspect instead of the live map."},
+                    "preview_id": {"type": "string", "description": "Optional preview_id to inspect instead of the live map. Read scope may cover any valid map cells; it defaults to whole_map and is independent of the edit scope."},
                     "offset": {"type": "integer", "minimum": 0, "default": 0},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
                 }),

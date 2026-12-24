@@ -494,16 +494,11 @@ impl Agent {
             self.candidate_current(client, id, editor.document(), Some(scene)),
             "Candidate is stale, committed or discarded"
         );
-        let authorized = &self.plan(client, id)?.cells;
+        // Reading a candidate may cover the entire map without changing its write scope.
         let cells = if scope.is_some() {
-            let cells = scope_cells(editor, scope)?;
-            ensure!(
-                cells.is_subset(authorized),
-                "Candidate context scope exceeds the candidate's authorized cells"
-            );
-            cells
+            scope_cells(editor, scope)?
         } else {
-            authorized.clone()
+            self.plan(client, id)?.cells.clone()
         };
         Ok(self.freeze_candidate(client, editor, scene, cells, id))
     }
@@ -552,10 +547,8 @@ impl Agent {
         let scope = self.context(client, context, document, scene)?;
         let plan = self.plan(client, candidate)?;
         ensure!(identity.generation == 1, "Candidate generation mismatch");
-        let same_source_context =
-            plan.context_id.as_str() == context && plan.cells.is_subset(&scope.cells);
-        let candidate_bound_context =
-            scope.candidate.as_deref() == Some(candidate) && scope.cells.is_subset(&plan.cells);
+        let same_source_context = plan.context_id.as_str() == context;
+        let candidate_bound_context = scope.candidate.as_deref() == Some(candidate);
         ensure!(
             same_source_context || candidate_bound_context,
             "Candidate is bound to another context or scope"
@@ -1717,9 +1710,7 @@ impl Agent {
                 "Candidate is stale, committed or discarded"
             );
             ensure!(
-                (plan.context_id == request.context_id && plan.cells.is_subset(&context.cells))
-                    || (context.candidate.as_deref() == Some(id)
-                        && context.cells.is_subset(&plan.cells)),
+                plan.context_id == request.context_id || context.candidate.as_deref() == Some(id),
                 "Candidate is bound to another context or scope"
             );
             let mut scratch = document.fork();
@@ -1754,7 +1745,7 @@ impl Agent {
             ensure!(
                 self.candidate_current(client, id, Some(document), Some(scene))
                     && plan.resources == c.resources
-                    && plan.cells == c.cells,
+                    && (plan.context_id == context || c.candidate.as_deref() == Some(id)),
                 "Candidate is stale"
             );
             let mut scratch = document.fork();

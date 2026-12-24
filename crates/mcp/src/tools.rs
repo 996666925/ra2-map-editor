@@ -153,7 +153,7 @@ fn all_tools() -> Vec<Value> {
         ),
         (
             "map_inspect",
-            "Read objects whose full footprint intersects the requested area, followed by terrain, in pages. To inspect a candidate, pass candidate={plan_id,generation:1} with the same context_ref and scope. Results include completeness, subcell, bridge, and protection details. Objects named included:<id> are read-only; local IDs are decimal strings. Follow next_offset until exhausted; a page or preview marked truncated is partial output, not evidence that the playable map scope ends there. Coordinates are RA2 logical cells; use map.geometry.boundary and cell_grid_side from editor_get_context because Size is diamond-shaped, and scope.bounds is only an enclosing rectangle.",
+            "Read objects whose full footprint intersects the requested area, followed by terrain, in pages. To inspect a candidate, capture a context with candidate={plan_id,generation:1} and any valid map scope, then pass that context_ref and candidate. Read scope is independent of edit scope. Results include completeness, subcell, bridge, and protection details. Objects named included:<id> are read-only; local IDs are decimal strings. Follow next_offset until exhausted; a page or preview marked truncated is partial output, not evidence that the playable map scope ends there. Coordinates are RA2 logical cells; use map.geometry.boundary and cell_grid_side from editor_get_context because Size is diamond-shaped, and scope.bounds is only an enclosing rectangle.",
             schema::<domains::MapInspect>(),
             true,
         ),

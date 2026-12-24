@@ -66,6 +66,8 @@ MCP 服务自动管理上下文（`context_id`）、幂等请求 ID（`request_i
 
 预览返回的 `preview_id` 可用于 `render_map`、`query_map`、校验，以及 `manage_document` 的 `preview_status`、`apply_preview`、`discard_preview`。预览句柄由当前 MCP 进程保存，最多保留 64 个；重启客户端后需要重新生成预览。
 
+查询预览时，读取范围独立于编辑范围：`query_map` 的 `scope` 可选择地图内任意合法格子，省略时默认整张地图；`render_map` 可查看任意合法区域，仍受单次渲染大小限制。结果来自原地图叠加该预览的全部修改，查询不会扩大已有预览的写入范围。
+
 编辑结果默认返回摘要。`response_details.arrays[].read` 给出的调用使用公开工具，可直接读取被省略的数组；继续使用返回的 `next_arguments` 分页。也可调用 `manage_document(op='job_status', reference=plan_id或job_id, verbosity='full')` 获取完整结果。`job_cancel` 和 `job_release` 用同一个 `reference` 管理未完成工作及保留结果。
 
 校验报告可用 `validate_and_playtest(op='validation_report', job_id=..., section=..., offset=...)` 分页；试玩报告使用 `op='playtest_report'`。扩展报告使用 `wasm_extension(op='report', job_id=..., offset=...)`。自动读取的试玩、扩展和地图尺寸变更报告会按返回偏移拼接并校验 SHA-256。

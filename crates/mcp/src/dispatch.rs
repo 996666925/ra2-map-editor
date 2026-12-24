@@ -216,8 +216,10 @@ fn handle_query_map<C: RpcClient>(session: &Mutex<Session>, rpc: &mut C, args: &
         Err(e) => return e,
     };
 
+    let default_scope = json!({"kind": "whole_map"});
+    let scope = Some(args.get("scope").unwrap_or(&default_scope));
     if kind == "cells" {
-        let ctx = match get_map_context(rpc, args.get("scope"), preview.as_ref()) {
+        let ctx = match get_map_context(rpc, scope, preview.as_ref()) {
             Ok(c) => c,
             Err(e) => return e,
         };
@@ -250,7 +252,7 @@ fn handle_query_map<C: RpcClient>(session: &Mutex<Session>, rpc: &mut C, args: &
         );
     }
 
-    let ctx = match get_map_context(rpc, args.get("scope"), preview.as_ref()) {
+    let ctx = match get_map_context(rpc, scope, preview.as_ref()) {
         Ok(c) => c,
         Err(e) => return e,
     };
@@ -285,27 +287,19 @@ fn handle_render_map<C: RpcClient>(session: &Mutex<Session>, rpc: &mut C, args: 
         Ok(p) => p,
         Err(e) => return e,
     };
-    let (context_id, candidate) = if let Some(p) = preview {
-        (
-            p.context_id,
-            Some(json!({"plan_id": p.plan_id, "generation": p.generation})),
-        )
-    } else {
-        let ctx = match get_map_context(rpc, Some(&json!({"rectangle": rect})), None) {
-            Ok(c) => c,
-            Err(e) => return e,
-        };
-        let Some(id) = ctx["context_ref"].as_str() else {
-            return failure("context_unavailable", "Editor did not return context_ref");
-        };
-        (id.to_owned(), None)
+    let ctx = match get_map_context(rpc, Some(&json!({"rectangle": rect})), preview.as_ref()) {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
+    let Some(context_id) = ctx["context_ref"].as_str() else {
+        return failure("context_unavailable", "Editor did not return context_ref");
     };
     let mut req = json!({
         "context_id": context_id,
         "rectangle": rect,
     });
-    if let Some(cand) = candidate {
-        req["candidate"] = cand;
+    if let Some(p) = preview {
+        req["candidate"] = json!({"plan_id": p.plan_id, "generation": p.generation});
     }
     rpc.call("editor_image", req)
 }

@@ -294,6 +294,79 @@ mod tests {
     }
 
     #[test]
+    fn preview_reads_capture_requested_scope_instead_of_edit_scope() {
+        let session = Mutex::new(Session::default());
+        let preview_id = session.lock().unwrap().register_preview(PreviewHandle {
+            plan_id: "narrow-plan".into(),
+            generation: 1,
+            context_id: "edit-context".into(),
+            kind: PreviewKind::Domain,
+        });
+        let candidate = json!({"plan_id":"narrow-plan","generation":1});
+        for (tool, args, scope, internal) in [
+            (
+                "query_map",
+                json!({"kind":"cells"}),
+                json!({"kind":"whole_map"}),
+                "map_inspect",
+            ),
+            (
+                "query_map",
+                json!({"kind":"cells","scope":{"cells":[[22,20]]}}),
+                json!({"kind":"cells","cells":[[22,20]]}),
+                "map_inspect",
+            ),
+            (
+                "query_map",
+                json!({"kind":"objects"}),
+                json!({"kind":"whole_map"}),
+                "editor_query",
+            ),
+            (
+                "render_map",
+                json!({"rectangle":[[22,20],[23,21]]}),
+                json!({"kind":"rectangle","rectangle":[[22,20],[23,21]]}),
+                "editor_image",
+            ),
+        ] {
+            let mut args = args;
+            args["preview_id"] = json!(preview_id);
+            let mut rpc = MockRpc::with_responses(vec![
+                json!({"context_ref":"read-context"}),
+                json!({"ok":true}),
+            ]);
+            let result = call(&session, &mut rpc, tool, args);
+            assert_eq!(result["ok"], true, "{result}");
+            assert_eq!(
+                rpc.calls[0],
+                (
+                    "editor_get_context".into(),
+                    json!({"scope":scope,"candidate":candidate})
+                )
+            );
+            assert_eq!(rpc.calls[1].0, internal);
+            assert_eq!(
+                rpc.calls[1].1[if internal == "map_inspect" {
+                    "context_ref"
+                } else {
+                    "context_id"
+                }],
+                "read-context"
+            );
+            assert_eq!(rpc.calls[1].1["candidate"], candidate);
+            assert_eq!(
+                session
+                    .lock()
+                    .unwrap()
+                    .get_preview(&preview_id)
+                    .unwrap()
+                    .context_id,
+                "edit-context"
+            );
+        }
+    }
+
+    #[test]
     fn save_or_export_auto_prepares_polls_and_applies() {
         let session = Mutex::new(Session::default());
         let mut rpc = MockRpc::with_responses(vec![

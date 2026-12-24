@@ -448,25 +448,18 @@ impl Documents {
         let root_id = root.id.clone();
         let basis = (identity.plan_id != root_id).then_some(identity.plan_id);
         let shadow = root.shadow.as_mut().unwrap();
-        let mut result = if let Some(id) = basis
-            .as_deref()
-            .filter(|_| call.arguments.get("scope").is_none())
-        {
-            shadow
-                .state
-                .capture_candidate_context(&call.client, id, &shadow.editor, scene)?
+        let mut result = if let Some(id) = basis.as_deref() {
+            shadow.state.capture_candidate_context_scoped(
+                &call.client,
+                &PlanIdentity {
+                    plan_id: id.to_owned(),
+                    generation: 1,
+                },
+                call.arguments.get("scope"),
+                &shadow.editor,
+                scene,
+            )?
         } else {
-            if let Some(id) = basis.as_deref() {
-                ensure!(
-                    shadow.state.candidate_current(
-                        &call.client,
-                        id,
-                        shadow.editor.document(),
-                        Some(scene)
-                    ),
-                    "Candidate is stale, committed or discarded"
-                );
-            }
             let arguments = json!({"scope":call.arguments.get("scope").cloned().unwrap_or(json!({"kind":"document"}))});
             shadow.state.handle(
                 &Call {
@@ -884,6 +877,55 @@ mod tests {
                 .count(),
             2
         );
+        let wide = capture(
+            &mut service,
+            &mut view,
+            last["plan_id"].as_str().unwrap(),
+            Some(json!({"kind":"rectangle","rectangle":[[20,20],[22,20]]})),
+        );
+        let outside = service.handle_shadow(
+            &Call {
+                client: "documents-test".into(), tool: "map_inspect".into(),
+                arguments: json!({"context_ref":wide["context_ref"],"candidate":{"plan_id":last["plan_id"],"generation":1}}),
+            },
+            &mut view, &egui::Context::default(),
+        ).unwrap();
+        assert!(
+            outside["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["cell"] == json!([22, 20]) && item.get("terrain").is_some()),
+            "{outside}"
+        );
+        assert_eq!(
+            outside["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item.get("object_id").is_some())
+                .count(),
+            2
+        );
+        let whole = capture(
+            &mut service,
+            &mut view,
+            last["plan_id"].as_str().unwrap(),
+            Some(json!({"kind":"whole_map"})),
+        );
+        assert!(whole["scope"]["count"].as_u64().unwrap() > 2);
+        let whole_read = service
+            .handle_shadow(
+                &Call {
+                    client: "documents-test".into(),
+                    tool: "map_inspect".into(),
+                    arguments: json!({"context_ref":whole["context_ref"]}),
+                },
+                &mut view,
+                &egui::Context::default(),
+            )
+            .unwrap();
+        assert!(whole_read.get("error").is_none(), "{whole_read}");
         let id = last["plan_id"].as_str().unwrap();
         let image = Call {
             client: "documents-test".into(),

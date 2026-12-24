@@ -649,22 +649,34 @@ fn app_routes_bound_cross_domain_path_descendants_and_rejects_unbound_parents_or
         "{scoped_candidate_context}"
     );
     assert_eq!(scoped_candidate_context["scope"]["count"], 1);
-    for (request_id, arguments) in [
-        (
-            "candidate-context-wrong-generation",
-            json!({"candidate":{"plan_id":narrow_plan["plan_id"],"generation":2}}),
-        ),
-        (
-            "candidate-context-scope-escape",
-            json!({"candidate":{"plan_id":narrow_plan["plan_id"],"generation":1},"scope":{"kind":"cells","cells":[[31,30]]}}),
-        ),
-        (
-            "candidate-context-whole-map-escape",
-            json!({"candidate":{"plan_id":narrow_plan["plan_id"],"generation":1},"scope":{"kind":"whole_map"}}),
-        ),
+    let rejected = request(
+        &mut agent,
+        &mut view,
+        &ctx,
+        "editor_get_context",
+        json!({"candidate":{"plan_id":narrow_plan["plan_id"],"generation":2}}),
+    );
+    assert!(rejected.get("error").is_some(), "{rejected}");
+    for scope in [
+        json!({"kind":"cells","cells":[[31,30]]}),
+        json!({"kind":"whole_map"}),
     ] {
-        let rejected = request(&mut agent, &mut view, &ctx, "editor_get_context", arguments);
-        assert!(rejected.get("error").is_some(), "{request_id}: {rejected}");
+        let read_context = request(
+            &mut agent,
+            &mut view,
+            &ctx,
+            "editor_get_context",
+            json!({"candidate":{"plan_id":narrow_plan["plan_id"],"generation":1},"scope":scope}),
+        );
+        assert!(read_context.get("error").is_none(), "{read_context}");
+        let readback = request(
+            &mut agent,
+            &mut view,
+            &ctx,
+            "map_inspect",
+            json!({"context_ref":read_context["context_ref"],"candidate":{"plan_id":narrow_plan["plan_id"],"generation":1},"offset":0}),
+        );
+        assert!(readback.get("error").is_none(), "{readback}");
     }
     let scoped_readback = request(
         &mut agent,
