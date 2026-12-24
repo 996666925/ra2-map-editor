@@ -119,7 +119,7 @@ pub fn set_count(doc: &mut MapDocument, count: u8) -> Result<()> {
             let bounds = PlayfieldBounds::from_map_header(header);
             let side = header.cell_grid().side();
             let mut candidates = Vec::new();
-            for x in 1..side.min(1000) {
+            for x in 1..side {
                 for y in 1..side {
                     let at = [x, y];
                     if let Some(terrain) = doc.terrain(at)

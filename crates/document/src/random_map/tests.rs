@@ -336,6 +336,58 @@ fn extended_player_capacity_and_all_start_slots_survive_serialization() {
 }
 
 #[test]
+fn random_map_serialization_preserves_mixed_decimal_and_wide_cells() {
+    let mut map = map_file::load_from_bytes(
+        NewMapOptions {
+            width: 1004,
+            height: 20,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+    )
+    .unwrap();
+    let start = map.waypoints.get_mut(&0).unwrap();
+    start.rx = 1000;
+    start.ry = 10;
+    for rx in [999, 1000] {
+        map.terrain_objects
+            .push(vera20k_core::map::overlay::TerrainObject {
+                rx,
+                ry: 10,
+                name: "TREE01".into(),
+            });
+    }
+    let bytes = RandomMapOptions::default()
+        .map_bytes(&map, false, Ok)
+        .unwrap();
+    let (source, reopened) = SourceMap::parse("random.map".into(), "test".into(), bytes).unwrap();
+    assert_eq!(
+        reopened
+            .ini
+            .section_or_empty("Map")
+            .read_int("VeraCellFormat", 0),
+        1
+    );
+    assert_eq!(
+        (reopened.waypoints[&0].rx, reopened.waypoints[&0].ry),
+        (1000, 10)
+    );
+    assert_eq!(
+        (reopened.waypoints[&1].rx, reopened.waypoints[&1].ry),
+        (map.waypoints[&1].rx, map.waypoints[&1].ry)
+    );
+    let doc = MapDocument::new(source.edit_base.unwrap());
+    for at in [[999, 10], [1000, 10]] {
+        assert!(reopened.terrain_objects.iter().any(|t| [t.rx, t.ry] == at));
+        assert!(
+            doc.record_iter()
+                .any(|(_, r)| r.section == "Terrain" && r.cell() == Some(at))
+        );
+    }
+}
+
+#[test]
 fn generated_derelict_origins_follow_reindexed_structure_keys() {
     let mut bytes = NewMapOptions::default().bytes().unwrap();
     bytes.extend_from_slice(b"\n[Structures]\n7=Neutral,GAPILE,100,20,20,0,None,1,0,0,0,0,None,None,None,0\n9=Neutral,GAPOWR,256,24,24,0,None,1,0,1,0,0,None,None,None,0\n[VeraDerelicts]\n7=yes\n");

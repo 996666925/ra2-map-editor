@@ -434,7 +434,7 @@ fn waypoint_placement_preview_avoids_existing_number_without_editing_the_map() {
 }
 
 #[test]
-fn placement_previews_the_final_extended_start_and_rejects_unencodable_cells() {
+fn placement_previews_the_final_extended_start_and_accepts_wide_cells() {
     let (mut e, ctx, root) = editor();
     let scene = terrain_scene();
     e.attach(&scene);
@@ -467,9 +467,10 @@ fn placement_previews_the_final_extended_start_and_rejects_unencodable_cells() {
     assert!(e.marker_cache.waypoint(8).is_none());
     e.pointer(&scene, Some(at), true, false, true, None);
     assert!(e.marker_cache.waypoint(8).unwrap().player_start);
-    let invalid = frame(&mut e, [1000, 512]);
-    assert!(invalid.shapes.iter().any(|s| matches!(
-        &s.shape, egui::Shape::Rect(r) if r.fill == Color32::LIGHT_RED
+    let wide = frame(&mut e, [1000, 512]);
+    assert!(wide.shapes.iter().any(|s| matches!(
+        &s.shape,
+        egui::Shape::Rect(r) if r.fill == Color32::from_rgb(90, 225, 170)
     )));
     drop(e);
     std::fs::remove_dir_all(root).unwrap();

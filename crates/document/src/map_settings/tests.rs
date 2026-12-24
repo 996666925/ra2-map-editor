@@ -119,6 +119,49 @@ fn wide_overlay_packs_survive_save_history_resize_and_copy() {
 }
 
 #[test]
+fn translating_multiple_wide_records_writes_one_marker_and_can_be_repeated() {
+    let bytes = NewMapOptions {
+        width: 1004,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let map = map_file::load_from_bytes(bytes.clone()).unwrap();
+    let mut doc = MapDocument::new(Baseline::parse(bytes.into(), &map).unwrap());
+    doc.add_record("Terrain", [999, 10], "Neutral", "TREE01")
+        .unwrap();
+    doc.waypoint(29, [999, 10]).unwrap();
+    doc.commit("edge records");
+    let before = doc.snapshot().bytes().unwrap();
+    for at in [[1000, 9], [1001, 8]] {
+        let mut options = Options::from_document(&doc);
+        options.offset = [1, 0];
+        plan(&doc, options, &Footprints::new())
+            .unwrap()
+            .apply(&mut doc)
+            .unwrap();
+        let bytes = doc.snapshot().bytes().unwrap();
+        let raw = RawIni::parse(bytes.clone().into()).unwrap();
+        assert_eq!(
+            raw.entries("Map")
+                .filter(|(_, l)| l.key.as_deref() == Some("VeraCellFormat"))
+                .count(),
+            1
+        );
+        let map = map_file::load_from_bytes(bytes).unwrap();
+        assert_eq!(
+            (map.waypoints[&29].rx, map.waypoints[&29].ry),
+            (at[0], at[1])
+        );
+        assert!(map.terrain_objects.iter().any(|t| [t.rx, t.ry] == at));
+    }
+    assert!(doc.undo());
+    assert!(doc.undo());
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+}
+
+#[test]
 fn legacy_coordinate_maps_refuse_word_overlay_promotion() {
     let bytes = String::from_utf8(document().snapshot().bytes().unwrap())
         .unwrap()

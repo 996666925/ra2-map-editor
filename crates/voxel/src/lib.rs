@@ -4,7 +4,9 @@
 //! the engine renderer crate directly: no copied raster implementation,
 //! engine modifications, game client, audio or simulation startup.
 pub use vera20k_core::{assets, map, rules, sim, util};
-pub use vera20k_render::render::sprite_atlas::building_anim_cell_drawer;
+pub use vera20k_render::render::sprite_atlas::{
+    building_anim_cell_drawer, building_anim_scheme_drawer,
+};
 use vera20k_render::render::{atlas_growth, foot_depth, native_surface_format, voxel_gpu};
 pub use vera20k_render::render::{native_z, vxl_normals, vxl_raster};
 

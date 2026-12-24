@@ -125,7 +125,7 @@ fn blank_maps_cover_the_exact_diamond_and_have_distinct_playable_starts() {
     }
 }
 #[test]
-fn extended_grid_does_not_alias_unrepresentable_waypoint_coordinates() {
+fn extended_grid_trees_and_waypoints_round_trip_without_aliasing() {
     let bytes = NewMapOptions {
         width: MAX_MAP_DIMENSION,
         height: MIN_MAP_DIMENSION,
@@ -133,19 +133,82 @@ fn extended_grid_does_not_alias_unrepresentable_waypoint_coordinates() {
     }
     .bytes()
     .unwrap();
+    let original = bytes.clone();
     let (source, _) = SourceMap::parse("wide.map".into(), "new".into(), bytes).unwrap();
     let mut doc = MapDocument::new(source.edit_base.unwrap());
     let at = [1000, 10];
     doc.check_cell(at).unwrap();
     doc.add_record("Units", at, "Americans", "MTNK").unwrap();
-    assert!(doc.waypoint(29, at).is_err());
-    assert!(doc.add_record("Terrain", at, "Neutral", "TREE01").is_err());
+    doc.waypoint(29, at).unwrap();
+    doc.add_record("Terrain", at, "Neutral", "TREE01").unwrap();
     let start = doc
         .records()
         .into_values()
         .find(|r| r.section == "Waypoints")
         .unwrap();
-    assert!(start.moved(at).is_err());
+    assert_eq!(start.moved(at).unwrap().cell(), Some(at));
+    doc.commit("wide cells");
+    let bytes = doc.snapshot().bytes().unwrap();
+    let (source, map) = SourceMap::parse("wide.map".into(), "saved".into(), bytes).unwrap();
+    assert_eq!((map.waypoints[&29].rx, map.waypoints[&29].ry), (1000, 10));
+    assert!(
+        map.terrain_objects
+            .iter()
+            .any(|t| (t.rx, t.ry) == (1000, 10))
+    );
+    let mut reopened = MapDocument::new(source.edit_base.unwrap());
+    let tree = reopened
+        .record_iter()
+        .find(|(_, r)| r.section == "Terrain")
+        .map(|(id, r)| (id, r.clone()))
+        .unwrap();
+    assert_eq!(tree.1.cell(), Some(at));
+    reopened
+        .set(
+            crate::document::Target::Record(tree.0),
+            Some(crate::document::Value::Record(
+                tree.1.moved([999, 10]).unwrap(),
+            )),
+        )
+        .unwrap();
+    let moved =
+        vera20k_core::map::map_file::load_from_bytes(reopened.snapshot().bytes().unwrap()).unwrap();
+    assert!(
+        moved
+            .terrain_objects
+            .iter()
+            .any(|t| (t.rx, t.ry) == (999, 10))
+    );
+    assert!(doc.undo());
+    assert_eq!(doc.snapshot().bytes().unwrap(), original);
+}
+
+#[test]
+fn cell_format_marker_preserves_legacy_terrain_radix() {
+    let mut bytes = String::from_utf8(NewMapOptions::default().bytes().unwrap())
+        .unwrap()
+        .replace("NewINIFormat=4", "NewINIFormat=3")
+        .replace("[Map]", "[Map]\r\nVeraCellFormat=1")
+        .into_bytes();
+    bytes
+        .extend_from_slice(b"\r\n[Terrain]\r\n100101000=TREE01\r\n[Waypoints]\r\n29=100101000\r\n");
+    let (source, map) = SourceMap::parse("legacy.map".into(), "test".into(), bytes).unwrap();
+    let doc = MapDocument::new(source.edit_base.unwrap());
+    let tree = doc
+        .record_iter()
+        .find(|(_, r)| r.section == "Terrain")
+        .unwrap()
+        .1;
+    let native_tree = &map.terrain_objects[0];
+    assert_eq!(tree.coordinate_radix, 128);
+    assert_eq!(tree.cell(), Some([native_tree.rx, native_tree.ry]));
+    let waypoint = doc
+        .record_iter()
+        .find(|(_, r)| r.section == "Waypoints" && r.key == "29")
+        .unwrap()
+        .1;
+    assert_eq!(waypoint.cell(), Some([1000, 10]));
+    assert_eq!((map.waypoints[&29].rx, map.waypoints[&29].ry), (1000, 10));
 }
 
 #[test]

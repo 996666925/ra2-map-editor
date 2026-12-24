@@ -522,6 +522,12 @@ pub fn plan(doc: &MapDocument, options: Options, footprints: &Footprints) -> Res
         for (line, _) in raw.entries("Terrain") {
             patch.lines.insert(line, None);
         }
+        if moved.iter().any(|record| {
+            matches!(record.section.as_str(), "Terrain" | "Waypoints")
+                && record.coordinate_radix == crate::cell_text::WIDE_RADIX
+        }) {
+            patch.set("Map", "VeraCellFormat", Some(b"1".to_vec()))?;
+        }
         for mut record in moved {
             if record.section == "Units"
                 && record

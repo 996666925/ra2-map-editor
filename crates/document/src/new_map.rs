@@ -175,17 +175,14 @@ impl NewMapOptions {
         // Preserve the first eight starts. Add well-spaced points by maximizing
         // distance to the closest existing start in projected map space.
         // Sampling strictly inside the bounds also works for 20x20 at level 14.
-        // Waypoints still pack Y*1000+X, so extended-grid starts need X < 1000.
         let candidates: Vec<_> = (0..=32)
             .flat_map(|u| {
-                (0..=32)
-                    .map(move |v| {
-                        (
-                            3 + (width - 6) * u / 32,
-                            low + 1 + (high - low - 1) * v / 32,
-                        )
-                    })
-                    .filter(|&(q, r)| q + r.div_ceil(2) < 1000)
+                (0..=32).map(move |v| {
+                    (
+                        3 + (width - 6) * u / 32,
+                        low + 1 + (high - low - 1) * v / 32,
+                    )
+                })
             })
             .collect();
         while starts.len() < usize::from(self.players) {
@@ -202,10 +199,24 @@ impl NewMapOptions {
                 .context(tr!(map.playable_area_cannot_fit_required_number))?;
             starts.push(*next);
         }
+        let mut wide_cells = false;
         for (index, (q, r)) in starts.into_iter().enumerate() {
             let x = q + r.div_ceil(2);
             let y = width + r / 2 - q;
-            out.extend_from_slice(format!("{index}={}\r\n", y * 1000 + x).as_bytes());
+            let (value, radix) = crate::cell_text::encode([x as u16, y as u16], 1000)?;
+            wide_cells |= radix == crate::cell_text::WIDE_RADIX;
+            out.extend_from_slice(format!("{index}={value}\r\n").as_bytes());
+        }
+        if wide_cells {
+            let marker = b"\r\n[Lighting]\r\n";
+            let position = out
+                .windows(marker.len())
+                .position(|window| window == marker)
+                .context("generated map is missing its Lighting section")?;
+            out.splice(
+                position + 2..position + 2,
+                b"VeraCellFormat=1\r\n".iter().copied(),
+            );
         }
         Ok(out)
     }

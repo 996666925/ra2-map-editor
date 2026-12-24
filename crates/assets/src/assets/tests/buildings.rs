@@ -76,6 +76,9 @@ fn phobos_building_turret_uses_first_idle_frame_for_each_facing() {
     let mut anim = vec![0; 768];
     anim[9..12].copy_from_slice(&[10, 20, 30]);
     std::fs::write(fixture.0.join("anim.pal"), anim).unwrap();
+    let mut unit = std::fs::read(fixture.0.join("unittem.pal")).unwrap();
+    unit[9..12].copy_from_slice(&[30, 20, 10]);
+    std::fs::write(fixture.0.join("unittem.pal"), unit).unwrap();
     let install = fixture.install();
     let catalog = crate::catalog::Catalog::load(&install.manager, &install.theater);
     assert!(catalog.phobos);
@@ -89,9 +92,9 @@ fn phobos_building_turret_uses_first_idle_frame_for_each_facing() {
         .enumerate()
     {
         assert_eq!(turret.facings[step].info.index, *frame as usize * 2);
-        assert_eq!(&turret.facings[step].rgba[..4], &[40, 80, 120, 255]);
+        assert_eq!(&turret.facings[step].rgba[..4], &[120, 80, 40, 255]);
     }
-    assert!(!turret.remap);
+    assert!(turret.remap);
 }
 
 #[test]
@@ -336,11 +339,17 @@ fn building_bib_and_opted_in_animation_shadows_keep_layer_offsets_without_double
 }
 
 #[test]
-fn phobos_slot_palette_does_not_reuse_the_body_frame() {
-    for (flag, expected) in [
-        ("", [252, 0, 252, 255]),
-        ("TheaterPalette=no", [252, 0, 252, 255]),
-        ("TheaterPalette=yes", [60, 80, 100, 255]),
+fn phobos_slots_select_building_scheme_cell_or_global_palette() {
+    for (flag, expected, remap) in [
+        ("", [60, 80, 100, 255], true),
+        ("TheaterPalette=no", [60, 80, 100, 255], true),
+        ("TheaterPalette=yes", [12, 20, 28, 255], false),
+        ("ShouldUseCellDrawer=no", [252, 0, 252, 255], false),
+        (
+            "ShouldUseCellDrawer=no\nTheaterPalette=yes",
+            [12, 20, 28, 255],
+            false,
+        ),
     ] {
         let fixture = Fixture::new();
         std::fs::write(
@@ -350,11 +359,18 @@ fn phobos_slot_palette_does_not_reuse_the_body_frame() {
         .unwrap();
         std::fs::write(
             fixture.0.join("artmd.ini"),
-            format!("[GI]\nActiveAnim=GLOW\n[GLOW]\nImage=GI\nLoopEnd=1\n{flag}\n"),
+            format!("[GI]\nActiveAnim=GLOW\n[GLOW]\nLoopEnd=1\n{flag}\n"),
         )
         .unwrap();
+        write_shp_frames(&fixture, "glow.shp", &[([1, 2], [16, 0])]);
+        for name in ["unittem.pal", "isotem.pal"] {
+            let mut palette = std::fs::read(fixture.0.join(name)).unwrap();
+            let color: [u8; 3] = palette[3..6].try_into().unwrap();
+            palette[48..51].copy_from_slice(&color);
+            std::fs::write(fixture.0.join(name), palette).unwrap();
+        }
         let mut anim = vec![0; 768];
-        anim[3..6].copy_from_slice(&[63, 0, 63]);
+        anim[48..51].copy_from_slice(&[63, 0, 63]);
         std::fs::write(fixture.0.join("anim.pal"), anim).unwrap();
         let install = fixture.install();
         let catalog = crate::catalog::Catalog::load(&install.manager, &install.theater);
@@ -362,6 +378,13 @@ fn phobos_slot_palette_does_not_reuse_the_body_frame() {
         let sprites = crate::sprites::SpritePalette::load(&install, &catalog);
         let building = &sprites.objects[&("Structures".into(), "GI".into())];
         assert_eq!(&building.image(0).rgba[..4], &expected, "{flag}");
+        let ramp = [vera20k_core::assets::pal_file::Color::rgb(9, 18, 27); 16];
+        let remapped = building.image(0).remapped_rgba(&ramp);
+        assert_eq!(
+            &remapped[..4],
+            &if remap { [9, 18, 27, 255] } else { expected },
+            "{flag}"
+        );
     }
 }
 

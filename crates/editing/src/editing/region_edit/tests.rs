@@ -28,6 +28,66 @@ fn interaction_cancel_restores_predrag_region_selection_and_clipboard() {
 }
 
 #[test]
+fn external_clipboard_roundtrips_wide_trees_and_waypoints_then_pastes_narrow() {
+    let (mut e, _, root) = editor();
+    let scene = terrain_scene();
+    e.attach(&scene);
+    let doc = e.session.document.as_mut().unwrap();
+    let bytes = crate::new_map::NewMapOptions {
+        width: 1004,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    doc.replace_bytes(bytes, "wide map").unwrap();
+    doc.add_record("Terrain", [998, 10], "Neutral", "TREE01")
+        .unwrap();
+    doc.waypoint(42, [998, 10]).unwrap();
+    let clip = Clipboard::capture(
+        doc,
+        &BTreeSet::from([[998, 10]]),
+        RegionLayers {
+            waypoints: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    clip.plan(doc, [1000, 10])
+        .unwrap()
+        .apply(doc, true)
+        .unwrap();
+    let clip = Clipboard::capture(
+        doc,
+        &BTreeSet::from([[1000, 10]]),
+        RegionLayers {
+            waypoints: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(clip.records.len(), 2);
+    assert!(
+        clip.records
+            .iter()
+            .all(|(_, r)| r.coordinate_radix == 10_000)
+    );
+    let text = Editor::encode_region_clipboard(&clip).unwrap();
+    e.import_region_clipboard(&text).unwrap();
+    let clip = e.parse_region_clipboard(&text).unwrap();
+    let doc = e.session.document.as_mut().unwrap();
+    clip.plan(doc, [999, 10]).unwrap().apply(doc, true).unwrap();
+    let map =
+        vera20k_core::map::map_file::load_from_bytes(doc.snapshot().bytes().unwrap()).unwrap();
+    for at in [[999, 10], [1000, 10]] {
+        assert!(map.terrain_objects.iter().any(|t| [t.rx, t.ry] == at));
+        assert!(map.waypoints.values().any(|w| [w.rx, w.ry] == at));
+    }
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn clipboard_parser_rejects_ambiguous_or_incompatible_content_without_changing_gui() {
     let (mut e, _, root) = editor();
     let scene = terrain_scene();

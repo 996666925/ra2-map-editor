@@ -223,6 +223,7 @@ fn load_stage_with_options(
     let signed_format = map.basic.new_ini_format.unwrap_or(0);
     let cliff = rules.general.cliff_back_impassability;
     vera20k_core::sim::runtime::finalize_and_populate_staged_authored_scenario(
+        vera20k_core::sim::runtime::ScenarioPurpose::Play,
         &mut sim,
         &mut map,
         terrain_fill,
@@ -238,6 +239,7 @@ fn load_stage_with_options(
         &descriptor.theater,
         vera20k_core::map::basic::BridgeDestroyabilityMode::CampaignOrEditor,
         &descriptor,
+        vera20k_core::sim::smudge_grid::MapSmudgePlacement::Authored,
         |_, _| {},
     )?;
     sim.intern_rule_type_ids(&rules);

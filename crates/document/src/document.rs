@@ -102,19 +102,13 @@ impl Record {
     pub fn cell(&self) -> Option<Cell> {
         let f = self.fields();
         if self.section == "Terrain" {
-            let n = self.key.parse::<u32>().ok()?;
-            let radix = u32::from(self.coordinate_radix);
-            if radix == 0 {
-                return None;
-            }
-            return Some([(n % radix) as u16, (n / radix) as u16]);
+            return crate::cell_text::decode(&self.key, self.coordinate_radix);
         }
         if self.section == "Smudge" {
             return Some([f.get(1)?.parse().ok()?, f.get(2)?.parse().ok()?]);
         }
         if self.section == "Waypoints" {
-            let n = f.first()?.parse::<u32>().ok()?;
-            return Some([(n % 1000) as u16, (n / 1000) as u16]);
+            return crate::cell_text::decode(f.first()?, self.coordinate_radix.max(1000));
         }
         Some([f.get(3)?.parse().ok()?, f.get(4)?.parse().ok()?])
     }
@@ -130,20 +124,12 @@ impl Record {
     pub fn moved(&self, cell: Cell) -> Result<Self> {
         let mut record = self.clone();
         if self.section == "Terrain" {
-            ensure!(
-                cell[0] < self.coordinate_radix,
-                tr!(
-                    document.terrain_object_x_coordinate_less,
-                    limit = self.coordinate_radix
-                )
-            );
-            record.key = (u32::from(cell[1]) * u32::from(self.coordinate_radix)
-                + u32::from(cell[0]))
-            .to_string();
+            (record.key, record.coordinate_radix) =
+                crate::cell_text::encode(cell, self.coordinate_radix)?;
         } else if self.section == "Waypoints" {
-            ensure!(cell[0] < 1000, tr!(common.waypoint_x_less_than_1000));
-            record.value =
-                format!("{}", u32::from(cell[1]) * 1000 + u32::from(cell[0])).into_bytes();
+            let (value, radix) = crate::cell_text::encode(cell, 1000)?;
+            record.value = value.into_bytes();
+            record.coordinate_radix = radix;
         } else {
             let mut fields: Vec<_> = self
                 .value
@@ -382,7 +368,22 @@ impl Baseline {
                             section: line.section.clone(),
                             key: key.clone(),
                             value: raw.value(id).to_vec(),
-                            coordinate_radix: if map.basic.new_ini_format.unwrap_or(0) < 4 {
+                            coordinate_radix: if map
+                                .ini
+                                .section_or_empty("Map")
+                                .read_int("VeraCellFormat", 0)
+                                == 1
+                                && crate::cell_text::is_wide(if line.section == "Terrain" {
+                                    key
+                                } else {
+                                    std::str::from_utf8(raw.value(id)).unwrap_or("")
+                                })
+                                && matches!(line.section.as_str(), "Terrain" | "Waypoints")
+                                && (line.section == "Waypoints"
+                                    || map.basic.new_ini_format.unwrap_or(0) >= 4)
+                            {
+                                crate::cell_text::WIDE_RADIX
+                            } else if map.basic.new_ini_format.unwrap_or(0) < 4 {
                                 128
                             } else {
                                 1000
@@ -598,6 +599,29 @@ impl Snapshot {
                             .or_default()
                             .push((record.key.clone(), record.value.clone()));
                     }
+                }
+            }
+        }
+        // Derive the format promotion from the current records, just like wide
+        // overlays. Undoing every wide edit restores the original physical bytes.
+        if self.changes.values().any(|value| {
+            matches!(value, Some(Value::Record(r))
+            if matches!(r.section.as_str(), "Terrain" | "Waypoints")
+                && r.coordinate_radix == crate::cell_text::WIDE_RADIX)
+        }) {
+            let marker_lines: Vec<_> = base
+                .raw
+                .entries("Map")
+                .filter(|(_, line)| line.key.as_deref() == Some("VeraCellFormat"))
+                .map(|(index, _)| index)
+                .collect();
+            if marker_lines.is_empty() {
+                let entries = append.entry("Map".into()).or_default();
+                entries.retain(|(key, _)| key != "VeraCellFormat");
+                entries.push(("VeraCellFormat".into(), b"1".to_vec()));
+            } else {
+                for line in marker_lines {
+                    records.insert(line, Some(b"1".to_vec()));
                 }
             }
         }
@@ -1414,17 +1438,10 @@ impl MapDocument {
             } else {
                 1000
             };
-            ensure!(
-                cell[0] < coordinate_radix,
-                tr!(
-                    document.legacy_terrain_x_out_of_range,
-                    coordinate_radix = coordinate_radix
-                )
-            );
+            let (key, coordinate_radix) = crate::cell_text::encode(cell, coordinate_radix)?;
             return Ok(Record {
                 section: section.into(),
-                key: (u32::from(cell[1]) * u32::from(coordinate_radix) + u32::from(cell[0]))
-                    .to_string(),
+                key,
                 value: type_id.as_bytes().to_vec(),
                 coordinate_radix,
                 derelict: false,
@@ -1527,7 +1544,7 @@ impl MapDocument {
                 max = MAX_WAYPOINT_INDEX
             )
         );
-        ensure!(cell[0] < 1000, tr!(common.waypoint_x_less_than_1000));
+        crate::cell_text::encode(cell, 1000)?;
         Ok(())
     }
 
@@ -1538,11 +1555,12 @@ impl MapDocument {
             .record_iter()
             .find(|(_, r)| r.section == "Waypoints" && r.key == key)
             .map(|(id, _)| id);
+        let (value, coordinate_radix) = crate::cell_text::encode(cell, 1000)?;
         let record = Record {
             section: "Waypoints".into(),
             key,
-            value: format!("{}", u32::from(cell[1]) * 1000 + u32::from(cell[0])).into_bytes(),
-            coordinate_radix: 1000,
+            value: value.into_bytes(),
+            coordinate_radix,
             derelict: false,
         };
         if let Some(id) = existing {

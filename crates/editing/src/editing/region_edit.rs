@@ -1327,7 +1327,7 @@ impl Editor {
                 tr!(editing.clipboard_record_lies_outside_copied_region)
             );
             ensure!(
-                [128, 1000].contains(&record.coordinate_radix)
+                [128, 1000, 10_000].contains(&record.coordinate_radix)
                     && record.key.len() <= 480
                     && !record
                         .key

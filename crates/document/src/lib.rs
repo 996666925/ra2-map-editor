@@ -2,6 +2,7 @@
 pub mod ai_triggers;
 pub mod base_nodes;
 pub mod campaign;
+mod cell_text;
 pub mod crate_settings;
 pub(crate) mod derelicts;
 pub mod digest;

@@ -250,6 +250,11 @@ impl RandomMapOptions {
             self.title.trim(), self.terrain.num_players, h.theater, h.width, h.height,
             h.local_left, h.local_top, h.local_width, h.local_height
         ).into_bytes();
+        if map.waypoints.values().any(|w| w.rx >= 1000)
+            || map.terrain_objects.iter().any(|t| t.rx >= 1000)
+        {
+            out.extend_from_slice(b"VeraCellFormat=1\r\n");
+        }
         // Persist the recipe in a harmless INI section for reproducibility.
         out.extend(self.terrain.to_sed_bytes(reads_ares));
         out.extend_from_slice(
@@ -315,7 +320,7 @@ impl RandomMapOptions {
             out.extend_from_slice(
                 format!(
                     "{slot}={}\r\n",
-                    u32::from(start.ry) * 1000 + u32::from(start.rx)
+                    crate::cell_text::encode([start.rx, start.ry], 1000)?.0
                 )
                 .as_bytes(),
             );
@@ -325,7 +330,7 @@ impl RandomMapOptions {
             out.extend_from_slice(
                 format!(
                     "{}={}\r\n",
-                    u32::from(tree.ry) * 1000 + u32::from(tree.rx),
+                    crate::cell_text::encode([tree.rx, tree.ry], 1000)?.0,
                     tree.name
                 )
                 .as_bytes(),

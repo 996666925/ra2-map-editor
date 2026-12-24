@@ -621,7 +621,7 @@ pub(crate) fn load_water(
 }
 
 /// A building slot can use a different drawer from its parent even for
-/// the same SHP frame. Only the parent drawer inherits the building remap.
+/// the same SHP frame. Only the scheme drawer inherits the building remap.
 fn building_anim_palette(
     install: &Install,
     runtime: Option<&art_data::AnimTypeRuntimeConfig>,
@@ -630,6 +630,10 @@ fn building_anim_palette(
 ) -> (Palette, bool) {
     let tiled = runtime.is_some_and(|r| r.tiled);
     if !tiled && ra2_map_voxel::building_anim_cell_drawer(runtime, phobos) {
+        return (install.theater.iso_palette.clone(), false);
+    }
+    // An omitted or false Phobos TheaterPalette keeps the building's scheme.
+    if !tiled && ra2_map_voxel::building_anim_scheme_drawer(runtime) {
         return (parent.clone(), true);
     }
     let custom = runtime.and_then(|r| {
@@ -653,6 +657,14 @@ fn building_anim_palette(
         })
         .unwrap_or_else(|| parent.clone());
     (palette, false)
+}
+
+fn disable_house_remap(image: &mut DecodedImage) {
+    for index in &mut image.indices {
+        if (16..32).contains(index) {
+            *index = 0;
+        }
+    }
 }
 
 /// Slot 9 is read from RULES, separately from ART's idle/active animations.
@@ -710,6 +722,9 @@ fn building_shp_turret(
             };
             let physical = usize::try_from(frame.checked_add(runtime.start)?).ok()?;
             let mut image = decode_shp_frame(install, name, &selected_palette, physical).ok()?;
+            if !remap {
+                disable_house_remap(&mut image);
+            }
             let shadow = (runtime.shadow && !runtime.flat)
                 .then(|| embedded_shadow(install, &image, &selected_palette))
                 .flatten()

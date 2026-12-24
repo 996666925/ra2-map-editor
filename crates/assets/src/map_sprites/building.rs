@@ -523,13 +523,13 @@ impl Sampler<'_> {
                         if let Some(image) = self.animation_images.get(&key) {
                             image.clone()
                         } else {
-                            let (palette, _) = building_anim_palette(
+                            let (palette, remap) = building_anim_palette(
                                 self.install,
                                 runtime,
                                 self.catalog.phobos,
                                 self.palette,
                             );
-                            let image = decode_if_visible(
+                            let mut image = decode_if_visible(
                                 self.install,
                                 &selected,
                                 start,
@@ -537,6 +537,11 @@ impl Sampler<'_> {
                                 budget.as_deref_mut(),
                                 self.animation_frames.is_some(),
                             )?;
+                            if !remap && let Some(image) = &mut image {
+                                disable_house_remap(
+                                    Arc::get_mut(image).expect("freshly decoded animation"),
+                                );
+                            }
                             self.animation_images.insert(key, image.clone());
                             image
                         }
