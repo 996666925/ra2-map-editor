@@ -81,15 +81,17 @@ jobs:
           RA2_MAP_EDITOR_GITHUB_REPOSITORY: ${{ github.repository }}
         run: just release "$RA2_RELEASE_LABEL" "$RA2_RELEASE_TARGET"
 
-      - name: Create macOS disk image
+      - name: Create macOS app packages
         if: runner.os == 'macOS'
         id: macos-dmg
         env:
           RA2_RELEASE_PLATFORM: ${{ matrix.platform }}
         run: |
           stem="ra2-map-editor-${RA2_RELEASE_PLATFORM}"
+          bridge_stem="ra2-map-mcp-${RA2_RELEASE_PLATFORM}"
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then
             stem="ra2-map-editor-dev-${RA2_RELEASE_PLATFORM}"
+            bridge_stem="ra2-map-mcp-dev-${RA2_RELEASE_PLATFORM}"
           fi
 
           version=$(cargo metadata --offline --locked --no-deps --format-version 1 \
@@ -98,6 +100,7 @@ jobs:
           app="$staging/RA2 Map Editor.app"
           mkdir -p "$app/Contents/MacOS"
           install -m 755 "dist/$stem" "$app/Contents/MacOS/ra2-map-editor"
+          install -m 755 "dist/$bridge_stem" "$app/Contents/MacOS/ra2-map-mcp"
           cat > "$app/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -119,11 +122,23 @@ jobs:
           </plist>
           EOF
           plutil -lint "$app/Contents/Info.plist"
+          codesign --force --sign - "$app/Contents/MacOS/ra2-map-mcp"
           codesign --force --sign - "$app"
           codesign --verify --strict "$app"
+          cp README.md "$staging/README.md"
+          cp docs/agent-guide.md "$staging/AGENT.md"
+
+          # Auto-update replaces the signed bundle as a whole, including MCP.
+          archive="dist/$stem.zip"
+          rm "$archive"
+          ditto -c -k --norsrc "$staging" "$archive"
+          unzip -tq "$archive"
+          verify=$(mktemp -d "$RUNNER_TEMP/ra2-map-editor-verify.XXXXXX")
+          ditto -x -k "$archive" "$verify"
+          codesign --verify --deep --strict "$verify/RA2 Map Editor.app"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
 
           ln -s /Applications "$staging/Applications"
-          cp README.md "$staging/README.md"
           image="dist/$stem.dmg"
           hdiutil create -volname "RA2 Map Editor" -srcfolder "$staging" -fs HFS+ -format UDZO "$image"
           hdiutil verify "$image"
@@ -135,6 +150,8 @@ jobs:
           name: ${{ matrix.platform }}
           path: |
             ${{ steps.macos-dmg.outputs.path || 'dist/ra2-map-editor-*' }}
+            ${{ steps.macos-dmg.outputs.archive }}
+            dist/ra2-map-mcp-*
             ${{ runner.os == 'Windows' && github.ref_type == 'tag' && 'dist/manifest.json' || '' }}
           if-no-files-found: error
 
@@ -169,9 +186,11 @@ jobs:
           generate_release_notes: true
           files: |
             dist/*/ra2-map-editor-*
+            dist/*/ra2-map-mcp-*
             ${{ github.ref_type == 'tag' && 'dist/*/manifest.json' || '' }}
           body: |
-            - macOS 提供 Apple Silicon（aarch64）和 Intel（x86_64）版 DMG。打开 DMG，将 RA2 Map Editor 拖到「应用程序」，再从「应用程序」启动。
-            - Windows 和 Linux 的 ZIP 仅包含便携编辑器和 README。安装包均不内置 Node.js 或任务工具链。
-            - 编译任务项目需要系统 Node.js 和项目本地构建依赖。
-            - 首次启动时在窗口中选择游戏资源目录。
+            - Windows/Linux 下载 ZIP 后解压运行。macOS 下载对应芯片的 DMG，将应用拖到「应用程序」后启动。
+            - ZIP 和 macOS 应用都带有 MCP，连接方法见包内 AGENT.md。各平台也提供单独的 ra2-map-mcp 下载。
+            - 自动更新会同时安装编辑器和 MCP。更新后重启编辑器，并重新加载客户端的 MCP 服务。
+            - 游戏资源需自行准备，首次启动时选择目录。试玩另需 vera20k.exe。
+            - 编译 TS 扩展需 Node.js 和项目依赖；C# 扩展需 .NET SDK 10+ 和 .NET 10 运行时。

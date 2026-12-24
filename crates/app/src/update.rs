@@ -1,11 +1,9 @@
-use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, RichText, Stroke};
-use self_update::backends::custom;
 #[cfg(any(not(windows), test))]
 use self_update::backends::github;
 #[cfg(any(windows, test))]
@@ -18,6 +16,8 @@ use crate::i18n::tr;
 use crate::ui_theme as theme;
 
 const VERSION: &str = self_update::cargo_crate_version!();
+mod install;
+use install::install;
 #[cfg(any(windows, test))]
 const WINDOWS_UPDATE_BASE_URL: &str = "http://download.3bbs.top:59999/";
 #[cfg(not(windows))]
@@ -63,16 +63,8 @@ fn native_target() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-fn asset_name(target: &str, legacy_version: Option<&Version>) -> String {
-    let suffix = if target.starts_with("windows-") {
-        ".exe"
-    } else {
-        ""
-    };
-    match legacy_version {
-        Some(version) => format!("ra2-map-editor-v{version}-{target}{suffix}"),
-        None => format!("ra2-map-editor-{target}{suffix}"),
-    }
+fn asset_name(target: &str) -> String {
+    format!("ra2-map-editor-{target}.zip")
 }
 
 fn parse_url(value: &str) -> Result<Url> {
@@ -163,7 +155,7 @@ fn select_release(
     current: &Version,
     target: &str,
 ) -> Result<Option<Release>> {
-    let name = asset_name(target, None);
+    let name = asset_name(target);
     let newest = releases
         .into_iter()
         .filter_map(|release| {
@@ -171,26 +163,14 @@ fn select_release(
             if !version.pre.is_empty() || !version.build.is_empty() || &version <= current {
                 return None;
             }
-            let find = |name: &str| release.assets().iter().find(|asset| asset.name() == name);
-            let asset = find(&name).or_else(|| {
-                let legacy_name = asset_name(target, Some(&version));
-                find(&legacy_name)
-            })?;
+            let asset = release.assets().iter().find(|asset| asset.name() == name)?;
             Some((version, asset.clone()))
         })
         .max_by(|(left, _), (right, _)| left.cmp(right));
     let Some((version, asset)) = newest else {
         return Ok(None);
     };
-    ensure!(
-        asset
-            .digest()
-            .and_then(|digest| digest.strip_prefix("sha256:"))
-            .is_some_and(|hash| {
-                hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-            }),
-        tr!(settings.missing_invalid_sha_256_name, name = asset.name())
-    );
+    sha256_digest(&asset)?;
     Ok(Some(
         Release::builder()
             .version(version.to_string())
@@ -199,117 +179,18 @@ fn select_release(
     ))
 }
 
-struct ConfirmedRelease(Release);
-
-impl ReleaseSource for ConfirmedRelease {
-    fn get_releases(&self) -> self_update::Result<Vec<Release>> {
-        Ok(vec![self.0.clone()])
-    }
+fn sha256_digest(asset: &self_update::update::ReleaseAsset) -> Result<&str> {
+    asset
+        .digest()
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        .filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .with_context(|| tr!(settings.missing_invalid_sha_256_name, name = asset.name()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InstallProgress {
     Downloading { bytes: u64, total: Option<u64> },
     Applying,
-}
-
-fn install(
-    release: Release,
-    destination: &Path,
-    report: impl Fn(InstallProgress) + Send + Sync + 'static,
-) -> Result<()> {
-    let report = Arc::new(report);
-    let download_progress = Arc::clone(&report);
-    let asset = &release.assets()[0];
-    let client = http_client(&parse_url(asset.download_url())?)?;
-    // Keep the version, asset and digest shown at confirmation even if the manifest changes.
-    let mut update = custom::Update::configure();
-    update
-        .source(ConfirmedRelease(release))
-        .bin_name("ra2-map-editor")
-        .bin_install_path(destination)
-        .check_install_path_writable(true)
-        .target(native_target())
-        .current_version(VERSION)
-        .reqwest_client(client)
-        .timeout(Duration::from_secs(180))
-        .unattended()
-        .verify_release_digest(true)
-        .progress_callback(move |bytes, total| {
-            download_progress(InstallProgress::Downloading { bytes, total });
-        })
-        .verify_archive(move |_| {
-            // This hook runs after the digest check and before the executable is replaced.
-            report(InstallProgress::Applying);
-            Ok(())
-        });
-    let status = install_binary(update, destination)?;
-    ensure!(status.is_updated(), tr!(settings.no_newer_update_install));
-    Ok(())
-}
-
-#[cfg(windows)]
-fn install_binary(
-    mut update: custom::UpdateBuilder,
-    destination: &Path,
-) -> Result<self_update::VersionStatus> {
-    use std::fs;
-    use std::os::windows::fs::OpenOptionsExt;
-
-    // A process handle keeps the lock in place during installation and Windows removes it on close.
-    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
-    let _lock = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .share_mode(0)
-        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
-        .open(destination.with_extension("exe.update-lock"))
-        .context(tr!(settings.cannot_lock_editor_executable_updating))?;
-    let backup_dir = tempfile::Builder::new()
-        .prefix(".ra2-editor-update-")
-        .tempdir_in(
-            destination
-                .parent()
-                .context(tr!(settings.executable_no_parent_directory))?,
-        )?;
-    let backup = backup_dir.path().join("previous.exe");
-    let snapshot = (destination.to_owned(), backup.clone());
-
-    let result = update
-        .verify_binary(move |_| {
-            // Windows can move the running executable aside before the final swap.
-            fs::copy(&snapshot.0, &snapshot.1)?;
-            Ok(())
-        })
-        .build()?
-        .update();
-    if result.is_err()
-        && matches!(destination.try_exists(), Ok(false))
-        && backup.is_file()
-        && let Err(error) = fs::rename(&backup, destination)
-    {
-        let saved = backup_dir.keep().join("previous.exe");
-        return Err(error).with_context(|| {
-            tr!(
-                settings.update_failed_automatic_recovery_could_not,
-                path = saved.display()
-            )
-        });
-    }
-    Ok(result?)
-}
-
-#[cfg(not(windows))]
-fn install_binary(
-    update: custom::UpdateBuilder,
-    destination: &Path,
-) -> Result<self_update::VersionStatus> {
-    // self_update replaces the Unix executable with a same-directory rename and retains its mode.
-    let running_file = std::fs::File::open(destination)?;
-    running_file
-        .try_lock()
-        .context(tr!(settings.cannot_lock_editor_executable_updating))?;
-    Ok(update.build()?.update()?)
 }
 
 enum Status {
@@ -371,6 +252,7 @@ impl Updater {
         #[cfg(windows)]
         let line = self.line;
         self.status = match ra2_map_ui::background::spawn(ctx, "editor-update", move || {
+            install::cleanup_previous_update();
             #[cfg(windows)]
             let release = line.check()?;
             #[cfg(not(windows))]

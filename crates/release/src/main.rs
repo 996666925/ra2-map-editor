@@ -113,32 +113,37 @@ fn main() -> Result<()> {
 fn package(binary: &Path, dist: &Path, platform: &str, suffix: &str, stable: bool) -> Result<()> {
     fs::create_dir_all(dist)?;
     let staging = tempfile::tempdir_in(dist)?;
-    let stem = if stable {
-        format!("ra2-map-editor-{platform}")
-    } else {
-        format!("ra2-map-editor-dev-{platform}")
-    };
+    let label = if stable { "" } else { "dev-" };
+    let stem = format!("ra2-map-editor-{label}{platform}");
     let name = format!("{stem}{suffix}");
     let executable = staging.path().join(&name);
     fs::copy(binary, &executable).with_context(|| format!("package {}", binary.display()))?;
+    let bridge = binary.with_file_name(format!("ra2-map-mcp{suffix}"));
+    let bridge_name = format!("ra2-map-mcp-{label}{platform}{suffix}");
+    let bridge_executable = staging.path().join(&bridge_name);
+    fs::copy(&bridge, &bridge_executable)
+        .with_context(|| format!("package {}", bridge.display()))?;
 
-    // Every platform gets the editor and its stdio MCP bridge. Keep the raw executable
-    // separately for existing launchers and update manifests.
+    // The updater installs the pair from one ZIP. Keep raw executables for manual downloads
+    // and older Windows updaters.
     let zip_name = format!("{stem}.zip");
     let zip_path = staging.path().join(&zip_name);
-    let bridge = binary.with_file_name(format!("ra2-map-mcp{suffix}"));
-    write_package_zip(&zip_path, &executable, &bridge, suffix)?;
+    write_package_zip(&zip_path, &executable, &bridge_executable, suffix)?;
 
     let mut manifest_path = None;
     if stable && suffix == ".exe" {
         let mut sha = Sha256::new();
         io::copy(&mut File::open(&executable)?, &mut sha)?;
         let digest = format!("sha256:{:x}", sha.finalize());
+        let mut sha = Sha256::new();
+        io::copy(&mut File::open(&zip_path)?, &mut sha)?;
+        let zip_digest = format!("sha256:{:x}", sha.finalize());
         // Older updaters match the versioned name. Both entries download the same EXE.
         let legacy_name = format!("ra2-map-editor-v{VERSION}-{platform}{suffix}");
         let manifest = json!({
             "schema": 1,
             "releases": [{ "version": VERSION, "assets": [
+                { "url": zip_name, "name": zip_name, "digest": zip_digest },
                 { "url": name, "name": name, "digest": digest },
                 { "url": name, "name": legacy_name, "digest": digest },
             ] }],
@@ -149,13 +154,15 @@ fn package(binary: &Path, dist: &Path, platform: &str, suffix: &str, stable: boo
     }
 
     fs::rename(&executable, dist.join(&name))?;
+    fs::rename(&bridge_executable, dist.join(&bridge_name))?;
     fs::rename(&zip_path, dist.join(&zip_name))?;
     if let Some(path) = manifest_path {
         fs::rename(path, dist.join("manifest.json"))?;
     }
     println!(
-        "Wrote {} and {}",
+        "Wrote {}, {} and {}",
         dist.join(&name).display(),
+        dist.join(&bridge_name).display(),
         dist.join(&zip_name).display()
     );
     Ok(())
@@ -211,20 +218,19 @@ mod tests {
     use zip::ZipArchive;
 
     const BINARY: &[u8] = b"editor binary";
+    const BRIDGE: &[u8] = b"MCP bridge";
 
     fn assert_editor_package(platform: &str, suffix: &str, stable: bool) {
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join(format!("editor{suffix}"));
         fs::write(&binary, BINARY).unwrap();
-        fs::write(
-            binary.with_file_name(format!("ra2-map-mcp{suffix}")),
-            b"MCP bridge",
-        )
-        .unwrap();
+        let bridge = binary.with_file_name(format!("ra2-map-mcp{suffix}"));
+        fs::write(&bridge, BRIDGE).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(&bridge, fs::Permissions::from_mode(0o755)).unwrap();
         }
         let dist = root.path().join("dist");
 
@@ -233,21 +239,29 @@ mod tests {
         let label = if stable { "" } else { "dev-" };
         let stem = format!("ra2-map-editor-{label}{platform}");
         let raw_name = format!("{stem}{suffix}");
+        let bridge_name = format!("ra2-map-mcp-{label}{platform}{suffix}");
         let zip_name = format!("{stem}.zip");
         assert_eq!(fs::read(dist.join(&raw_name)).unwrap(), BINARY);
+        assert_eq!(fs::read(dist.join(&bridge_name)).unwrap(), BRIDGE);
         assert_eq!(fs::read(&binary).unwrap(), BINARY);
-        let mut expected_files = vec![raw_name.clone(), zip_name.clone()];
+        assert_eq!(fs::read(&bridge).unwrap(), BRIDGE);
+        let mut expected_files = vec![raw_name.clone(), bridge_name, zip_name.clone()];
         if stable && suffix == ".exe" {
             expected_files.push("manifest.json".to_owned());
             let manifest: Value =
                 serde_json::from_slice(&fs::read(dist.join("manifest.json")).unwrap()).unwrap();
             let digest = format!("sha256:{:x}", Sha256::digest(BINARY));
             let legacy_name = format!("ra2-map-editor-v{VERSION}-{platform}{suffix}");
+            let zip_digest = format!(
+                "sha256:{:x}",
+                Sha256::digest(fs::read(dist.join(&zip_name)).unwrap())
+            );
             assert_eq!(
                 manifest,
                 json!({
                     "schema": 1,
                     "releases": [{ "version": VERSION, "assets": [
+                        { "url": zip_name, "name": zip_name, "digest": zip_digest },
                         { "url": raw_name, "name": raw_name, "digest": digest },
                         { "url": raw_name, "name": legacy_name, "digest": digest },
                     ] }],
@@ -287,6 +301,13 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(executable.unix_mode().unwrap() & 0o777, 0o755);
         drop(executable);
+        let mut bridge = archive.by_name(&format!("ra2-map-mcp{suffix}")).unwrap();
+        let mut bytes = Vec::new();
+        bridge.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, BRIDGE);
+        #[cfg(unix)]
+        assert_eq!(bridge.unix_mode().unwrap() & 0o777, 0o755);
+        drop(bridge);
         let mut readme = archive.by_name("README.md").unwrap();
         let mut bytes = Vec::new();
         readme.read_to_end(&mut bytes).unwrap();
@@ -369,7 +390,7 @@ mod tests {
                 "ra2-map-mcp.exe"
             ]
         );
-        assert_eq!(fs::read_dir(&dist).unwrap().count(), 4);
+        assert_eq!(fs::read_dir(&dist).unwrap().count(), 5);
     }
 
     #[test]
@@ -385,6 +406,19 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("package"));
+        assert_eq!(fs::read_dir(dist).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn missing_bridge_does_not_publish_partial_artifacts() {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("editor.exe");
+        fs::write(&binary, BINARY).unwrap();
+        let dist = root.path().join("dist");
+
+        let error = package(&binary, &dist, "windows-x86_64", ".exe", true).unwrap_err();
+
+        assert!(error.to_string().contains("ra2-map-mcp.exe"));
         assert_eq!(fs::read_dir(dist).unwrap().count(), 0);
     }
 }
