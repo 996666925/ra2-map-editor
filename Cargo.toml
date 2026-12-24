@@ -5,7 +5,7 @@ members = ["crates/i18n", "crates/document", "crates/assets", "crates/scene", "c
 default-members = ["."]
 
 [workspace.package]
-version = "0.5.3"
+version = "0.5.4"
 edition = "2024"
 rust-version = "1.100"
 publish = false
