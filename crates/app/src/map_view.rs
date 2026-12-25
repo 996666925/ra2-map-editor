@@ -1299,6 +1299,22 @@ impl MapView {
                 ) {
                     labels.reserve(hint);
                 }
+                if self.workbench.flat_view.heights
+                    && camera.zoom < crate::flat_view::CELL_LABEL_ZOOM
+                    && let Some(pos) = hover_pos
+                {
+                    let text = format!("{} {}", tr!(common.height), v.level as i8);
+                    let cursor = egui::Rect::from_center_size(pos, egui::Vec2::splat(28.));
+                    if let Some(area) = labels.place(cursor, egui::vec2(96., 26.), false) {
+                        crate::editing::MarkerLabels::caption(
+                            &painter,
+                            area,
+                            egui::Align2::CENTER_CENTER,
+                            &text,
+                            egui::Color32::YELLOW,
+                        );
+                    }
+                }
             }
             tunnels.paint(&painter, &mut labels);
             return;

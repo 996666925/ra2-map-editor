@@ -47,7 +47,7 @@ impl WorldCache {
         self.selection = None;
     }
 
-    fn dense_pan(&self, key: FrameKey) -> bool {
+    fn dense_move(&self, key: FrameKey) -> bool {
         // Native-scale views typically submit only 1–2k tiles. For those a
         // fresh tight query costs less than processing a border on the GPU.
         const MIN_INSTANCES: usize = 4096;
@@ -57,8 +57,6 @@ impl WorldCache {
                     && last.preview.is_none()
                     && last.flags == key.flags
                     && last.transparent == key.transparent
-                    // Extents can differ by a few ulps after moving the camera.
-                    && (last.rect.size() - key.rect.size()).abs().max_elem() < 0.01
             })
     }
 }
@@ -826,17 +824,23 @@ impl WorldGpu {
             cache.stats.cache_hits += 1;
             return;
         }
-        // A pan changes the projection, but not painter order or the scene's
-        // buffers. On consecutive moves keep a small border for the next few
-        // frames. The GPU clips it to the exact viewport. Zoom changes and
-        // preview replacements start with an exact query again.
-        let pan = cache.dense_pan(key) && self.visibility.intersects(rect);
-        if pan
+        let moving = cache.dense_move(key) && self.visibility.intersects(rect);
+        // Extents can differ by a few ulps after panning. Keep a small
+        // overscan only on pans, so zooming in still narrows the draw list.
+        let pan = moving
             && cache
-                .selection
-                .as_ref()
-                .is_some_and(|list| list.coverage.contains_rect(rect))
-        {
+                .key
+                .is_some_and(|last| (last.rect.size() - rect.size()).abs().max_elem() < 0.01);
+        // Once the whole scene fits, wheel zoom only changes the projection.
+        // Reuse the ordered instance buffer, never the previous frame's pixels.
+        let reuse = moving
+            && cache.selection.as_ref().is_some_and(|list| {
+                (pan && list.coverage.contains_rect(rect))
+                    || self.visibility.bounds().is_some_and(|bounds| {
+                        rect.contains_rect(bounds) && list.coverage.contains_rect(bounds)
+                    })
+            });
+        if reuse {
             cache.stats.visibility_reuses += 1;
         } else {
             let coverage = if pan {

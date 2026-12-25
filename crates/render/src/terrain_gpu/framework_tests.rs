@@ -895,6 +895,28 @@ fn dense_pan_reuses_draws_without_changing_pixels() {
         render(&target, rect, ViewOptions::default());
         assert_eq!(target.viewport_stats().visibility_reuses, reuses);
     }
+    // Zoom through fit, reverse direction and change a layer. Only two
+    // consecutive whole-scene views with identical layers may share the list.
+    let bounds = gpu.world.bounds().unwrap();
+    for (scale, objects, reuse) in [
+        (1.2, true, false),
+        (2., true, true),
+        (1.5, true, true),
+        (1.4, false, false),
+        (0.7, false, false),
+        (1.6, false, false),
+    ] {
+        let rect = egui::Rect::from_center_size(bounds.center(), bounds.size() * scale);
+        let options = ViewOptions {
+            objects,
+            ..Default::default()
+        };
+        let actual = render(&target, rect, options);
+        let fresh = render(&gpu.target(&device, size), rect, options);
+        assert!(actual == fresh, "zoom scale={scale}, objects={objects}");
+        reuses += usize::from(reuse);
+        assert_eq!(target.viewport_stats().visibility_reuses, reuses);
+    }
 }
 
 fn composite(

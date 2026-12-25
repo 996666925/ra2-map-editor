@@ -2,6 +2,46 @@ use super::*;
 use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
+fn flat_height_readout_follows_the_pointer_at_sparse_scales_only() {
+    let ctx = egui::Context::default();
+    setup(&ctx);
+    let (mut view, _, root) = flat_authoring_view();
+    flat_frame(&mut view, &ctx, None, None, None);
+    let rect = view.workbench.canvas_rect.unwrap();
+    let pos = rect.center();
+    for (zoom, heights, expected) in [
+        (0.15, true, true),
+        (0.5, true, true),
+        (0.5, false, false),
+        (1., true, false),
+    ] {
+        view.zoom = zoom;
+        view.workbench.flat_view.heights = heights;
+        let output = crate::test_support::run_ui(
+            &ctx,
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200., 800.),
+                )),
+                events: vec![egui::Event::PointerMoved(pos)],
+                ..Default::default()
+            },
+            |ui| view.canvas_inner(ui, None),
+        );
+        let readout = format!("{} 4", tr!(common.height));
+        let found = output.shapes.iter().any(|s| {
+            matches!(&s.shape,
+                egui::Shape::Text(t) if t.galley.text() == readout && t.pos.distance(pos) < 70.
+            )
+        });
+        assert_eq!(found, expected, "zoom={zoom}, heights={heights}");
+    }
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn flatten_canvas_routes_arrows_to_height_and_keeps_wheel_zoom_without_terrain_edits() {
     let ctx = egui::Context::default();
     setup(&ctx);

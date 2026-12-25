@@ -1,5 +1,5 @@
-//! Below grid scale each flat cell is one nearest-filtered texel. Project the
-//! texture along the two isometric axes so picking and painting stay aligned.
+//! One texel per cell and one line per continuous stretch of grid or border.
+//! Both stay in map coordinates until the camera projects them.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -13,8 +13,75 @@ pub(super) struct Key {
 pub(super) struct Overview {
     pub key: Key,
     texture: egui::TextureHandle,
+    grid: Vec<[Pos2; 2]>,
     edges: Vec<([Pos2; 2], Stroke)>,
     overlays: Vec<Pos2>,
+}
+
+type Surface = (u8, Option<TemplateId>);
+
+// Scan each shared side once. Either side can own a template, including
+// where a multi-cell tile touches the edge of the map.
+fn border(a: Option<Surface>, b: Option<Surface>) -> Option<Stroke> {
+    if matches!((a, b), (Some((x, _)), Some((y, _))) if x != y) {
+        Some(HEIGHT_EDGE)
+    } else if a.and_then(|s| s.1) != b.and_then(|s| s.1) {
+        Some(TEMPLATE_EDGE)
+    } else {
+        None
+    }
+}
+
+fn lines(
+    size: [usize; 2],
+    values: &[Option<Surface>],
+    grid: &mut Vec<[Pos2; 2]>,
+    edges: &mut Vec<([Pos2; 2], Stroke)>,
+) {
+    for axis in 0..2 {
+        let [along, across] = [size[axis], size[1 - axis]];
+        let [step, stride] = if axis == 0 {
+            [1, size[0]]
+        } else {
+            [size[0], 1]
+        };
+        for row in 0..=across {
+            let tip = |col: usize| {
+                let at = if axis == 0 { [col, row] } else { [row, col] };
+                position(at.map(|n| n as u16)) - egui::vec2(0., 15.)
+            };
+            let mut grid_start = None;
+            let mut edge_start = 0;
+            let mut stroke = None;
+            // The last empty pair closes runs at the end of the row.
+            for col in 0..=along {
+                let i = row * stride + col * step;
+                let a = if col < along && row > 0 {
+                    values[i - stride]
+                } else {
+                    None
+                };
+                let b = if col < along && row < across {
+                    values[i]
+                } else {
+                    None
+                };
+                if a.is_some() || b.is_some() {
+                    grid_start.get_or_insert(col);
+                } else if let Some(start) = grid_start.take() {
+                    grid.push([tip(start), tip(col)]);
+                }
+                let next = border(a, b);
+                if stroke != next {
+                    if let Some(old) = stroke {
+                        edges.push(([tip(edge_start), tip(col)], old));
+                    }
+                    stroke = next;
+                    edge_start = col;
+                }
+            }
+        }
+    }
 }
 
 impl Overview {
@@ -31,49 +98,25 @@ impl Overview {
         let mut image = egui::ColorImage::filled([width, height], Color32::TRANSPARENT);
         let mut values = vec![None; width * height];
         let mut overlays = Vec::new();
-        for (index, cell) in cells.clone() {
+        for (index, cell) in cells {
             let at = [cell.rx, cell.ry];
             let [x, y] = at.map(usize::from);
             let v = terrain_tools::value(doc, scene, at);
-            values[y * width + x] = Some(v);
+            let template = key.templates.then(|| template_id(scene, at, v)).flatten();
+            values[y * width + x] = Some((v.level, template));
             image[(x, y)] = cell_color(scene, index, v);
             if doc.overlay(at).0 != NO_OVERLAY_ID {
                 overlays.push(position(at) + egui::vec2(10., 0.));
             }
         }
+        let mut grid = Vec::new();
         let mut edges = Vec::new();
-        for (_, cell) in cells {
-            let at = [cell.rx, cell.ry];
-            let [x, y] = at.map(usize::from);
-            let v = values[y * width + x].unwrap();
-            let own = key.templates.then(|| template_id(scene, at, v)).flatten();
-            for (edge, [dx, dy]) in NEIGHBORS.into_iter().enumerate() {
-                let neighbor = [(x as i32 + dx) as u16, (y as i32 + dy) as u16];
-                let [nx, ny] = neighbor.map(usize::from);
-                let n = if nx < width && ny < height {
-                    values[ny * width + nx]
-                } else {
-                    None
-                };
-                if let Some(stroke) = edge_stroke(scene, v.level, own, neighbor, n) {
-                    // Keep only the first two directions for shared edges. Plain
-                    // cells never draw their side of a same-level template border.
-                    if edge >= 2
-                        && n.is_some_and(|other| {
-                            other.level != v.level || template_id(scene, neighbor, other).is_some()
-                        })
-                    {
-                        continue;
-                    }
-                    let p = diamond(position(at), 1.);
-                    edges.push(([p[edge], p[(edge + 1) % 4]], stroke));
-                }
-            }
-        }
+        lines([width, height], &values, &mut grid, &mut edges);
         let texture = ctx.load_texture("flat-terrain", image, egui::TextureOptions::NEAREST);
         Self {
             key,
             texture,
+            grid,
             edges,
             overlays,
         }
@@ -101,6 +144,14 @@ impl Overview {
         mesh.indices.extend([0, 1, 2, 2, 1, 3]);
         painter.add(egui::Shape::mesh(mesh));
         let margin = world.expand(2. / camera.zoom);
+        if camera.zoom >= GRID_ZOOM {
+            painter.extend(
+                self.grid
+                    .iter()
+                    .filter(|line| margin.intersects(Rect::from_two_pos(line[0], line[1])))
+                    .map(|line| egui::Shape::line_segment(line.map(project), GRID_STROKE)),
+            );
+        }
         painter.extend(
             self.edges
                 .iter()
@@ -111,7 +162,13 @@ impl Overview {
             self.overlays
                 .iter()
                 .filter(|&&p| margin.contains(p))
-                .map(|&p| egui::Shape::circle_filled(project(p), 1., Color32::LIGHT_RED)),
+                .map(|&p| {
+                    egui::Shape::circle_filled(
+                        project(p),
+                        (2. * camera.zoom).max(1.),
+                        Color32::LIGHT_RED,
+                    )
+                }),
         );
     }
 }
@@ -121,6 +178,29 @@ mod tests {
     use super::*;
     use crate::document::{Target, Value};
     use ra2_map_assets::catalog::{TerrainSubtile, TerrainTemplate};
+
+    #[test]
+    fn grid_runs_stop_at_holes_and_borders_keep_their_stroke() {
+        let plain = Some((0, None));
+        let high = Some((1, None));
+        let tile = Some((0, Some((1, 0, 0, 0))));
+        let mut grid = Vec::new();
+        let mut edges = Vec::new();
+        lines(
+            [5, 2],
+            &[
+                high, high, tile, None, plain, plain, plain, plain, None, plain,
+            ],
+            &mut grid,
+            &mut edges,
+        );
+        let tip = |x| position([x, 1]) - egui::vec2(0., 15.);
+        assert_eq!(grid.len(), 3 * 2 + 6);
+        assert!(grid.contains(&[tip(0), tip(3)]));
+        assert!(grid.contains(&[tip(4), tip(5)]));
+        assert!(edges.contains(&([tip(0), tip(2)], HEIGHT_EDGE)));
+        assert!(edges.contains(&([tip(2), tip(3)], TEMPLATE_EDGE)));
+    }
 
     #[test]
     fn shared_edges_draw_once_and_one_sided_template_borders_survive() {
@@ -148,7 +228,19 @@ mod tests {
                 scene: 0,
                 templates,
             };
-            Overview::new(&ctx, &scene, doc, key).edges
+            // Expand merged runs back into their individual cell sides.
+            Overview::new(&ctx, &scene, doc, key)
+                .edges
+                .into_iter()
+                .flat_map(|([a, b], stroke)| {
+                    let count = ((b.y - a.y) / 15.) as usize;
+                    let step = (b - a) / count as f32;
+                    (0..count).map(move |i| {
+                        let p = a + step * i as f32;
+                        ([p, p + step], stroke)
+                    })
+                })
+                .collect::<Vec<_>>()
         };
         let mut doc = MapDocument::new(scene.source.edit_base.as_ref().unwrap().clone());
         let left = [20, 20];
@@ -186,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn panning_reuses_the_projected_grid_and_edits_refresh_its_annotations() {
+    fn zoom_and_pan_reuse_the_projected_grid_and_edits_refresh_its_annotations() {
         let scene = crate::test_support::terrain_scene();
         let (mut editor, ctx, root) = crate::test_support::editor();
         editor.attach(&scene);
@@ -203,6 +295,10 @@ mod tests {
                 view.draw(ui.painter(), &scene, editor, rect, &camera);
             });
             let overview = view.overview.as_ref().unwrap();
+            let has_grid = output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::LineSegment { stroke, .. } if *stroke == GRID_STROKE)
+            });
+            assert_eq!(has_grid, camera.zoom >= GRID_ZOOM);
             let id = overview.texture.id();
             let mesh = output
                 .shapes
@@ -234,6 +330,10 @@ mod tests {
             color
         };
         let original = draw(&mut view, &editor, camera).unwrap();
+        for zoom in [0.01, 0.05, 0.29, 0.3, 0.48, CELL_LABEL_ZOOM, 0.23] {
+            camera.zoom_at(rect, rect.center(), zoom);
+            assert_eq!(draw(&mut view, &editor, camera), None);
+        }
         camera.center += egui::vec2(137.37, -81.25);
         assert_eq!(draw(&mut view, &editor, camera), None);
         let doc = editor.document_mut_for_test().unwrap();
@@ -251,6 +351,16 @@ mod tests {
         assert!(editor.document_mut_for_test().unwrap().undo());
         assert_eq!(draw(&mut view, &editor, camera), Some(original));
         assert!(view.overview.as_ref().unwrap().overlays.is_empty());
+        let doc = editor.document_mut_for_test().unwrap();
+        doc.add_record("Terrain", at, "Neutral", "TREE01").unwrap();
+        doc.commit("plant tree");
+        editor.cache(&scene);
+        draw(&mut view, &editor, camera);
+        assert_eq!(view.foundations, [at]);
+        assert!(editor.document_mut_for_test().unwrap().undo());
+        editor.cache(&scene);
+        draw(&mut view, &editor, camera);
+        assert!(view.foundations.is_empty());
         drop(editor);
         std::fs::remove_dir_all(root).unwrap();
     }

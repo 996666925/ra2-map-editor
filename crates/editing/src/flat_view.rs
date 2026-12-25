@@ -9,7 +9,24 @@ use ra2_map_scene::{radar, terrain_tools};
 use std::collections::HashMap;
 use vera20k_core::{map::cell_index::MAX_CELL_SIDE, rules::overlay_types::NO_OVERLAY_ID};
 
+mod heights;
 mod overview;
+
+/// Below this scale neighbouring diamonds no longer fit individual numbers.
+pub const CELL_LABEL_ZOOM: f32 = 0.65;
+const GRID_ZOOM: f32 = 0.3;
+const GRID_STROKE: Stroke = Stroke {
+    width: 0.5,
+    color: Color32::from_black_alpha(90),
+};
+const HEIGHT_EDGE: Stroke = Stroke {
+    width: 1.5,
+    color: Color32::from_rgb(250, 201, 100),
+};
+const TEMPLATE_EDGE: Stroke = Stroke {
+    width: 1.,
+    color: Color32::from_rgb(150, 200, 225),
+};
 
 pub struct FlatView {
     scene_key: (usize, usize),
@@ -19,6 +36,9 @@ pub struct FlatView {
     pub templates: bool,
     textures: crate::framework_view::Textures,
     overview: Option<overview::Overview>,
+    height_labels: Option<heights::Labels>,
+    foundation_key: Option<(u64, u64)>,
+    foundations: Vec<Cell>,
 }
 
 impl Default for FlatView {
@@ -31,6 +51,9 @@ impl Default for FlatView {
             templates: true,
             textures: Default::default(),
             overview: None,
+            height_labels: None,
+            foundation_key: None,
+            foundations: Vec::new(),
         }
     }
 }
@@ -134,11 +157,11 @@ fn edge_stroke(
     value: Option<TerrainValue>,
 ) -> Option<Stroke> {
     if value.is_some_and(|n| n.level != level) {
-        Some(Stroke::new(1.5, Color32::from_rgb(250, 201, 100)))
+        Some(HEIGHT_EDGE)
     } else if template.is_some()
         && value.is_none_or(|n| template_id(scene, neighbor, n) != template)
     {
-        Some(Stroke::new(1., Color32::from_rgb(150, 200, 225)))
+        Some(TEMPLATE_EDGE)
     } else {
         None
     }
@@ -146,18 +169,25 @@ fn edge_stroke(
 
 /// Fixed height colours make low and high sides distinguishable across strokes.
 pub(crate) fn height_color(level: u8) -> Color32 {
-    let t = (f32::from((level as i8).max(0)) / 127.).sqrt();
-    Color32::from_rgb(
-        (40. + 145. * t) as u8,
-        (73. + 105. * t) as u8,
-        (92. - 25. * t) as u8,
-    )
+    // Give the common 0..12 terrain range most of the cool-to-warm ramp.
+    let low = Color32::from_rgb(32, 62, 86);
+    let middle = Color32::from_rgb(43, 106, 96);
+    let high = Color32::from_rgb(137, 132, 65);
+    let peak = Color32::from_rgb(195, 166, 105);
+    let level = (level as i8).max(0);
+    match level {
+        0..=4 => low.lerp_to_gamma(middle, f32::from(level) / 4.),
+        5..=12 => middle.lerp_to_gamma(high, f32::from(level - 4) / 8.),
+        _ => high.lerp_to_gamma(peak, (f32::from(level - 12) / 115.).sqrt()),
+    }
 }
 
 impl FlatView {
     pub fn invalidate(&mut self) {
         self.scene_key = (0, 0);
+        self.foundation_key = None;
         self.overview = None;
+        self.height_labels = None;
     }
     pub fn prepare(&mut self, scene: &MapScene) {
         let key = (scene.cells.as_ptr() as usize, scene.cells.len());
@@ -165,7 +195,9 @@ impl FlatView {
             return;
         }
         self.scene_key = key;
+        self.foundation_key = None;
         self.overview = None;
+        self.height_labels = None;
         self.cells.clear();
         self.bounds = Rect::NOTHING;
         for (i, c) in scene.cells.iter().enumerate() {
@@ -197,9 +229,22 @@ impl FlatView {
         let Some(doc) = editor.document() else {
             return;
         };
-        if camera.zoom < 0.3 && !editor.framework && doc.pending_targets().next().is_none() {
-            // At this scale the cell grid and text are hidden. Keep the fill
-            // in cell coordinates and only project the annotations each frame.
+        if self.heights && camera.zoom < heights::FULL_DETAIL_ZOOM {
+            let key = (doc.id, doc.edit_revision(), editor.visual_revision());
+            if self
+                .height_labels
+                .as_ref()
+                .is_none_or(|labels| labels.key != key)
+            {
+                self.height_labels = Some(heights::Labels::new(scene, doc, key));
+            }
+        }
+        if camera.zoom <= CELL_LABEL_ZOOM
+            && !editor.framework
+            && doc.pending_targets().next().is_none()
+        {
+            // Until individual labels appear, the same projection serves both
+            // sides of the grid threshold. Zooming never rebuilds the map.
             let key = overview::Key {
                 document: doc.id,
                 edits: doc.edit_revision(),
@@ -217,20 +262,31 @@ impl FlatView {
         } else {
             self.draw_cells(painter, scene, doc, editor.framework, rect, camera);
         }
-        // Keep occupied foundations visible while working on the terrain beneath them.
-        for record in editor.records.values().filter(|r| r.section != "Waypoints") {
-            if let Ok(cells) = ra2_map_scene::placement::footprint(scene, record) {
-                for at in cells {
-                    let p = points(at, rect, camera);
-                    if !Rect::from_two_pos(p[3], p[1])
-                        .expand(30. * camera.zoom)
-                        .intersects(rect)
-                    {
-                        continue;
-                    }
-                    painter.line_segment([p[0], p[2]], Stroke::new(1., Color32::LIGHT_RED));
-                    painter.line_segment([p[1], p[3]], Stroke::new(1., Color32::LIGHT_RED));
+        if self.heights && camera.zoom <= CELL_LABEL_ZOOM {
+            self.height_labels
+                .as_ref()
+                .unwrap()
+                .draw(painter, rect, camera);
+        }
+        // Editor::cache refreshes records and the visual revision together.
+        // Resolve building art and footprints once, even when the whole map fits.
+        let key = (doc.id, editor.visual_revision());
+        if self.foundation_key != Some(key) {
+            self.foundations.clear();
+            for record in editor.records.values().filter(|r| r.section != "Waypoints") {
+                if let Ok(cells) = ra2_map_scene::placement::footprint(scene, record) {
+                    self.foundations.extend(cells);
                 }
+            }
+            self.foundation_key = Some(key);
+        }
+        let world = camera.world_rect(rect).expand(30.);
+        let stroke = Stroke::new(1., Color32::LIGHT_RED);
+        for &at in &self.foundations {
+            if world.contains(position(at)) {
+                let p = points(at, rect, camera);
+                painter.line_segment([p[0], p[2]], stroke);
+                painter.line_segment([p[1], p[3]], stroke);
             }
         }
     }
@@ -245,6 +301,43 @@ impl FlatView {
         camera: &MapCamera,
     ) {
         let world = camera.world_rect(rect).expand(60.);
+        let detail = heights::detail_opacity(camera.zoom);
+        // Fade the background of each existing label in place, without
+        // drawing a second copy of its number underneath it.
+        let draw_height = |at: Cell, center: Pos2, v: TerrainValue, color: Color32| {
+            if detail < 1.
+                && self
+                    .height_labels
+                    .as_ref()
+                    .is_some_and(|labels| labels.cells.contains(&at))
+            {
+                heights::badge(
+                    painter,
+                    rect,
+                    center,
+                    v.level,
+                    1. - detail,
+                    Color32::WHITE.lerp_to_gamma(color, detail),
+                );
+                return;
+            }
+            let slope = !framework
+                && scene
+                    .palette
+                    .raw_ids
+                    .get(&v.tile)
+                    .and_then(|&tile| scene.palette.templates.get(&(tile, 0)))
+                    .and_then(|t| t.cells.get(usize::from(v.sub)))
+                    .and_then(|s| *s)
+                    .is_some_and(|s| s.slope != 0);
+            painter.text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                format!("{}{}", v.level as i8, if slope { "/" } else { "" }),
+                egui::FontId::monospace((11. * camera.zoom).clamp(12., 18.)),
+                color.gamma_multiply(detail),
+            );
+        };
         let mut visible = Vec::new();
         let corners = [
             world.left_top(),
@@ -285,12 +378,12 @@ impl FlatView {
                 if framework {
                     visible.push((at, v));
                 }
-                let tile = scene.palette.raw_ids.get(&v.tile).copied();
+                let fill = cell_color(scene, index, v);
                 painter.add(egui::Shape::convex_polygon(
                     p.to_vec(),
-                    cell_color(scene, index, v),
-                    if camera.zoom >= 0.3 {
-                        Stroke::new(0.5, Color32::from_black_alpha(90))
+                    fill,
+                    if camera.zoom >= GRID_ZOOM {
+                        GRID_STROKE
                     } else {
                         Stroke::NONE
                     },
@@ -306,25 +399,21 @@ impl FlatView {
                         painter.line_segment([p[edge], p[(edge + 1) % 4]], stroke);
                     }
                 }
-                if self.heights && camera.zoom >= 0.65 {
-                    let slope = tile
-                        .and_then(|tile| scene.palette.templates.get(&(tile, 0)))
-                        .and_then(|t| t.cells.get(usize::from(v.sub)))
-                        .and_then(|s| *s)
-                        .is_some_and(|s| s.slope != 0);
-                    painter.text(
-                        bounds.center(),
-                        egui::Align2::CENTER_CENTER,
-                        format!("{}{}", v.level as i8, if slope { "/" } else { "" }),
-                        egui::FontId::monospace((11. * camera.zoom).clamp(10., 18.)),
-                        Color32::WHITE,
-                    );
+                if self.heights && detail > 0. && !framework {
+                    let color = if fill.intensity() > 0.47 {
+                        Color32::BLACK
+                    } else {
+                        Color32::WHITE
+                    };
+                    draw_height(at, bounds.center(), v, color);
                 }
-                if camera.zoom >= 1.5 && self.templates && own.is_some() {
+                if camera.zoom >= 1.5
+                    && let Some((tile, ..)) = own
+                {
                     painter.text(
                         bounds.center() + egui::vec2(0., 10. * camera.zoom),
                         egui::Align2::CENTER_CENTER,
-                        format!("{}:{}", tile.unwrap(), v.sub),
+                        format!("{}:{}", tile, v.sub),
                         egui::FontId::monospace(10.),
                         Color32::LIGHT_BLUE,
                     );
@@ -353,16 +442,10 @@ impl FlatView {
                     value,
                     Color32::WHITE,
                 );
-                if self.heights && camera.zoom >= 0.65 {
+                if self.heights && detail > 0. {
                     let center =
                         rect.min + (position(at) - camera.world_rect(rect).min) * camera.zoom;
-                    painter.text(
-                        center,
-                        egui::Align2::CENTER_CENTER,
-                        (value.level as i8).to_string(),
-                        egui::FontId::monospace(11.),
-                        Color32::BLACK,
-                    );
+                    draw_height(at, center, value, Color32::BLACK);
                 }
             }
         }

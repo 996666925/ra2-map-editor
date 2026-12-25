@@ -87,7 +87,7 @@ impl MarkerLabels {
         }
     }
 
-    fn free(&self, rect: Rect) -> bool {
+    pub(crate) fn free(&self, rect: Rect) -> bool {
         !bins(rect).any(|key| {
             self.bins
                 .get(&key)
