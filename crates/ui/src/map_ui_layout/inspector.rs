@@ -3,6 +3,7 @@ use super::*;
 
 use panel::kind_label;
 
+mod button_commands;
 mod controls;
 use controls::{caption, dimension, entry, number, property, text_field};
 
@@ -580,13 +581,7 @@ pub(super) fn show(
     }
     if kind == "button" {
         changed |= controls::group(ui, "interaction", tr!(layout.interaction), |ui| {
-            text_field(
-                ui,
-                part,
-                "Command",
-                tr!(layout.command),
-                tr!(layout.enter_command_supported_game),
-            )
+            button_commands::show(ui, part, resources)
         });
     }
     if let Some(parent) = reparent {

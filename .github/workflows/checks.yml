@@ -56,6 +56,9 @@ jobs:
       - name: Check translations
         run: dotnet run tools/check_i18n.cs
 
+      - name: Check UI command catalog
+        run: dotnet run tools/update_ui_commands.cs --check
+
       - name: Test verification tools
         run: just test-tools
 

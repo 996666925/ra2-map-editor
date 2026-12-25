@@ -23,7 +23,11 @@ pub(super) fn size_menu<R>(
         crate::ui_theme::MUTED,
         egui::Stroke::NONE,
     ));
-    egui::Popup::menu(&response).show(contents);
+    // Search fields and other controls inside the popup must remain clickable.
+    // Actions close it explicitly after a selection.
+    egui::Popup::menu(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(contents);
     response
 }
 

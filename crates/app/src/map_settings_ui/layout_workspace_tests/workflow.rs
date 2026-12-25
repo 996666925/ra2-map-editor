@@ -20,6 +20,317 @@ fn save_capture(h: &mut WorkspaceHarness, name: &str) {
 }
 
 #[test]
+fn command_search_text_is_vertically_centered_for_hint_latin_and_chinese() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.run();
+    select(&mut h, "Card");
+    let before = bytes(&h);
+    h.get_by_label("选择游戏命令").click();
+    h.run();
+    let assert_centered = |h: &WorkspaceHarness, text: &str| {
+        let input = h
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "搜索命令名称或说明")
+            .rect();
+        let text = h
+            .output()
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(shape) if shape.galley.text() == text => {
+                    Some(shape.galley.rect.translate(shape.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .expect("search text must be painted");
+        assert!(
+            (text.center().y - input.center().y).abs() <= 1.,
+            "search text must be vertically centered, text={text:?}, input={input:?}"
+        );
+    };
+    assert_centered(&h, "搜索命令名称或说明");
+    h.get_by_label("搜索命令名称或说明").click();
+    h.run();
+    h.get_by_label("搜索命令名称或说明").type_text("stop");
+    h.run();
+    assert_centered(&h, "stop");
+    save_capture(&mut h, "workspace-command-search-centered-1280x800");
+    replace_input(&mut h, "搜索命令名称或说明", "停止");
+    assert_centered(&h, "停止");
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    finish(h);
+}
+
+#[test]
+fn command_search_remains_open_for_mouse_editing_and_closes_on_selection_or_dismissal() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.run();
+    select(&mut h, "Card");
+    let before = bytes(&h);
+    h.get_by_label("选择游戏命令").click();
+    h.run();
+    // Exercise the actual pointer click. Focusing through accessibility alone
+    // skips the menu's automatic close-on-click behavior.
+    h.get_by_label("搜索命令名称或说明").click();
+    h.run();
+    assert!(h.query_by_label("搜索命令名称或说明").is_some());
+    assert!(h.ctx.text_edit_focused());
+    h.get_by_label("搜索命令名称或说明").type_text("stop");
+    h.run();
+    assert!(h.query_by_label("Stop · 停止").is_some());
+    h.get_by_label("搜索命令名称或说明").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_label("搜索命令名称或说明").type_text("deploy");
+    h.run();
+    assert!(h.query_by_label("Deploy · 部署").is_some());
+    assert!(h.query_by_label("Stop · 停止").is_none());
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    h.get_by_label("Deploy · 部署").click();
+    h.run();
+    assert!(h.query_by_label("搜索命令名称或说明").is_none());
+    assert_eq!(doc(&h).ini_text("VeraUI.Card", "Command"), "Deploy");
+    toolbar(&mut h, "撤销");
+    assert_eq!(bytes(&h), before);
+
+    h.get_by_label("选择游戏命令").click();
+    h.run();
+    h.get_by_label("搜索命令名称或说明").click();
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.query_by_label("搜索命令名称或说明").is_none());
+    h.get_by_label("选择游戏命令").click();
+    h.run();
+    h.get_by_label("搜索命令名称或说明").click();
+    h.run();
+    h.get_by_label("地图界面编辑").click();
+    h.run();
+    assert!(h.query_by_label("搜索命令名称或说明").is_none());
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    finish(h);
+}
+
+#[test]
+fn numbered_command_labels_format_width_in_picker_search_and_completion() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    let mut resources = ra2_map_assets::mission_resources::MissionResources::default();
+    resources.choices.insert(
+        "Csf".into(),
+        vec![
+            (
+                "TXT_SELECT_TEAM".into(),
+                "TXT_SELECT_TEAM · 选择 %2d 队".into(),
+            ),
+            (
+                "TXT_ADD_SELECT_TEAM".into(),
+                "TXT_ADD_SELECT_TEAM · 新增选择%2d 队".into(),
+            ),
+            (
+                "TXT_ADD_SELECT_TEAM_DESC".into(),
+                "TXT_ADD_SELECT_TEAM_DESC · 将第%2d 队加入选择".into(),
+            ),
+        ],
+    );
+    h.state_mut().scene.mission_resources = std::sync::Arc::new(resources);
+    h.run();
+    select(&mut h, "Card");
+    let before = bytes(&h);
+    h.get_by_label("选择游戏命令").click();
+    h.run();
+    replace_input(&mut h, "搜索命令名称或说明", "TeamAddSelect_");
+    for number in 1..=10 {
+        assert!(
+            h.query_by_label(&format!("TeamAddSelect_{number} · 新增选择{number:2} 队"))
+                .is_some()
+        );
+    }
+    save_capture(&mut h, "workspace-command-team-labels-1280x800");
+    replace_input(&mut h, "搜索命令名称或说明", "将第10 队");
+    h.get_by_label("TeamAddSelect_10 · 新增选择10 队").click();
+    h.run();
+    assert_eq!(
+        doc(&h).ini_text("VeraUI.Card", "Command"),
+        "TeamAddSelect_10"
+    );
+    toolbar(&mut h, "撤销");
+    assert_eq!(bytes(&h), before);
+    replace_input(&mut h, "命令", "新增选择 1 队");
+    h.key_press(egui::Key::Enter);
+    h.run();
+    blur(&mut h);
+    assert_eq!(
+        doc(&h).ini_text("VeraUI.Card", "Command"),
+        "TeamAddSelect_1"
+    );
+    h.get_by_label("选择游戏命令").click();
+    h.run();
+    replace_input(&mut h, "搜索命令名称或说明", "TeamSelect_10");
+    assert!(h.query_by_label("TeamSelect_10 · 选择 10 队").is_some());
+    finish(h);
+}
+
+#[test]
+fn command_picker_search_select_clear_and_history_preserve_other_fields() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.run();
+    select(&mut h, "Card");
+    let before = bytes(&h);
+    h.get_by_label("选择游戏命令").click();
+    h.run();
+    replace_input(&mut h, "搜索命令名称或说明", "stop");
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    assert!(h.query_by_label("Stop · 停止").is_some());
+    assert!(h.query_by_label("Deploy · 部署").is_none());
+    save_capture(&mut h, "workspace-command-picker-1280x800");
+    h.get_by_label("Stop · 停止").click();
+    h.run();
+    assert_eq!(doc(&h).ini_text("VeraUI.Card", "Command"), "Stop");
+    assert_unknown_fields(doc(&h));
+    let with_command = bytes(&h);
+    toolbar(&mut h, "撤销");
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    toolbar(&mut h, "重做");
+    assert_eq!(bytes(&h), with_command);
+    h.get_by_label("选择游戏命令").click();
+    h.run();
+    h.get_by_label("仅发送点击事件（清空命令）").click();
+    h.run();
+    assert_eq!(bytes(&h), before);
+    toolbar(&mut h, "撤销");
+    assert_eq!(bytes(&h), with_command);
+    finish(h);
+}
+
+#[test]
+fn command_picker_searches_localized_descriptions_and_blocks_canvas_shortcuts() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    let mut resources = ra2_map_assets::mission_resources::MissionResources::default();
+    resources.choices.insert(
+        "Csf".into(),
+        vec![
+            (
+                "TXT_STOP_OBJECT".into(),
+                "TXT_STOP_OBJECT · 停止单位".into(),
+            ),
+            (
+                "TXT_STOP_OBJECT_DESC".into(),
+                "TXT_STOP_OBJECT_DESC · 让选中的部队停止当前行动".into(),
+            ),
+        ],
+    );
+    h.state_mut().scene.mission_resources = std::sync::Arc::new(resources);
+    h.run();
+    select(&mut h, "Card");
+    let before = bytes(&h);
+    h.get_by_label("选择游戏命令").click();
+    h.run();
+    replace_input(&mut h, "搜索命令名称或说明", "当前行动");
+    assert!(h.query_by_label("StopObject · 停止单位").is_some());
+    assert!(h.query_by_label("Stop · 停止").is_none());
+    replace_input(&mut h, "搜索命令名称或说明", "unlisted command");
+    assert!(
+        h.query_by_label("没有匹配的命令，可直接在输入框中填写。")
+            .is_some()
+    );
+    h.key_press(egui::Key::Delete);
+    h.run();
+    assert_eq!(selected(&h), ["Card"]);
+    assert_eq!(bytes(&h), before);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    finish(h);
+}
+
+#[test]
+fn command_autocomplete_writes_native_id_and_unknown_commands_remain_editable() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.run();
+    select(&mut h, "Card");
+    let before = bytes(&h);
+    replace_input(&mut h, "命令", "停止");
+    assert!(ra2_map_ui::completion::is_open(&h.ctx));
+    assert_eq!(bytes(&h), before);
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(
+        h.get_by_role_and_label(egui::accesskit::Role::TextInput, "命令")
+            .value()
+            .as_deref(),
+        Some("Stop")
+    );
+    blur(&mut h);
+    assert_eq!(doc(&h).ini_text("VeraUI.Card", "Command"), "Stop");
+    toolbar(&mut h, "撤销");
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    replace_input(&mut h, "命令", "CustomFutureCommand");
+    blur(&mut h);
+    let custom = bytes(&h);
+    assert_eq!(
+        doc(&h).ini_text("VeraUI.Card", "Command"),
+        "CustomFutureCommand"
+    );
+    assert!(
+        h.query_by_label(crate::i18n::tr!(layout.command_unknown))
+            .is_some()
+    );
+    select(&mut h, "Summary");
+    select(&mut h, "Card");
+    assert_eq!(bytes(&h), custom);
+    replace_input(&mut h, "命令", "sToP");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    blur(&mut h);
+    assert_eq!(doc(&h).ini_text("VeraUI.Card", "Command"), "sToP");
+    assert!(
+        h.query_by_label(crate::i18n::tr!(layout.command_unknown))
+            .is_none()
+    );
+    assert_unknown_fields(doc(&h));
+    finish(h);
+}
+
+#[test]
+fn held_commands_are_disabled_in_picker_and_warn_without_rewriting_manual_values() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.run();
+    select(&mut h, "Card");
+    let before = bytes(&h);
+    h.get_by_label("选择游戏命令").click();
+    h.run();
+    replace_input(&mut h, "搜索命令名称或说明", "CameraUp");
+    assert!(h.get_by_label("CameraUp").accesskit_node().is_disabled());
+    assert_eq!(bytes(&h), before);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    replace_input(&mut h, "命令", "CameraUp");
+    blur(&mut h);
+    assert_eq!(doc(&h).ini_text("VeraUI.Card", "Command"), "CameraUp");
+    assert!(
+        h.query_by_label(crate::i18n::tr!(layout.command_held))
+            .is_some()
+    );
+    let imported = bytes(&h);
+    h.run();
+    assert_eq!(bytes(&h), imported);
+    finish(h);
+}
+
+#[test]
 fn overview_and_layer_focus_navigate_without_document_edits() {
     let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
     let mut h = workspace(true);
