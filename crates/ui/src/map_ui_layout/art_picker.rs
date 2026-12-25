@@ -210,11 +210,6 @@ pub(super) fn show(
     part: &mut Part,
     resources: Option<&MissionResources>,
 ) -> bool {
-    ui.label(
-        egui::RichText::new(tr!(layout.image_asset))
-            .small()
-            .color(crate::ui_theme::MUTED),
-    );
     let choices: &[(String, String)] = resources
         .and_then(|resources| resources.choices.get("UiArt"))
         .map_or(&[], Vec::as_slice);
@@ -225,23 +220,59 @@ pub(super) fn show(
     ));
     let current = field(part, "Art").unwrap_or("");
     let response = ui
-        .add_sized(
-            [ui.available_width().max(0.), 32.],
-            egui::Button::new(if current.is_empty() {
-                tr!(layout.choose_image)
-            } else {
-                current
-            })
-            .right_text("▾")
-            .truncate(),
-        )
+        .add_sized([ui.available_width().max(0.), 54.], egui::Button::new(""))
         .accessible_name(tr!(layout.image_asset))
-        .on_hover_text(current);
-    if !current.is_empty() {
-        let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 92.), egui::Sense::hover());
-        paint_preview(ui, rect, current, previews);
+        .on_hover_text(if current.is_empty() {
+            tr!(layout.choose_image)
+        } else {
+            current
+        });
+    let thumb =
+        egui::Rect::from_min_size(response.rect.min + egui::vec2(6., 6.), egui::vec2(42., 42.));
+    if current.is_empty() {
+        ui.painter()
+            .rect_filled(thumb, 3., crate::ui_theme::BACKGROUND);
+        panel::icon(ui.painter(), thumb.center(), "Image");
+    } else {
+        paint_preview(ui, thumb, current, previews);
     }
+    let text_rect = egui::Rect::from_min_max(
+        egui::pos2(thumb.right() + 8., response.rect.top() + 9.),
+        egui::pos2(response.rect.right() - 22., response.rect.bottom() - 6.),
+    );
+    panel::clipped_text(
+        ui.painter(),
+        text_rect,
+        tr!(layout.image_asset),
+        11.,
+        crate::ui_theme::MUTED,
+    );
+    panel::clipped_text(
+        ui.painter(),
+        text_rect.translate(egui::vec2(0., 17.)),
+        if current.is_empty() {
+            tr!(layout.choose_image)
+        } else {
+            current
+        },
+        13.,
+        crate::ui_theme::TEXT,
+    );
+    ui.painter().text(
+        egui::pos2(response.rect.right() - 12., response.rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        "▾",
+        egui::FontId::proportional(12.),
+        crate::ui_theme::MUTED,
+    );
+    let response = response.on_hover_ui(|ui| {
+        if !current.is_empty() {
+            ui.set_width(220.);
+            ui.label(current);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(220., 140.), egui::Sense::hover());
+            paint_preview(ui, rect, current, previews);
+        }
+    });
     let mut open = ui
         .ctx()
         .data(|data| data.get_temp::<bool>(id))

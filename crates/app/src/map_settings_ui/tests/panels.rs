@@ -68,7 +68,7 @@ fn map_interface_is_edited_in_the_main_workspace_not_the_settings_window() {
                 let ctx = ui.ctx().clone();
                 form.show_layout_toolbar(ui, editor);
                 ui.columns(3, |columns| {
-                    form.show_layout_components(&mut columns[0]);
+                    form.show_layout_components(&mut columns[0], Some(&scene.mission_resources));
                     form.show_layout_properties(&mut columns[2], Some(&scene.mission_resources));
                     form.show_layout_workspace(&mut columns[1], &ctx, editor, &scene);
                 });

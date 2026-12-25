@@ -9,9 +9,12 @@ pub mod art_import;
 mod art_picker;
 mod canvas;
 mod commands;
+mod editing;
 mod geometry;
 mod hierarchy;
 mod inspector;
+mod palette;
+mod panel;
 mod renderer;
 pub mod view;
 
@@ -602,7 +605,7 @@ fn names(value: &str) -> Vec<String> {
         .collect()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ComponentKind {
     Button,
     Text,
@@ -613,6 +616,22 @@ enum ComponentKind {
     Column,
 }
 impl ComponentKind {
+    fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.name().eq_ignore_ascii_case(name))
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Button => tr!(layout.button),
+            Self::Text => tr!(layout.text),
+            Self::Image => tr!(layout.image),
+            Self::Bar => tr!(layout.bar),
+            Self::List => tr!(layout.list),
+            Self::Row => tr!(layout.row_container),
+            Self::Column => tr!(layout.column),
+        }
+    }
     const ALL: [Self; 7] = [
         Self::Button,
         Self::Text,
@@ -640,8 +659,8 @@ enum Action {
     AddRoot(ComponentKind),
     AddChild(usize, ComponentKind),
     Move(usize, isize),
-    Duplicate(usize),
-    Remove(usize),
+    Select(usize),
+    Edit(editing::Command),
     ExpandAll(bool),
 }
 const SELECTED_PART_ID: &str = "map-interface-selected-part";
@@ -657,6 +676,7 @@ fn selected_part(ctx: &egui::Context) -> Option<usize> {
     ctx.data(|data| data.get_temp::<usize>(egui::Id::unique(SELECTED_PART_ID)))
 }
 fn set_selected_part(ctx: &egui::Context, selected: Option<usize>) {
+    editing::clear(ctx);
     ctx.data_mut(|data| {
         let id = egui::Id::unique(SELECTED_PART_ID);
         if let Some(selected) = selected {
@@ -672,7 +692,9 @@ pub fn modal_open(ctx: &egui::Context) -> bool {
 }
 
 pub fn reconcile_selection(ctx: &egui::Context, draft: &Draft) {
-    if let Some(index) = selected_part(ctx) {
+    if let Some(index) = selected_part(ctx)
+        && index >= draft.parts.len()
+    {
         set_selected_part(
             ctx,
             (!draft.parts.is_empty()).then(|| index.min(draft.parts.len() - 1)),
@@ -681,21 +703,39 @@ pub fn reconcile_selection(ctx: &egui::Context, draft: &Draft) {
 }
 
 pub fn restore_selection(ctx: &egui::Context, previous: &Draft, current: &Draft) {
-    if let Some(part) = selected_part(ctx).and_then(|index| previous.parts.get(index))
-        && let Some(index) = find_part_index(current, &part.name).or_else(|| {
-            part.source_name
-                .as_deref()
-                .and_then(|name| find_part_index(current, name))
+    let selected = editing::indices(ctx, previous);
+    let mut restored: Vec<_> = selected
+        .iter()
+        .filter_map(|index| {
+            let part = &previous.parts[*index];
+            find_part_index(current, &part.name).or_else(|| {
+                part.source_name
+                    .as_deref()
+                    .and_then(|name| find_part_index(current, name))
+            })
         })
+        .collect();
+    // Undoing creation can remove every selected identity. Keep the inspector
+    // usable by selecting the nearest surviving row, as single selection did.
+    if restored.is_empty()
+        && !current.parts.is_empty()
+        && let Some(index) = selected.last()
     {
-        set_selected_part(ctx, Some(index));
-    } else {
-        reconcile_selection(ctx, current);
+        restored.push((*index).min(current.parts.len() - 1));
     }
+    editing::select(ctx, current, &restored);
 }
 
 pub fn show_components(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
-    hierarchy::show(ui, draft)
+    show_components_with_resources(ui, draft, None)
+}
+
+pub fn show_components_with_resources(
+    ui: &mut egui::Ui,
+    draft: &mut Draft,
+    resources: Option<&ra2_map_assets::mission_resources::MissionResources>,
+) -> bool {
+    hierarchy::show(ui, draft, resources)
 }
 
 fn find_part_index(draft: &Draft, name: &str) -> Option<usize> {

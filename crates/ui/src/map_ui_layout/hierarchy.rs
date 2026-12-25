@@ -1,21 +1,10 @@
 //! Draggable component tree with sibling insertion, container drops and subtree deletion.
 use super::*;
 
-const DELETE_REQUEST: &str = "map-interface-hierarchy-delete-request";
+use editing::{Command, identity};
 const LAST_SELECTION: &str = "map-interface-hierarchy-last-selection";
 
-fn kind_label(kind: &str) -> &str {
-    match kind.to_ascii_lowercase().as_str() {
-        "button" => tr!(layout.button),
-        "text" => tr!(layout.text),
-        "image" => tr!(layout.image),
-        "bar" => tr!(layout.bar),
-        "list" => tr!(layout.list),
-        "row" => tr!(layout.row_container),
-        "column" => tr!(layout.column),
-        _ => kind,
-    }
-}
+use panel::kind_label;
 
 // Static Row/Column flow accepts every leaf kind, but never another container.
 fn leaf_kinds() -> impl Iterator<Item = ComponentKind> {
@@ -30,31 +19,19 @@ fn leaf_kinds() -> impl Iterator<Item = ComponentKind> {
         )
     })
 }
-fn identity(part: &Part) -> String {
-    part.source_name
-        .as_deref()
-        .unwrap_or(&part.name)
-        .to_ascii_lowercase()
-}
-
 fn expanded_id(part: &Part) -> egui::Id {
     egui::Id::unique((TREE_EXPANDED_ID, part.name.to_ascii_lowercase()))
 }
 
-pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
+pub(super) fn show(
+    ui: &mut egui::Ui,
+    draft: &mut Draft,
+    resources: Option<&ra2_map_assets::mission_resources::MissionResources>,
+) -> bool {
     let mut selected = selected_part(ui.ctx()).filter(|&index| index < draft.parts.len());
     let mut action = None;
     let mut drop = None;
-    let mut confirmed_delete = None;
     let mut changed = false;
-    let delete_id = egui::Id::unique(DELETE_REQUEST);
-    let pending = ui.ctx().data(|data| data.get_temp::<String>(delete_id));
-    let pending_index = pending
-        .as_ref()
-        .and_then(|name| draft.parts.iter().position(|part| identity(part) == *name));
-    if pending.is_some() && pending_index.is_none() {
-        ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
-    }
 
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(tr!(common.component_hierarchy)).strong());
@@ -75,7 +52,7 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
                 .response
                 .accessible_name(tr!(layout.hierarchy_options))
                 .on_hover_text(tr!(layout.expand_collapse_all_components));
-                ui.menu_button(tr!(layout.add_component), |ui| {
+                ui.menu_button("+", |ui| {
                     let parent = selected.filter(|&index| {
                         field(&draft.parts[index], "Type").is_some_and(|kind| {
                             kind.eq_ignore_ascii_case("Row") || kind.eq_ignore_ascii_case("Column")
@@ -107,17 +84,28 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
             },
         );
     });
-    ui.add_space(4.0);
+    ui.separator();
+    changed |= palette::library(ui, draft);
+    selected = selected_part(ui.ctx()).filter(|index| *index < draft.parts.len());
+    ui.separator();
+    ui.horizontal(|ui| {
+        panel::heading(ui, tr!(layout.layers));
+        panel::badge(ui, draft.parts.len().to_string());
+    });
     let filter_id = egui::Id::unique(COMPONENT_FILTER_ID);
     let mut filter = ui
         .ctx()
         .data(|data| data.get_temp::<String>(filter_id))
         .unwrap_or_default();
+    // TextEdit can receive the first character during this pass. Reserve and
+    // render the clear control from the same snapshot so that frame cannot
+    // demand an extra button's width from a resizable dock.
+    let show_clear = !filter.is_empty();
     ui.horizontal(|ui| {
-        let reserve = if filter.is_empty() {
-            0.0
-        } else {
+        let reserve = if show_clear {
             24.0 + ui.spacing().item_spacing.x
+        } else {
+            0.0
         };
         ui.add_sized(
             [(ui.available_width() - reserve).max(0.0), 26.0],
@@ -126,7 +114,7 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
                 .hint_text(tr!(layout.search_name_type)),
         )
         .accessible_name(tr!(layout.search_components));
-        if !filter.is_empty()
+        if show_clear
             && ui
                 .add_sized([24.0, 26.0], egui::Button::new("×"))
                 .accessible_name(tr!(layout.clear_component_search))
@@ -163,7 +151,7 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
             parent = draft.parts[index].parent.clone();
         }
     }
-    let footer_height = if pending_index.is_some() { 104.0 } else { 37.0 };
+    let footer_height = 37.0;
     let tree_height = (ui.available_height() - footer_height).max(0.0);
     let mut visible_rows = Vec::new();
     let mut tree_focused = false;
@@ -177,7 +165,11 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
                 egui::vec2(ui.available_width(), 26.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    ui.label(tr!(layout.interface_root));
+                    ui.label(
+                        egui::RichText::new(tr!(layout.interface_root))
+                            .small()
+                            .color(crate::ui_theme::MUTED),
+                    );
                 },
             );
             drop_zone(ui, draft, root.response.rect, DropTarget::Root, &mut drop);
@@ -244,71 +236,52 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
             }
         });
     ui.separator();
-    if let Some(index) = pending_index {
-        let message = format!("{} {}", tr!(layout.delete_subtree), draft.parts[index].name);
-        ui.add(egui::Label::new(&message).truncate())
-            .on_hover_text(message);
-        ui.horizontal(|ui| {
-            if ui
-                .button(tr!(layout.confirm_deletion))
-                .accessible_name(tr!(layout.confirm_subtree_deletion))
-                .clicked()
-            {
-                confirmed_delete = Some(index);
-            }
-            if ui
-                .button(tr!(common.cancel))
-                .accessible_name(tr!(layout.cancel_component_deletion))
-                .clicked()
-            {
-                ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
+    ui.horizontal(|ui| {
+        let count = editing::indices(ui.ctx(), draft).len();
+        ui.label(
+            egui::RichText::new(tr!(layout.selected_count, count = count))
+                .small()
+                .color(crate::ui_theme::MUTED),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            for (column, label, name, hint) in [
+                (
+                    0,
+                    tr!(common.copy),
+                    tr!(layout.duplicate_component),
+                    tr!(layout.duplicate_component_children_ctrl_d),
+                ),
+                (
+                    1,
+                    tr!(common.delete),
+                    tr!(layout.delete_component),
+                    tr!(layout.delete_component_confirm_children_del),
+                ),
+            ] {
+                if ui
+                    .add_enabled_ui(selected.is_some(), |ui| {
+                        ui.add_sized([42.0, 26.0], egui::Button::new(label).truncate())
+                    })
+                    .inner
+                    .accessible_name(name)
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    action = Some(Action::Edit(if column == 0 {
+                        Command::Duplicate
+                    } else {
+                        Command::Delete
+                    }));
+                }
             }
         });
-    }
-    ui.columns(2, |columns| {
-        for (column, label, name, hint) in [
-            (
-                0,
-                tr!(common.copy),
-                tr!(layout.duplicate_component),
-                tr!(layout.duplicate_component_children_ctrl_d),
-            ),
-            (
-                1,
-                tr!(common.delete),
-                tr!(layout.delete_component),
-                tr!(layout.delete_component_confirm_children_del),
-            ),
-        ] {
-            let ui = &mut columns[column];
-            if ui
-                .add_enabled_ui(selected.is_some(), |ui| {
-                    ui.add_sized(
-                        [ui.available_width(), 26.0],
-                        egui::Button::new(label).truncate(),
-                    )
-                })
-                .inner
-                .accessible_name(name)
-                .on_hover_text(hint)
-                .clicked()
-            {
-                action = selected.map(|index| {
-                    if column == 0 {
-                        Action::Duplicate(index)
-                    } else {
-                        Action::Remove(index)
-                    }
-                });
-            }
-        }
     });
     if action.is_none()
-        && confirmed_delete.is_none()
         && let Some((source, target)) = drop
         && let Some(index) = apply_drop(draft, &source, target)
     {
         selected = Some(index);
+        set_selected_part(ui.ctx(), selected);
         changed = true;
         ui.ctx().request_repaint();
     }
@@ -317,82 +290,47 @@ pub(super) fn show(ui: &mut egui::Ui, draft: &mut Draft) -> bool {
         .ctx()
         .pointer_hover_pos()
         .is_some_and(|p| ui.max_rect().contains(p));
-    if pending_index.is_some()
-        && ui
-            .ctx()
-            .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-    {
-        ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
-    }
-    if action.is_none()
-        && !ui.ctx().text_edit_focused()
-        && !super::modal_open(ui.ctx())
-        && !egui::Popup::is_any_open(ui.ctx())
-        && (tree_focused || in_panel)
-    {
-        ui.ctx().input_mut(|input| {
-            if input.consume_key(egui::Modifiers::NONE, egui::Key::Delete) {
-                action = selected.map(Action::Remove);
-            } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::D) {
-                action = selected.map(Action::Duplicate);
-            } else if input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowUp) {
-                action = selected.map(|index| Action::Move(index, -1));
-            } else if input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown) {
-                action = selected.map(|index| Action::Move(index, 1));
-            }
-        });
-    }
-    if let Some(index) = confirmed_delete {
-        selected = delete_part(draft, index);
-        ui.ctx().data_mut(|data| data.remove::<String>(delete_id));
-        changed = true;
-    } else {
-        match action {
-            Some(Action::AddRoot(kind)) => {
-                selected = Some(add_part(draft, None, kind));
-                changed = true;
-            }
-            Some(Action::AddChild(parent, kind)) => {
-                let id = expanded_id(&draft.parts[parent]);
-                ui.ctx().data_mut(|data| data.insert_temp(id, true));
-                selected = Some(add_part(draft, Some(parent), kind));
-                changed = true;
-            }
-            Some(Action::Move(index, offset)) => {
-                if let Some(index) = move_sibling(draft, index, offset) {
-                    selected = Some(index);
-                    changed = true;
+    if action.is_none() && (tree_focused || in_panel) && editing::accept_shortcuts(ui) {
+        if editing::indices(ui.ctx(), draft).len() == 1 {
+            ui.ctx().input_mut(|input| {
+                if input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowUp) {
+                    action = selected.map(|index| Action::Move(index, -1));
+                } else if input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown) {
+                    action = selected.map(|index| Action::Move(index, 1));
                 }
-            }
-            Some(Action::Duplicate(index)) => {
-                if let Some(index) = duplicate_part(draft, index) {
-                    selected = Some(index);
-                    changed = true;
-                }
-            }
-            Some(Action::Remove(index)) => {
-                if draft.parts[index].children.is_empty() {
-                    selected = delete_part(draft, index);
-                    changed = true;
-                } else {
-                    ui.ctx().data_mut(|data| {
-                        data.insert_temp(delete_id, identity(&draft.parts[index]))
-                    });
-                    ui.ctx().request_repaint();
-                }
-            }
-            Some(Action::ExpandAll(expanded)) => {
-                ui.ctx().data_mut(|data| {
-                    data.insert_temp(egui::Id::unique(TREE_EXPANDED_ID), expanded);
-                    for part in &draft.parts {
-                        data.insert_temp(expanded_id(part), expanded);
-                    }
-                });
-            }
-            None => {}
+            });
         }
     }
-    set_selected_part(ui.ctx(), selected);
+    match action {
+        Some(Action::Edit(command)) => {
+            let art = PreviewArt::read(ui.ctx(), draft, resources);
+            changed |= editing::run(ui.ctx(), draft, command, &art);
+        }
+        Some(Action::Select(index)) => editing::click(ui.ctx(), draft, index, Some(&visible_rows)),
+        Some(Action::AddRoot(kind)) => {
+            changed |= palette::insert(ui.ctx(), draft, kind, None, None);
+        }
+        Some(Action::AddChild(parent, kind)) => {
+            let id = expanded_id(&draft.parts[parent]);
+            ui.ctx().data_mut(|data| data.insert_temp(id, true));
+            changed |= palette::insert(ui.ctx(), draft, kind, Some(parent), None);
+        }
+        Some(Action::Move(index, offset)) => {
+            if let Some(index) = move_sibling(draft, index, offset) {
+                set_selected_part(ui.ctx(), Some(index));
+                changed = true;
+            }
+        }
+        Some(Action::ExpandAll(expanded)) => {
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(egui::Id::unique(TREE_EXPANDED_ID), expanded);
+                for part in &draft.parts {
+                    data.insert_temp(expanded_id(part), expanded);
+                }
+            });
+        }
+        None => {}
+    }
     // Remember what was rendered, so external selection and new nodes reveal next frame.
     ui.ctx().data_mut(|data| {
         let id = egui::Id::unique(LAST_SELECTION);
@@ -446,7 +384,7 @@ fn branch(
             if group {
                 if ui
                     .add_sized(
-                        [19.0, 27.0],
+                        [19.0, 40.0],
                         egui::Button::new(if expanded { "⌄" } else { "›" }).frame(false),
                     )
                     .accessible_name(format!(
@@ -466,33 +404,55 @@ fn branch(
             } else {
                 ui.add_space(19.0);
             }
-            let title = format!(
-                "{} · {}",
-                if part.name.is_empty() {
-                    tr!(layout.unnamed_component)
-                } else {
-                    &part.name
-                },
-                kind_label(kind)
-            );
+            let title = panel::summary(part);
+            let active =
+                *selected == Some(index) || editing::indices(ui.ctx(), draft).contains(&index);
             let response = ui
                 .add_sized(
-                    [ui.available_width().max(0.0), 27.0],
-                    egui::Button::selectable(
-                        *selected == Some(index),
-                        if part.name.is_empty() {
-                            tr!(layout.unnamed_component)
-                        } else {
-                            &part.name
-                        },
-                    )
-                    .right_text(egui::RichText::new(kind_label(kind)).small().weak())
-                    .sense(egui::Sense::click_and_drag())
-                    .truncate(),
+                    [ui.available_width().max(0.0), 40.0],
+                    egui::Button::selectable(active, "").sense(egui::Sense::click_and_drag()),
                 )
                 .accessible_name(format!("{} {}", tr!(layout.select_component), part.name))
-                .on_hover_text(&title)
+                .on_hover_text(format!("{}\n{}", part.name, title))
                 .on_hover_cursor(egui::CursorIcon::Grab);
+            let rect = response.rect;
+            panel::icon(
+                ui.painter(),
+                egui::pos2(rect.left() + 15., rect.center().y),
+                kind,
+            );
+            let name = if part.name.is_empty() {
+                tr!(layout.unnamed_component)
+            } else {
+                &part.name
+            };
+            panel::clipped_text(
+                ui.painter(),
+                egui::Rect::from_min_max(
+                    rect.min + egui::vec2(31., 3.),
+                    rect.right_top() + egui::vec2(-6., 22.),
+                ),
+                name,
+                13.,
+                crate::ui_theme::TEXT,
+            );
+            panel::clipped_text(
+                ui.painter(),
+                egui::Rect::from_min_max(
+                    rect.min + egui::vec2(31., 22.),
+                    rect.max - egui::vec2(6., 1.),
+                ),
+                title,
+                11.,
+                crate::ui_theme::MUTED,
+            );
+            if active {
+                ui.painter().vline(
+                    rect.left() + 1.,
+                    rect.y_range(),
+                    egui::Stroke::new(2., crate::ui_theme::ACCENT),
+                );
+            }
             if depth > 0 {
                 let x = ui.max_rect().left() + (depth as f32 - 1.0) * 18.0 + 9.0;
                 let y = response.rect.center().y;
@@ -518,8 +478,14 @@ fn branch(
                 // field so drop edits commit and tree shortcuts own the focus.
                 response.request_focus();
             }
-            if response.clicked() || response.secondary_clicked() || response.drag_started() {
+            if response.clicked() {
+                *action = Some(Action::Select(index));
+            } else if response.drag_started()
+                || (response.secondary_clicked()
+                    && !editing::indices(ui.ctx(), draft).contains(&index))
+            {
                 *selected = Some(index);
+                set_selected_part(ui.ctx(), *selected);
             }
             if reveal && *selected == Some(index) && !ui.clip_rect().contains_rect(response.rect) {
                 response.scroll_to_me(Some(egui::Align::Center));
@@ -556,41 +522,28 @@ fn branch(
                     });
                     ui.separator();
                 }
-                for (label, enabled, candidate) in [
-                    (
-                        tr!(layout.move_component_up),
-                        previous_sibling(draft, index).is_some(),
-                        Action::Move(index, -1),
-                    ),
-                    (
-                        tr!(layout.move_component_down),
-                        next_sibling(draft, index).is_some(),
-                        Action::Move(index, 1),
-                    ),
-                    (
-                        tr!(layout.duplicate_component),
-                        true,
-                        Action::Duplicate(index),
-                    ),
-                ] {
-                    if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-                        *action = Some(candidate);
-                        ui.close();
+                if editing::indices(ui.ctx(), draft).len() == 1 {
+                    for (label, enabled, offset) in [
+                        (
+                            tr!(layout.move_component_up),
+                            previous_sibling(draft, index).is_some(),
+                            -1,
+                        ),
+                        (
+                            tr!(layout.move_component_down),
+                            next_sibling(draft, index).is_some(),
+                            1,
+                        ),
+                    ] {
+                        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                            *action = Some(Action::Move(index, offset));
+                            ui.close();
+                        }
                     }
+                    ui.separator();
                 }
-                ui.separator();
-                let label = if part.children.is_empty() {
-                    tr!(layout.delete_component)
-                } else {
-                    tr!(layout.delete_component_children)
-                };
-                if ui
-                    .button(label)
-                    .accessible_name(tr!(layout.delete_component))
-                    .clicked()
-                {
-                    *action = Some(Action::Remove(index));
-                    ui.close();
+                if let Some(command) = editing::command_menu(ui, draft) {
+                    *action = Some(Action::Edit(command));
                 }
             });
         });
@@ -632,6 +585,9 @@ fn matches_filter(draft: &Draft, index: usize, filter: &str, seen: &mut HashSet<
         if part.name.to_lowercase().contains(&needle)
             || kind.to_lowercase().contains(&needle)
             || kind_label(kind).to_lowercase().contains(&needle)
+            || ["Label", "Art", "Value"].iter().any(|key| {
+                field(part, key).is_some_and(|value| value.to_lowercase().contains(&needle))
+            })
         {
             return true;
         }
@@ -644,7 +600,7 @@ fn matches_filter(draft: &Draft, index: usize, filter: &str, seen: &mut HashSet<
     false
 }
 
-fn delete_part(draft: &mut Draft, index: usize) -> Option<usize> {
+pub(super) fn delete_part(draft: &mut Draft, index: usize) -> Option<usize> {
     let part = draft.parts.get(index)?;
     let fallback = [
         next_sibling(draft, index),

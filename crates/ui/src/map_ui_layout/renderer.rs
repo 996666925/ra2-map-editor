@@ -504,6 +504,64 @@ struct Gesture {
     pointer_origin: Option<egui::Pos2>,
 }
 
+#[derive(Clone)]
+struct SelectionMove(Vec<(String, Part)>);
+
+fn begin_selection_move(ctx: &egui::Context, draft: &Draft, id: egui::Id) {
+    let selected = editing::indices(ctx, draft);
+    if selected.len() > 1 {
+        let parts = editing::top_level(draft, &selected)
+            .iter()
+            .map(|index| {
+                (
+                    editing::identity(&draft.parts[*index]),
+                    draft.parts[*index].clone(),
+                )
+            })
+            .collect();
+        ctx.data_mut(|data| data.insert_temp(id.with("selection"), SelectionMove(parts)));
+    }
+}
+
+fn move_selection(
+    ctx: &egui::Context,
+    draft: &mut Draft,
+    id: egui::Id,
+    mut delta: egui::Vec2,
+) -> bool {
+    let Some(start) = ctx.data(|data| data.get_temp::<SelectionMove>(id.with("selection"))) else {
+        return false;
+    };
+    if let Some(step) = snap_step(ctx) {
+        delta.x = (delta.x / step).round() * step;
+        delta.y = (delta.y / step).round() * step;
+    }
+    let mut next = draft.clone();
+    let result = (|| -> anyhow::Result<()> {
+        anyhow::ensure!(
+            start.0.iter().all(|(_, part)| part.parent.is_none()),
+            "{}",
+            tr!(layout.batch_flow_position)
+        );
+        for (identity, part) in start.0 {
+            let Some(index) = next
+                .parts
+                .iter()
+                .position(|part| editing::identity(part) == identity)
+            else {
+                continue;
+            };
+            next.parts[index] = part;
+            semantic_drag(&mut next.parts[index], delta, None)?;
+        }
+        Ok(())
+    })();
+    if editing::report(ctx, result) {
+        *draft = next;
+    }
+    true
+}
+
 impl Gesture {
     fn new(part: &Part, rect: egui::Rect, screen: egui::Rect, scale: f32) -> Self {
         Self {
@@ -1063,22 +1121,27 @@ impl<'a> PreviewRenderer<'a> {
             set_gesture_active(ui.ctx(), true);
             let start = Gesture::for_pointer(part, rect, screen, scale, &response);
             ui.ctx().data_mut(|d| d.insert_temp(start_id, start));
+            begin_selection_move(ui.ctx(), draft, start_id);
         }
         if interacting
             && (response.dragged() || response.drag_stopped())
             && let Some(start) = ui.ctx().data(|d| d.get_temp::<Gesture>(start_id))
             && let Some(delta) = start.pointer_delta(&response)
         {
-            move_from_start(
-                &mut draft.parts[index],
-                &start,
-                delta / scale,
-                snap_step(ui.ctx()),
-            );
+            if !move_selection(ui.ctx(), draft, start_id, delta / scale) {
+                move_from_start(
+                    &mut draft.parts[index],
+                    &start,
+                    delta / scale,
+                    snap_step(ui.ctx()),
+                );
+            }
         }
         if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
             set_gesture_active(ui.ctx(), false);
             ui.ctx().data_mut(|d| d.remove::<Gesture>(start_id));
+            ui.ctx()
+                .data_mut(|d| d.remove::<SelectionMove>(start_id.with("selection")));
         }
         if interacting && (response.hovered() || response.dragged()) {
             ui.ctx().set_cursor_icon(if response.dragged() {
@@ -1179,13 +1242,36 @@ impl<'a> PreviewRenderer<'a> {
             egui::Id::unique(("map-interface-preview-part", index)),
             sense,
         );
-        if interacting && (response.clicked() || response.drag_started()) {
+        if interacting
+            && response.secondary_clicked()
+            && !editing::indices(ui.ctx(), draft).contains(&index)
+        {
+            set_selected_part(ui.ctx(), Some(index));
             *self.selected = Some(index);
+        }
+        if interacting {
+            response.context_menu(|ui| {
+                if let Some(command) = editing::command_menu(ui, draft) {
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(egui::Id::unique("map-interface-canvas-command"), command)
+                    });
+                }
+            });
+        }
+        if interacting && response.clicked() {
+            editing::click(ui.ctx(), draft, index, None);
+            *self.selected = selected_part(ui.ctx());
+        } else if interacting && response.drag_started() {
+            if !editing::indices(ui.ctx(), draft).contains(&index) {
+                editing::select(ui.ctx(), draft, &[index]);
+            }
+            *self.selected = selected_part(ui.ctx());
         }
         if interacting && root && response.drag_started() {
             set_gesture_active(ui.ctx(), true);
             let start = Gesture::for_pointer(&part, rect, screen, scale, &response);
             ui.ctx().data_mut(|d| d.insert_temp(drag_id, start));
+            begin_selection_move(ui.ctx(), draft, drag_id);
         }
         if interacting
             && root
@@ -1193,17 +1279,21 @@ impl<'a> PreviewRenderer<'a> {
             && let Some(start) = ui.ctx().data(|d| d.get_temp::<Gesture>(drag_id))
             && let Some(delta) = start.pointer_delta(&response)
         {
-            move_from_start(
-                &mut draft.parts[index],
-                &start,
-                delta / scale,
-                snap_step(ui.ctx()),
-            );
-            *self.selected = Some(index);
+            if !move_selection(ui.ctx(), draft, drag_id, delta / scale) {
+                move_from_start(
+                    &mut draft.parts[index],
+                    &start,
+                    delta / scale,
+                    snap_step(ui.ctx()),
+                );
+            }
+            *self.selected = selected_part(ui.ctx()).or(Some(index));
         }
         if response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
             set_gesture_active(ui.ctx(), false);
             ui.ctx().data_mut(|d| d.remove::<Gesture>(drag_id));
+            ui.ctx()
+                .data_mut(|d| d.remove::<SelectionMove>(drag_id.with("selection")));
         }
         if editing {
             response.clone().on_hover_text(tooltip(&part, art));
@@ -1251,7 +1341,8 @@ impl<'a> PreviewRenderer<'a> {
                 editing,
             );
         }
-        if editing && *self.selected == Some(index) {
+        let selection = editing::indices(ui.ctx(), draft);
+        if editing && (*self.selected == Some(index) || selection.contains(&index)) {
             if root && is_group(&part) {
                 // After child widgets for priority, before resize handles so those
                 // remain usable if a small group's grip overlaps its border.
@@ -1264,6 +1355,10 @@ impl<'a> PreviewRenderer<'a> {
                 egui::Stroke::new(2.0, BLUE),
                 egui::StrokeKind::Inside,
             );
+            if selection.len() > 1 {
+                self.stack.remove(&identity);
+                return;
+            }
             for (slot, edge) in HANDLES.into_iter().enumerate() {
                 // Flow owns child position. Its left/top handles cannot move its
                 // origin, so only right/bottom size handles are active.

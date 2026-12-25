@@ -1,18 +1,10 @@
 //! Narrow, semantic property forms. Opening the inspector never inserts defaults.
 use super::*;
 
-fn kind_label(kind: &str) -> &str {
-    match kind.to_ascii_lowercase().as_str() {
-        "button" => tr!(layout.button),
-        "text" => tr!(layout.text),
-        "image" => tr!(layout.image),
-        "bar" => tr!(layout.bar),
-        "list" => tr!(layout.list),
-        "row" => tr!(layout.row_container),
-        "column" => tr!(layout.column),
-        _ => kind,
-    }
-}
+use panel::kind_label;
+
+mod controls;
+use controls::{caption, dimension, entry, number, property, text_field};
 
 // match_layout::read_parts rejects Group/CameoGrid children, not Image/Bar/List.
 fn is_leaf_kind(kind: &str) -> bool {
@@ -22,156 +14,307 @@ fn is_leaf_kind(kind: &str) -> bool {
     )
 }
 fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(8.0);
+    ui.add_space(6.0);
     ui.separator();
-    ui.label(egui::RichText::new(title).strong());
+    ui.add_space(2.0);
+    panel::heading(ui, title);
 }
 
-fn caption(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .small()
-            .color(crate::ui_theme::MUTED),
-    );
-}
-
-fn entry(ui: &mut egui::Ui, value: &mut String, name: &str, hint: &str) -> egui::Response {
-    ui.add_sized(
-        [ui.available_width().max(0.0), 25.0],
-        egui::TextEdit::singleline(value)
-            .desired_width(0.0)
-            .hint_text(hint),
-    )
-    .accessible_name(name)
-}
-
-fn text_field(ui: &mut egui::Ui, part: &mut Part, key: &str, label: &str, hint: &str) -> bool {
-    caption(ui, label);
-    let mut value = field(part, key).unwrap_or("").to_owned();
-    if entry(ui, &mut value, label, hint).changed() {
-        *field_mut_or_insert(part, key, "") = value;
-        true
-    } else {
-        false
+fn batch(
+    ui: &mut egui::Ui,
+    draft: &mut Draft,
+    resources: Option<&ra2_map_assets::mission_resources::MissionResources>,
+    selected: &[usize],
+) -> bool {
+    let original = draft.clone();
+    let art = PreviewArt::read(ui.ctx(), draft, resources);
+    ui.add_space(6.);
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(28., 28.), egui::Sense::hover());
+        panel::icon(ui.painter(), rect.center(), "Row");
+        ui.strong(tr!(layout.selected_count, count = selected.len()))
+            .on_hover_text(tr!(layout.batch_edit_help));
+    });
+    let mut bounds = egui::Rect::NOTHING;
+    for &index in selected {
+        if let Ok(rect) = art.component_rect(draft, index, canvas::screen_size(ui.ctx())) {
+            bounds = bounds.union(rect);
+        }
     }
-}
-
-fn number(
-    ui: &mut egui::Ui,
-    part: &mut Part,
-    key: &str,
-    label: &str,
-    default: i32,
-    range: std::ops::RangeInclusive<i32>,
-) -> bool {
-    ui.push_id(key, |ui| {
-        caption(ui, label);
-        let current = field(part, key)
-            .and_then(|value| value.parse::<i32>().ok())
-            .unwrap_or(default);
-        let mut value = current;
-        let response = ui
-            .add_sized(
-                [ui.available_width().max(0.0), 25.0],
-                egui::DragValue::new(&mut value)
-                    .speed(1.0)
-                    .range(range)
-                    .clamp_existing_to_range(false)
-                    .min_size(egui::vec2(0.0, 25.0))
-                    .clip_text(true),
+    if bounds.is_finite() {
+        caption(
+            ui,
+            &format!("{:.0} × {:.0} px", bounds.width(), bounds.height()),
+        );
+    }
+    section(ui, tr!(layout.arrange_selection));
+    editing::arrange_controls(ui, draft, &art);
+    let movable = editing::top_level(draft, selected)
+        .iter()
+        .all(|index| draft.parts[*index].parent.is_none());
+    section(ui, tr!(layout.move_selection));
+    if !movable {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(tr!(layout.batch_flow_position))
+                    .small()
+                    .color(crate::ui_theme::MUTED),
             )
-            .accessible_name(label);
-        let mut reset = false;
-        response.context_menu(|ui| {
-            if ui
-                .add_enabled(
-                    field(part, key).is_some(),
-                    egui::Button::new(tr!(layout.restore_default_value)),
-                )
-                .clicked()
+            .wrap(),
+        );
+    }
+    ui.add_enabled_ui(movable, |ui| {
+        let id = egui::Id::unique("map-interface-batch-offset");
+        let mut offset = ui
+            .ctx()
+            .data(|data| data.get_temp::<[i32; 2]>(id))
+            .unwrap_or([0, 0]);
+        ui.columns(2, |cols| {
+            for (axis, label) in [tr!(layout.batch_move_x), tr!(layout.batch_move_y)]
+                .into_iter()
+                .enumerate()
             {
-                reset = true;
-                ui.close();
+                let ui = &mut cols[axis];
+                ui.add_sized(
+                    [ui.available_width(), 28.],
+                    egui::DragValue::new(&mut offset[axis])
+                        .speed(1.)
+                        .prefix(if axis == 0 { "ΔX   " } else { "ΔY   " })
+                        .range(-GEOMETRY_LIMIT..=GEOMETRY_LIMIT)
+                        .min_size(egui::vec2(0., 28.))
+                        .clip_text(true),
+                )
+                .accessible_name(label);
             }
         });
-        if reset {
-            part.fields
-                .retain(|(name, _)| !name.eq_ignore_ascii_case(key));
-            true
-        } else if response.changed() {
-            *field_mut_or_insert(part, key, "") = value.to_string();
-            true
-        } else {
-            false
+        ui.ctx().data_mut(|data| data.insert_temp(id, offset));
+        if ui
+            .add_sized(
+                [ui.available_width(), 26.],
+                egui::Button::new(tr!(layout.apply_offset)),
+            )
+            .clicked()
+        {
+            editing::report(
+                ui.ctx(),
+                editing::translate(
+                    draft,
+                    selected,
+                    egui::vec2(offset[0] as f32, offset[1] as f32),
+                ),
+            );
         }
-    })
-    .inner
+    });
+    section(ui, tr!(layout.shared_size));
+    ui.columns(2, |cols| {
+        for (axis, key, label) in [
+            (0, "Width", tr!(layout.field_width)),
+            (1, "Height", tr!(common.height)),
+        ] {
+            let ui = &mut cols[axis];
+            ui.push_id(key, |ui| {
+                let first = field(&draft.parts[selected[0]], key);
+                let measured = art.size(draft, selected[0], 0)[axis].round() as i32;
+                let mixed = selected.iter().any(|&index| {
+                    field(&draft.parts[index], key).is_some() != first.is_some()
+                        || art.size(draft, index, 0)[axis].round() as i32 != measured
+                });
+                let mode = if mixed {
+                    tr!(layout.mixed_values)
+                } else if first.is_some() {
+                    tr!(layout.fixed)
+                } else {
+                    tr!(layout.auto_content)
+                };
+                let mut value = measured;
+                let mut reset = false;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.;
+                    let width = (ui.available_width() - controls::SIZE_MENU_WIDTH - 2.).max(0.);
+                    let response = ui
+                        .add_sized(
+                            [width, 28.],
+                            egui::DragValue::new(&mut value)
+                                .speed(1.)
+                                .prefix(if axis == 0 { "W   " } else { "H   " })
+                                .custom_formatter(move |value, _| {
+                                    if mixed {
+                                        "—".into()
+                                    } else {
+                                        format!("{value:.0}")
+                                    }
+                                })
+                                .range(1..=GEOMETRY_LIMIT)
+                                .clamp_existing_to_range(false)
+                                .min_size(egui::vec2(0., 28.))
+                                .clip_text(true),
+                        )
+                        .accessible_name(format!("{} {label}", tr!(layout.shared_size)));
+                    if response.changed() {
+                        for &index in selected {
+                            *field_mut_or_insert(&mut draft.parts[index], key, "") =
+                                value.to_string();
+                        }
+                    }
+                    controls::size_menu(ui, &format!("{label}{}", tr!(layout.size_mode)), |ui| {
+                        let has_override = selected
+                            .iter()
+                            .any(|&index| field(&draft.parts[index], key).is_some());
+                        if ui
+                            .add_enabled(
+                                has_override,
+                                egui::Button::new(tr!(layout.restore_natural_size)),
+                            )
+                            .accessible_name(format!(
+                                "{} {label}",
+                                tr!(layout.restore_natural_size)
+                            ))
+                            .clicked()
+                        {
+                            reset = true;
+                            ui.close();
+                        }
+                    });
+                });
+                caption(ui, mode);
+                if reset {
+                    for &index in selected {
+                        draft.parts[index]
+                            .fields
+                            .retain(|(name, _)| !name.eq_ignore_ascii_case(key));
+                    }
+                }
+            });
+        }
+    });
+    if selected.iter().all(|index| {
+        matches!(
+            field(&draft.parts[*index], "Type")
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str(),
+            "text" | "button"
+        )
+    }) {
+        section(ui, tr!(layout.content));
+        property(ui, tr!(layout.display_text), |ui| {
+            let first = field(&draft.parts[selected[0]], "Label").unwrap_or("");
+            let same = selected
+                .iter()
+                .all(|index| field(&draft.parts[*index], "Label").unwrap_or("") == first);
+            let mut label = if same {
+                first.to_owned()
+            } else {
+                String::new()
+            };
+            if entry(
+                ui,
+                &mut label,
+                tr!(layout.batch_display_text),
+                tr!(layout.mixed_values),
+            )
+            .changed()
+            {
+                for index in selected {
+                    *field_mut_or_insert(&mut draft.parts[*index], "Label", "") = label.clone();
+                }
+            }
+        });
+    }
+    section(ui, tr!(layout.edit_selection));
+    ui.horizontal_wrapped(|ui| {
+        for (label, command) in [
+            (tr!(layout.duplicate_selection), editing::Command::Duplicate),
+            (tr!(layout.delete_selection), editing::Command::Delete),
+        ] {
+            if ui.button(label).clicked() {
+                editing::run(ui.ctx(), draft, command, &art);
+            }
+        }
+    });
+    editing::message(ui);
+    if let Err(error) = draft.validate() {
+        ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+    }
+    *draft != original
 }
 
-fn dimension(
+fn overview(
     ui: &mut egui::Ui,
-    part: &mut Part,
-    key: &str,
-    label: &str,
-    natural: i32,
-    automatic: bool,
+    draft: &mut Draft,
+    resources: Option<&ra2_map_assets::mission_resources::MissionResources>,
 ) -> bool {
-    ui.push_id(key, |ui| {
-        let mut changed = false;
-        let explicit = field(part, key).is_some();
-        let mut fixed = explicit;
-        ui.horizontal(|ui| {
-            caption(ui, label);
-            ui.checkbox(&mut fixed, tr!(layout.fixed))
-                .accessible_name(format!("{}{}", tr!(layout.fixed), label))
-                .on_hover_text(tr!(layout.uncheck_remove_size_override_use_default));
-        });
-        if fixed != explicit {
-            if fixed {
-                *field_mut_or_insert(part, key, "") = natural.max(1).to_string();
-            } else {
-                part.fields
-                    .retain(|(name, _)| !name.eq_ignore_ascii_case(key));
-            }
-            changed = true;
-        }
-        if fixed {
-            let mut value = field(part, key)
-                .and_then(|value| value.parse::<i32>().ok())
-                .unwrap_or(natural.max(1));
-            if ui
-                .add_sized(
-                    [ui.available_width().max(0.0), 25.0],
-                    egui::DragValue::new(&mut value)
-                        .range(1..=GEOMETRY_LIMIT)
-                        .clamp_existing_to_range(false)
-                        .speed(1.0)
-                        .min_size(egui::vec2(0.0, 25.0))
-                        .clip_text(true)
-                        .suffix(" px"),
-                )
-                .accessible_name(label)
-                .changed()
-            {
-                *field_mut_or_insert(part, key, "") = value.to_string();
-                changed = true;
-            }
-        } else {
-            let display = format!(
-                "{} · {} px",
-                if automatic {
-                    tr!(layout.auto_content)
-                } else {
-                    tr!(common.default_value)
-                },
-                natural
+    section(ui, tr!(layout.canvas_overview));
+    let screen = canvas::screen_size(ui.ctx());
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 128.), egui::Sense::hover());
+    let scale = ((rect.width() - 24.) / screen.x).min((rect.height() - 24.) / screen.y);
+    let screen_rect = egui::Rect::from_center_size(rect.center(), screen * scale);
+    let p = ui.painter_at(rect);
+    p.rect_filled(screen_rect, 2., crate::ui_theme::BACKGROUND);
+    p.rect_stroke(
+        screen_rect,
+        2.,
+        egui::Stroke::new(1., crate::ui_theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let art = PreviewArt::read(ui.ctx(), draft, resources);
+    for name in &draft.roots {
+        if let Some(index) = find_part_index(draft, name)
+            && let Ok(bounds) = art.component_rect(draft, index, screen)
+        {
+            let target = egui::Rect::from_min_size(
+                screen_rect.min + bounds.min.to_vec2() * scale,
+                bounds.size() * scale,
+            )
+            .intersect(screen_rect);
+            let color = panel::tint(field(&draft.parts[index], "Type").unwrap_or(""));
+            p.rect_filled(target, 1., color.gamma_multiply(0.25));
+            p.rect_stroke(
+                target,
+                1.,
+                egui::Stroke::new(1., color),
+                egui::StrokeKind::Inside,
             );
-            ui.add(egui::Label::new(&display).truncate())
-                .on_hover_text(display);
         }
-        changed
-    })
-    .inner
+    }
+    ui.horizontal_wrapped(|ui| {
+        panel::badge(ui, format!("{:.0} × {:.0}", screen.x, screen.y));
+        panel::badge(ui, tr!(layout.component_count, count = draft.parts.len()));
+    });
+    caption(ui, &tr!(layout.root_count, count = draft.roots.len()));
+    ui.add_space(6.);
+    ui.add(egui::Label::new(tr!(layout.select_to_edit)).wrap());
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(tr!(layout.canvas_help))
+                .small()
+                .color(crate::ui_theme::MUTED),
+        )
+        .wrap(),
+    );
+    let mut changed = false;
+    ui.menu_button(tr!(layout.layout_templates), |ui| {
+        changed |= palette::templates(ui, draft);
+    });
+    section(ui, tr!(layout.quick_help));
+    for text in [
+        tr!(layout.multi_help),
+        tr!(layout.move_help),
+        tr!(layout.history_help),
+        tr!(layout.outline_help),
+    ] {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(text)
+                    .small()
+                    .color(crate::ui_theme::MUTED),
+            )
+            .wrap(),
+        );
+        ui.add_space(3.);
+    }
+    changed
 }
 
 pub(super) fn show(
@@ -179,21 +322,23 @@ pub(super) fn show(
     draft: &mut Draft,
     resources: Option<&ra2_map_assets::mission_resources::MissionResources>,
 ) -> bool {
-    ui.label(
-        egui::RichText::new(tr!(layout.properties))
-            .strong()
-            .size(15.0),
-    );
+    panel::heading(ui, tr!(layout.properties));
+    let selection = editing::indices(ui.ctx(), draft);
+    if selection.len() > 1 {
+        return batch(ui, draft, resources, &selection);
+    }
     let Some(index) = selected_part(ui.ctx()).filter(|&index| index < draft.parts.len()) else {
-        ui.add_space(8.0);
-        ui.add(egui::Label::new(tr!(layout.select_component_hierarchy_artboard)).wrap());
-        return false;
+        return overview(ui, draft, resources);
     };
     let mut changed = false;
-    section(ui, tr!(layout.component_identity));
-    {
+    ui.add_space(6.);
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(28., 28.), egui::Sense::hover());
         let part = &mut draft.parts[index];
-        caption(ui, tr!(common.name));
+        let kind = field(part, "Type").unwrap_or("Text");
+        ui.painter()
+            .rect_filled(rect, 4., panel::tint(kind).gamma_multiply(0.12));
+        panel::icon(ui.painter(), rect.center(), kind);
         changed |= entry(
             ui,
             &mut part.name,
@@ -202,11 +347,13 @@ pub(super) fn show(
         )
         .on_hover_text(tr!(layout.ini_component_identifier_use_unique_name))
         .changed();
-        caption(ui, tr!(common.type_label));
+    });
+    property(ui, tr!(layout.component_type), |ui| {
+        let part = &mut draft.parts[index];
         let kind = field(part, "Type").unwrap_or("Text").to_owned();
         let mut next_kind = kind.clone();
         egui::ComboBox::from_id_salt(("map-interface-inspector-type", index))
-            .width(ui.available_width().max(0.0))
+            .width(ui.available_width().max(0.))
             .wrap_mode(egui::TextWrapMode::Truncate)
             .selected_text(kind_label(&kind))
             .show_ui(ui, |ui| {
@@ -216,7 +363,7 @@ pub(super) fn show(
                             || matches!(candidate, ComponentKind::Row | ComponentKind::Column));
                     let response = ui.add_enabled(
                         allowed,
-                        egui::Button::new(kind_label(candidate.name()))
+                        egui::Button::new(candidate.label())
                             .selected(candidate.name().eq_ignore_ascii_case(&kind)),
                     );
                     let response = if allowed {
@@ -240,152 +387,178 @@ pub(super) fn show(
             *field_mut_or_insert(part, "Type", "Text") = next_kind;
             changed = true;
         }
-    }
+    });
     let reparent = parent_picker(ui, draft, index);
-    // Ask the existing preview model for the natural size, without writing dimensions.
     let art = PreviewArt::read(ui.ctx(), draft, resources);
-    let natural = art.natural_size(draft, index);
     let size = art.size(draft, index, 0);
     let part = &mut draft.parts[index];
     let kind = field(part, "Type").unwrap_or("Text").to_ascii_lowercase();
     let group = matches!(kind.as_str(), "row" | "column");
     let child = part.parent.is_some();
-    section(ui, tr!(layout.position_size));
-    if child {
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(tr!(layout.position_follows_parent_layout_screen))
-                    .small()
-                    .color(crate::ui_theme::MUTED),
-            )
-            .wrap(),
-        );
-    }
-    ui.add_enabled_ui(!child, |ui| {
-        changed |= anchors(ui, part, size);
-        ui.columns(2, |columns| {
-            changed |= number(
-                &mut columns[0],
-                part,
-                "X",
-                tr!(layout.x_offset),
-                0,
-                -GEOMETRY_LIMIT..=GEOMETRY_LIMIT,
+
+    // Keep content accessible and retain each section's expansion state across selections.
+    changed |= controls::group(
+        ui,
+        "content",
+        if group {
+            tr!(layout.container_layout)
+        } else {
+            tr!(layout.content)
+        },
+        |ui| {
+            let mut changed = false;
+            match kind.as_str() {
+                "button" => {
+                    changed |= text_field(
+                        ui,
+                        part,
+                        "Label",
+                        tr!(layout.button_label),
+                        tr!(layout.enter_button_text),
+                    );
+                    changed |= art_picker::show(ui, part, resources);
+                }
+                "text" => {
+                    changed |= text_field(
+                        ui,
+                        part,
+                        "Label",
+                        tr!(layout.display_text),
+                        tr!(layout.enter_display_text),
+                    );
+                    changed |= dynamic_value(ui, part, index);
+                }
+                "image" => {
+                    changed |= art_picker::show(ui, part, resources);
+                }
+                "bar" | "list" => {
+                    ui.add(
+                        egui::Label::new(if kind == "bar" {
+                            tr!(layout.updated_script_through_fill_0_100)
+                        } else {
+                            tr!(layout.updated_script_through_items)
+                        })
+                        .wrap(),
+                    );
+                }
+                "row" | "column" => {
+                    property(ui, tr!(layout.layout_direction), |ui| {
+                        let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
+                        for (value, label) in [
+                            ("Row", tr!(layout.horizontal)),
+                            ("Column", tr!(layout.vertical)),
+                        ] {
+                            if ui
+                                .add_sized(
+                                    [width, 26.],
+                                    egui::Button::new(label)
+                                        .selected(kind.eq_ignore_ascii_case(value)),
+                                )
+                                .clicked()
+                            {
+                                *field_mut_or_insert(part, "Type", "Row") = value.into();
+                                changed = true;
+                            }
+                        }
+                    });
+                    changed |= property(ui, tr!(layout.component_gap), |ui| {
+                        number(
+                            ui,
+                            part,
+                            "Gap",
+                            tr!(layout.component_gap),
+                            0,
+                            0..=GEOMETRY_LIMIT,
+                        )
+                    });
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(if kind == "row" {
+                                tr!(layout.flows_horizontally_fixed_width_wraps_another)
+                            } else {
+                                tr!(layout.flows_vertically_fixed_height_wraps_another)
+                            })
+                            .small()
+                            .color(crate::ui_theme::MUTED),
+                        )
+                        .wrap(),
+                    );
+                }
+                _ => {}
+            }
+
+            changed
+        },
+    );
+    changed |= controls::group(ui, "geometry", tr!(layout.position_size), |ui| {
+        let mut changed = false;
+        if child {
+            panel::badge(ui, tr!(layout.flow_child));
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(tr!(layout.position_follows_parent_layout_screen))
+                        .small()
+                        .color(crate::ui_theme::MUTED),
+                )
+                .wrap(),
             );
-            changed |= number(
-                &mut columns[1],
-                part,
-                "Y",
-                tr!(layout.y_offset),
-                0,
-                -GEOMETRY_LIMIT..=GEOMETRY_LIMIT,
-            );
-        });
-    });
-    if ui.available_width() >= 270.0 {
-        ui.columns(2, |columns| {
+        } else {
+            ui.columns(2, |cols| {
+                changed |= number(
+                    &mut cols[0],
+                    part,
+                    "X",
+                    tr!(layout.x_offset),
+                    0,
+                    -GEOMETRY_LIMIT..=GEOMETRY_LIMIT,
+                );
+                changed |= number(
+                    &mut cols[1],
+                    part,
+                    "Y",
+                    tr!(layout.y_offset),
+                    0,
+                    -GEOMETRY_LIMIT..=GEOMETRY_LIMIT,
+                );
+            });
+        }
+        ui.columns(2, |cols| {
             changed |= dimension(
-                &mut columns[0],
+                &mut cols[0],
                 part,
                 "Width",
                 tr!(layout.field_width),
-                natural.x.round() as i32,
+                size.x.round() as i32,
                 group,
             );
             changed |= dimension(
-                &mut columns[1],
+                &mut cols[1],
                 part,
                 "Height",
                 tr!(common.height),
-                natural.y.round() as i32,
+                size.y.round() as i32,
                 group,
             );
         });
-    } else {
-        changed |= dimension(
-            ui,
-            part,
-            "Width",
-            tr!(layout.field_width),
-            natural.x.round() as i32,
-            group,
-        );
-        changed |= dimension(
-            ui,
-            part,
-            "Height",
-            tr!(common.height),
-            natural.y.round() as i32,
-            group,
-        );
-    }
 
-    match kind.as_str() {
-        "button" => {
-            section(ui, tr!(layout.content));
-            changed |= text_field(
-                ui,
-                part,
-                "Label",
-                tr!(layout.button_label),
-                tr!(layout.enter_button_text),
-            );
-            changed |= art_picker::show(ui, part, resources);
-            section(ui, tr!(layout.interaction));
-            changed |= text_field(
+        changed
+    });
+    if !child {
+        changed |= controls::group(ui, "constraints", tr!(layout.constraints), |ui| {
+            anchors(ui, part, size)
+        });
+    }
+    if kind == "button" {
+        changed |= controls::group(ui, "interaction", tr!(layout.interaction), |ui| {
+            text_field(
                 ui,
                 part,
                 "Command",
                 tr!(layout.command),
                 tr!(layout.enter_command_supported_game),
-            );
-        }
-        "text" => {
-            section(ui, tr!(layout.content));
-            changed |= text_field(
-                ui,
-                part,
-                "Label",
-                tr!(layout.display_text),
-                tr!(layout.enter_display_text),
-            );
-            changed |= dynamic_value(ui, part, index);
-        }
-        "image" => {
-            section(ui, tr!(layout.content));
-            changed |= art_picker::show(ui, part, resources);
-        }
-        "bar" => {
-            section(ui, tr!(layout.content));
-            ui.add(egui::Label::new(tr!(layout.updated_script_through_fill_0_100)).wrap());
-        }
-        "list" => {
-            section(ui, tr!(layout.content));
-            ui.add(egui::Label::new(tr!(layout.updated_script_through_items)).wrap());
-        }
-        "row" | "column" => {
-            section(ui, tr!(layout.container_layout));
-            ui.add(
-                egui::Label::new(if kind == "row" {
-                    tr!(layout.flows_horizontally_fixed_width_wraps_another)
-                } else {
-                    tr!(layout.flows_vertically_fixed_height_wraps_another)
-                })
-                .wrap(),
-            );
-            changed |= number(
-                ui,
-                part,
-                "Gap",
-                tr!(layout.component_gap),
-                0,
-                0..=GEOMETRY_LIMIT,
-            );
-        }
-        _ => {}
+            )
+        });
     }
-    ui.add_space(8.0);
-    changed |= advanced(ui, part, &kind, index);
     if let Some(parent) = reparent {
         let name = draft.parts[index].name.clone();
         if move_to_parent(draft, index, parent) {
@@ -397,8 +570,52 @@ pub(super) fn show(
             ui.ctx().request_repaint();
         }
     }
+    let index = selected_part(ui.ctx()).unwrap_or(index);
+    if group {
+        controls::group(ui, "children", tr!(layout.container_items), |ui| {
+            let children = draft.parts[index].children.clone();
+            if children.is_empty() {
+                caption(ui, &tr!(layout.child_count, count = 0));
+            }
+            for name in children {
+                if let Some(child) = find_part_index(draft, &name) {
+                    let part = &draft.parts[child];
+                    let response = ui
+                        .add_sized(
+                            [ui.available_width(), 30.],
+                            egui::Button::new("").frame(false),
+                        )
+                        .accessible_name(tr!(layout.inspect_child, name = part.name))
+                        .on_hover_text(panel::summary(part));
+                    panel::icon(
+                        ui.painter(),
+                        response.rect.left_center() + egui::vec2(14., 0.),
+                        field(part, "Type").unwrap_or("Text"),
+                    );
+                    panel::clipped_text(
+                        ui.painter(),
+                        egui::Rect::from_min_max(
+                            response.rect.min + egui::vec2(32., 7.),
+                            response.rect.max - egui::vec2(8., 0.),
+                        ),
+                        &part.name,
+                        13.,
+                        crate::ui_theme::TEXT,
+                    );
+                    if response.clicked() {
+                        set_selected_part(ui.ctx(), Some(child));
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+            false
+        });
+    }
+    ui.add_space(6.);
+    changed |= advanced(ui, &mut draft.parts[index], &kind, index);
+    editing::message(ui);
     if let Err(error) = draft.validate() {
-        ui.add_space(8.0);
+        ui.add_space(8.);
         ui.add(
             egui::Label::new(
                 egui::RichText::new(error.to_string())
@@ -412,46 +629,83 @@ pub(super) fn show(
 
 fn anchors(ui: &mut egui::Ui, part: &mut Part, size: egui::Vec2) -> bool {
     let anchors = [
-        ("TopLeft", "↖", tr!(layout.top_left_anchor)),
-        ("Top", "↑", tr!(layout.top_center_anchor)),
-        ("TopRight", "↗", tr!(layout.top_right_anchor)),
-        ("Left", "←", tr!(layout.middle_left_anchor)),
-        ("Middle", "•", tr!(layout.center_anchor)),
-        ("Right", "→", tr!(layout.middle_right_anchor)),
-        ("BottomLeft", "↙", tr!(layout.bottom_left_anchor)),
-        ("Bottom", "↓", tr!(layout.bottom_center_anchor)),
-        ("BottomRight", "↘", tr!(layout.bottom_right_anchor)),
+        ("TopLeft", tr!(layout.top_left_anchor)),
+        ("Top", tr!(layout.top_center_anchor)),
+        ("TopRight", tr!(layout.top_right_anchor)),
+        ("Left", tr!(layout.middle_left_anchor)),
+        ("Middle", tr!(layout.center_anchor)),
+        ("Right", tr!(layout.middle_right_anchor)),
+        ("BottomLeft", tr!(layout.bottom_left_anchor)),
+        ("Bottom", tr!(layout.bottom_center_anchor)),
+        ("BottomRight", tr!(layout.bottom_right_anchor)),
     ];
     let current = field(part, "Hold").unwrap_or("TopLeft").to_owned();
     let mut hold = current.clone();
     let mut center = false;
-    caption(ui, tr!(layout.screen_anchor));
     ui.horizontal(|ui| {
-        egui::Grid::new("map-interface-inspector-anchors")
-            .spacing(egui::vec2(2.0, 2.0))
-            .show(ui, |ui| {
-                for (index, &(name, glyph, label)) in anchors.iter().enumerate() {
-                    if ui
-                        .add_sized(
-                            [24.0, 23.0],
-                            egui::Button::new(glyph).selected(current.eq_ignore_ascii_case(name)),
-                        )
-                        .accessible_name(label)
-                        .on_hover_text(label)
-                        .clicked()
-                    {
-                        hold = name.to_owned();
-                    }
-                    if index % 3 == 2 {
-                        ui.end_row();
-                    }
-                }
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(78., 66.), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(rect.shrink(9.), 2., crate::ui_theme::BACKGROUND);
+        ui.painter().rect_stroke(
+            rect.shrink(9.),
+            2.,
+            egui::Stroke::new(1., crate::ui_theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        for (index, &(name, label)) in anchors.iter().enumerate() {
+            let center = rect.min
+                + egui::vec2(
+                    13. + (index % 3) as f32 * 26.,
+                    11. + (index / 3) as f32 * 22.,
+                );
+            let hit = egui::Rect::from_center_size(center, egui::vec2(24., 21.));
+            let active = current.eq_ignore_ascii_case(name);
+            let response = ui
+                .interact(
+                    hit,
+                    ui.scope_id().with(("anchor", name)),
+                    egui::Sense::click(),
+                )
+                .accessible_name(label)
+                .on_hover_text(label);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::accesskit::Role::Button,
+                    ui.is_enabled(),
+                    active,
+                    label,
+                )
             });
+            if active || response.hovered() {
+                ui.painter().rect_filled(
+                    hit.shrink(2.),
+                    3.,
+                    if active {
+                        crate::ui_theme::ACCENT.gamma_multiply(0.3)
+                    } else {
+                        crate::ui_theme::SURFACE
+                    },
+                );
+            }
+            ui.painter().circle_filled(
+                center,
+                if active { 3.5 } else { 2.5 },
+                if active {
+                    crate::ui_theme::ACCENT
+                } else {
+                    crate::ui_theme::MUTED
+                },
+            );
+            if response.clicked() {
+                hold = name.to_owned();
+            }
+        }
         ui.vertical(|ui| {
+            caption(ui, tr!(layout.screen_anchor));
             let label = anchors
                 .iter()
-                .find(|(name, _, _)| name.eq_ignore_ascii_case(&current))
-                .map_or(current.as_str(), |(_, _, label)| *label);
+                .find(|(name, _)| name.eq_ignore_ascii_case(&current))
+                .map_or(current.as_str(), |(_, label)| *label);
             ui.add(egui::Label::new(label).truncate())
                 .on_hover_text(label);
             if ui
@@ -479,7 +733,12 @@ fn anchors(ui: &mut egui::Ui, part: &mut Part, size: egui::Vec2) -> bool {
 }
 
 fn dynamic_value(ui: &mut egui::Ui, part: &mut Part, index: usize) -> bool {
-    caption(ui, tr!(layout.dynamic_value));
+    property(ui, tr!(layout.dynamic_value), |ui| {
+        dynamic_value_control(ui, part, index)
+    })
+}
+
+fn dynamic_value_control(ui: &mut egui::Ui, part: &mut Part, index: usize) -> bool {
     let current = field(part, "Value").unwrap_or("").to_owned();
     let options = [
         ("", tr!(common.none)),
@@ -521,7 +780,12 @@ fn dynamic_value(ui: &mut egui::Ui, part: &mut Part, index: usize) -> bool {
 }
 
 fn parent_picker(ui: &mut egui::Ui, draft: &Draft, index: usize) -> Option<Option<usize>> {
-    caption(ui, tr!(layout.parent_container));
+    property(ui, tr!(layout.parent_container), |ui| {
+        parent_control(ui, draft, index)
+    })
+}
+
+fn parent_control(ui: &mut egui::Ui, draft: &Draft, index: usize) -> Option<Option<usize>> {
     let current = draft.parts[index]
         .parent
         .as_deref()
@@ -768,6 +1032,51 @@ fn advanced(ui: &mut egui::Ui, part: &mut Part, kind: &str, index: usize) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_inspector_marks_different_natural_sizes_as_mixed_without_creating_overrides() {
+        use egui_kittest::kittest::Queryable as _;
+        let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+        let mut original = Draft::default();
+        for label in ["A", "Much longer text"] {
+            let index = add_part(&mut original, None, ComponentKind::Text);
+            *field_mut_or_insert(&mut original.parts[index], "Label", "") = label.into();
+            original.parts[index]
+                .fields
+                .retain(|(key, _)| !matches!(key.as_str(), "Width" | "Height"));
+        }
+        let selection = original.clone();
+        let mut h = egui_kittest::Harness::builder()
+            .with_context_setup(move |ctx| {
+                crate::ui_theme::install(ctx);
+                ctx.add_font_provider(std::sync::Arc::new(
+                    egui_system_font_provider::SystemFontProvider::new(),
+                ));
+                editing::select(ctx, &selection, &[0, 1]);
+            })
+            .with_accessibility_check(false)
+            .with_size([300., 850.])
+            .build_ui_state(
+                |ui, draft| {
+                    show(ui, draft, None);
+                },
+                original.clone(),
+            );
+        h.run();
+        assert!(h.query_by_label("多个不同值").is_some());
+        assert_eq!(h.state(), &original);
+        h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "批量尺寸 宽度")
+            .increment_accesskit();
+        h.run();
+        assert!(h.query_by_label("多个不同值").is_none());
+        assert_eq!(
+            field(&h.state().parts[0], "Width"),
+            field(&h.state().parts[1], "Width")
+        );
+        assert!(field(&h.state().parts[0], "Width").is_some());
+        assert!(field(&h.state().parts[0], "Height").is_none());
+        assert!(field(&h.state().parts[1], "Height").is_none());
+    }
 
     #[test]
     fn passive_inspection_does_not_normalize_imported_out_of_range_geometry() {

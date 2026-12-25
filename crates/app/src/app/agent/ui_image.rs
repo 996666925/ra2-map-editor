@@ -357,6 +357,7 @@ mod tests {
             configuration: crate::map_ui_layout::view::Configuration::read(ctx),
             draft: Default::default(),
             selected: None,
+            selected_components: Vec::new(),
             art_pending: 0,
             art_unavailable: 1,
         }

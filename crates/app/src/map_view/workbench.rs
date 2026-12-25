@@ -670,7 +670,12 @@ impl MapView {
     }
 
     pub(crate) fn layout_components(&mut self, ui: &mut egui::Ui) {
-        self.workbench.map_settings.show_layout_components(ui);
+        self.workbench.map_settings.show_layout_components(
+            ui,
+            self.scene
+                .as_ref()
+                .map(|scene| scene.mission_resources.as_ref()),
+        );
     }
     pub(crate) fn layout_properties(&mut self, ui: &mut egui::Ui) {
         self.workbench.map_settings.show_layout_properties(

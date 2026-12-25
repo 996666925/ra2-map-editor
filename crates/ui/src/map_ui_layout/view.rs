@@ -128,6 +128,28 @@ pub fn select(ctx: &egui::Context, draft: &Draft, name: Option<&str>) -> anyhow:
     Ok(())
 }
 
+/// All selected component names, with the primary selection last.
+pub fn selected_components(ctx: &egui::Context, draft: &Draft) -> Vec<String> {
+    editing::indices(ctx, draft)
+        .iter()
+        .map(|index| draft.parts[*index].name.clone())
+        .collect()
+}
+
+pub fn select_components(
+    ctx: &egui::Context,
+    draft: &Draft,
+    names: &[String],
+) -> anyhow::Result<()> {
+    let indices = names
+        .iter()
+        .map(|name| draft.component_index(name))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    editing::select(ctx, draft, &indices);
+    ctx.request_repaint();
+    Ok(())
+}
+
 /// Layout measurements from the same frozen art and fallback text model as the canvas.
 /// These exclude selection handles and the proxy box used to pick an empty component.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -209,6 +231,7 @@ pub struct PaintedCanvas {
     pub configuration: Configuration,
     pub draft: Draft,
     pub selected: Option<String>,
+    pub selected_components: Vec<String>,
     pub art_pending: usize,
     pub art_unavailable: usize,
 }

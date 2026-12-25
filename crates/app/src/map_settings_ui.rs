@@ -992,15 +992,17 @@ impl MapSettingsUi {
         self.message.clear();
     }
 
-    pub(crate) fn show_layout_components(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn show_layout_components(
+        &mut self,
+        ui: &mut egui::Ui,
+        resources: Option<&ra2_map_assets::mission_resources::MissionResources>,
+    ) {
         if !self.layout_workspace_active() {
             return;
         }
-        if self
-            .ui_layout
-            .as_mut()
-            .is_some_and(|draft| crate::map_ui_layout::show_components(ui, draft))
-        {
+        if self.ui_layout.as_mut().is_some_and(|draft| {
+            crate::map_ui_layout::show_components_with_resources(ui, draft, resources)
+        }) {
             self.message.clear();
         }
     }

@@ -156,7 +156,9 @@ fn workspace(template: bool) -> WorkspaceHarness {
                     .max_size(320.)
                     .resizable(true)
                     .frame(crate::ui_theme::panel_frame())
-                    .show(ui, |ui| form.show_layout_components(ui));
+                    .show(ui, |ui| {
+                        form.show_layout_components(ui, Some(&scene.mission_resources))
+                    });
                 egui::Panel::right("workspace-test-inspector")
                     .default_size(300.)
                     .min_size(220.)
@@ -396,3 +398,4 @@ mod history;
 mod image_import;
 mod properties;
 mod saving;
+mod workflow;

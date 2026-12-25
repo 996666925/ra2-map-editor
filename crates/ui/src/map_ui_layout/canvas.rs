@@ -26,14 +26,9 @@ pub(super) fn screen_size(ctx: &egui::Context) -> egui::Vec2 {
 }
 
 fn toolbar_row(ui: &mut egui::Ui, id: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
-    let width = ui.available_width();
-    egui::ScrollArea::horizontal()
-        .id_salt(id)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.set_width(width);
-            ui.horizontal(add_contents);
-        });
+    ui.push_id(id, |ui| {
+        ui.horizontal_wrapped(add_contents);
+    });
 }
 
 pub(super) fn show(
@@ -59,10 +54,28 @@ pub(super) fn show(
         .fill(crate::ui_theme::PANEL)
         .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
+            let compact = ui.available_width() < 865.;
+            let narrow = ui.available_width() < 540.;
             ui.spacing_mut().item_spacing.x = 4.;
-            ui.spacing_mut().button_padding = egui::vec2(8., 6.);
-            ui.spacing_mut().interact_size = egui::vec2(32., 32.);
+            ui.spacing_mut().button_padding = egui::vec2(if compact { 5. } else { 8. }, 4.);
+            ui.spacing_mut().interact_size = egui::vec2(26., 28.);
             toolbar_row(ui, "interface-artboard-toolbar", |ui| {
+                ui.add_enabled_ui(!preview_only, |ui| {
+                    ui.menu_button(tr!(layout.edit_selection), |ui| {
+                        editing::menu(ui, draft, &art);
+                    });
+                    ui.menu_button(tr!(layout.insert), |ui| {
+                        if palette::components(ui, draft, None) {
+                            ui.close();
+                        }
+                        ui.separator();
+                        palette::templates(ui, draft);
+                    });
+                    ui.menu_button(tr!(layout.arrange_selection), |ui| {
+                        editing::arrange_controls(ui, draft, &art);
+                    });
+                });
+                ui.separator();
                 if ui
                     .add_sized(
                         [48., 32.],
@@ -92,7 +105,7 @@ pub(super) fn show(
                     |entry| entry.2.to_owned(),
                 );
                 egui::ComboBox::from_id_salt("map-interface-preview-resolution")
-                    .width(120.)
+                    .width(if narrow { 98. } else { 110. })
                     .selected_text(label)
                     .show_ui(ui, |ui| {
                         for (index, &(_, _, name)) in PRESETS.iter().enumerate() {
@@ -127,7 +140,7 @@ pub(super) fn show(
                     .accessible_name(tr!(layout.artboard_size));
                 ctx.data_mut(|data| data.insert_temp(egui::Id::unique(PREVIEW_SIZE_ID), preset));
                 if ui
-                    .add_sized([80., 32.], egui::Button::new(tr!(layout.fit)))
+                    .add_sized([66., 32.], egui::Button::new(tr!(layout.fit)))
                     .on_hover_text(tr!(layout.fit_window_home))
                     .clicked()
                 {
@@ -140,14 +153,15 @@ pub(super) fn show(
                 let fit_scale = ctx
                     .data(|data| data.get_temp::<f32>(egui::Id::unique(LAST_FIT_ID)))
                     .unwrap_or(1.);
-                if ui
-                    .add_sized(
-                        [32., 32.],
-                        egui::Button::new(egui::RichText::new("−").size(18.)),
-                    )
-                    .accessible_name(tr!(layout.zoom_out))
-                    .on_hover_text(tr!(layout.zoom_out))
-                    .clicked()
+                if !narrow
+                    && ui
+                        .add_sized(
+                            [32., 32.],
+                            egui::Button::new(egui::RichText::new("−").size(18.)),
+                        )
+                        .accessible_name(tr!(layout.zoom_out))
+                        .on_hover_text(tr!(layout.zoom_out))
+                        .clicked()
                 {
                     zoom = (zoom / 1.25).max(0.1);
                 }
@@ -170,42 +184,52 @@ pub(super) fn show(
                     })
                     .response
                     .accessible_name(tr!(layout.artboard_zoom));
-                if ui
-                    .add_sized(
-                        [32., 32.],
-                        egui::Button::new(egui::RichText::new("+").size(18.)),
-                    )
-                    .accessible_name(tr!(layout.zoom))
-                    .on_hover_text(tr!(layout.zoom))
-                    .clicked()
+                if !narrow
+                    && ui
+                        .add_sized(
+                            [32., 32.],
+                            egui::Button::new(egui::RichText::new("+").size(18.)),
+                        )
+                        .accessible_name(tr!(layout.zoom))
+                        .on_hover_text(tr!(layout.zoom))
+                        .clicked()
                 {
                     zoom = (zoom * 1.25).min(16.);
                 }
-                ui.separator();
-                if ui
-                    .add_sized([48., 32.], egui::Button::selectable(grid, tr!(layout.grid)))
-                    .clicked()
-                {
-                    grid = !grid;
+                let mut guides = |ui: &mut egui::Ui| {
+                    if ui
+                        .add_sized([48., 32.], egui::Button::selectable(grid, tr!(layout.grid)))
+                        .clicked()
+                    {
+                        grid = !grid;
+                    }
+                    if ui
+                        .add_sized([48., 32.], egui::Button::selectable(snap, tr!(layout.snap)))
+                        .clicked()
+                    {
+                        snap = !snap;
+                    }
+                    egui::ComboBox::from_id_salt("map-interface-grid-step")
+                        .width(72.)
+                        .selected_text(["4 px", "8 px", "16 px"][grid_step])
+                        .show_ui(ui, |ui| {
+                            for (index, label) in ["4 px", "8 px", "16 px"].into_iter().enumerate()
+                            {
+                                ui.selectable_value(&mut grid_step, index, label);
+                            }
+                        })
+                        .response
+                        .accessible_name(tr!(layout.grid_spacing));
+                };
+                if compact {
+                    ui.menu_button(tr!(layout.guides), &mut guides);
+                } else {
+                    ui.separator();
+                    guides(ui);
                 }
-                if ui
-                    .add_sized([48., 32.], egui::Button::selectable(snap, tr!(layout.snap)))
-                    .clicked()
-                {
-                    snap = !snap;
-                }
-                egui::ComboBox::from_id_salt("map-interface-grid-step")
-                    .width(72.)
-                    .selected_text(["4 px", "8 px", "16 px"][grid_step])
-                    .show_ui(ui, |ui| {
-                        for (index, label) in ["4 px", "8 px", "16 px"].into_iter().enumerate() {
-                            ui.selectable_value(&mut grid_step, index, label);
-                        }
-                    })
-                    .response
-                    .accessible_name(tr!(layout.grid_spacing));
             });
         });
+    editing::message(ui);
     let size = screen_size(&ctx);
     if size != old_size {
         fit_view = true;
@@ -335,15 +359,30 @@ pub(super) fn show(
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     canvas_ui.set_clip_rect(area.intersect(screen));
+    if !preview_only && !space_pan && editing::accept_shortcuts(ui) {
+        if let Some(command) = editing::shortcut(&ctx) {
+            editing::run(&ctx, draft, command, &art);
+        }
+        if pointer_over_canvas && selected_part(&ctx).is_some() {
+            nudge_selection(ui, draft, grid_step_px);
+        }
+    }
+    if !preview_only && canvas_ui.is_enabled() && !super::modal_open(&ctx) {
+        palette::canvas_drop(&canvas_ui, draft, screen, scale);
+    }
     let mut selected = selected_part(&ctx).filter(|index| *index < draft.parts.len());
-    if response.clicked() && !space_pan && !preview_only {
+    if response.clicked()
+        && !space_pan
+        && !preview_only
+        && !ctx
+            .input(|input| input.modifiers.shift || input.modifiers.command || input.modifiers.ctrl)
+    {
+        set_selected_part(&ctx, None);
         selected = None;
     }
     if draft.roots.is_empty() && !preview_only {
-        empty_artboard(&mut canvas_ui, screen.intersect(area), draft, &mut selected);
-    }
-    if !preview_only && !space_pan {
-        nudge_selection(ui, draft, selected, &response, grid_step_px);
+        empty_artboard(&mut canvas_ui, screen.intersect(area), draft);
+        selected = selected_part(&ctx);
     }
     let mut draw_selected = if preview_only { None } else { selected };
     let roots = draft.roots.clone();
@@ -362,27 +401,67 @@ pub(super) fn show(
     if !preview_only {
         selected = draw_selected;
     }
-    set_selected_part(&ctx, selected);
-    if !preview_only {
-        response.context_menu(|ui| {
-            ui.label(tr!(layout.add_component));
-            for (kind, label) in [
-                (ComponentKind::Text, tr!(layout.text)),
-                (ComponentKind::Button, tr!(layout.button)),
-                (ComponentKind::Image, tr!(layout.image)),
-                (ComponentKind::Bar, tr!(layout.progress_bar)),
-                (ComponentKind::List, tr!(layout.list)),
-                (ComponentKind::Row, tr!(layout.row)),
-                (ComponentKind::Column, tr!(layout.vertical_container)),
-            ] {
-                if ui.button(label).clicked() {
-                    let index = add_part(draft, None, kind);
-                    set_selected_part(&ctx, Some(index));
-                    ui.close();
+    if selected != selected_part(&ctx) {
+        set_selected_part(&ctx, selected);
+    }
+    if !preview_only && !space_pan {
+        marquee(ui, draft, &art, &response, screen, scale, &painter);
+        selected = selected_part(&ctx);
+        let selection = editing::indices(&ctx, draft);
+        if selection.len() > 1 {
+            let mut bounds = egui::Rect::NOTHING;
+            for index in editing::top_level(draft, &selection) {
+                if let Ok(rect) = art.component_rect(draft, index, size) {
+                    bounds = bounds.union(egui::Rect::from_min_size(
+                        screen.min + rect.min.to_vec2() * scale,
+                        rect.size() * scale,
+                    ));
                 }
             }
+            painter.with_clip_rect(screen.intersect(area)).rect_stroke(
+                bounds.expand(3.),
+                0.,
+                egui::Stroke::new(1., crate::ui_theme::ACCENT),
+                egui::StrokeKind::Outside,
+            );
+        }
+    }
+    if !preview_only {
+        if response.secondary_clicked()
+            && let Some(pointer) = ctx.pointer_hover_pos()
+        {
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::unique("map-interface-insertion-point"),
+                    ((pointer - screen.min) / scale).to_pos2(),
+                )
+            });
+        }
+        response.context_menu(|ui| {
+            editing::menu(ui, draft, &art);
+            ui.separator();
+            ui.menu_button(tr!(layout.add_component), |ui| {
+                let point = ctx.data(|data| {
+                    data.get_temp::<egui::Pos2>(egui::Id::unique("map-interface-insertion-point"))
+                });
+                if palette::components(ui, draft, point) {
+                    ui.close();
+                }
+            });
+            ui.menu_button(tr!(layout.layout_templates), |ui| {
+                palette::templates(ui, draft);
+            });
         });
     }
+    if let Some(command) = ctx.data_mut(|data| {
+        let id = egui::Id::unique("map-interface-canvas-command");
+        let command = data.get_temp::<editing::Command>(id);
+        data.remove::<editing::Command>(id);
+        command
+    }) {
+        editing::run(&ctx, draft, command, &art);
+    }
+    editing::confirm_delete(&ctx, draft);
     let (art_pending, art_unavailable) = art.status();
     view::PaintedCanvas {
         frame: ctx.cumulative_frame_nr(),
@@ -394,6 +473,7 @@ pub(super) fn show(
         configuration: view::Configuration::read(&ctx),
         draft: draft.clone(),
         selected: view::selected(&ctx, draft),
+        selected_components: view::selected_components(&ctx, draft),
         art_pending,
         art_unavailable,
     }
@@ -410,7 +490,19 @@ pub(super) fn show(
                         .color(crate::ui_theme::MUTED),
                 );
                 ui.separator();
-                if let Some(index) = selected
+                let count = editing::indices(&ctx, draft).len();
+                if count > 1 {
+                    ui.label(tr!(layout.selected_count, count = count));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(tr!(layout.selection_help))
+                                .weak()
+                                .small(),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(tr!(layout.selection_help));
+                } else if let Some(index) = selected
                     && let Some(part) = draft.parts.get(index)
                 {
                     if let Some(parent) = part.parent.as_ref() {
@@ -544,22 +636,78 @@ fn paint_rulers(
     }
 }
 
-fn nudge_selection(
-    ui: &mut egui::Ui,
-    draft: &mut Draft,
-    selected: Option<usize>,
+#[derive(Clone)]
+struct Marquee {
+    origin: egui::Pos2,
+    previous: Vec<usize>,
+}
+
+fn marquee(
+    ui: &egui::Ui,
+    draft: &Draft,
+    art: &PreviewArt,
     response: &egui::Response,
-    grid_step: f32,
+    screen: egui::Rect,
+    scale: f32,
+    painter: &egui::Painter,
 ) {
-    let pointer_over_canvas = ui
-        .input(|input| input.pointer.hover_pos())
-        .is_some_and(|pointer| response.rect.contains(pointer));
-    if !pointer_over_canvas || ui.ctx().text_edit_focused() || super::modal_open(ui.ctx()) {
-        return;
+    let ctx = ui.ctx();
+    let id = egui::Id::unique("map-interface-marquee");
+    if response.drag_started_by(egui::PointerButton::Primary)
+        && let Some((point, delta)) = response
+            .interact_pointer_pos()
+            .zip(response.total_drag_delta())
+    {
+        let additive = ui.input(|input| {
+            input.modifiers.shift || input.modifiers.command || input.modifiers.ctrl
+        });
+        let start = Marquee {
+            origin: point - delta,
+            previous: if additive {
+                editing::indices(ctx, draft)
+            } else {
+                Vec::new()
+            },
+        };
+        ctx.data_mut(|data| data.insert_temp(id, start));
     }
-    let Some(index) = selected.filter(|index| draft.parts[*index].parent.is_none()) else {
-        return;
-    };
+    if (response.dragged_by(egui::PointerButton::Primary)
+        || response.drag_stopped_by(egui::PointerButton::Primary))
+        && let Some(start) = ctx.data(|data| data.get_temp::<Marquee>(id))
+        && let Some(point) = response.interact_pointer_pos()
+    {
+        let bounds = egui::Rect::from_two_pos(start.origin, point);
+        let mut selection = start.previous;
+        for name in &draft.roots {
+            let Some(index) = find_part_index(draft, name) else {
+                continue;
+            };
+            if let Ok(rect) = art.component_rect(draft, index, screen.size() / scale) {
+                let hit = egui::Rect::from_min_size(
+                    screen.min + rect.min.to_vec2() * scale,
+                    (rect.size() * scale).max(egui::vec2(8., 8.)),
+                );
+                if bounds.intersects(hit) && !selection.contains(&index) {
+                    selection.push(index);
+                }
+            }
+        }
+        editing::select(ctx, draft, &selection);
+        let painter = painter.with_clip_rect(screen.intersect(painter.clip_rect()));
+        painter.rect_filled(bounds, 0., crate::ui_theme::ACCENT.gamma_multiply(0.12));
+        painter.rect_stroke(
+            bounds,
+            0.,
+            egui::Stroke::new(1., crate::ui_theme::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if !ui.input(|input| input.pointer.primary_down()) {
+        ctx.data_mut(|data| data.remove::<Marquee>(id));
+    }
+}
+
+fn nudge_selection(ui: &egui::Ui, draft: &mut Draft, grid_step: f32) {
     let shift = ui.input(|input| input.modifiers.shift);
     let modifiers = if shift {
         egui::Modifiers::SHIFT
@@ -584,22 +732,18 @@ fn nudge_selection(
     if delta == egui::Vec2::ZERO {
         return;
     }
-    let name = draft.parts[index].name.clone();
-    let _ = draft.nudge_component(&name, delta.x, delta.y);
+    editing::report(
+        ui.ctx(),
+        editing::translate(draft, &editing::indices(ui.ctx(), draft), delta),
+    );
 }
 
-fn empty_artboard(
-    ui: &mut egui::Ui,
-    screen: egui::Rect,
-    draft: &mut Draft,
-    selected: &mut Option<usize>,
-) {
+fn empty_artboard(ui: &mut egui::Ui, screen: egui::Rect, draft: &mut Draft) {
     if screen.width() < 165. || screen.height() < 100. {
         return;
     }
     let width = (screen.width() - 36.).min(340.);
     let card = egui::Rect::from_center_size(screen.center(), egui::vec2(width, 146.));
-    let mut added = None;
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(card)
@@ -617,10 +761,10 @@ fn empty_artboard(
                     ui.add_space(((ui.available_width() - 254.) * 0.5).max(0.));
                 }
                 if ui.button(tr!(layout.add_text)).clicked() {
-                    added = Some(add_part(draft, None, ComponentKind::Text));
+                    palette::insert(ui.ctx(), draft, ComponentKind::Text, None, None);
                 }
                 if ui.button(tr!(layout.add_button)).clicked() {
-                    added = Some(add_part(draft, None, ComponentKind::Button));
+                    palette::insert(ui.ctx(), draft, ComponentKind::Button, None, None);
                 }
             };
             if width < 280. {
@@ -630,22 +774,10 @@ fn empty_artboard(
             }
             ui.add_space(8.);
             ui.menu_button(tr!(layout.start_layout_template), |ui| {
-                for (template, label) in [
-                    (0, tr!(layout.mission_information)),
-                    (1, tr!(layout.bottom_action_bar)),
-                    (2, tr!(layout.resource_status)),
-                ] {
-                    if ui.button(label).clicked() {
-                        added = Some(add_template(draft, template));
-                        ui.close();
-                    }
-                }
+                palette::templates(ui, draft);
             });
         },
     );
-    if let Some(index) = added {
-        *selected = Some(index);
-    }
 }
 
 pub(super) fn add_template(draft: &mut Draft, template: usize) -> usize {
