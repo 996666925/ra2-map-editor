@@ -58,6 +58,25 @@ struct Rendered {
     reply: mpsc::SyncSender<Value>,
 }
 
+/// Full packages use the short name; standalone release assets include the platform.
+fn mcp_executable(editor: &Path) -> PathBuf {
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let canonical = editor.with_file_name(format!("ra2-map-mcp{suffix}"));
+    let stable = editor.with_file_name(format!("ra2-map-mcp-{platform}{suffix}"));
+    let development = editor.with_file_name(format!("ra2-map-mcp-dev-{platform}{suffix}"));
+    let development_editor = format!("ra2-map-editor-dev-{platform}{suffix}");
+    let releases = if editor.file_name() == Some(std::ffi::OsStr::new(&development_editor)) {
+        [development, stable]
+    } else {
+        [stable, development]
+    };
+    std::iter::once(canonical.clone())
+        .chain(releases)
+        .find(|path| path.is_file())
+        .unwrap_or(canonical)
+}
+
 /// Generate configurations as data; quote PowerShell arguments and YAML scalars explicitly.
 fn connection_configuration(exe: &Path, client: &str) -> Value {
     fn ps(value: &str) -> String {
@@ -1045,14 +1064,7 @@ impl AgentUi {
                 if !self.last_client.is_empty() {
                     ui.label(tr!(workspace.last_client_name, name = &self.last_client));
                 }
-                let exe =
-                    std::env::current_exe()
-                        .unwrap_or_default()
-                        .with_file_name(if cfg!(windows) {
-                            "ra2-map-mcp.exe"
-                        } else {
-                            "ra2-map-mcp"
-                        });
+                let exe = mcp_executable(&std::env::current_exe().unwrap_or_default());
                 if !exe.is_file() {
                     ui.colored_label(
                         egui::Color32::YELLOW,
@@ -1140,6 +1152,95 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_discovery_resolves_standalone_releases_and_copied_configuration() {
+        let root = tempfile::tempdir().unwrap();
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        for label in ["", "dev-"] {
+            let editor = root
+                .path()
+                .join(format!("ra2-map-editor-{label}{platform}{suffix}"));
+            let bridge = root
+                .path()
+                .join(format!("ra2-map-mcp-{label}{platform}{suffix}"));
+            std::fs::write(&bridge, b"MCP").unwrap();
+            assert_eq!(mcp_executable(&editor), bridge);
+            // Renaming the editor must not prevent discovery of a release asset.
+            assert_eq!(mcp_executable(&root.path().join("editor")), bridge);
+            let configuration = connection_configuration(&mcp_executable(&editor), "test");
+            assert_eq!(
+                configuration["stdio"]["mcpServers"]["ra2-map-editor"]["command"],
+                json!(bridge)
+            );
+            assert!(
+                configuration["codex_powershell"]
+                    .as_str()
+                    .unwrap()
+                    .contains(bridge.file_name().unwrap().to_str().unwrap())
+            );
+            assert!(
+                configuration["deepseek_harness"]
+                    .as_str()
+                    .unwrap()
+                    .contains(bridge.file_name().unwrap().to_str().unwrap())
+            );
+            std::fs::remove_file(bridge).unwrap();
+        }
+    }
+
+    #[test]
+    fn mcp_discovery_prefers_package_name_then_matching_release_channel() {
+        let root = tempfile::tempdir().unwrap();
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        let stable = root.path().join(format!("ra2-map-mcp-{platform}{suffix}"));
+        let development = root
+            .path()
+            .join(format!("ra2-map-mcp-dev-{platform}{suffix}"));
+        std::fs::write(&stable, b"stable").unwrap();
+        std::fs::write(&development, b"development").unwrap();
+        let editor = root
+            .path()
+            .join(format!("ra2-map-editor-{platform}{suffix}"));
+        let development_editor = root
+            .path()
+            .join(format!("ra2-map-editor-dev-{platform}{suffix}"));
+        assert_eq!(mcp_executable(&editor), stable);
+        assert_eq!(mcp_executable(&development_editor), development);
+        let canonical = root.path().join(format!("ra2-map-mcp{suffix}"));
+        std::fs::write(&canonical, b"package").unwrap();
+        assert_eq!(mcp_executable(&editor), canonical);
+        assert_eq!(mcp_executable(&development_editor), canonical);
+    }
+
+    #[test]
+    fn mcp_discovery_ignores_other_platforms_and_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        let editor = root.path().join(format!("ra2-map-editor{suffix}"));
+        let canonical = root.path().join(format!("ra2-map-mcp{suffix}"));
+        let other_arch = if std::env::consts::ARCH == "x86_64" {
+            "aarch64"
+        } else {
+            "x86_64"
+        };
+        std::fs::write(
+            root.path().join(format!(
+                "ra2-map-mcp-{}-{other_arch}{suffix}",
+                std::env::consts::OS
+            )),
+            b"other architecture",
+        )
+        .unwrap();
+        std::fs::create_dir(root.path().join(format!("ra2-map-mcp-{platform}{suffix}"))).unwrap();
+        let found = mcp_executable(&editor);
+        assert_eq!(found, canonical);
+        assert!(!found.is_file());
+    }
+
     #[test]
     fn public_terrain_discovery_delivers_atlas_png_through_transport_and_ui_worker() {
         struct Rpc<'a> {
