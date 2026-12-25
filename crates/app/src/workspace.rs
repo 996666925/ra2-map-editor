@@ -33,7 +33,7 @@ impl Pane {
             Self::Map => tr!(workspace.map_canvas),
             Self::Inspector => tr!(common.inspector),
             Self::Materials => tr!(workspace.terrain_tiles),
-            Self::Components => tr!(common.component_hierarchy),
+            Self::Components => tr!(layout.layers),
             Self::Interface => tr!(workspace.interface_canvas),
             Self::Properties => tr!(workspace.interface_properties),
         }
@@ -559,6 +559,13 @@ impl Workspace {
         view.clear_workspace_rects();
         // Match the header menu even when the central panel has inner margins.
         let kind = Self::kind(view, ui.ctx().content_rect().width());
+        // Preview uses the full work area. Leave the user's dock tree untouched.
+        if kind.interface && crate::map_ui_layout::view::Configuration::read(ui.ctx()).preview_only
+        {
+            view.layout_workspace(ui);
+            view.finish_workspace_frame();
+            return;
+        }
         let materials_available = !kind.interface && view.terrain_materials_available();
         let layout = &mut self.layouts[kind.index()];
         layout.sync_visibility(materials_available);

@@ -2,6 +2,8 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
+pub(super) const DESIGN_VIEW: &str = "map-interface-design-view";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Configuration {
@@ -14,6 +16,22 @@ pub struct Configuration {
     pub grid_step: u32,
 }
 impl Configuration {
+    /// Only the interactive preview temporarily borrows the design viewport.
+    /// Explicit configurations from external clients retain their supplied view.
+    pub fn set_preview(&mut self, ctx: &egui::Context, preview: bool) {
+        if self.preview_only == preview {
+            return;
+        }
+        let id = egui::Id::unique(DESIGN_VIEW);
+        if preview {
+            ctx.data_mut(|data| data.insert_temp(id, self.clone()));
+            self.fit();
+        } else if let Some(design) = ctx.data(|data| data.get_temp::<Self>(id)) {
+            *self = design;
+        }
+        self.preview_only = preview;
+    }
+
     pub fn read(ctx: &egui::Context) -> Self {
         let size = canvas::screen_size(ctx);
         let actual = ctx
@@ -81,6 +99,9 @@ impl Configuration {
             .position(|&(w, h, _)| [w as u32, h as u32] == self.screen)
             .unwrap_or(canvas::PRESETS.len());
         ctx.data_mut(|d| {
+            if !self.preview_only {
+                d.remove::<Self>(egui::Id::unique(DESIGN_VIEW));
+            }
             d.insert_temp(egui::Id::unique(PREVIEW_SIZE_ID), preset);
             d.insert_temp(
                 egui::Id::unique(canvas::CUSTOM_SIZE_ID),

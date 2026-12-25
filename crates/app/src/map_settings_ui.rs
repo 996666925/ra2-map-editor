@@ -1060,6 +1060,8 @@ impl MapSettingsUi {
             .and_then(|draft| draft.validate().err())
             .map(|error| format!("{error:#}"));
         let mut command = None;
+        crate::ui_theme::toolbar_style(ui);
+        ui.spacing_mut().interact_size.y = 26.;
         ui.horizontal(|ui| {
             if ui.button(tr!(settings.return_map)).clicked() {
                 command = Some(LayoutCommand::Leave);
@@ -1067,9 +1069,10 @@ impl MapSettingsUi {
             ui.separator();
             ui.label(
                 egui::RichText::new(tr!(settings.interface_editor))
-                    .size(15.)
+                    .size(13.)
                     .strong(),
             );
+            ui.add_space(4.);
             let (status, color) = if error.is_some() {
                 (
                     tr!(settings.check_properties),
@@ -1088,14 +1091,28 @@ impl MapSettingsUi {
             } else if !self.message.is_empty() {
                 status.on_hover_text(&self.message);
             }
+            ui.separator();
+            let actions = crate::ui_theme::icon_button_width(ui, tr!(common.playtest), 62.) + 112.;
+            let space = ui.available_width() - actions;
+            if crate::map_ui_layout::view::Configuration::read(ui.ctx()).preview_only {
+                ui.weak(tr!(layout.exit_preview));
+            } else if space > 82. {
+                ui.scope(|ui| {
+                    ui.set_max_width(space);
+                    if crate::map_ui_layout::insertion_tools(ui, self.ui_layout.as_mut().unwrap()) {
+                        self.message.clear();
+                    }
+                });
+            }
             crate::ui_theme::right_to_left(ui, |ui| {
                 if ui
                     .add_enabled_ui(error.is_none() && !editor.gesture_active(), |ui| {
-                        crate::ui_theme::button(
+                        crate::ui_theme::button_with_height(
                             ui,
                             crate::ui_theme::Icon::Play,
                             tr!(common.playtest),
-                            76.,
+                            62.,
+                            26.,
                             false,
                         )
                     })
@@ -1107,7 +1124,14 @@ impl MapSettingsUi {
                 }
                 if ui
                     .add_enabled_ui(error.is_none() && !editor.gesture_active(), |ui| {
-                        crate::ui_theme::button(ui, crate::ui_theme::Icon::Save, "", 32., false)
+                        crate::ui_theme::button_with_height(
+                            ui,
+                            crate::ui_theme::Icon::Save,
+                            "",
+                            28.,
+                            26.,
+                            false,
+                        )
                     })
                     .inner
                     .accessible_name(tr!(settings.save_map))
@@ -1118,7 +1142,14 @@ impl MapSettingsUi {
                 }
                 if ui
                     .add_enabled_ui(!dirty && doc.redo_name().is_some(), |ui| {
-                        crate::ui_theme::button(ui, crate::ui_theme::Icon::Redo, "", 32., false)
+                        crate::ui_theme::button_with_height(
+                            ui,
+                            crate::ui_theme::Icon::Redo,
+                            "",
+                            28.,
+                            26.,
+                            false,
+                        )
                     })
                     .inner
                     .accessible_name(tr!(common.redo))
@@ -1129,7 +1160,14 @@ impl MapSettingsUi {
                 }
                 if ui
                     .add_enabled_ui(dirty || doc.undo_name().is_some(), |ui| {
-                        crate::ui_theme::button(ui, crate::ui_theme::Icon::Undo, "", 32., false)
+                        crate::ui_theme::button_with_height(
+                            ui,
+                            crate::ui_theme::Icon::Undo,
+                            "",
+                            28.,
+                            26.,
+                            false,
+                        )
                     })
                     .inner
                     .accessible_name(tr!(common.undo))
@@ -1199,7 +1237,13 @@ impl MapSettingsUi {
             } else if ctx
                 .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
             {
-                self.layout_command = Some(LayoutCommand::Leave);
+                let mut view = crate::map_ui_layout::view::Configuration::read(ctx);
+                if view.preview_only {
+                    view.set_preview(ctx, false);
+                    view.publish(ctx).expect("existing canvas configuration");
+                } else {
+                    self.layout_command = Some(LayoutCommand::Leave);
+                }
             }
         }
         // Complete a field before the canvas begins another gesture. Do not

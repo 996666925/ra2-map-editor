@@ -2,6 +2,7 @@
 use super::*;
 
 use editing::{Command, identity};
+const DETAILS: &str = "map-interface-layer-details";
 const LAST_SELECTION: &str = "map-interface-hierarchy-last-selection";
 
 use panel::kind_label;
@@ -23,6 +24,10 @@ fn expanded_id(part: &Part) -> egui::Id {
     egui::Id::unique((TREE_EXPANDED_ID, part.name.to_ascii_lowercase()))
 }
 
+pub(super) fn row_id(part: &Part) -> egui::Id {
+    egui::Id::unique(("map-interface-tree-row", identity(part)))
+}
+
 pub(super) fn show(
     ui: &mut egui::Ui,
     draft: &mut Draft,
@@ -34,12 +39,23 @@ pub(super) fn show(
     let mut changed = false;
 
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(tr!(common.component_hierarchy)).strong());
+        crate::ui_theme::toolbar_style(ui);
+        panel::heading(ui, tr!(common.component_hierarchy));
+        panel::badge(ui, draft.parts.len().to_string());
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 ui.menu_button("⋯", |ui| {
+                    let id = egui::Id::unique(DETAILS);
+                    let mut details = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+                    if ui
+                        .checkbox(&mut details, tr!(layout.layer_details))
+                        .changed()
+                    {
+                        ui.ctx().data_mut(|d| d.insert_temp(id, details));
+                    }
+                    ui.separator();
                     if ui.button(tr!(layout.expand_all_components)).clicked() {
                         action = Some(Action::ExpandAll(true));
                         ui.close();
@@ -80,18 +96,12 @@ pub(super) fn show(
                     }
                 })
                 .response
-                .accessible_name(tr!(layout.add_component));
+                .accessible_name(tr!(layout.add_component))
+                .on_hover_text(tr!(layout.add_component));
             },
         );
     });
     ui.separator();
-    changed |= palette::library(ui, draft);
-    selected = selected_part(ui.ctx()).filter(|index| *index < draft.parts.len());
-    ui.separator();
-    ui.horizontal(|ui| {
-        panel::heading(ui, tr!(layout.layers));
-        panel::badge(ui, draft.parts.len().to_string());
-    });
     let filter_id = egui::Id::unique(COMPONENT_FILTER_ID);
     let mut filter = ui
         .ctx()
@@ -215,7 +225,8 @@ pub(super) fn show(
             );
             drop_zone(ui, draft, blank.rect, DropTarget::Root, &mut drop);
             // Keep a long tree reachable while carrying an item near its edges.
-            if egui::DragAndDrop::has_payload_of_type::<TreePayload>(ui.ctx())
+            if (egui::DragAndDrop::has_payload_of_type::<TreePayload>(ui.ctx())
+                || egui::DragAndDrop::has_payload_of_type::<ComponentKind>(ui.ctx()))
                 && let Some(pos) = ui
                     .ctx()
                     .pointer_hover_pos()
@@ -290,16 +301,18 @@ pub(super) fn show(
         .ctx()
         .pointer_hover_pos()
         .is_some_and(|p| ui.max_rect().contains(p));
-    if action.is_none() && (tree_focused || in_panel) && editing::accept_shortcuts(ui) {
-        if editing::indices(ui.ctx(), draft).len() == 1 {
-            ui.ctx().input_mut(|input| {
-                if input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowUp) {
-                    action = selected.map(|index| Action::Move(index, -1));
-                } else if input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown) {
-                    action = selected.map(|index| Action::Move(index, 1));
-                }
-            });
-        }
+    if action.is_none()
+        && (tree_focused || in_panel)
+        && editing::accept_shortcuts(ui)
+        && editing::indices(ui.ctx(), draft).len() == 1
+    {
+        ui.ctx().input_mut(|input| {
+            if input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowUp) {
+                action = selected.map(|index| Action::Move(index, -1));
+            } else if input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown) {
+                action = selected.map(|index| Action::Move(index, 1));
+            }
+        });
     }
     match action {
         Some(Action::Edit(command)) => {
@@ -376,6 +389,11 @@ fn branch(
                     .unwrap_or(true)
             })
         });
+    let details = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(egui::Id::unique(DETAILS)))
+        .unwrap_or(false);
+    let height = if details { 40. } else { 28. };
     visible_rows.push(index);
     ui.push_id(identity(part), |ui| {
         ui.horizontal(|ui| {
@@ -384,7 +402,7 @@ fn branch(
             if group {
                 if ui
                     .add_sized(
-                        [19.0, 40.0],
+                        [19.0, height],
                         egui::Button::new(if expanded { "⌄" } else { "›" }).frame(false),
                     )
                     .accessible_name(format!(
@@ -409,13 +427,33 @@ fn branch(
                 *selected == Some(index) || editing::indices(ui.ctx(), draft).contains(&index);
             let response = ui
                 .add_sized(
-                    [ui.available_width().max(0.0), 40.0],
+                    [ui.available_width().max(0.0), height],
                     egui::Button::selectable(active, "").sense(egui::Sense::click_and_drag()),
                 )
                 .accessible_name(format!("{} {}", tr!(layout.select_component), part.name))
-                .on_hover_text(format!("{}\n{}", part.name, title))
+                .on_hover_text(format!(
+                    "{} · {}\n{}",
+                    part.name,
+                    title,
+                    tr!(layout.focus_help)
+                ))
                 .on_hover_cursor(egui::CursorIcon::Grab);
             let rect = response.rect;
+            if !active
+                && !ui.input(|i| i.pointer.any_down())
+                && ui
+                    .ctx()
+                    .interaction_snapshot(|state| state.hovered.contains(&renderer::part_id(index)))
+            {
+                ui.painter()
+                    .rect_filled(rect, 2., crate::ui_theme::ACCENT.gamma_multiply(0.14));
+                ui.painter().rect_stroke(
+                    rect,
+                    2.,
+                    egui::Stroke::new(1., crate::ui_theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+            }
             panel::icon(
                 ui.painter(),
                 egui::pos2(rect.left() + 15., rect.center().y),
@@ -426,26 +464,61 @@ fn branch(
             } else {
                 &part.name
             };
+            let description = if group {
+                part.children.len().to_string()
+            } else {
+                ["Label", "Art", "Value"]
+                    .iter()
+                    .find_map(|key| field(part, key).filter(|s| !s.is_empty()))
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let text_left = rect.left() + 31.;
+            let right = rect.right() - 6.;
+            let name_width = ui
+                .painter()
+                .layout_no_wrap(
+                    name.to_owned(),
+                    egui::FontId::proportional(13.),
+                    crate::ui_theme::TEXT,
+                )
+                .size()
+                .x;
+            let y = if details { 3. } else { 6. };
             panel::clipped_text(
                 ui.painter(),
                 egui::Rect::from_min_max(
-                    rect.min + egui::vec2(31., 3.),
-                    rect.right_top() + egui::vec2(-6., 22.),
+                    egui::pos2(text_left, rect.top() + y),
+                    egui::pos2(right, rect.top() + y + 19.),
                 ),
                 name,
                 13.,
                 crate::ui_theme::TEXT,
             );
-            panel::clipped_text(
-                ui.painter(),
-                egui::Rect::from_min_max(
-                    rect.min + egui::vec2(31., 22.),
-                    rect.max - egui::vec2(6., 1.),
-                ),
-                title,
-                11.,
-                crate::ui_theme::MUTED,
-            );
+            if details {
+                panel::clipped_text(
+                    ui.painter(),
+                    egui::Rect::from_min_max(
+                        egui::pos2(text_left, rect.top() + 22.),
+                        rect.max - egui::vec2(6., 1.),
+                    ),
+                    title,
+                    11.,
+                    crate::ui_theme::MUTED,
+                );
+            } else if !description.is_empty() && text_left + name_width + 28. < right {
+                let clip = egui::Rect::from_min_max(
+                    egui::pos2(text_left + name_width + 12., rect.top()),
+                    rect.max,
+                );
+                ui.painter_at(clip).text(
+                    egui::pos2(right, rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    description,
+                    egui::FontId::proportional(11.),
+                    crate::ui_theme::MUTED,
+                );
+            }
             if active {
                 ui.painter().vline(
                     rect.left() + 1.,
@@ -478,6 +551,9 @@ fn branch(
                 // field so drop edits commit and tree shortcuts own the focus.
                 response.request_focus();
             }
+            if response.double_clicked() && ui.input(|i| i.modifiers.is_none()) {
+                canvas::request_focus(ui.ctx());
+            }
             if response.clicked() {
                 *action = Some(Action::Select(index));
             } else if response.drag_started()
@@ -494,12 +570,26 @@ fn branch(
                 egui::pos2(ui.max_rect().left(), response.rect.top()),
                 response.rect.max,
             );
-            let row = ui.interact(
-                row_rect,
-                egui::Id::unique(("map-interface-tree-row", identity(part))),
-                egui::Sense::hover(),
-            );
-            if let Some(pos) = ui.ctx().pointer_hover_pos() {
+            let row = ui.interact(row_rect, row_id(part), egui::Sense::hover());
+            if let Some(kind) = egui::DragAndDrop::payload::<ComponentKind>(ui.ctx())
+                && ui.rect_contains_pointer(row.rect.intersect(ui.clip_rect()))
+            {
+                if group && ComponentKind::CHILDREN.contains(&kind) && draft.parts.len() < 512 {
+                    ui.painter().rect_stroke(
+                        row.rect,
+                        3.,
+                        egui::Stroke::new(2., crate::ui_theme::ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+                    if ui.input(|i| i.pointer.primary_released()) {
+                        *action = Some(Action::AddChild(index, *kind));
+                        egui::DragAndDrop::clear_payload(ui.ctx());
+                    }
+                } else {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+                }
+            } else if let Some(pos) = ui.ctx().pointer_hover_pos() {
                 let target =
                     if group && pos.y > row.rect.top() + 7.0 && pos.y < row.rect.bottom() - 7.0 {
                         DropTarget::Inside(index)

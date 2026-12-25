@@ -246,8 +246,11 @@ fn overview(
 ) -> bool {
     section(ui, tr!(layout.canvas_overview));
     let screen = canvas::screen_size(ui.ctx());
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 128.), egui::Sense::hover());
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 128.), egui::Sense::click());
+    let response = response.accessible_name(tr!(layout.overview_help));
+    let pointer = response.hover_pos();
+    let mut hovered = None;
     let scale = ((rect.width() - 24.) / screen.x).min((rect.height() - 24.) / screen.y);
     let screen_rect = egui::Rect::from_center_size(rect.center(), screen * scale);
     let p = ui.painter_at(rect);
@@ -268,6 +271,13 @@ fn overview(
                 bounds.size() * scale,
             )
             .intersect(screen_rect);
+            if !target.is_positive() {
+                continue;
+            }
+            // Last painted root wins when bounds overlap.
+            if pointer.is_some_and(|pos| target.contains(pos)) {
+                hovered = Some((index, target));
+            }
             let color = panel::tint(field(&draft.parts[index], "Type").unwrap_or(""));
             p.rect_filled(target, 1., color.gamma_multiply(0.25));
             p.rect_stroke(
@@ -277,6 +287,23 @@ fn overview(
                 egui::StrokeKind::Inside,
             );
         }
+    }
+    if let Some((index, target)) = hovered {
+        p.rect_stroke(
+            target,
+            1.,
+            egui::Stroke::new(1.5, crate::ui_theme::ACCENT),
+            egui::StrokeKind::Outside,
+        );
+        if response.clicked() {
+            set_selected_part(ui.ctx(), Some(index));
+            ui.ctx().request_repaint();
+        }
+        response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(&draft.parts[index].name);
+    } else {
+        response.on_hover_text(tr!(layout.overview_help));
     }
     ui.horizontal_wrapped(|ui| {
         panel::badge(ui, format!("{:.0} × {:.0}", screen.x, screen.y));
@@ -300,6 +327,9 @@ fn overview(
     section(ui, tr!(layout.quick_help));
     for text in [
         tr!(layout.multi_help),
+        tr!(layout.drag_help),
+        tr!(layout.measure_help),
+        tr!(layout.canvas_navigation),
         tr!(layout.move_help),
         tr!(layout.history_help),
         tr!(layout.outline_help),

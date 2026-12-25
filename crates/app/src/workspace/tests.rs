@@ -485,6 +485,59 @@ fn docking_breakpoint_menu_and_content_choose_the_same_layout() {
 }
 
 #[test]
+fn interface_preview_uses_the_workspace_and_escape_restores_the_docks() {
+    use crate::map_ui_layout::view::PaintedCanvas;
+
+    let (mut harness, root) = harness();
+    harness.run();
+    harness.get_by_label(tr!(workspace.map_interface)).click();
+    harness.run();
+    let before = document(harness.state());
+    let layout = serde_json::to_value(&harness.state().workspace.layouts[2]).unwrap();
+    let original = PaintedCanvas::read(&harness.ctx).unwrap();
+    #[cfg(feature = "ui-test-video")]
+    {
+        let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/map-interface-editor");
+        std::fs::create_dir_all(&output).unwrap();
+        harness
+            .render()
+            .unwrap()
+            .save(output.join("workspace-docked.png"))
+            .unwrap();
+    }
+    harness.get_by_label(tr!(common.preview)).click();
+    harness.run();
+    let preview = PaintedCanvas::read(&harness.ctx).unwrap();
+    assert!(preview.configuration.preview_only);
+    assert!(preview.visible.width() > original.visible.width());
+    assert!(
+        harness
+            .query_by_label(tr!(layout.search_components))
+            .is_none()
+    );
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(harness.state().view.layout_workspace_active());
+    assert!(
+        harness
+            .query_by_label(tr!(layout.search_components))
+            .is_some()
+    );
+    assert_eq!(
+        PaintedCanvas::read(&harness.ctx).unwrap().screen,
+        original.screen
+    );
+    assert_eq!(
+        serde_json::to_value(&harness.state().workspace.layouts[2]).unwrap(),
+        layout
+    );
+    assert_eq!(document(harness.state()), before);
+    drop(harness);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn docking_map_and_interface_layouts_are_independent_without_document_edits() {
     let (mut harness, root) = harness();
     harness.run();

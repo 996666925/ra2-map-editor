@@ -5,6 +5,7 @@
 //! values are labelled placeholders. Art uses the active resource previews and
 //! their original canvas dimensions; missing image dimensions stay unknown.
 //! Editor adornments never contribute to layout or get saved into the INI.
+use super::canvas::PREVIEW_ONLY_ID;
 use super::*;
 use ra2_map_assets::{mission_resources::MissionResources, ui_art::ArtPreview};
 use std::collections::HashMap;
@@ -251,7 +252,6 @@ pub(super) fn change_anchor(
     true
 }
 
-const PREVIEW_ONLY_ID: &str = "map-interface-preview-only";
 const GESTURE_ACTIVE_ID: &str = "map-interface-preview-gesture-active";
 
 /// Read after painting the canvas. True only while a geometry drag/resize is
@@ -268,7 +268,7 @@ fn set_gesture_active(ctx: &egui::Context, active: bool) {
 }
 const FAR: i32 = GEOMETRY_LIMIT;
 const FONT_HEIGHT: f32 = 12.0;
-const BLUE: egui::Color32 = egui::Color32::from_rgb(58, 146, 255);
+const BLUE: egui::Color32 = crate::ui_theme::ACCENT;
 const INK: egui::Color32 = egui::Color32::from_rgb(219, 210, 157);
 const GUIDE: egui::Color32 = egui::Color32::from_rgb(90, 102, 113);
 
@@ -606,7 +606,21 @@ impl Gesture {
     }
 }
 
+fn constrained_delta(ctx: &egui::Context, mut delta: egui::Vec2) -> egui::Vec2 {
+    if ctx.input(|i| i.modifiers.shift) {
+        if delta.x.abs() >= delta.y.abs() {
+            delta.y = 0.;
+        } else {
+            delta.x = 0.;
+        }
+    }
+    delta
+}
+
 fn snap_step(ctx: &egui::Context) -> Option<f32> {
+    if ctx.input(|i| i.modifiers.alt) {
+        return None;
+    }
     let snap = ctx
         .data(|d| d.get_temp::<bool>(egui::Id::unique(PREVIEW_SNAP_ID)))
         .unwrap_or(true);
@@ -802,6 +816,14 @@ pub(super) fn exact_component_rect(
     }
 }
 
+pub(super) fn pick_size(size: egui::Vec2) -> egui::Vec2 {
+    if size.x <= 1. || size.y <= 1. {
+        size.max(egui::vec2(32., 24.))
+    } else {
+        size
+    }
+}
+
 fn interaction_rect(
     part: &Part,
     rect: egui::Rect,
@@ -810,7 +832,7 @@ fn interaction_rect(
     editing: bool,
 ) -> egui::Rect {
     if (rect.width() <= 1. || rect.height() <= 1.) && editing {
-        let proxy_size = rect.size().max(egui::vec2(32., 24.));
+        let proxy_size = pick_size(rect.size());
         if part.parent.is_none() {
             root_rect(part, proxy_size / scale, screen, scale)
         } else {
@@ -945,6 +967,10 @@ pub(super) struct PreviewRenderer<'a> {
     art: &'a PreviewArt,
     selected: &'a mut Option<usize>,
     stack: HashSet<String>,
+}
+
+pub(super) fn part_id(index: usize) -> egui::Id {
+    egui::Id::unique(("map-interface-preview-part", index))
 }
 
 fn preview_interaction(ui: &egui::Ui) -> (bool, bool) {
@@ -1128,6 +1154,7 @@ impl<'a> PreviewRenderer<'a> {
             && let Some(start) = ui.ctx().data(|d| d.get_temp::<Gesture>(start_id))
             && let Some(delta) = start.pointer_delta(&response)
         {
+            let delta = constrained_delta(ui.ctx(), delta);
             if !move_selection(ui.ctx(), draft, start_id, delta / scale) {
                 move_from_start(
                     &mut draft.parts[index],
@@ -1172,7 +1199,9 @@ impl<'a> PreviewRenderer<'a> {
             galley,
             INK,
         );
-        response.on_hover_text(tr!(layout.drag_container));
+        if !ui.input(|i| i.pointer.any_down()) {
+            response.on_hover_text(tr!(layout.drag_container));
+        }
     }
 
     /// Retained canvas entry point. `forced_rect` is the group's final child rect;
@@ -1239,7 +1268,7 @@ impl<'a> PreviewRenderer<'a> {
         };
         let response = ui.interact(
             hit.intersect(screen).intersect(ui.clip_rect()),
-            egui::Id::unique(("map-interface-preview-part", index)),
+            part_id(index),
             sense,
         );
         if interacting
@@ -1279,6 +1308,7 @@ impl<'a> PreviewRenderer<'a> {
             && let Some(start) = ui.ctx().data(|d| d.get_temp::<Gesture>(drag_id))
             && let Some(delta) = start.pointer_delta(&response)
         {
+            let delta = constrained_delta(ui.ctx(), delta);
             if !move_selection(ui.ctx(), draft, drag_id, delta / scale) {
                 move_from_start(
                     &mut draft.parts[index],
@@ -1296,7 +1326,9 @@ impl<'a> PreviewRenderer<'a> {
                 .data_mut(|d| d.remove::<SelectionMove>(drag_id.with("selection")));
         }
         if editing {
-            response.clone().on_hover_text(tooltip(&part, art));
+            if response.hovered() && !ui.input(|i| i.pointer.any_down() || i.modifiers.alt) {
+                response.clone().on_hover_text(tooltip(&part, art));
+            }
             if root && interacting && (response.hovered() || response.dragged()) {
                 ui.ctx().set_cursor_icon(if response.dragged() {
                     egui::CursorIcon::Grabbing
@@ -1337,11 +1369,26 @@ impl<'a> PreviewRenderer<'a> {
                     rect
                 },
                 response.hovered(),
-                response.is_pointer_button_down_on(),
+                response.is_pointer_button_down_on() && !response.dragged(),
                 editing,
             );
         }
         let selection = editing::indices(ui.ctx(), draft);
+        if interacting
+            && !selection.contains(&index)
+            && !ui.input(|i| i.pointer.any_down())
+            && (response.hovered()
+                || ui.ctx().interaction_snapshot(|state| {
+                    state.contains_pointer.contains(&hierarchy::row_id(&part))
+                }))
+        {
+            clip.rect_stroke(
+                hit,
+                0.,
+                egui::Stroke::new(1., BLUE),
+                egui::StrokeKind::Outside,
+            );
+        }
         if editing && (*self.selected == Some(index) || selection.contains(&index)) {
             if root && is_group(&part) {
                 // After child widgets for priority, before resize handles so those
@@ -1352,7 +1399,7 @@ impl<'a> PreviewRenderer<'a> {
             clip.rect_stroke(
                 bounds,
                 0.0,
-                egui::Stroke::new(2.0, BLUE),
+                egui::Stroke::new(1.5, BLUE),
                 egui::StrokeKind::Inside,
             );
             if selection.len() > 1 {
@@ -1363,9 +1410,29 @@ impl<'a> PreviewRenderer<'a> {
                 // Flow owns child position. Its left/top handles cannot move its
                 // origin, so only right/bottom size handles are active.
                 let active = interacting && (root || (edge[0] >= 0 && edge[1] >= 0));
-                let center = handle_center(bounds, edge);
+                let mut center = handle_center(bounds, edge);
+                // Place the grips outside very short text without enlarging its logical size.
+                for axis in 0..2 {
+                    if bounds.size()[axis] < 18. {
+                        let outside = center[axis] + 3. * edge[axis] as f32;
+                        if screen.min[axis] <= outside && outside <= screen.max[axis] {
+                            center[axis] = outside;
+                        }
+                    }
+                }
                 let handle_rect = egui::Rect::from_center_size(center, egui::vec2(9.0, 9.0));
                 let id = egui::Id::unique(("map-interface-preview-resize", index, slot));
+                // A hidden midpoint must not steal the drag target of a small label.
+                // Keep a resize already in progress alive as it crosses the threshold.
+                if edge.contains(&0)
+                    && bounds.width().min(bounds.height()) < 28.
+                    && ui
+                        .ctx()
+                        .data(|d| d.get_temp::<Gesture>(id.with("origin")))
+                        .is_none()
+                {
+                    continue;
+                }
                 let handle = ui.interact(
                     handle_rect.intersect(screen).intersect(ui.clip_rect()),
                     id,
@@ -1407,7 +1474,12 @@ impl<'a> PreviewRenderer<'a> {
                         _ => egui::CursorIcon::ResizeNeSw,
                     });
                 }
-                let color = if active { BLUE } else { GUIDE };
+                if !active {
+                    if !root {
+                        handle.on_hover_text(tr!(layout.flow_controls_position_use_right_bottom));
+                    }
+                    continue;
+                }
                 clip.rect_filled(
                     handle_rect.shrink(1.0),
                     1.0,
@@ -1416,12 +1488,9 @@ impl<'a> PreviewRenderer<'a> {
                 clip.rect_stroke(
                     handle_rect.shrink(1.0),
                     1.0,
-                    egui::Stroke::new(1.0, color),
+                    egui::Stroke::new(1.0, BLUE),
                     egui::StrokeKind::Inside,
                 );
-                if !root && !active {
-                    handle.on_hover_text(tr!(layout.flow_controls_position_use_right_bottom));
-                }
             }
         }
         self.stack.remove(&identity);

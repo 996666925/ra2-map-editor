@@ -8,16 +8,19 @@ use std::collections::HashSet;
 pub mod art_import;
 mod art_picker;
 mod canvas;
+mod canvas_tools;
 mod commands;
 mod editing;
 mod geometry;
 mod hierarchy;
 mod inspector;
+mod measure;
 mod palette;
 mod panel;
 mod renderer;
 pub mod view;
 
+pub use palette::insertion_tools;
 use renderer::{PreviewArt, PreviewRenderer};
 #[cfg(test)]
 use renderer::{preview_group_children, preview_size};
@@ -1092,7 +1095,9 @@ pub fn begin_session(ctx: &egui::Context, document_id: u64) {
             data.remove::<egui::Vec2>(egui::Id::unique(PREVIEW_PAN_ID));
             data.remove::<egui::Vec2>(egui::Id::unique("map-interface-requested-pan"));
             data.remove::<egui::Vec2>(egui::Id::unique("map-interface-last-actual-pan"));
-            data.remove::<bool>(egui::Id::unique("map-interface-preview-only"));
+            data.remove::<bool>(egui::Id::unique(canvas::PREVIEW_ONLY_ID));
+            data.remove::<view::Configuration>(egui::Id::unique(view::DESIGN_VIEW));
+            data.remove::<bool>(egui::Id::unique(canvas::FOCUS_SELECTION));
         });
     }
 }

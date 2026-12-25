@@ -20,6 +20,118 @@ fn save_capture(h: &mut WorkspaceHarness, name: &str) {
 }
 
 #[test]
+fn overview_and_layer_focus_navigate_without_document_edits() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.run();
+    let before = bytes(&h);
+    let overview = h.get_by_label("点击缩略图中的组件进行选择").rect();
+    let card = overview.center()
+        + egui::vec2(160. - 400., 96. - 300.) * ((overview.height() - 24.) / 600.);
+    h.hover_at(card);
+    h.run();
+    pointer(&mut h, card, true);
+    pointer(&mut h, card, false);
+    h.run();
+    assert_eq!(selected(&h), ["Card"]);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Num2);
+    h.run();
+    let focused = view::PaintedCanvas::read(&h.ctx).unwrap();
+    assert!(focused.configuration.zoom > 1.);
+    assert!(focused.visible.contains_rect(response_rect(
+        &h,
+        egui::Id::unique(("map-interface-preview-part", 0usize))
+    )));
+    h.key_press(egui::Key::Home);
+    h.run();
+    assert_eq!(view::Configuration::read(&h.ctx).zoom, 1.);
+    let row = tree_rect(&h, "Summary").center();
+    h.hover_at(row);
+    h.run();
+    // The harness defaults to 250 ms per frame. Send two clicks 100 ms apart.
+    let start = h.ctx.input(|input| input.time);
+    for (frame, pressed) in [true, false, true, false].into_iter().enumerate() {
+        h.input_mut().time = Some(start + (frame + 1) as f64 * 0.05);
+        pointer(&mut h, row, pressed);
+    }
+    h.run();
+    assert_eq!(selected(&h), ["Summary"]);
+    assert!(view::Configuration::read(&h.ctx).zoom > 1.);
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    finish(h);
+}
+
+#[test]
+fn narrow_toolbar_keeps_edit_grid_and_custom_size_controls_reachable() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.set_size([900., 600.].into());
+    h.run();
+    let before = bytes(&h);
+    h.get_by_label("辅助").click();
+    h.run();
+    for label in ["编辑", "对齐与分布", "网格", "吸附"] {
+        assert!(h.query_by_label(label).is_some(), "missing {label}");
+    }
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.get_by_label("画布尺寸").click();
+    h.run();
+    h.get_by_label("画布宽度").set_value_accesskit(976.);
+    h.run();
+    h.get_by_label("画布高度").set_value_accesskit(680.);
+    h.run();
+    assert_eq!(view::Configuration::read(&h.ctx).screen, [976, 680]);
+    h.get_by_label("1280 × 720").click();
+    h.run();
+    assert_eq!(view::Configuration::read(&h.ctx).screen, [1280, 720]);
+    assert_eq!(bytes(&h), before);
+    finish(h);
+}
+
+#[test]
+fn shift_drag_with_alt_bypasses_snap_and_keeps_a_single_history_entry() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.run();
+    select(&mut h, "Card");
+    let before = bytes(&h);
+    let mut view = view::Configuration::read(&h.ctx);
+    view.snap = true;
+    view.publish(&h.ctx).unwrap();
+    h.run();
+    let screen = view::PaintedCanvas::read(&h.ctx).unwrap().screen;
+    let start =
+        response_rect(&h, egui::Id::unique(("map-interface-preview-part", 0usize))).center();
+    let end = start + egui::vec2(10., 21.) * (screen.width() / 800.);
+    h.hover_at(start);
+    h.run();
+    pointer(&mut h, start, true);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    h.event(egui::Event::PointerMoved(end));
+    h.step();
+    assert_eq!((draft_number(&h, "X"), draft_number(&h, "Y")), (80, 88));
+    h.event(egui::Event::ModifiersChanged(
+        egui::Modifiers::SHIFT | egui::Modifiers::ALT,
+    ));
+    h.step();
+    assert_eq!((draft_number(&h, "X"), draft_number(&h, "Y")), (80, 85));
+    assert_eq!(bytes(&h), before);
+    h.step();
+    save_capture(&mut h, "workspace-drag-1280x800");
+    pointer(&mut h, end, false);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run();
+    assert_eq!(doc(&h).ini_text("VeraUI.Card", "X"), "80");
+    assert_eq!(doc(&h).ini_text("VeraUI.Card", "Y"), "85");
+    toolbar(&mut h, "撤销");
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    finish(h);
+}
+
+#[test]
 fn property_panels_keep_content_reachable_and_do_not_mutate_on_inspection() {
     let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
     let mut h = workspace(true);
@@ -227,6 +339,145 @@ fn inspector_alignment_and_clipboard_share_native_history_and_preserve_unknown_f
     finish(h);
 }
 
+fn painted_text(h: &WorkspaceHarness, text: &str) -> bool {
+    h.output().shapes.iter().any(|shape| {
+        matches!(
+            &shape.shape, egui::Shape::Text(t) if t.galley.text() == text
+        )
+    })
+}
+
+#[test]
+fn preview_fits_and_restores_the_design_resolution_zoom_pan_and_selection() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.run();
+    select(&mut h, "Card");
+    let before = bytes(&h);
+    let mut design = view::Configuration::read(&h.ctx);
+    design.zoom = 2.5;
+    design.pan_points = [42., -77.];
+    design.publish(&h.ctx).unwrap();
+    h.run();
+    h.get_by_label("预览").click();
+    h.run();
+    let preview = view::PaintedCanvas::read(&h.ctx).unwrap();
+    assert!(preview.configuration.preview_only);
+    assert_eq!(preview.configuration.zoom, 1.);
+    assert_eq!(preview.configuration.pan_points, [0., 0.]);
+    assert!(preview.visible.contains_rect(preview.screen));
+    h.get_by_label("画布尺寸").click();
+    h.run();
+    h.get_by_label("1280 × 720").click();
+    h.run();
+    assert_eq!(view::Configuration::read(&h.ctx).screen, [1280, 720]);
+    h.get_by_label("设计").click();
+    h.run();
+    assert_eq!(view::Configuration::read(&h.ctx), design);
+    assert_eq!(selected(&h), ["Card"]);
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    finish(h);
+}
+
+#[test]
+fn alt_hover_measures_component_gap_and_artboard_margins_without_edits() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.run();
+    select(&mut h, "Card");
+    let before = bytes(&h);
+    let screen = view::PaintedCanvas::read(&h.ctx).unwrap().screen;
+    let summary = screen.min + egui::vec2(140., 170.) * (screen.width() / 800.);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::ALT));
+    h.hover_at(summary);
+    h.run();
+    assert!(painted_text(&h, "32 px"));
+    save_capture(&mut h, "workspace-gap-1280x800");
+    h.hover_at(screen.max - egui::vec2(48., 48.));
+    h.run();
+    for margin in ["80 px", "64 px", "560 px", "472 px"] {
+        assert!(painted_text(&h, margin), "missing {margin}");
+    }
+    save_capture(&mut h, "workspace-margins-1280x800");
+    let mut zoomed = view::Configuration::read(&h.ctx);
+    zoomed.zoom = 1.3;
+    zoomed.publish(&h.ctx).unwrap();
+    h.run();
+    let screen = view::PaintedCanvas::read(&h.ctx).unwrap().screen;
+    h.hover_at(screen.min + egui::vec2(140., 170.) * (screen.width() / 800.));
+    h.run();
+    assert!(painted_text(&h, "32 px"));
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run();
+    assert!(!painted_text(&h, "32 px"));
+    assert_eq!(selected(&h), ["Card"]);
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    finish(h);
+}
+
+fn drag_palette(h: &mut WorkspaceHarness, label: &str, target: egui::Pos2) {
+    let before = bytes(h);
+    let source = h.get_by_label(label).rect().center();
+    h.event(egui::Event::PointerMoved(source));
+    h.step();
+    pointer(h, source, true);
+    for pos in [source + egui::vec2(12., 0.), target, target] {
+        h.event(egui::Event::PointerMoved(pos));
+        h.step();
+        assert_eq!(bytes(h), before);
+    }
+}
+
+#[test]
+fn palette_drop_into_group_appends_one_child_and_rejects_leaf_targets() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.run();
+    let before = bytes(&h);
+    let leaf = tree_rect(&h, "Card").center();
+    drag_palette(&mut h, "插入文本", leaf);
+    pointer(&mut h, leaf, false);
+    h.run();
+    assert_eq!(bytes(&h), before);
+    let group = tree_rect(&h, "Metrics").center();
+    drag_palette(&mut h, "插入行容器", group);
+    pointer(&mut h, group, false);
+    h.run();
+    assert_eq!(bytes(&h), before);
+    drag_palette(&mut h, "插入文本", group);
+    pointer(&mut h, group, false);
+    h.run();
+    assert_eq!(doc(&h).ini_text("VeraUI", "Parts"), "Card,Summary,Metrics");
+    assert_eq!(
+        doc(&h).ini_text("VeraUI.Metrics", "Parts"),
+        "Badge,Progress,Entries,QuickAction,Counter,Part1"
+    );
+    assert_eq!(selected(&h), ["Part1"]);
+    toolbar(&mut h, "撤销");
+    assert_eq!(bytes(&h), before);
+    assert_eq!(doc(&h).undo_name(), None);
+    finish(h);
+}
+
+#[test]
+fn palette_edge_preview_matches_the_final_clamped_position() {
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(true);
+    h.run();
+    let target = view::PaintedCanvas::read(&h.ctx).unwrap().screen.max - egui::vec2(2., 2.);
+    drag_palette(&mut h, "插入文本", target);
+    assert!(painted_text(&h, "文本   764, 588"));
+    assert!(painted_text(&h, "764, 588 px"));
+    save_capture(&mut h, "workspace-drop-1280x800");
+    pointer(&mut h, target, false);
+    h.run();
+    assert_eq!(doc(&h).ini_text("VeraUI.Part1", "X"), "764");
+    assert_eq!(doc(&h).ini_text("VeraUI.Part1", "Y"), "588");
+    finish(h);
+}
+
 #[test]
 fn palette_drag_inserts_at_canvas_coordinates_only_on_release_and_undoes_once() {
     let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
@@ -236,15 +487,7 @@ fn palette_drag_inserts_at_canvas_coordinates_only_on_release_and_undoes_once() 
     let painted = view::PaintedCanvas::read(&h.ctx).unwrap();
     let scale = painted.screen.width() / painted.configuration.screen[0] as f32;
     let target = painted.screen.min + egui::vec2(280., 420.) * scale;
-    let source = h.get_by_label("插入文本").rect().center();
-    h.event(egui::Event::PointerMoved(source));
-    h.step();
-    pointer(&mut h, source, true);
-    for pos in [source + egui::vec2(12., 0.), target, target] {
-        h.event(egui::Event::PointerMoved(pos));
-        h.step();
-        assert_eq!(bytes(&h), before);
-    }
+    drag_palette(&mut h, "插入文本", target);
     pointer(&mut h, target, false);
     h.run();
     assert_eq!(doc(&h).ini_text("VeraUI.Part1", "Type"), "Text");

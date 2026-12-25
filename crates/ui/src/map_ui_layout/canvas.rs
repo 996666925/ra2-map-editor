@@ -3,7 +3,6 @@ use super::*;
 
 pub(super) const CUSTOM_SIZE_ID: &str = "map-interface-custom-screen-size";
 const LAST_SCALE_ID: &str = "map-interface-canvas-scale";
-const LAST_FIT_ID: &str = "map-interface-canvas-fit";
 pub(super) const PREVIEW_ONLY_ID: &str = "map-interface-preview-only";
 pub(super) const PRESETS: &[(f32, f32, &str)] = &[
     (800., 600., "800 × 600"),
@@ -25,10 +24,11 @@ pub(super) fn screen_size(ctx: &egui::Context) -> egui::Vec2 {
     }
 }
 
-fn toolbar_row(ui: &mut egui::Ui, id: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
-    ui.push_id(id, |ui| {
-        ui.horizontal_wrapped(add_contents);
-    });
+pub(super) const FOCUS_SELECTION: &str = "map-interface-focus-selection";
+
+pub(super) fn request_focus(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(FOCUS_SELECTION), true));
+    ctx.request_repaint();
 }
 
 pub(super) fn show(
@@ -38,212 +38,27 @@ pub(super) fn show(
 ) {
     let ctx = ui.ctx().clone();
     let art = PreviewArt::read(&ctx, draft, resources);
-    let initial = view::Configuration::read(&ctx);
-    let mut zoom = initial.zoom;
-    let mut pan = egui::vec2(initial.pan_points[0], initial.pan_points[1]);
-    let mut preview_only = initial.preview_only;
-    let mut grid = initial.grid;
-    let mut snap = initial.snap;
-    let mut grid_step = [4, 8, 16]
-        .iter()
-        .position(|v| *v == initial.grid_step)
-        .unwrap_or(1);
-    let mut fit_view = false;
-    let old_size = screen_size(&ctx);
-    egui::Frame::new()
-        .fill(crate::ui_theme::PANEL)
-        .inner_margin(egui::Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            let compact = ui.available_width() < 865.;
-            let narrow = ui.available_width() < 540.;
-            ui.spacing_mut().item_spacing.x = 4.;
-            ui.spacing_mut().button_padding = egui::vec2(if compact { 5. } else { 8. }, 4.);
-            ui.spacing_mut().interact_size = egui::vec2(26., 28.);
-            toolbar_row(ui, "interface-artboard-toolbar", |ui| {
-                ui.add_enabled_ui(!preview_only, |ui| {
-                    ui.menu_button(tr!(layout.edit_selection), |ui| {
-                        editing::menu(ui, draft, &art);
-                    });
-                    ui.menu_button(tr!(layout.insert), |ui| {
-                        if palette::components(ui, draft, None) {
-                            ui.close();
-                        }
-                        ui.separator();
-                        palette::templates(ui, draft);
-                    });
-                    ui.menu_button(tr!(layout.arrange_selection), |ui| {
-                        editing::arrange_controls(ui, draft, &art);
-                    });
-                });
-                ui.separator();
-                if ui
-                    .add_sized(
-                        [48., 32.],
-                        egui::Button::selectable(!preview_only, tr!(layout.design)),
-                    )
-                    .clicked()
-                {
-                    preview_only = false;
-                }
-                if ui
-                    .add_sized(
-                        [48., 32.],
-                        egui::Button::selectable(preview_only, tr!(common.preview)),
-                    )
-                    .on_hover_text(tr!(layout.hide_editing_guides_preview_interface_layout))
-                    .clicked()
-                {
-                    preview_only = true;
-                }
-                ui.separator();
-                let mut preset = ctx
-                    .data(|data| data.get_temp::<usize>(egui::Id::unique(PREVIEW_SIZE_ID)))
-                    .unwrap_or(0)
-                    .min(PRESETS.len());
-                let label = PRESETS.get(preset).map_or_else(
-                    || format!("{:.0} × {:.0}", old_size.x, old_size.y),
-                    |entry| entry.2.to_owned(),
-                );
-                egui::ComboBox::from_id_salt("map-interface-preview-resolution")
-                    .width(if narrow { 98. } else { 110. })
-                    .selected_text(label)
-                    .show_ui(ui, |ui| {
-                        for (index, &(_, _, name)) in PRESETS.iter().enumerate() {
-                            ui.selectable_value(&mut preset, index, name);
-                        }
-                        ui.separator();
-                        ui.selectable_value(&mut preset, PRESETS.len(), tr!(layout.custom_size));
-                        if preset == PRESETS.len() {
-                            let mut size = screen_size(&ctx);
-                            ui.horizontal(|ui| {
-                                ui.label(tr!(layout.width));
-                                ui.add(
-                                    egui::DragValue::new(&mut size.x)
-                                        .range(320.0..=7680.0)
-                                        .speed(1.0),
-                                )
-                                .accessible_name(tr!(layout.artboard_width));
-                                ui.label(tr!(layout.height));
-                                ui.add(
-                                    egui::DragValue::new(&mut size.y)
-                                        .range(200.0..=4320.0)
-                                        .speed(1.0),
-                                )
-                                .accessible_name(tr!(layout.artboard_height));
-                            });
-                            ctx.data_mut(|data| {
-                                data.insert_temp(egui::Id::unique(CUSTOM_SIZE_ID), size)
-                            });
-                        }
-                    })
-                    .response
-                    .accessible_name(tr!(layout.artboard_size));
-                ctx.data_mut(|data| data.insert_temp(egui::Id::unique(PREVIEW_SIZE_ID), preset));
-                if ui
-                    .add_sized([66., 32.], egui::Button::new(tr!(layout.fit)))
-                    .on_hover_text(tr!(layout.fit_window_home))
-                    .clicked()
-                {
-                    fit_view = true;
-                }
-                ui.separator();
-                let actual_scale = ctx
-                    .data(|data| data.get_temp::<f32>(egui::Id::unique(LAST_SCALE_ID)))
-                    .unwrap_or(1.);
-                let fit_scale = ctx
-                    .data(|data| data.get_temp::<f32>(egui::Id::unique(LAST_FIT_ID)))
-                    .unwrap_or(1.);
-                if !narrow
-                    && ui
-                        .add_sized(
-                            [32., 32.],
-                            egui::Button::new(egui::RichText::new("−").size(18.)),
-                        )
-                        .accessible_name(tr!(layout.zoom_out))
-                        .on_hover_text(tr!(layout.zoom_out))
-                        .clicked()
-                {
-                    zoom = (zoom / 1.25).max(0.1);
-                }
-                egui::ComboBox::from_id_salt("map-interface-preview-zoom")
-                    .width(76.)
-                    .selected_text(format!("{:.0}%", actual_scale * 100.))
-                    .show_ui(ui, |ui| {
-                        for percent in [25, 50, 75, 100, 150, 200, 300] {
-                            if ui
-                                .selectable_label(
-                                    (actual_scale * 100. - percent as f32).abs() < 0.5,
-                                    format!("{percent}%"),
-                                )
-                                .clicked()
-                            {
-                                zoom =
-                                    (percent as f32 / 100. / fit_scale.max(0.01)).clamp(0.1, 16.);
-                            }
-                        }
-                    })
-                    .response
-                    .accessible_name(tr!(layout.artboard_zoom));
-                if !narrow
-                    && ui
-                        .add_sized(
-                            [32., 32.],
-                            egui::Button::new(egui::RichText::new("+").size(18.)),
-                        )
-                        .accessible_name(tr!(layout.zoom))
-                        .on_hover_text(tr!(layout.zoom))
-                        .clicked()
-                {
-                    zoom = (zoom * 1.25).min(16.);
-                }
-                let mut guides = |ui: &mut egui::Ui| {
-                    if ui
-                        .add_sized([48., 32.], egui::Button::selectable(grid, tr!(layout.grid)))
-                        .clicked()
-                    {
-                        grid = !grid;
-                    }
-                    if ui
-                        .add_sized([48., 32.], egui::Button::selectable(snap, tr!(layout.snap)))
-                        .clicked()
-                    {
-                        snap = !snap;
-                    }
-                    egui::ComboBox::from_id_salt("map-interface-grid-step")
-                        .width(72.)
-                        .selected_text(["4 px", "8 px", "16 px"][grid_step])
-                        .show_ui(ui, |ui| {
-                            for (index, label) in ["4 px", "8 px", "16 px"].into_iter().enumerate()
-                            {
-                                ui.selectable_value(&mut grid_step, index, label);
-                            }
-                        })
-                        .response
-                        .accessible_name(tr!(layout.grid_spacing));
-                };
-                if compact {
-                    ui.menu_button(tr!(layout.guides), &mut guides);
-                } else {
-                    ui.separator();
-                    guides(ui);
-                }
-            });
-        });
-    editing::message(ui);
-    let size = screen_size(&ctx);
-    if size != old_size {
-        fit_view = true;
+    let mut view = view::Configuration::read(&ctx);
+    let old_screen = view.screen;
+    let was_preview = view.preview_only;
+    canvas_tools::toolbar(ui, draft, &art, &mut view);
+    let mut zoom = view.zoom;
+    let mut pan = egui::vec2(view.pan_points[0], view.pan_points[1]);
+    let preview_only = view.preview_only;
+    let size = egui::vec2(view.screen[0] as f32, view.screen[1] as f32);
+    let mut fit_view = view.screen != old_screen && was_preview == preview_only;
+    if !preview_only {
+        editing::message(ui);
     }
 
     let available = ui.available_size().max(egui::vec2(1., 1.));
-    let footer_height =
-        (ui.spacing().interact_size.y + 6. + ui.spacing().item_spacing.y).min(available.y);
+    let footer_height = (24. + 6. + ui.spacing().item_spacing.y).min(available.y);
     let (area, response) = ui.allocate_exact_size(
         egui::vec2(available.x, (available.y - footer_height).max(1.)),
         egui::Sense::click_and_drag(),
     );
     let painter = ui.painter_at(area);
-    painter.rect_filled(area, 0., egui::Color32::from_rgb(17, 21, 27));
+    painter.rect_filled(area, 0., crate::ui_theme::BACKGROUND);
     let bounds = egui::Rect::from_min_max(
         area.min + egui::vec2(36., 30.),
         area.max - egui::vec2(18., 18.),
@@ -254,9 +69,17 @@ pub(super) fn show(
     let pointer_over_canvas = ui
         .input(|input| input.pointer.hover_pos())
         .is_some_and(|pointer| area.contains(pointer));
-    if pointer_over_canvas
+    let can_navigate = ui.is_enabled()
         && !ctx.text_edit_focused()
+        && !egui::Popup::is_any_open(&ctx)
         && !super::modal_open(&ctx)
+        && !ctx.input(|input| input.pointer.any_down());
+    let focus = ctx
+        .data_mut(|data| data.remove_temp::<bool>(egui::Id::unique(FOCUS_SELECTION)))
+        .unwrap_or(false)
+        || (can_navigate
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::Num2)));
+    if can_navigate
         && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Home))
     {
         fit_view = true;
@@ -265,7 +88,19 @@ pub(super) fn show(
         zoom = 1.;
         pan = egui::Vec2::ZERO;
     }
-    if pointer_over_canvas && !super::modal_open(&ctx) {
+    if focus && let Some(selection) = selection_rect(&ctx, draft, &art, size) {
+        // Leave some surrounding context and avoid blowing up small text to fill the viewport.
+        let extent = selection.size().max(egui::Vec2::splat(1.));
+        let scale = (bounds.width() / extent.x).min(bounds.height() / extent.y) * 0.72;
+        zoom = (scale.min(4.) / fit_scale).clamp(0.1, 16.);
+        pan = (size * 0.5 - selection.center().to_vec2()) * (fit_scale * zoom);
+        pan = clamp_preview_pan(pan, bounds, size.x, size.y, fit_scale, zoom);
+    }
+    if pointer_over_canvas
+        && ui.is_enabled()
+        && !super::modal_open(&ctx)
+        && !egui::Popup::is_any_open(&ctx)
+    {
         let (wheel, pointer) = ui.input(|input| {
             let wheel = input
                 .events
@@ -305,22 +140,10 @@ pub(super) fn show(
     let requested_pan = pan;
     pan = clamp_preview_pan(pan, bounds, size.x, size.y, fit_scale, zoom);
     let scale = fit_scale * zoom;
-    if ctx
-        .data(|data| data.get_temp::<f32>(egui::Id::unique(LAST_SCALE_ID)))
-        .is_some_and(|previous| (previous - scale).abs() > 0.0001)
-    {
-        // The toolbar paints before canvas layout computes the current fit.
-        // Refresh once after a resize so it reports the scale now on screen.
-        ctx.request_repaint();
-    }
     view::Configuration {
-        screen: [size.x as u32, size.y as u32],
         zoom,
         pan_points: [requested_pan.x, requested_pan.y],
-        preview_only,
-        grid,
-        snap,
-        grid_step: [4, 8, 16][grid_step],
+        ..view
     }
     .publish(&ctx)
     .expect("GUI view controls are bounded");
@@ -328,7 +151,6 @@ pub(super) fn show(
         data.insert_temp(egui::Id::unique(PREVIEW_PAN_ID), pan);
         data.insert_temp(egui::Id::unique("map-interface-last-actual-pan"), pan);
         data.insert_temp(egui::Id::unique(LAST_SCALE_ID), scale);
-        data.insert_temp(egui::Id::unique(LAST_FIT_ID), fit_scale);
     });
     let screen = egui::Rect::from_center_size(bounds.center() + pan, size * scale);
     painter.rect_filled(
@@ -337,8 +159,8 @@ pub(super) fn show(
         egui::Color32::from_black_alpha(90),
     );
     painter.rect_filled(screen, 0., egui::Color32::from_rgb(31, 38, 46));
-    let grid_step_px = [4., 8., 16.][grid_step];
-    if grid && !preview_only {
+    let grid_step_px = view.grid_step as f32;
+    if view.grid && !preview_only {
         paint_grid(&painter, screen, area, scale, grid_step_px);
     }
     painter.rect_stroke(
@@ -347,9 +169,13 @@ pub(super) fn show(
         egui::Stroke::new(1., crate::ui_theme::BORDER),
         egui::StrokeKind::Inside,
     );
-    if !preview_only {
-        paint_rulers(&painter, area, screen, size, scale);
-    }
+    let viewport = if preview_only {
+        area
+    } else {
+        egui::Rect::from_min_max(area.min + egui::vec2(26., 20.), area.max)
+    };
+    let visible = viewport.intersect(ui.clip_rect()).intersect(screen);
+    let content = painter.with_clip_rect(visible);
     // Positioned canvas overlays must not advance the parent cursor: the
     // artboard allocation already reserves the space above the status strip.
     let mut canvas_ui = ui.new_child(
@@ -358,7 +184,7 @@ pub(super) fn show(
             .max_rect(area)
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
-    canvas_ui.set_clip_rect(area.intersect(screen));
+    canvas_ui.set_clip_rect(visible);
     if !preview_only && !space_pan && editing::accept_shortcuts(ui) {
         if let Some(command) = editing::shortcut(&ctx) {
             editing::run(&ctx, draft, command, &art);
@@ -367,9 +193,11 @@ pub(super) fn show(
             nudge_selection(ui, draft, grid_step_px);
         }
     }
-    if !preview_only && canvas_ui.is_enabled() && !super::modal_open(&ctx) {
-        palette::canvas_drop(&canvas_ui, draft, screen, scale);
-    }
+    let drop_preview = if !preview_only && canvas_ui.is_enabled() && !super::modal_open(&ctx) {
+        palette::canvas_drop(&canvas_ui, draft, screen, scale)
+    } else {
+        None
+    };
     let mut selected = selected_part(&ctx).filter(|index| *index < draft.parts.len());
     if response.clicked()
         && !space_pan
@@ -380,8 +208,8 @@ pub(super) fn show(
         set_selected_part(&ctx, None);
         selected = None;
     }
-    if draft.roots.is_empty() && !preview_only {
-        empty_artboard(&mut canvas_ui, screen.intersect(area), draft);
+    if draft.roots.is_empty() && !preview_only && drop_preview.is_none() {
+        empty_artboard(&mut canvas_ui, visible, draft);
         selected = selected_part(&ctx);
     }
     let mut draw_selected = if preview_only { None } else { selected };
@@ -393,37 +221,68 @@ pub(super) fn show(
         }
         for root in roots {
             if let Some(index) = find_part_index(draft, &root) {
-                PreviewRenderer::new(&painter, screen, scale, &art, &mut draw_selected)
+                PreviewRenderer::new(&content, screen, scale, &art, &mut draw_selected)
                     .paint_part(ui, draft, index, None, 0);
             }
         }
     });
     if !preview_only {
+        paint_rulers(&painter, area, screen, size, scale);
         selected = draw_selected;
     }
     if selected != selected_part(&ctx) {
         set_selected_part(&ctx, selected);
     }
-    if !preview_only && !space_pan {
-        marquee(ui, draft, &art, &response, screen, scale, &painter);
-        selected = selected_part(&ctx);
-        let selection = editing::indices(&ctx, draft);
-        if selection.len() > 1 {
-            let mut bounds = egui::Rect::NOTHING;
-            for index in editing::top_level(draft, &selection) {
-                if let Ok(rect) = art.component_rect(draft, index, size) {
-                    bounds = bounds.union(egui::Rect::from_min_size(
-                        screen.min + rect.min.to_vec2() * scale,
-                        rect.size() * scale,
-                    ));
+    let coordinates = drop_preview
+        .as_ref()
+        .map(|preview| preview.position)
+        .or_else(|| {
+            ctx.pointer_hover_pos()
+                .filter(|p| visible.contains(*p))
+                .map(|p| (p - screen.min) / scale)
+        });
+    if let Some(preview) = drop_preview {
+        preview.paint(&content);
+    } else if !preview_only && !space_pan {
+        marquee(ui, draft, &art, &response, screen, scale, &content);
+        if let Some(rect) = selection_rect(&ctx, draft, &art, size) {
+            let bounds = egui::Rect::from_min_size(
+                screen.min + rect.min.to_vec2() * scale,
+                rect.size() * scale,
+            );
+            let selection = editing::indices(&ctx, draft);
+            if selection.len() > 1 {
+                content.rect_stroke(
+                    bounds.expand(3.),
+                    0.,
+                    egui::Stroke::new(1., crate::ui_theme::ACCENT),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            if renderer::preview_gesture_active(&ctx) {
+                alignment_guides(&content, draft, &art, rect, screen, scale, &selection);
+            }
+            if bounds.intersects(visible) {
+                let has_grip = selection
+                    .iter()
+                    .any(|&index| !draft.parts[index].children.is_empty());
+                let measuring = can_navigate
+                    && ctx.input(|i| i.modifiers.alt)
+                    && canvas_ui.rect_contains_pointer(visible);
+                paint_measurements(&painter, area, bounds, rect.size(), has_grip, measuring);
+                if measuring {
+                    let target = ctx
+                        .interaction_snapshot(|state| {
+                            (0..draft.parts.len()).rev().find(|i| {
+                                !selection.contains(i)
+                                    && state.hovered.contains(&renderer::part_id(*i))
+                            })
+                        })
+                        .and_then(|i| art.component_rect(draft, i, size).ok())
+                        .unwrap_or_else(|| egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+                    measure::distances(&content, screen.min, scale, rect, target);
                 }
             }
-            painter.with_clip_rect(screen.intersect(area)).rect_stroke(
-                bounds.expand(3.),
-                0.,
-                egui::Stroke::new(1., crate::ui_theme::ACCENT),
-                egui::StrokeKind::Outside,
-            );
         }
     }
     if !preview_only {
@@ -467,7 +326,7 @@ pub(super) fn show(
         frame: ctx.cumulative_frame_nr(),
         viewport: ctx.viewport_id(),
         layer: ui.layer_id(),
-        visible: area.intersect(ui.clip_rect()).intersect(screen),
+        visible,
         screen,
         pixels_per_point: ctx.pixels_per_point(),
         configuration: view::Configuration::read(&ctx),
@@ -478,56 +337,116 @@ pub(super) fn show(
         art_unavailable,
     }
     .publish(&ctx);
-    egui::Frame::new()
-        .fill(crate::ui_theme::PANEL)
-        .inner_margin(egui::Margin::symmetric(10, 3))
-        .show(ui, |ui| {
-            toolbar_row(ui, "interface-artboard-status", |ui| {
-                ui.label(
-                    egui::RichText::new(format!("{:.0} × {:.0}", size.x, size.y))
-                        .monospace()
-                        .size(10.)
-                        .color(crate::ui_theme::MUTED),
-                );
-                ui.separator();
-                let count = editing::indices(&ctx, draft).len();
-                if count > 1 {
-                    ui.label(tr!(layout.selected_count, count = count));
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(tr!(layout.selection_help))
-                                .weak()
-                                .small(),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(tr!(layout.selection_help));
-                } else if let Some(index) = selected
-                    && let Some(part) = draft.parts.get(index)
-                {
-                    if let Some(parent) = part.parent.as_ref() {
-                        if ui.small_button(parent).clicked() {
-                            set_selected_part(&ctx, find_part_index(draft, parent));
-                        }
-                        ui.label("/");
-                    }
-                    ui.label(egui::RichText::new(&part.name).size(11.));
-                    let extent = art.size(draft, index, 0);
-                    ui.label(
-                        egui::RichText::new(format!("{:.0} × {:.0}", extent.x, extent.y))
-                            .monospace()
-                            .size(10.)
-                            .color(crate::ui_theme::MUTED),
-                    );
-                } else {
-                    ui.label(
-                        egui::RichText::new(tr!(layout.artboard))
-                            .size(11.)
-                            .color(crate::ui_theme::MUTED),
-                    );
-                }
-            });
-        });
+    canvas_tools::status(ui, draft, &art, coordinates, fit_scale);
+}
+
+fn selection_rect(
+    ctx: &egui::Context,
+    draft: &Draft,
+    art: &PreviewArt,
+    size: egui::Vec2,
+) -> Option<egui::Rect> {
+    editing::top_level(draft, &editing::indices(ctx, draft))
+        .into_iter()
+        .filter_map(|index| art.component_rect(draft, index, size).ok())
+        .reduce(egui::Rect::union)
+}
+
+/// Compare edges in integer game pixels. Half-pixel centers must really coincide.
+/// These guides are feedback only, never an extra rounding step in the document.
+fn alignment_guides(
+    p: &egui::Painter,
+    draft: &Draft,
+    art: &PreviewArt,
+    rect: egui::Rect,
+    screen: egui::Rect,
+    scale: f32,
+    selected: &[usize],
+) {
+    let size = (screen.size() / scale).round();
+    let mut x = [false; 3];
+    let mut y = [false; 3];
+    let axes = |r: egui::Rect| [r.min, r.center(), r.max];
+    let roots = draft
+        .parts
+        .iter()
+        .enumerate()
+        .filter(|(i, part)| part.parent.is_none() && !selected.contains(i))
+        .filter_map(|(i, _)| art.component_rect(draft, i, size).ok());
+    let points = axes(rect);
+    for other in std::iter::once(egui::Rect::from_min_size(egui::Pos2::ZERO, size)).chain(roots) {
+        for (i, point) in points.iter().enumerate() {
+            for axis in axes(other) {
+                x[i] |= point.x == axis.x;
+                y[i] |= point.y == axis.y;
+            }
+        }
+    }
+    let stroke = egui::Stroke::new(1., crate::ui_theme::GREEN);
+    for (i, point) in points.iter().enumerate() {
+        let pos = screen.min + point.to_vec2() * scale;
+        if x[i] {
+            p.vline(pos.x, p.clip_rect().y_range(), stroke);
+        }
+        if y[i] {
+            p.hline(p.clip_rect().x_range(), pos.y, stroke);
+        }
+    }
+}
+
+fn paint_measurements(
+    p: &egui::Painter,
+    area: egui::Rect,
+    bounds: egui::Rect,
+    size: egui::Vec2,
+    has_grip: bool,
+    measuring: bool,
+) {
+    use crate::ui_theme::{ACCENT, BACKGROUND};
+    use egui::{Rect, pos2, vec2};
+    let top = area.top() + 20.;
+    let left = area.left() + 26.;
+    let stroke = egui::Stroke::new(2., ACCENT);
+    if bounds.right() > left && bounds.left() < area.right() {
+        p.hline(
+            bounds.left().max(left)..=bounds.right().min(area.right()),
+            top - 1.,
+            stroke,
+        );
+    }
+    if bounds.bottom() > top && bounds.top() < area.bottom() {
+        p.vline(
+            left - 1.,
+            bounds.top().max(top)..=bounds.bottom().min(area.bottom()),
+            stroke,
+        );
+    }
+    if measuring {
+        return;
+    }
+    let text = p.layout_no_wrap(
+        format!("{:.0} × {:.0}", size.x, size.y),
+        egui::FontId::monospace(11.),
+        BACKGROUND,
+    );
+    let extent = text.size() + vec2(12., 5.);
+    let space = Rect::from_min_max(pos2(left, top), area.max).shrink(3.);
+    if space.width() < extent.x || space.height() < extent.y {
+        return;
+    }
+    let above = bounds.top() - extent.y - 9.;
+    let y = if !has_grip && above >= space.top() {
+        above
+    } else {
+        bounds.bottom() + 9.
+    };
+    if y < space.top() || y + extent.y > space.bottom() {
+        return;
+    }
+    let x = (bounds.center().x - extent.x * 0.5).clamp(space.left(), space.right() - extent.x);
+    let label = Rect::from_min_size(pos2(x, y), extent);
+    p.rect_filled(label, 3., ACCENT);
+    p.galley(label.center() - text.size() * 0.5, text, BACKGROUND);
 }
 
 fn paint_grid(
@@ -542,7 +461,7 @@ fn paint_grid(
     if spacing < 4. {
         return;
     }
-    let color = egui::Color32::from_white_alpha(10);
+    let color = egui::Color32::from_white_alpha(if spacing < 8. { 5 } else { 9 });
     let first_x = ((area.left() - screen.left()) / spacing).max(0.).floor();
     let first_y = ((area.top() - screen.top()) / spacing).max(0.).floor();
     let mut x = screen.left() + first_x * spacing;
@@ -570,7 +489,7 @@ fn paint_rulers(
     size: egui::Vec2,
     scale: f32,
 ) {
-    let background = egui::Color32::from_rgb(23, 28, 35);
+    let background = crate::ui_theme::TAB_BAR;
     painter.rect_filled(
         egui::Rect::from_min_max(area.min, egui::pos2(area.right(), area.top() + 20.)),
         0.,
@@ -581,21 +500,26 @@ fn paint_rulers(
         0.,
         background,
     );
-    let step = if scale > 1.5 {
-        50.
-    } else if scale > 0.65 {
-        100.
-    } else if scale > 0.3 {
-        200.
-    } else {
-        400.
-    };
-    let ink = egui::Color32::from_rgb(112, 126, 142);
+    // Follow the zoom level, keeping labels readable even on large custom screens.
+    let step = [5., 10., 20., 50., 100., 200., 500., 1000., 2000., 5000.]
+        .into_iter()
+        .find(|step| step * scale >= 50.)
+        .unwrap_or(10000.);
+    let ink = crate::ui_theme::MUTED;
     let font = egui::FontId::monospace(9.);
-    let mut x = 0.;
-    while x <= size.x {
+    let minor = step / 5.;
+    for tick in 0..=(size.x / minor) as usize {
+        let x = tick as f32 * minor;
         let point = screen.left() + x * scale;
         if point >= area.left() + 28. && point <= area.right() {
+            if !tick.is_multiple_of(5) {
+                painter.vline(
+                    point,
+                    area.top() + 17. ..=area.top() + 20.,
+                    egui::Stroke::new(1., crate::ui_theme::BORDER),
+                );
+                continue;
+            }
             painter.line_segment(
                 [
                     egui::pos2(point, area.top() + 14.),
@@ -611,12 +535,19 @@ fn paint_rulers(
                 ink,
             );
         }
-        x += step;
     }
-    let mut y = 0.;
-    while y <= size.y {
+    for tick in 0..=(size.y / minor) as usize {
+        let y = tick as f32 * minor;
         let point = screen.top() + y * scale;
         if point >= area.top() + 22. && point <= area.bottom() {
+            if !tick.is_multiple_of(5) {
+                painter.hline(
+                    area.left() + 23. ..=area.left() + 26.,
+                    point,
+                    egui::Stroke::new(1., crate::ui_theme::BORDER),
+                );
+                continue;
+            }
             painter.line_segment(
                 [
                     egui::pos2(area.left() + 20., point),
@@ -632,7 +563,6 @@ fn paint_rulers(
                 ink,
             );
         }
-        y += step;
     }
 }
 
@@ -739,17 +669,21 @@ fn nudge_selection(ui: &egui::Ui, draft: &mut Draft, grid_step: f32) {
 }
 
 fn empty_artboard(ui: &mut egui::Ui, screen: egui::Rect, draft: &mut Draft) {
-    if screen.width() < 165. || screen.height() < 100. {
+    if screen.width() < 165. || screen.height() < 112. {
         return;
     }
     let width = (screen.width() - 36.).min(340.);
-    let card = egui::Rect::from_center_size(screen.center(), egui::vec2(width, 146.));
+    let row = width >= 264.;
+    let height = if row { 113. } else { 143. };
+    if screen.height() < height {
+        return;
+    }
+    let card = egui::Rect::from_center_size(screen.center(), egui::vec2(width, height));
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(card)
             .layout(egui::Layout::top_down(egui::Align::Center)),
         |ui| {
-            ui.add_space(12.);
             ui.label(
                 egui::RichText::new(tr!(layout.blank_interface))
                     .size(19.)
@@ -757,20 +691,29 @@ fn empty_artboard(ui: &mut egui::Ui, screen: egui::Rect, draft: &mut Draft) {
             );
             ui.add_space(12.);
             let add_buttons = |ui: &mut egui::Ui| {
-                if width >= 280. {
-                    ui.add_space(((ui.available_width() - 254.) * 0.5).max(0.));
+                let button_size = egui::vec2(126., 30.);
+                if row {
+                    let inset =
+                        (ui.available_width() - button_size.x * 2. - ui.spacing().item_spacing.x)
+                            * 0.5;
+                    ui.add_space(inset.max(0.));
                 }
-                if ui.button(tr!(layout.add_text)).clicked() {
-                    palette::insert(ui.ctx(), draft, ComponentKind::Text, None, None);
-                }
-                if ui.button(tr!(layout.add_button)).clicked() {
-                    palette::insert(ui.ctx(), draft, ComponentKind::Button, None, None);
+                for (kind, label) in [
+                    (ComponentKind::Text, tr!(layout.add_text)),
+                    (ComponentKind::Button, tr!(layout.add_button)),
+                ] {
+                    if ui
+                        .add_sized(button_size, egui::Button::new(label))
+                        .clicked()
+                    {
+                        palette::insert(ui.ctx(), draft, kind, None, None);
+                    }
                 }
             };
-            if width < 280. {
-                ui.vertical_centered(add_buttons);
-            } else {
+            if row {
                 ui.horizontal(add_buttons);
+            } else {
+                ui.vertical_centered(add_buttons);
             }
             ui.add_space(8.);
             ui.menu_button(tr!(layout.start_layout_template), |ui| {
