@@ -3,7 +3,7 @@ use crate::{
     map::MapScene,
     placement,
     road_tools::HeightRoads,
-    terrain_tools::{self, value},
+    terrain_tools::{self, MAX_TERRAIN_LEVEL, value},
 };
 use anyhow::ensure;
 use anyhow::{Context, Result};
@@ -241,7 +241,7 @@ impl Surface<'_> {
         }
         let v = value(self.doc, self.scene, at);
         let road = paved_road(self.roads.as_ref(), self.scene, v);
-        let result = if v.level <= 12
+        let result = if v.level <= MAX_TERRAIN_LEVEL
             && self.doc.check_cell(at).is_ok()
             && (road || self.force || morphable(self.doc, self.scene, at))
             && crate::bridge_tools::height_editable_overlay(self.doc, self.scene, at)
@@ -596,7 +596,10 @@ fn plan_on_surface(
             base: target,
         });
     }
-    ensure!(target <= 12, tr!(terrain.auto_slopes_support_levels_0_12));
+    ensure!(
+        target <= MAX_TERRAIN_LEVEL,
+        tr!(terrain.target_height_between_levels_0_127)
+    );
     let ids = scene
         .palette
         .tile_ids
@@ -658,6 +661,10 @@ fn plan_on_surface(
                 .unwrap_or_else(|| surface.initial(v))
         });
         let level = *corners.iter().min().unwrap();
+        ensure!(
+            level <= MAX_TERRAIN_LEVEL,
+            tr!(terrain.levels_0_127_supported)
+        );
         let relative = corners.map(|h| h - level);
         if g.road {
             let slope = RAMPS[..=4]

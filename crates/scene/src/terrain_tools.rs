@@ -8,12 +8,14 @@ use ra2_map_i18n::{source, tr};
 use std::collections::{BTreeSet, HashMap};
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 use vera20k_core::map::{
-    corner_heights::{CornerCells, CornerGrid, FinalTiles},
+    corner_heights::{CornerCells, CornerGrid, FinalTiles, LEVEL},
     lat::{LatConfig, SlopeFixupConfig, apply_load_recalc_sweeps},
     map_file::MapCell,
     playfield::size_diamond_contains,
-    rmg::phases::hills_corners::RMG_HEIGHTS,
 };
+
+/// Highest non-negative level in the game's signed cell level byte.
+pub const MAX_TERRAIN_LEVEL: u8 = 127;
 
 struct AuthoredCorners<'a> {
     size: (i32, i32),
@@ -647,8 +649,7 @@ impl HeightChange {
     }
 }
 
-/// Height editing uses the game's corner grid, with smooth levels 0..12 and
-/// raw levels 0..127. This is not FA2's editor slope algorithm.
+/// Smooth edits use the game's corner grid with the editor's full height range.
 pub fn height(
     doc: &mut MapDocument,
     scene: &MapScene,
@@ -683,8 +684,8 @@ pub fn height_with_change(
     );
     ensure!(
         match change {
-            HeightChange::Step(amount) => (1..=127).contains(&amount),
-            HeightChange::To(level) => level <= 127,
+            HeightChange::Step(amount) => (1..=MAX_TERRAIN_LEVEL).contains(&amount),
+            HeightChange::To(level) => level <= MAX_TERRAIN_LEVEL,
         },
         tr!(terrain.raise_lower_1_127_levels_set)
     );
@@ -730,7 +731,7 @@ pub fn height_with_change(
             .and_then(|s| *s)
             .map_or(0, |s| s.slope);
         grid.insert((x, y), (tile, old.level, slope));
-        if old.level > 12
+        if old.level > MAX_TERRAIN_LEVEL
             || !crate::bridge_tools::height_editable_overlay(doc, scene, [x as u16, y as u16])
         {
             protected.insert((x, y));
@@ -764,7 +765,8 @@ pub fn height_with_change(
         protected: &protected,
         morphable: &morphable,
     };
-    let mut corners = CornerGrid::build(&cells, (1, 1), span, RMG_HEIGHTS);
+    let heights = (0, i32::from(MAX_TERRAIN_LEVEL) * LEVEL);
+    let mut corners = CornerGrid::build(&cells, (1, 1), span, heights);
     for &at in selected {
         doc.check_cell(at)?;
         let (x, y) = (i32::from(at[0]), i32::from(at[1]));
@@ -775,15 +777,18 @@ pub fn height_with_change(
         if mode != TerrainMode::Flatten && goal == level {
             continue;
         }
-        ensure!(goal <= 12, tr!(terrain.auto_slopes_support_levels_0_12));
+        ensure!(
+            goal <= MAX_TERRAIN_LEVEL,
+            tr!(terrain.levels_0_127_supported)
+        );
         ensure!(
             cells.editable(x, y),
             tr!(terrain.auto_slopes_cannot_change_cells_occupied)
         );
-        for _ in 0..28 {
+        loop {
             let current = corners.current_level(&cells, x, y);
-            // Equal base height alone does not flatten an existing slope.
-            let flat = corners.pick_mask(x, y, 1) == corners.pick_mask(x, y, -1);
+            let before = corners.cell_heights(x, y);
+            let flat = before == [before[0]; 4];
             if current == i32::from(goal) && (mode != TerrainMode::Flatten || flat) {
                 break;
             }
@@ -793,11 +798,12 @@ pub fn height_with_change(
                 mask != 0 && corners.apply(direction, x, y, mask),
                 tr!(terrain.slope_cannot_extend_past_boundary_protected)
             );
+            // A move at the height bound can succeed without moving a corner.
+            ensure!(
+                corners.cell_heights(x, y) != before,
+                tr!(terrain.could_not_create_continuous_slope)
+            );
         }
-        ensure!(
-            corners.current_level(&cells, x, y) == i32::from(goal),
-            tr!(terrain.could_not_create_continuous_slope)
-        );
     }
     let finals = corners.finalize(
         &cells,
@@ -815,7 +821,11 @@ pub fn height_with_change(
         let old = value(doc, scene, at);
         let old_tile = tile_id(&translated, old);
         let tile = final_cell.slope_tile.map_or(old_tile, |(_, tile)| tile);
-        let level = final_cell.level as u8;
+        let level = u8::try_from(final_cell.level)?;
+        ensure!(
+            level <= MAX_TERRAIN_LEVEL,
+            tr!(terrain.levels_0_127_supported)
+        );
         final_levels.insert(at, level);
         if level == old.level && tile == old_tile {
             continue;

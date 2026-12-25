@@ -40,8 +40,8 @@ pub fn render(scene: &MapScene, doc: Option<&MapDocument>) -> Result<RadarImage>
         .resolved
         .as_deref()
         .with_context(|| tr!(map.no_terrain_available_map_navigation_preview))?;
-    // The editor supports heights 13/14; the engine preview's TMP colour table
-    // ends at 12. Saturate only this derived colour input, never authored heights.
+    // The engine preview's TMP colour table ends at 12. Saturate only this
+    // derived colour input, never the authored heights.
     let saturated;
     let resolved = if scene.cells.iter().any(|cell| cell.z > 12) {
         let cells = resolved

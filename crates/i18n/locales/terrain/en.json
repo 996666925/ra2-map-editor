@@ -12,7 +12,6 @@
     "area_reaches_map_edge_close_cliff": "The area reaches the map edge. Close the cliff or height boundary before raising the terrain.",
     "arrows_always_point_selected_high_side": "Arrows always point to the selected high side. Closed paths form a plateau or pit according to winding, with a 4-level difference and unchanged exterior ground.",
     "auto_slopes_cannot_change_cells_occupied": "Auto slopes cannot change cells occupied by water, roads, buildings, or overlays.",
-    "auto_slopes_support_levels_0_12": "Auto slopes support levels 0–12. Turn them off to edit up to level 127.",
     "automatically_cut_down_cliff_base_level": "Automatically cut down to the cliff base at level %{arg0}",
     "block_exit_tunnel_tunnel_redraw_delete": "This would block the exit of tunnel %{tunnel}. Redraw or delete that tunnel first.",
     "breakable_ice": "Breakable ice",

@@ -10,7 +10,6 @@
     "asset_library": "Asset library",
     "automatic_lat_repairs_edges_light_blue": "Automatic LAT repairs edges; light blue marks transition changes outside the fill area.",
     "automatic_recovery_snapshot_failed_e": "Automatic recovery snapshot failed: %{e}",
-    "automatic_slopes_support_levels_0_12": "Automatic slopes support levels 0-12. Turn off automatic slopes before picking this height.",
     "automatic_terrain_transitions_lat": "Automatic terrain transitions (LAT)",
     "automatically_connect_matching_walls": "Automatically connect matching walls",
     "axis_lock_stroke_hint": "Hold Shift to lock to a map axis; release for free placement. Works while dragging.",

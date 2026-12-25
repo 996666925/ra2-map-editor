@@ -10,7 +10,6 @@
     "asset_library": "素材库",
     "automatic_lat_repairs_edges_light_blue": "自动 LAT 会修补边缘，浅蓝色标出范围外的过渡调整。",
     "automatic_recovery_snapshot_failed_e": "自动恢复快照失败：%{e}",
-    "automatic_slopes_support_levels_0_12": "自动坡面支持 0～12 层；请先关闭自动坡面再拾取此高度。",
     "automatic_terrain_transitions_lat": "自动地表过渡（LAT）",
     "automatically_connect_matching_walls": "自动连接同类墙体",
     "axis_lock_stroke_hint": "按住 Shift 锁定地图轴向；松开恢复自由连刷，拖动中也可按下。",

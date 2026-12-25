@@ -2,6 +2,7 @@
 use super::*;
 use anyhow::ensure;
 use ra2_map_mcp::contracts::{MapDisplayOption, MapViewMode, MapViewOperation};
+use ra2_map_scene::terrain_tools::MAX_TERRAIN_LEVEL;
 use serde_json::{Value, json};
 #[cfg(test)]
 mod quick_actions_tests;
@@ -805,7 +806,7 @@ impl MapView {
                 "terrain":self.scene.as_ref().and_then(|scene|scene.brushes.get(state.brush).map(|b|json!({"tile_id":b.key.tile_id,"variant":b.key.variant,"subtile":b.key.sub_tile}))),
                 "subtiles":state.subtiles,"houses":self.scene.as_ref().map(|scene|self.editor.placement_houses(scene))},
             "terrain_modes":ra2_map_scene::terrain_tools::TerrainMode::ALL.map(crate::editing::Editor::terrain_mode_identity),
-            "tool_parameter_limits":{"brush_size":[1,50],"height":[0,127],"smooth_height":[0,12],"overlay_frame_max":self.scene.as_ref().map(|scene|self.editor.tool_overlay_frame_max(scene,self.editor.tool)),"ice_available":self.scene.as_ref().is_some_and(|scene|scene.palette.bundled_ice_sets.is_some())},
+            "tool_parameter_limits":{"brush_size":[1,50],"height":[0,MAX_TERRAIN_LEVEL],"smooth_height":[0,MAX_TERRAIN_LEVEL],"overlay_frame_max":self.scene.as_ref().map(|scene|self.editor.tool_overlay_frame_max(scene,self.editor.tool)),"ice_available":self.scene.as_ref().is_some_and(|scene|scene.palette.bundled_ice_sets.is_some())},
             "tools":["select","region","paste","region_move","clone","terrain","ore","gems","overlay","erase","place","move","waypoint","pick","tunnel"],
             "selection":{"cells":state.selection,"object_id":state.selected.map(|id|id.to_string())},
             "selection_limits":{"polygon_vertices":[3,256],"polygon_bounding_cells":65536,"polygon_axis_span_max":ra2_map_scene::cliff_tools::MAX_DRAG_COORD,"expanded_cells":65536,"expand_steps":[1,32],"neighborhoods":["edge","edge_and_corner"],"filter_rectangle_cells":65536,"filter_coordinates":"object_anchors","filters":["section","type_id","owner"]},
@@ -1684,6 +1685,10 @@ mod tests {
         assert_eq!(p.fill_brush_size, Some(13));
         assert_eq!(p.height_target, Some(90));
         let before = view.agent_view_state();
+        assert_eq!(
+            before["tool_parameter_limits"]["smooth_height"],
+            json!([0, 127])
+        );
         assert!(
             view.agent_view_edit(&[
                 TerrainMode {
@@ -1693,6 +1698,7 @@ mod tests {
                     parameters: Parameters {
                         smooth_heights: Some(true),
                         height_absolute: Some(true),
+                        height_target: Some(128),
                         ..Default::default()
                     }
                 }
@@ -1753,7 +1759,7 @@ mod tests {
             },
             ToolParameters {
                 parameters: Parameters {
-                    smooth_heights: Some(false),
+                    smooth_heights: Some(true),
                     height_absolute: Some(true),
                     ..Default::default()
                 },

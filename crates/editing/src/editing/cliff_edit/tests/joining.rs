@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn smooth_raise_crosses_level_12_and_flatten_can_pick_the_result() {
+    let (mut e, ctx, root) = editor();
+    let scene = scene_at_level(12);
+    e.attach(&scene);
+    e.activate_terrain_mode(TerrainMode::Raise);
+    e.smooth_heights = true;
+    e.height_absolute = true;
+    e.height_target = 16;
+    let _ = crate::test_support::run_ui(&ctx, Default::default(), |ui| e.tool_options(ui, &scene));
+    assert_eq!(e.height_target, 16);
+    let at = [36, 36];
+    e.pointer(&scene, Some(at), true, true, false, None);
+    let plan = e.raise_lower_plan(&scene, None).unwrap();
+    assert_eq!(plan.edits[&at].level, 16);
+    assert_eq!(plan.edits[&[37, 36]].level, 15);
+    e.pointer(&scene, None, false, false, true, None);
+    assert_eq!(e.document().unwrap().terrain(at), Some(plan.edits[&at]));
+    e.activate_terrain_mode(TerrainMode::Flatten);
+    e.gesture.picking_height = true;
+    e.pointer(&scene, Some(at), true, true, false, None);
+    e.pointer(&scene, Some(at), false, false, true, None);
+    let _ = crate::test_support::run_ui(&ctx, Default::default(), |ui| e.tool_options(ui, &scene));
+    assert_eq!(e.flatten_level, 16);
+    assert!(e.flatten_fixed && !e.gesture.picking_height);
+    e.history(false, &scene);
+    assert_eq!(e.document().unwrap().terrain(at).unwrap().level, 12);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn height_fill_picks_cliff_top_previews_then_commits_and_cancels_as_one_edit() {
     let (mut e, ctx, root) = editor();
     let scene = scene();

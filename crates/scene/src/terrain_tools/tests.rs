@@ -370,7 +370,7 @@ fn custom_height_steps_and_absolute_targets_keep_direction_and_smooth_limits() {
             TerrainMode::Raise,
             0,
             true,
-            HeightChange::To(13)
+            HeightChange::To(128)
         )
         .is_err()
     );
@@ -434,6 +434,41 @@ fn custom_height_steps_and_absolute_targets_keep_direction_and_smooth_limits() {
     .unwrap();
     assert_eq!(value(&doc, &scene, [20, 20]).level, 4);
     assert_eq!(value(&doc, &scene, [21, 20]).level, 3);
+}
+
+#[test]
+fn smooth_corner_grid_can_move_more_than_28_levels_on_high_ground() {
+    let (_, mut scene) = setup();
+    ramps(&mut scene);
+    let bytes = NewMapOptions {
+        level: 96,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let (source, _) = SourceMap::parse("high.map".into(), "fixture".into(), bytes).unwrap();
+    let mut doc = MapDocument::new(source.edit_base.unwrap());
+    let selected = BTreeSet::from([[80, 80]]);
+    height_with_change(
+        &mut doc,
+        &scene,
+        &selected,
+        TerrainMode::Raise,
+        0,
+        true,
+        HeightChange::To(127),
+    )
+    .unwrap();
+    assert_eq!(value(&doc, &scene, [80, 80]).level, 127);
+    let ramp = value(&doc, &scene, [81, 80]);
+    assert_eq!(ramp.level, 126);
+    assert!(ramp.tile >= 1200);
+    doc.commit("raise high ground");
+    let before = doc.snapshot().bytes().unwrap();
+    assert!(height(&mut doc, &scene, &selected, TerrainMode::Raise, 0, true).is_err());
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    height(&mut doc, &scene, &selected, TerrainMode::Flatten, 96, true).unwrap();
+    assert_eq!(value(&doc, &scene, [80, 80]).level, 96);
 }
 
 #[test]

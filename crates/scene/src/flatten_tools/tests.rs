@@ -6,13 +6,7 @@ use ra2_map_document::{
 };
 
 fn setup() -> (MapDocument, MapScene) {
-    let f = Fixture::with_authoring();
-    let mut i = f.install();
-    i.catalog = Catalog::load(&i.manager, &i.theater);
-    let scene = crate::map::load_scene_bytes(
-        &mut i,
-        "flatten.map",
-        "test".into(),
+    load(
         NewMapOptions {
             width: 60,
             height: 60,
@@ -21,6 +15,18 @@ fn setup() -> (MapDocument, MapScene) {
         }
         .bytes()
         .unwrap(),
+    )
+}
+
+fn load(bytes: Vec<u8>) -> (MapDocument, MapScene) {
+    let f = Fixture::with_authoring();
+    let mut i = f.install();
+    i.catalog = Catalog::load(&i.manager, &i.theater);
+    let scene = crate::map::load_scene_bytes(
+        &mut i,
+        "flatten.map",
+        "test".into(),
+        bytes,
         std::time::Instant::now(),
     )
     .unwrap();
@@ -239,9 +245,40 @@ fn smooth_flatten_can_lower_ground_and_raw_flatten_keeps_extended_height_support
     let p = plan(&doc, &scene, &selected, 4, true).unwrap();
     assert_eq!(p.edits[&[46, 46]].level, 4);
     assert!(p.edits.values().any(|v| v.level > 4 && v.level < 8));
-    assert!(plan(&doc, &scene, &selected, 127, true).is_err());
+    assert!(plan(&doc, &scene, &selected, 128, true).is_err());
     let p = plan(&doc, &scene, &selected, 127, false).unwrap();
     assert!(p.edits.values().all(|v| v.level == 127));
+}
+
+#[test]
+fn smooth_flatten_at_127_preserves_ramps_on_reload_and_can_lower_again() {
+    let (mut doc, scene) = setup();
+    let at = [46, 46];
+    let selected = BTreeSet::from([at]);
+    let p = plan(&doc, &scene, &selected, 127, true).unwrap();
+    assert_eq!(p.edits[&at].level, 127);
+    assert_eq!(p.edits[&[47, 46]].level, 126);
+    assert_eq!(p.edits[&[60, 46]].level, 113);
+    p.apply(&mut doc).unwrap();
+    doc.commit("smooth to 127");
+    let (reopened, scene) = load(doc.snapshot().bytes().unwrap());
+    let resolved = scene.resolved_terrain().unwrap();
+    assert_eq!(resolved.cell(46, 46).unwrap().level, 127);
+    let ramp = resolved.cell(47, 46).unwrap();
+    assert_eq!(ramp.level, 126);
+    assert_ne!(ramp.slope_type, 0);
+    crate::radar::terrain(&scene).unwrap();
+    for (&cell, &expected) in &p.edits {
+        assert_eq!(reopened.terrain(cell), Some(expected));
+    }
+    assert_eq!(
+        vertex_height(&reopened, &scene, at, false).unwrap(),
+        Some(127)
+    );
+    let lower = plan(&reopened, &scene, &selected, 125, true).unwrap();
+    assert_eq!(lower.edits[&at].level, 125);
+    assert!(doc.undo());
+    assert_eq!(value(&doc, &scene, at).level, 4);
 }
 
 #[test]

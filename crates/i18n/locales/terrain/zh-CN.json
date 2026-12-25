@@ -12,7 +12,6 @@
     "area_reaches_map_edge_close_cliff": "区域通向地图边缘，请先闭合悬崖或高度边界，未填高地形",
     "arrows_always_point_selected_high_side": "箭头始终指向所选高侧；闭合后按绕行方向生成高台或坑，内外相差 4 层，外侧地面保持原高。",
     "auto_slopes_cannot_change_cells_occupied": "自动坡面不能修改水面、道路、建筑或覆盖物占用的格子",
-    "auto_slopes_support_levels_0_12": "自动坡面支持 0～12 层；可关闭自动坡面编辑到 127 层",
     "automatically_cut_down_cliff_base_level": "自动削至崖脚 %{arg0} 层",
     "block_exit_tunnel_tunnel_redraw_delete": "此操作会使隧道 %{tunnel} 无法出洞，请先重绘或删除该隧道",
     "breakable_ice": "可破裂冰面",

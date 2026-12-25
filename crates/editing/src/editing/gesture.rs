@@ -312,11 +312,7 @@ impl Editor {
                     scene,
                     at,
                 ) {
-                    Ok(level)
-                        if self.terrain_mode == TerrainMode::HeightFill
-                            || !self.smooth_heights
-                            || level <= 12 =>
-                    {
+                    Ok(level) => {
                         self.flatten_level = level;
                         if self.terrain_mode == TerrainMode::Flatten {
                             self.flatten_fixed = true;
@@ -325,7 +321,6 @@ impl Editor {
                         self.status =
                             tr!(editing.picked_level_click_target_ground_hold, arg0 = level);
                     }
-                    Ok(_) => self.status = tr!(editing.automatic_slopes_support_levels_0_12).into(),
                     Err(e) => self.status = format!("{e:#}"),
                 }
             }

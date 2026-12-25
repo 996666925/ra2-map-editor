@@ -67,7 +67,7 @@ impl Editor {
             ui.add(
                 egui::Slider::new(
                     &mut self.height_target,
-                    0..=if self.smooth_heights { 12 } else { 127 },
+                    0..=terrain_tools::MAX_TERRAIN_LEVEL,
                 )
                 .text(tr!(common.target_height)),
             );
@@ -77,7 +77,7 @@ impl Editor {
             }
         } else {
             ui.add(
-                egui::Slider::new(&mut self.height_step, 1..=127)
+                egui::Slider::new(&mut self.height_step, 1..=terrain_tools::MAX_TERRAIN_LEVEL)
                     .text(tr!(editing.levels_per_stroke)),
             );
         }
@@ -649,15 +649,14 @@ impl Editor {
                 ui.small(tr!(editing.each_stroke_samples_pressed_cell_hold));
             }
         }
-        let max = if self.terrain_mode == TerrainMode::Flatten && self.smooth_heights {
-            12
-        } else {
-            127
-        };
         if ui
             .add_enabled(
                 !flatten || self.flatten_fixed,
-                egui::Slider::new(&mut self.flatten_level, 0..=max).text(tr!(common.target_height)),
+                egui::Slider::new(
+                    &mut self.flatten_level,
+                    0..=terrain_tools::MAX_TERRAIN_LEVEL,
+                )
+                .text(tr!(common.target_height)),
             )
             .changed()
         {
