@@ -240,7 +240,7 @@ pub fn tools() -> Vec<Value> {
                         "enum": ["save_map", "export_hd_preview", "import_ui_png", "export_loaded_original", "export_preview_pack"]
                     },
                     "path": {"type": "string", "description": "Destination file path (required except for import_ui_png)."},
-                    "source": {"type": "string", "description": "Source PNG path (for import_ui_png)."},
+                    "source": {"type": "string", "description": "Source image path for import_ui_png (PNG, APNG, JPEG, BMP, WebP, GIF, TIFF, ICO or PCX)."},
                     "engine": {"type": "string", "description": "VERA renderer executable path (for export_hd_preview)."},
                     "overwrite": {"type": "string", "enum": ["deny", "if_unchanged"], "default": "if_unchanged", "description": "Overwrite policy for destination path."}
                 }),

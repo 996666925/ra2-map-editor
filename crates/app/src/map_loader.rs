@@ -207,6 +207,7 @@ impl MapLoader {
             .name("map-loader".into())
             .spawn(move || {
                 let mut cached: Option<(PathBuf, Install)> = None;
+                let mut invalidation = 0;
                 let mut prewarmed = false;
                 let mut pipelines: Option<Arc<TerrainPipelines>> = None;
                 let mut previous: Option<(MapScene,crate::document::Snapshot,ra2_map_document::lighting::Profile)> = None;
@@ -338,7 +339,9 @@ impl MapLoader {
                     let mut applied_resources = None;
                     let mut decoding = None;
                     let result = (|| {
-                        let invalidation = refresh_worker.swap(0, Ordering::AcqRel);
+                        // A newer edit may cancel a scan. Only consume the refresh
+                        // once the replacement resource view has been installed.
+                        invalidation = invalidation.max(refresh_worker.swap(0, Ordering::AcqRel));
                         let mut preloaded_for_request = prewarmed
                             && cached.as_ref().is_some_and(|(path, _)| path == &directory);
                         if invalidation == 2 {
@@ -370,14 +373,12 @@ impl MapLoader {
                             preloaded_for_request = false;
                             let install = Install::open_with_resources(&directory, resources, &cancelled)?;
                             cached = Some((directory.clone(), install));
-                        } else if invalidation == 1 && cached.as_ref().is_some_and(|(_, install)| {
-                            install.map_resources() == resources.as_ref()
-                        }) {
-                            // The save button may be pressed without changing
-                            // the sidecar. Keep the current install and scene.
                         } else if invalidation == 1 || cached.as_ref().is_some_and(|(_, install)| {
                             install.map_resources() != resources.as_ref()
                         }) {
+                            // An import can add files to an existing folder without
+                            // changing the sidecar. Rebuild the map view on explicit
+                            // refresh, including its loose-file index and thumbnails.
                             let install = if reuse_base_revision {
                                 cached.as_ref().unwrap().1.reconfigure_map_resources_reusing_base_revision(resources, &cancelled)?
                             } else if invalidation == 1 {
@@ -390,6 +391,7 @@ impl MapLoader {
                             cached = Some((directory.clone(), install));
                             previous=None; previous_gpu=None;
                         }
+                        invalidation = 0;
                         timings.preloaded_install_reused = preloaded_for_request;
                         prewarmed = false;
                         timings.resources_ms = started.elapsed().as_secs_f64()*1000.;

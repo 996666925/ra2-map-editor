@@ -631,6 +631,10 @@ impl MapView {
         self.workbench.map_settings.layout_workspace_active()
     }
     pub(crate) fn layout_toolbar(&mut self, ui: &mut egui::Ui) {
+        // Drop pending imports on both refresh success and failure.
+        if !self.loading && !self.editor.refresh {
+            crate::map_ui_layout::art_import::finish_refresh(ui.ctx());
+        }
         self.workbench
             .map_settings
             .show_layout_toolbar(ui, &self.editor);

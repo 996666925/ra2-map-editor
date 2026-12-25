@@ -1,6 +1,7 @@
-//! Compile UTF-8 map UI labels to ASCII string-table references for the game.
+//! Prepare the map UI text and artwork needed by the game.
 //! Editable snapshots remain UTF-8; only isolated sessions and ZIPs use this output.
 use anyhow::{Context, Result, ensure};
+use ra2_map_assets::ui_art::{DEFAULT_ART, DEFAULT_PCX};
 use ra2_map_document::raw_ini::RawIni;
 use std::collections::BTreeMap;
 use vera20k_core::{
@@ -80,10 +81,54 @@ pub(crate) fn compile(bytes: &[u8]) -> Result<CompiledUi> {
     })
 }
 
+/// Inspect the effective map after parsing, including child parts in containers.
+pub(crate) fn uses_default_art(ini: &vera20k_core::rules::ini_parser::IniFile) -> bool {
+    ini.section_names().into_iter().any(|name| {
+        name.get(..7)
+            .is_some_and(|s| s.eq_ignore_ascii_case("VeraUI."))
+            && ini
+                .section_or_empty(name)
+                .raw_entries()
+                .any(|(key, value)| {
+                    key.eq_ignore_ascii_case("Art")
+                        && value.trim().eq_ignore_ascii_case(DEFAULT_ART)
+                })
+    })
+}
+
+pub(crate) fn include_default_art(
+    files: &mut BTreeMap<String, Vec<u8>>,
+    manager: &AssetManager,
+) -> Result<()> {
+    ensure!(
+        manager
+            .get_ref(DEFAULT_ART)
+            .is_none_or(|existing| existing == DEFAULT_PCX)
+            && files
+                .get(DEFAULT_ART)
+                .is_none_or(|existing| existing == DEFAULT_PCX),
+        "Map UI default image conflicts with an existing resource: {DEFAULT_ART}"
+    );
+    files
+        .entry(DEFAULT_ART.into())
+        .or_insert_with(|| DEFAULT_PCX.to_vec());
+    Ok(())
+}
+
 impl CompiledUi {
-    pub fn resources(&self, manager: &AssetManager) -> Result<BTreeMap<String, Vec<u8>>> {
+    pub fn resources(
+        &mut self,
+        manager: &AssetManager,
+        map: &mut vera20k_core::map::map_file::MapFile,
+        art: crate::map_ui_art::Plan,
+    ) -> Result<BTreeMap<String, Vec<u8>>> {
+        let mut files = BTreeMap::new();
+        art.apply(&mut self.bytes, map, manager, &mut files)?;
+        if uses_default_art(&map.ini) {
+            include_default_art(&mut files, manager)?;
+        }
         if self.strings.is_empty() {
-            return Ok(BTreeMap::new());
+            return Ok(files);
         }
         let active_name = CsfFile::active_csf_name();
         let package_name = package_csf_name(active_name);
@@ -94,7 +139,8 @@ impl CompiledUi {
         let original = manager
             .get_ref(source_name)
             .with_context(|| format!("Cannot compile map UI text: missing {source_name}"))?;
-        Ok([(package_name.to_owned(), self.merge_csf(original)?)].into())
+        files.insert(package_name.to_owned(), self.merge_csf(original)?);
+        Ok(files)
     }
 
     fn merge_csf(&self, original: &[u8]) -> Result<Vec<u8>> {

@@ -1,7 +1,8 @@
-//! Named SHP/PCX choices for map UI, built on the resource worker.
+//! Named SHP, PCX, PNG and WebP choices for map UI, built on the resource worker.
 //! Use the active manager for the winning source, including map overlays.
+mod palettes;
 mod preview;
-pub use preview::{ArtPreview, PreviewImage, UiArtPreviews};
+pub use preview::{ArtPreview, PreviewImage, UiArtPreviews, default_image};
 
 use std::collections::BTreeSet;
 use vera20k_core::{
@@ -9,9 +10,15 @@ use vera20k_core::{
     rules::ini_parser::IniFile,
 };
 
+/// A reserved, portable Art reference. Both editor and game packages use these exact bytes.
+pub const DEFAULT_ART: &str = "ra2ui_default.pcx";
+pub const DEFAULT_PCX: &[u8] = include_bytes!("../assets/ra2ui_default.pcx");
+
 fn image_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    (lower.ends_with(".shp") || lower.ends_with(".pcx"))
+    [".shp", ".pcx", ".png", ".webp"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
         && !name.is_empty()
         && !name
             .bytes()
@@ -95,9 +102,9 @@ pub(crate) fn choices(manager: &AssetManager) -> Vec<(String, String)> {
     ] {
         add(&mut names, &format!("{name}.shp"));
     }
-    names
-        .into_iter()
-        .filter_map(|name| {
+    names.remove(DEFAULT_ART);
+    std::iter::once((DEFAULT_ART.to_owned(), "built-in".to_owned()))
+        .chain(names.into_iter().filter_map(|name| {
             let source = manager
                 .resolve_ref_bounded(&name, 64 * 1024 * 1024)
                 .ok()
@@ -110,25 +117,29 @@ pub(crate) fn choices(manager: &AssetManager) -> Vec<(String, String)> {
                     if !name.ends_with(".shp") {
                         return None;
                     }
-                    [
-                        "sidec01md.mix",
-                        "sidec01.mix",
-                        "sidenc01.mix",
-                        "sidec02md.mix",
-                        "sidec02.mix",
-                        "sidenc02.mix",
-                    ]
-                    .into_iter()
-                    .find_map(|source| {
-                        manager
-                            .archive(source)
-                            .filter(|archive| archive.contains_id(mix_hash(&name)))
-                            .map(|_| source.to_owned())
-                    })
+                    sidebar_shape(manager, &name).map(|(source, _)| source.to_owned())
                 })?;
             Some((name, source))
-        })
+        }))
         .collect()
+}
+
+/// The same stock sidebar route for the picker and compiled map pictures.
+pub fn sidebar_shape<'a>(
+    manager: &'a AssetManager,
+    name: &str,
+) -> Option<(&'static str, &'a [u8])> {
+    let id = mix_hash(name);
+    [
+        "sidec01md.mix",
+        "sidec01.mix",
+        "sidenc01.mix",
+        "sidec02md.mix",
+        "sidec02.mix",
+        "sidenc02.mix",
+    ]
+    .into_iter()
+    .find_map(|source| Some((source, manager.archive(source)?.get_by_id(id)?)))
 }
 
 #[cfg(test)]
@@ -142,7 +153,9 @@ mod tests {
         std::fs::create_dir(fixture.0.join("ui")).unwrap();
         std::fs::write(fixture.0.join("portrait.PCX"), b"pcx").unwrap();
         std::fs::write(fixture.0.join("ui/unreachable.shp"), b"shp").unwrap();
-        std::fs::write(fixture.0.join("not-supported.png"), b"png").unwrap();
+        std::fs::write(fixture.0.join("panel.PNG"), b"png").unwrap();
+        std::fs::write(fixture.0.join("panel.webp"), b"webp").unwrap();
+        std::fs::write(fixture.0.join("not-supported.jpg"), b"jpg").unwrap();
         // A local database supplies an otherwise unknown, unreferenced MIX name.
         let entries: &[(&str, &[u8])] = &[
             (
@@ -182,9 +195,12 @@ mod tests {
         assert_eq!(
             names,
             [
+                DEFAULT_ART,
                 "declared.shp",
                 "gi.shp",
                 "mod_button.shp",
+                "panel.png",
+                "panel.webp",
                 "portrait.pcx",
                 "repair.shp"
             ]

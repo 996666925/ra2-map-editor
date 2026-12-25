@@ -29,21 +29,29 @@ pub enum ArtPreview {
     Unavailable,
 }
 
+#[derive(Clone, Copy)]
+enum ArtFormat {
+    Shp,
+    Pcx,
+    Picture(image::ImageFormat),
+}
+
 #[derive(Clone)]
 struct Source {
     bytes: SharedBytes,
-    pcx: bool,
+    format: ArtFormat,
     palette: Option<Arc<Palette>>,
+    asset_palette: Option<Arc<Palette>>,
 }
 
 #[derive(Default)]
 struct Cache {
     clock: u64,
-    entries: HashMap<String, (u64, ArtPreview)>,
+    entries: HashMap<(String, bool), (u64, ArtPreview)>,
 }
 
 struct Request {
-    name: String,
+    name: (String, bool),
     source: Source,
     ctx: egui::Context,
 }
@@ -67,31 +75,29 @@ impl Default for UiArtPreviews {
     }
 }
 
+/// Available before a map is saved or a game installation is loaded.
+pub fn default_image() -> &'static Arc<PreviewImage> {
+    static IMAGE: OnceLock<Arc<PreviewImage>> = OnceLock::new();
+    IMAGE.get_or_init(|| {
+        let pcx = PcxFile::from_bytes(super::DEFAULT_PCX).expect("valid built-in PCX");
+        let original_size = [pcx.width as usize, pcx.height as usize];
+        Arc::new(PreviewImage {
+            image: egui::ColorImage::from_rgba_unmultiplied(original_size, &pcx.to_rgba(None)),
+            original_size,
+            frames: 1,
+        })
+    })
+}
+
 impl UiArtPreviews {
     pub(crate) fn load(manager: &AssetManager, choices: &[(String, String)]) -> Self {
         let mut out = Self::default();
-        let palette = manager
-            .get_ref("sidebar.pal")
-            .and_then(|bytes| Palette::from_bytes(bytes).ok())
-            .or_else(|| {
-                [
-                    "sidec01md.mix",
-                    "sidec01.mix",
-                    "sidenc01.mix",
-                    "sidec02md.mix",
-                    "sidec02.mix",
-                    "sidenc02.mix",
-                ]
-                .into_iter()
-                .find_map(|name| {
-                    manager
-                        .archive(name)
-                        .and_then(|archive| archive.get_by_name("sidebar.pal"))
-                        .and_then(|bytes| Palette::from_bytes(bytes).ok())
-                })
-            })
-            .map(Arc::new);
+        let mut palettes = super::palettes::Palettes::new(manager);
+        let palette = palettes.sidebar();
         for (name, source) in choices {
+            if name.eq_ignore_ascii_case(super::DEFAULT_ART) {
+                continue;
+            }
             // choices() has already resolved and bounded the active loose winner.
             // Shared MIX slices retain their backing storage without copying it.
             let bytes = manager.get_shared(name).or_else(|| {
@@ -100,12 +106,24 @@ impl UiArtPreviews {
                     .and_then(|archive| archive.get_shared_by_id(mix_hash(name)))
             });
             if let Some(bytes) = bytes.filter(|bytes| bytes.len() <= MAX_BYTES) {
+                let name = name.to_ascii_lowercase();
+                let format = match name.rsplit('.').next().unwrap_or_default() {
+                    "png" => ArtFormat::Picture(image::ImageFormat::Png),
+                    "webp" => ArtFormat::Picture(image::ImageFormat::WebP),
+                    "pcx" => ArtFormat::Pcx,
+                    _ => ArtFormat::Shp,
+                };
                 out.sources.insert(
-                    name.to_ascii_lowercase(),
+                    name.clone(),
                     Source {
                         bytes,
-                        pcx: name.to_ascii_lowercase().ends_with(".pcx"),
+                        format,
                         palette: palette.clone(),
+                        asset_palette: if !matches!(format, ArtFormat::Shp) {
+                            None
+                        } else {
+                            palettes.asset(&name, source)
+                        },
                     },
                 );
             }
@@ -117,11 +135,34 @@ impl UiArtPreviews {
         self.id
     }
 
+    /// Preview the colors the engine uses for map-owned UI Art.
     pub fn request(&self, name: &str, ctx: &egui::Context) -> ArtPreview {
+        self.request_colors(name, ctx, false)
+    }
+
+    /// Preview the asset's own palette for recognition in the browser.
+    pub fn request_asset(&self, name: &str, ctx: &egui::Context) -> ArtPreview {
+        self.request_colors(name, ctx, true)
+    }
+
+    fn request_colors(&self, name: &str, ctx: &egui::Context, asset_colors: bool) -> ArtPreview {
+        if name.eq_ignore_ascii_case(super::DEFAULT_ART) {
+            return ArtPreview::Ready(default_image().clone());
+        }
         let name = name.to_ascii_lowercase();
         let Some(source) = self.sources.get(&name) else {
             return ArtPreview::Unavailable;
         };
+        // Truecolor pictures, PCX and identical palettes can share one decoded cache entry.
+        let asset_colors = asset_colors
+            && matches!(source.format, ArtFormat::Shp)
+            && source.asset_palette.as_ref().is_some_and(|asset| {
+                source
+                    .palette
+                    .as_ref()
+                    .is_none_or(|runtime| !Arc::ptr_eq(asset, runtime))
+            });
+        let name = (name, asset_colors);
         {
             let mut cache = self.cache.lock().unwrap();
             cache.clock += 1;
@@ -177,7 +218,14 @@ impl UiArtPreviews {
         };
         match worker.try_send(Request {
             name: name.clone(),
-            source: source.clone(),
+            source: Source {
+                palette: if asset_colors {
+                    source.asset_palette.clone()
+                } else {
+                    source.palette.clone()
+                },
+                ..source.clone()
+            },
             ctx: ctx.clone(),
         }) {
             Ok(()) => ArtPreview::Pending,
@@ -225,7 +273,21 @@ fn thumbnail(
 
 fn decode(source: &Source) -> Option<PreviewImage> {
     let bytes = &source.bytes;
-    if source.pcx {
+    if let ArtFormat::Picture(format) = source.format {
+        let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&bytes[..]), format);
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(4096);
+        limits.max_image_height = Some(4096);
+        limits.max_alloc = Some(MAX_BYTES as u64);
+        reader.limits(limits);
+        let image = reader.decode().ok()?.into_rgba8();
+        return thumbnail(
+            [image.width() as usize, image.height() as usize],
+            1,
+            |x, y| image.get_pixel(x as u32, y as u32).0,
+        );
+    }
+    if matches!(source.format, ArtFormat::Pcx) {
         let pcx = PcxFile::from_bytes_bounded(bytes, MAX_BYTES).ok()?;
         if pcx.width > 4096 || pcx.height > 4096 {
             return None;
@@ -271,10 +333,14 @@ mod tests {
     use super::*;
 
     fn wait(previews: &UiArtPreviews, name: &str) -> Arc<PreviewImage> {
+        wait_colors(previews, name, false)
+    }
+
+    fn wait_colors(previews: &UiArtPreviews, name: &str, asset_colors: bool) -> Arc<PreviewImage> {
         let ctx = egui::Context::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         loop {
-            match previews.request(name, &ctx) {
+            match previews.request_colors(name, &ctx, asset_colors) {
                 ArtPreview::Ready(image) => return image,
                 ArtPreview::Unavailable => panic!("missing thumbnail: {name}"),
                 ArtPreview::Pending => {
@@ -369,14 +435,127 @@ mod tests {
     }
 
     #[test]
+    fn browser_palettes_recognize_cameos_and_art_declarations_without_changing_runtime_colors() {
+        let fixture = crate::test_support::Fixture::new();
+        for (name, rgb) in [
+            ("sidebar.pal", [50, 10, 20]),
+            ("cameo.pal", [10, 50, 20]),
+            ("brand.pal", [10, 20, 50]),
+        ] {
+            let mut palette = vec![0; 768];
+            palette[3..6].copy_from_slice(&rgb);
+            std::fs::write(fixture.0.join(name), palette).unwrap();
+        }
+        for name in ["adoguico.shp", "renamed.shp", "custom.shp", "repair.shp"] {
+            std::fs::copy(fixture.0.join("gi.shp"), fixture.0.join(name)).unwrap();
+        }
+        std::fs::write(
+            fixture.0.join("artmd.ini"),
+            b"[UNIT]\nCameo=renamed\n[custom]\nPalette=brand\n",
+        )
+        .unwrap();
+        let install = fixture.install();
+        let resources = install.mission_resources();
+        for (name, rgb) in [
+            ("adoguico.shp", [40, 200, 80]),
+            ("renamed.shp", [40, 200, 80]),
+            ("custom.shp", [40, 80, 200]),
+            ("repair.shp", [200, 40, 80]),
+        ] {
+            let asset = wait_colors(&resources.ui_art, name, true);
+            assert_eq!(
+                asset.image.pixels()[9],
+                egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+                "{name}"
+            );
+            let runtime = wait(&resources.ui_art, name);
+            assert_eq!(
+                runtime.image.pixels()[9],
+                egui::Color32::from_rgb(200, 40, 80)
+            );
+            assert_eq!(asset.image.pixels()[10], egui::Color32::TRANSPARENT);
+            assert!(Arc::ptr_eq(
+                &asset,
+                &wait_colors(&resources.ui_art, name, true)
+            ));
+            assert!(Arc::ptr_eq(&runtime, &wait(&resources.ui_art, name)));
+        }
+        // A second resource generation must not retain the previous cameo palette.
+        std::fs::copy(fixture.0.join("brand.pal"), fixture.0.join("cameo.pal")).unwrap();
+        let refreshed = fixture.install().mission_resources();
+        assert_eq!(
+            wait_colors(&refreshed.ui_art, "adoguico.shp", true)
+                .image
+                .pixels()[9],
+            egui::Color32::from_rgb(40, 80, 200)
+        );
+        assert_eq!(
+            wait_colors(&resources.ui_art, "adoguico.shp", true)
+                .image
+                .pixels()[9],
+            egui::Color32::from_rgb(40, 200, 80)
+        );
+    }
+
+    #[test]
+    fn cameo_preview_falls_back_without_a_cameo_palette_and_pcx_shares_both_modes() {
+        let fixture = crate::test_support::Fixture::new();
+        std::fs::copy(fixture.0.join("gi.shp"), fixture.0.join("adoguico.shp")).unwrap();
+        std::fs::copy(fixture.0.join("isotem.pal"), fixture.0.join("sidebar.pal")).unwrap();
+        let pcx = vera20k_core::assets::pcx_file::encode_direct_rgb(1, 1, &[20, 40, 80]).unwrap();
+        std::fs::write(fixture.0.join("badge.pcx"), pcx).unwrap();
+        let resources = fixture.install().mission_resources();
+        assert_eq!(
+            wait_colors(&resources.ui_art, "ADOGUICO.SHP", true)
+                .image
+                .pixels()[9],
+            egui::Color32::from_rgb(60, 80, 100)
+        );
+        assert_eq!(
+            wait(&resources.ui_art, "adoguico.shp").image.pixels()[9],
+            egui::Color32::from_rgb(12, 20, 28)
+        );
+        assert!(Arc::ptr_eq(
+            &wait(&resources.ui_art, "badge.pcx"),
+            &wait_colors(&resources.ui_art, "badge.pcx", true)
+        ));
+    }
+
+    #[test]
+    fn native_ui_pictures_keep_partial_alpha_and_opaque_magenta_in_both_modes() {
+        use vera20k_core::assets::picture_file::{encode_frames, test_webp};
+        let fixture = crate::test_support::Fixture::new();
+        let pixels = vec![255, 0, 255, 255, 100, 200, 30, 128];
+        let png = encode_frames(2, 1, std::slice::from_ref(&pixels)).unwrap();
+        let webp = test_webp([2, 1], &[([0, 0, 2, 1], 0, pixels)]);
+        std::fs::write(fixture.0.join("icon.png"), png).unwrap();
+        std::fs::write(fixture.0.join("icon.webp"), webp).unwrap();
+        let resources = fixture.install().mission_resources();
+        for name in ["icon.png", "icon.webp"] {
+            let image = wait(&resources.ui_art, name);
+            assert_eq!(image.original_size, [2, 1]);
+            assert_eq!(
+                image.image.pixels()[0],
+                egui::Color32::from_rgb(255, 0, 255)
+            );
+            assert_eq!(image.image.pixels()[1].a(), 128);
+            assert!(Arc::ptr_eq(
+                &image,
+                &wait_colors(&resources.ui_art, name, true)
+            ));
+        }
+    }
+
+    #[test]
     fn broken_and_oversized_shapes_do_not_create_preview_or_unbounded_images() {
         let palette = Some(Arc::new(Palette::from_rgb(|_| [255; 3])));
         for bytes in [vec![], vec![0u8; 32], vec![255u8; 128]] {
             assert!(
                 decode(&Source {
                     bytes: Arc::<[u8]>::from(bytes).into(),
-                    pcx: false,
-                    palette: palette.clone()
+                    format: ArtFormat::Shp,
+                    palette: palette.clone(),
+                    asset_palette: None,
                 })
                 .is_none()
             );
@@ -387,8 +566,9 @@ mod tests {
         assert!(
             decode(&Source {
                 bytes: Arc::<[u8]>::from(bytes).into(),
-                pcx: false,
-                palette
+                format: ArtFormat::Shp,
+                palette,
+                asset_palette: None,
             })
             .is_none()
         );

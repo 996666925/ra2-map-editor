@@ -188,10 +188,12 @@ pub(super) fn show(
                 return;
             }
             let mut visited = HashSet::new();
+            let images = art_preview::Images::new(ui.ctx(), resources);
             for root in &draft.roots {
                 if let Some(index) = find_part_index(draft, root) {
                     branch(
                         ui,
+                        images,
                         draft,
                         index,
                         0,
@@ -364,6 +366,7 @@ pub(super) fn show(
 #[allow(clippy::too_many_arguments)]
 fn branch(
     ui: &mut egui::Ui,
+    images: art_preview::Images<'_>,
     draft: &Draft,
     index: usize,
     depth: usize,
@@ -454,11 +457,11 @@ fn branch(
                     egui::StrokeKind::Inside,
                 );
             }
-            panel::icon(
-                ui.painter(),
-                egui::pos2(rect.left() + 15., rect.center().y),
-                kind,
-            );
+            let center = egui::pos2(rect.left() + 15., rect.center().y);
+            if !kind.eq_ignore_ascii_case("Image") || !images.thumbnail(ui.painter(), center, part)
+            {
+                panel::icon(ui.painter(), center, kind);
+            }
             let name = if part.name.is_empty() {
                 tr!(layout.unnamed_component)
             } else {
@@ -643,6 +646,7 @@ fn branch(
             if let Some(index) = find_part_index(draft, child) {
                 branch(
                     ui,
+                    images,
                     draft,
                     index,
                     depth + 1,

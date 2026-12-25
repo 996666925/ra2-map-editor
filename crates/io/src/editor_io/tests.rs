@@ -323,7 +323,7 @@ fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
     .bytes()
     .unwrap();
     bytes.extend_from_slice(
-        "\n[VeraUI]\nParts=Caption\n[VeraUI.Caption]\nType=Text\nLabel=中文按钮\n".as_bytes(),
+        "\n[VeraUI]\nParts=Caption\n[VeraUI.Caption]\nType=Button\nLabel=中文按钮\nArt=ra2ui_default.pcx\n".as_bytes(),
     );
     fs::write(&source, &bytes).unwrap();
 
@@ -416,6 +416,10 @@ fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
         manager.get_ref("mod-probe.bin"),
         Some(&b"from selected mod archive"[..])
     );
+    assert_eq!(
+        manager.get_ref(ra2_map_assets::ui_art::DEFAULT_ART),
+        Some(ra2_map_assets::ui_art::DEFAULT_PCX)
+    );
     let compiled = crate::map_ui_text::compile(&bytes).unwrap();
     let (label, text) = compiled.strings.iter().next().unwrap();
     for table in [
@@ -429,6 +433,41 @@ fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
     }
     drop(session);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn playtest_resolves_default_art_without_csf_or_a_saved_map() {
+    use ra2_map_assets::ui_art::{DEFAULT_ART, DEFAULT_PCX};
+    use vera20k_core::assets::{asset_manager::AssetManager, pcx_file::PcxFile};
+    let game = ra2_map_assets::test_support::Fixture::with_startup_archives();
+    let folder = tempfile::tempdir().unwrap();
+    let mut bytes = ra2_map_document::new_map::NewMapOptions::default()
+        .bytes()
+        .unwrap();
+    bytes.extend_from_slice(b"\n[VeraUI]\nParts=Row\n[VeraUI.Row]\nType=Row\nParts=Photo\n[VeraUI.Photo]\nType=Image\nArt=ra2ui_default.pcx\n");
+    let session = SessionResources::read(&game.0, None, None).unwrap();
+    let prepared = session
+        .prepare(
+            &bytes,
+            folder.path(),
+            &crate::playtest::PlayOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(prepared.bytes, bytes);
+    let name = prepared
+        .map
+        .ini
+        .section_or_empty("VeraUI.Photo")
+        .read_string("Art", "", 128);
+    assert_eq!(name, DEFAULT_ART);
+    let manager = AssetManager::from_ini_probe_root(&prepared.directory).unwrap();
+    let asset = manager.get_ref(&name).unwrap();
+    assert_eq!(asset, DEFAULT_PCX);
+    let image = PcxFile::from_bytes(asset).unwrap();
+    // VERA's native UI decoder rejects direct RGB when built without Phobos.
+    assert!(image.is_indexed());
+    assert_eq!((image.width, image.height), (256, 192));
+    assert!(!game.0.join(DEFAULT_ART).exists());
 }
 
 #[test]

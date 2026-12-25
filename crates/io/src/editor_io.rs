@@ -810,8 +810,8 @@ impl SessionResources {
         // Another editor tab may have changed the process launch default.
         let reads_ares = view.ares == vera20k_core::util::ares_launch::AresSetting::On;
         let _dialect = vera20k_core::rules::ares_switch::read_ares_way(reads_ares);
-        let compiled = crate::map_ui_text::compile(bytes)?;
-        let map = validate(&compiled.bytes)?;
+        let mut compiled = crate::map_ui_text::compile(bytes)?;
+        let mut map = validate(&compiled.bytes)?;
         crate::wasm_mission::verify_map(&map.ini)?;
         let bot = options.load_bot()?;
         let root = view.materialize(&map.header.theater, &|| false)?;
@@ -823,10 +823,13 @@ impl SessionResources {
                 &map.header.theater,
             );
         let mod_root = self.selected_mod_root()?;
-        let payload = if compiled.strings.is_empty() {
+        let default_art = crate::map_ui_text::uses_default_art(&map.ini);
+        let art = crate::map_ui_art::Plan::read(&map.ini);
+        let payload = if !default_art && compiled.strings.is_empty() && art.is_empty() {
             std::collections::BTreeMap::new()
         } else {
-            compiled.resources(&view.manager_for_theater(&map.header.theater)?)?
+            let manager = view.manager_for_theater(&map.header.theater)?;
+            compiled.resources(&manager, &mut map, art)?
         };
         let directory = prepare_playtest_files(
             folder,

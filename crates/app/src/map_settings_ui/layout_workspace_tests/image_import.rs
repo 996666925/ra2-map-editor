@@ -11,7 +11,7 @@ fn png_import_registers_map_resources_selects_art_and_preserves_native_history()
     open_art_picker(&mut harness);
     assert!(
         harness
-            .get_by_label("导入 PNG…")
+            .get_by_label("导入图片…")
             .accesskit_node()
             .is_disabled()
     );
@@ -32,7 +32,7 @@ fn png_import_registers_map_resources_selects_art_and_preserves_native_history()
             rgba.extend(if x < 4 || y < 4 {
                 [0, 0, 0, 0]
             } else {
-                [55, 130, 205, 255]
+                [255, 0, 255, 128]
             });
         }
     }
@@ -50,11 +50,11 @@ fn png_import_registers_map_resources_selects_art_and_preserves_native_history()
     open_art_picker(&mut harness);
     assert!(
         !harness
-            .get_by_label("导入 PNG…")
+            .get_by_label("导入图片…")
             .accesskit_node()
             .is_disabled()
     );
-    let button = harness.get_by_label("导入 PNG…").rect();
+    let button = harness.get_by_label("导入图片…").rect();
     assert!(button.left() >= 0. && button.right() <= 1280.);
     harness.get_by_label("关闭素材选择").click();
     harness.run();
@@ -75,7 +75,23 @@ fn png_import_registers_map_resources_selects_art_and_preserves_native_history()
     }
     harness.run();
     let imported = doc(&harness).ini_text("VeraUI.Card", "Art");
-    assert!(imported.ends_with(".pcx") && imported.is_ascii());
+    assert!(imported.ends_with(".png") && imported.is_ascii());
+    let status = |h: &WorkspaceHarness| {
+        crate::map_ui_layout::view::selected_geometry(
+            &h.ctx,
+            h.state().form.ui_layout.as_ref().unwrap(),
+            Some(&h.state().scene.mission_resources),
+        )
+        .unwrap()
+        .unwrap()
+        .art_status
+    };
+    assert_eq!(status(&harness), "pending");
+    assert!(
+        harness
+            .query_by_label(&format!("无法预览图像 {imported}"))
+            .is_none()
+    );
     assert_eq!(doc(&harness).ini_text("VeraUI.Card", "Width"), "160");
     assert_eq!(doc(&harness).ini_text("VeraUI.Card", "Height"), "64");
     let folder = harness
@@ -83,7 +99,7 @@ fn png_import_registers_map_resources_selects_art_and_preserves_native_history()
         .form
         .take_layout_art_resources()
         .expect("resource refresh requested");
-    assert!(folder.join(&imported).is_file());
+    assert_eq!(std::fs::read(folder.join(&imported)).unwrap(), original_png);
     assert!(
         harness
             .state_mut()
@@ -110,7 +126,7 @@ fn png_import_registers_map_resources_selects_art_and_preserves_native_history()
     toolbar(&mut harness, "重做");
     assert_eq!(bytes(&harness), after);
     // Mirror the production resource refresh and verify browser + canvas use
-    // the imported PCX from the saved sidecar, without an editor-only overlay.
+    // the imported PNG from the saved sidecar, without an editor-only overlay.
     let game = ra2_map_assets::test_support::Fixture::new();
     // Empty, valid MIX headers provide the stock archive chain while loose
     // synthetic theater files supply the real resource loader's inputs.
@@ -138,9 +154,10 @@ fn png_import_registers_map_resources_selects_art_and_preserves_native_history()
             ArtPreview::Ready(image) => {
                 assert_eq!(image.original_size, [96, 40]);
                 assert_eq!(image.image.pixels()[0].a(), 0);
+                assert_eq!(image.image.pixels()[500].a(), 128);
                 break;
             }
-            ArtPreview::Unavailable => panic!("imported PCX missing"),
+            ArtPreview::Unavailable => panic!("imported PNG missing"),
             ArtPreview::Pending => {
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::sleep(std::time::Duration::from_millis(1));
@@ -150,6 +167,7 @@ fn png_import_registers_map_resources_selects_art_and_preserves_native_history()
     harness.state_mut().scene.mission_resources = resources;
     harness.run();
     select(&mut harness, "Card");
+    assert_eq!(status(&harness), "ready");
     assert!(
         harness
             .query_by_label(&format!("图像预览 {imported}"))
@@ -163,6 +181,7 @@ fn png_import_registers_map_resources_selects_art_and_preserves_native_history()
         &shape.shape,
         egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default()
             && (mesh.calc_bounds().min - rect.min).length() < 0.1
+            && (mesh.calc_bounds().max - rect.max).length() < 0.1
     )));
     open_art_picker(&mut harness);
     harness.get_by_label(&format!("选择图像 {imported}"));

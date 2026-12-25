@@ -150,7 +150,6 @@
     "ignore_global_ai_triggers": "Ignore global AI triggers",
     "import_resource_configuration": "Import resource configuration…",
     "imported_name": "Imported %{name}",
-    "imported_name_partial_alpha_converted_binary": "Imported %{name} (partial alpha converted to binary transparency)",
     "incremental_ini": "Incremental INI",
     "inherit_all_game_mod_rules": "Inherit all game / mod rules",
     "inherit_game_mod": "Inherit game / mod",

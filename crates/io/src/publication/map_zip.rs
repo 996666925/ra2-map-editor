@@ -44,12 +44,12 @@ impl Publisher {
             resources.as_ref(),
             snapshot.resource_profile.as_deref(),
         )?;
-        let compiled = crate::map_ui_text::compile(&snapshot.bytes()?)?;
+        let mut compiled = crate::map_ui_text::compile(&snapshot.bytes()?)?;
         let scene =
             self.scene_with_resources(compiled.bytes.clone(), directory, resources.clone())?;
-        let bytes = embed_scene_preview(&scene)?;
+        compiled.bytes = embed_scene_preview(&scene)?;
         drop(scene);
-        let map = validate(&bytes)?;
+        let mut map = validate(&compiled.bytes)?;
         crate::wasm_mission::verify_map(&map.ini)?;
         let (_, install) = self
             .cached
@@ -61,7 +61,8 @@ impl Publisher {
         );
         let scratch = tempfile::tempdir()?;
         let mut files = install.package_files(&map, scratch.path())?;
-        for (name, bytes) in compiled.resources(&install.manager)? {
+        let art = crate::map_ui_art::Plan::read(&map.ini);
+        for (name, bytes) in compiled.resources(&install.manager, &mut map, art)? {
             let target = scratch.path().join(&name);
             fs::write(&target, bytes)?;
             files.insert(name, target);
@@ -80,7 +81,7 @@ impl Publisher {
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         safe_name(&map_name)?;
         zip.start_file(&map_name, options)?;
-        zip.write_all(&bytes)?;
+        zip.write_all(&compiled.bytes)?;
         for (name, input) in &files {
             safe_name(name)?;
             let mut file = fs::File::open(input)
@@ -364,6 +365,117 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert!(safe_name("../file").is_err());
         assert!(safe_name("side/MOD.INI").is_err());
+    }
+
+    #[test]
+    fn publish_zip_scales_each_size_once_and_preserves_automatic_art() {
+        use ra2_map_assets::ui_art::DEFAULT_ART;
+        use vera20k_core::assets::picture_file::FrameStream;
+        let game = Fixture::with_startup_archives();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("scaled.zip");
+        let mut doc = document();
+        doc.set_ini("VeraUI", "Parts", Some(b"Row,Full".to_vec()))
+            .unwrap();
+        doc.set_ini("VeraUI.Row", "Type", Some(b"Row".to_vec()))
+            .unwrap();
+        doc.set_ini("VeraUI.Row", "Parts", Some(b"Wide,Copy,Tall".to_vec()))
+            .unwrap();
+        for (part, width, height) in [
+            ("Wide", Some("300"), None),
+            ("Copy", Some("300"), None),
+            ("Tall", Some("20"), Some("90")),
+            ("Full", None, None),
+        ] {
+            let section = format!("VeraUI.{part}");
+            doc.set_ini(&section, "Type", Some(b"Image".to_vec()))
+                .unwrap();
+            doc.set_ini(&section, "Art", Some(DEFAULT_ART.as_bytes().to_vec()))
+                .unwrap();
+            for (key, value) in [("Width", width), ("Height", height)] {
+                if let Some(value) = value {
+                    doc.set_ini(&section, key, Some(value.as_bytes().to_vec()))
+                        .unwrap();
+                }
+            }
+        }
+        doc.commit("Resize");
+        let source = doc.snapshot().bytes().unwrap();
+        let count = Publisher::default()
+            .publish_zip(doc.snapshot(), &game.0, None, &path)
+            .unwrap();
+        assert_eq!(count, 3);
+        assert_eq!(doc.snapshot().bytes().unwrap(), source);
+        let mut zip = ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        zip.by_name("scaled.yrm")
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, ra2_map_document::digest::embed(&bytes).unwrap());
+        let map = validate(&bytes).unwrap();
+        let art = |part: &str| {
+            map.ini
+                .section_or_empty(&format!("VeraUI.{part}"))
+                .read_string("Art", "", 128)
+        };
+        assert_eq!(art("Full"), DEFAULT_ART);
+        assert_eq!(art("Wide"), art("Copy"));
+        for (part, expected) in [("Wide", [300, 192]), ("Tall", [20, 90])] {
+            let mut image = Vec::new();
+            zip.by_name(&art(part))
+                .unwrap()
+                .read_to_end(&mut image)
+                .unwrap();
+            assert_eq!(FrameStream::new(&image).unwrap().size(), expected);
+        }
+    }
+
+    #[test]
+    fn publish_zip_includes_default_art_only_while_referenced() {
+        use ra2_map_assets::ui_art::{DEFAULT_ART, DEFAULT_PCX};
+        let game = Fixture::with_startup_archives();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("picture.zip");
+        let mut doc = document();
+        doc.set_ini("VeraUI", "Parts", Some(b"Picture".to_vec()))
+            .unwrap();
+        doc.set_ini("VeraUI.Picture", "Type", Some(b"Image".to_vec()))
+            .unwrap();
+        let mut publisher = Publisher::default();
+        for name in [DEFAULT_ART, "custom.pcx"] {
+            doc.set_ini("VeraUI.Picture", "Art", Some(name.as_bytes().to_vec()))
+                .unwrap();
+            doc.commit("Change image");
+            let count = publisher
+                .publish_zip(doc.snapshot(), &game.0, None, &path)
+                .unwrap();
+            let mut zip = ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+            assert_eq!(count, usize::from(name == DEFAULT_ART));
+            let mut map = Vec::new();
+            zip.by_name("picture.yrm")
+                .unwrap()
+                .read_to_end(&mut map)
+                .unwrap();
+            assert_eq!(
+                validate(&map)
+                    .unwrap()
+                    .ini
+                    .section_or_empty("VeraUI.Picture")
+                    .read_string("Art", "", 128),
+                name
+            );
+            if name == DEFAULT_ART {
+                let mut image = Vec::new();
+                zip.by_name(DEFAULT_ART)
+                    .unwrap()
+                    .read_to_end(&mut image)
+                    .unwrap();
+                assert_eq!(image, DEFAULT_PCX);
+            } else {
+                assert!(zip.by_name(DEFAULT_ART).is_err());
+            }
+        }
     }
 
     #[test]

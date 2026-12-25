@@ -326,6 +326,27 @@ mod tests {
     }
 
     #[test]
+    fn new_images_have_portable_native_geometry_without_installed_resources() {
+        let ctx = egui::Context::default();
+        let mut draft = Draft::default();
+        draft.create_component("Group", "Row", None).unwrap();
+        draft
+            .create_component("Photo", "Image", Some("Group"))
+            .unwrap();
+        draft.validate().unwrap();
+        assert_eq!(field(&draft.parts[1], "Art"), Some(DEFAULT_ART));
+        for name in ["Photo", "Group"] {
+            select(&ctx, &draft, Some(name)).unwrap();
+            let measurement = selected_geometry(&ctx, &draft, None).unwrap().unwrap();
+            assert_eq!(measurement.natural_size, [256, 192]);
+            assert_eq!(measurement.size, [256, 192]);
+            if name == "Photo" {
+                assert_eq!(measurement.art_status, "ready");
+            }
+        }
+    }
+
+    #[test]
     fn missing_art_measurement_distinguishes_zero_size_from_pick_proxy() {
         let ctx = egui::Context::default();
         let mut draft = Draft::default();

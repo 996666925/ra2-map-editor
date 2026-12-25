@@ -415,6 +415,10 @@ pub(super) fn show(
             .response
             .accessible_name(tr!(layout.component_type));
         if next_kind != kind {
+            if next_kind == "Image" && field(part, "Art").is_none_or(|name| name.trim().is_empty())
+            {
+                *field_mut_or_insert(part, "Art", "") = DEFAULT_ART.into();
+            }
             *field_mut_or_insert(part, "Type", "Text") = next_kind;
             changed = true;
         }

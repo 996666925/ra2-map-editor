@@ -1391,7 +1391,7 @@ pub enum FileOperation {
         #[schemars(length(min = 1, max = 32767))]
         engine: String,
     },
-    /// Convert a local PNG to map-local PCX and update the resource sidecar; bind separately.
+    /// Import a local image as PNG or WebP and update the resource sidecar. Bind separately.
     ImportUiPng {
         #[schemars(length(min = 1, max = 32767))]
         source: String,

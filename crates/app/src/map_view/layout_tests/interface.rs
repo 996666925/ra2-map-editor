@@ -271,7 +271,7 @@ fn map_interface_playtest_flushes_focused_input_and_opens_the_shared_setup() {
 }
 
 #[test]
-fn map_interface_png_import_requests_the_shared_resource_refresh() {
+fn map_interface_webp_import_requests_the_shared_resource_refresh() {
     use crate::map_ui_layout::{Draft, art_import};
     let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
     let (mut view, root) = view();
@@ -296,14 +296,14 @@ fn map_interface_png_import_requests_the_shared_resource_refresh() {
     view.editor.refresh = false;
     view.editor.finish_structural_refresh();
     view.scene = Some(scene);
-    let source = root.join("logo.png");
+    let source = root.join("logo.webp");
     image::save_buffer_with_format(
         &source,
         &[1, 2, 3, 255],
         1,
         1,
         image::ColorType::Rgba8,
-        image::ImageFormat::Png,
+        image::ImageFormat::WebP,
     )
     .unwrap();
     let mut harness = egui_kittest::Harness::<MapView>::builder()
@@ -345,11 +345,12 @@ fn map_interface_png_import_requests_the_shared_resource_refresh() {
     );
     let doc = view.editor.document().unwrap();
     let name = doc.ini_text("VeraUI.Logo", "Art");
-    assert!(name.starts_with("mui_") && name.ends_with(".pcx"));
+    assert!(name.starts_with("mui_") && name.ends_with(".webp"));
     let config = ra2_map_assets::map_resources::MapResources::read(&map)
         .unwrap()
         .unwrap();
-    assert!(config.high_priority[0].path.join(&name).is_file());
+    let webp = std::fs::read(config.high_priority[0].path.join(&name)).unwrap();
+    assert_eq!(webp, std::fs::read(root.join("logo.webp")).unwrap());
     assert_eq!(std::fs::read(&map).unwrap(), before);
     assert_eq!(doc.undo_name(), Some("地图界面布局"));
     let view = harness.into_state();

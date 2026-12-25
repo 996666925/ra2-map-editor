@@ -150,7 +150,6 @@
     "ignore_global_ai_triggers": "忽略全局 AI 触发器",
     "import_resource_configuration": "导入资源配置…",
     "imported_name": "已导入 %{name}",
-    "imported_name_partial_alpha_converted_binary": "已导入 %{name}（半透明已转为二值透明）",
     "incremental_ini": "增量 INI",
     "inherit_all_game_mod_rules": "全部继承游戏 / Mod 规则",
     "inherit_game_mod": "继承游戏 / Mod",

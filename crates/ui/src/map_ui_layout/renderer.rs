@@ -2,8 +2,8 @@
 //!
 //! Layout follows the production engine's integer flow and anchor functions. This
 //! interface has no game BitFont or CSF: text metrics are estimates and dynamic
-//! values are labelled placeholders. Art uses the active resource previews and
-//! their original canvas dimensions; missing image dimensions stay unknown.
+//! values are labelled placeholders. Art uses its original dimensions for
+//! automatic axes and fills the resolved component rectangle.
 //! Editor adornments never contribute to layout or get saved into the INI.
 use super::canvas::PREVIEW_ONLY_ID;
 use super::*;
@@ -41,9 +41,7 @@ impl PreviewArt {
         resources: Option<&MissionResources>,
     ) -> Self {
         let mut out = Self::default();
-        let Some(resources) = resources else {
-            return out;
-        };
+        let images = art_preview::Images::new(ctx, resources);
         for part in &draft.parts {
             if !matches!(kind(part).to_ascii_lowercase().as_str(), "image" | "button") {
                 continue;
@@ -51,21 +49,16 @@ impl PreviewArt {
             let Some(name) = field(part, "Art").map(str::trim).filter(|s| !s.is_empty()) else {
                 continue;
             };
-            out.entries
-                .entry(name.to_ascii_lowercase())
-                .or_insert_with(|| {
-                    let preview = resources.ui_art.request(name, ctx);
-                    let texture = match &preview {
-                        ArtPreview::Ready(image) => Some(art_picker::texture(
-                            ctx,
-                            &resources.ui_art,
-                            name,
-                            &image.image,
-                        )),
-                        _ => None,
-                    };
-                    PreviewPicture { preview, texture }
-                });
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                out.entries.entry(name.to_ascii_lowercase())
+                && let Some(preview) = images.request(ctx, name)
+            {
+                let texture = match &preview {
+                    ArtPreview::Ready(image) => Some(images.texture(ctx, name, &image.image)),
+                    _ => None,
+                };
+                entry.insert(PreviewPicture { preview, texture });
+            }
         }
         out
     }
@@ -76,6 +69,14 @@ impl PreviewArt {
     }
 
     fn natural(&self, part: &Part) -> Option<egui::Vec2> {
+        // Insertion and snapping also measure before the first canvas frame.
+        if field(part, "Art").is_some_and(|name| name.trim().eq_ignore_ascii_case(DEFAULT_ART)) {
+            return Some(egui::Vec2::from(
+                ra2_map_assets::ui_art::default_image()
+                    .original_size
+                    .map(|n| n as f32),
+            ));
+        }
         match &self.picture(part)?.preview {
             ArtPreview::Ready(image) => Some(egui::vec2(
                 image.original_size[0] as f32,
@@ -134,21 +135,17 @@ impl PreviewArt {
         }
     }
 
-    fn paint(&self, painter: &egui::Painter, part: &Part, rect: egui::Rect, scale: f32) -> bool {
+    fn paint(&self, painter: &egui::Painter, part: &Part, rect: egui::Rect) -> bool {
         let Some(picture) = self.picture(part) else {
             return false;
         };
         let Some(texture) = &picture.texture else {
             return false;
         };
-        let Some(size) = self.natural(part) else {
-            return false;
-        };
-        // Like PartsHud: explicit Width/Height affect layout and hit testing,
-        // not the picture's pixels. Draw at native size from the part's corner.
+        // Layout has already applied the anchor, per-axis overrides and zoom.
         painter.image(
             texture.id(),
-            egui::Rect::from_min_size(rect.min, size * scale),
+            rect,
             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
             egui::Color32::WHITE,
         );
@@ -1026,7 +1023,7 @@ impl<'a> PreviewRenderer<'a> {
                 );
             }
             "button" => {
-                let picture = art.paint(painter, part, rect, scale);
+                let picture = art.paint(painter, part, rect);
                 if !picture {
                     let face = if pressed {
                         INK
@@ -1070,8 +1067,27 @@ impl<'a> PreviewRenderer<'a> {
                     egui::StrokeKind::Inside,
                 );
             }
-            "image" if art.paint(painter, part, rect, scale) => {}
-            "image" | "list" if editing => {
+            "image" if art.paint(painter, part, rect) => {}
+            "image" if editing => {
+                // This artwork is an editor guide and never supplies layout size
+                // or an Art reference to the document or game preview.
+                placeholder::paint(painter, rect);
+                if matches!(
+                    art.picture(part).map(|picture| &picture.preview),
+                    Some(ArtPreview::Pending)
+                ) {
+                    painter
+                        .with_clip_rect(painter.clip_rect().intersect(rect))
+                        .text(
+                            rect.min + egui::vec2(3., 2.),
+                            egui::Align2::LEFT_TOP,
+                            tr!(layout.loading),
+                            egui::FontId::proportional(9.),
+                            crate::ui_theme::MUTED,
+                        );
+                }
+            }
+            "list" if editing => {
                 // Editor-only proxies: never use these dimensions in group flow.
                 let proxy = rect;
                 painter.rect_stroke(
@@ -1080,26 +1096,12 @@ impl<'a> PreviewRenderer<'a> {
                     egui::Stroke::new(1.0, GUIDE),
                     egui::StrokeKind::Inside,
                 );
-                let image = kind(part).eq_ignore_ascii_case("Image");
-                if image {
-                    painter.line_segment(
-                        [proxy.left_top(), proxy.right_bottom()],
-                        egui::Stroke::new(1.0, GUIDE.gamma_multiply(0.5)),
-                    );
-                }
                 painter
                     .with_clip_rect(painter.clip_rect().intersect(proxy))
                     .text(
                         proxy.min + egui::vec2(3.0, 2.0),
                         egui::Align2::LEFT_TOP,
-                        if image {
-                            match art.picture(part).map(|picture| &picture.preview) {
-                                Some(ArtPreview::Pending) => tr!(layout.loading),
-                                _ => tr!(layout.image_not_loaded),
-                            }
-                        } else {
-                            tr!(layout.list_empty)
-                        },
+                        tr!(layout.list_empty),
                         egui::FontId::proportional(9.0),
                         GUIDE,
                     );
@@ -1363,7 +1365,11 @@ impl<'a> PreviewRenderer<'a> {
             self.paint_leaf(
                 &clip,
                 &part,
-                if proxy && matches!(kind(&part).to_ascii_lowercase().as_str(), "image" | "list") {
+                if proxy
+                    && (kind(&part).eq_ignore_ascii_case("list")
+                        || (kind(&part).eq_ignore_ascii_case("image")
+                            && art.natural(&part).is_none()))
+                {
                     hit
                 } else {
                     rect

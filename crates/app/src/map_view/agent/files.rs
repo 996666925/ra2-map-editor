@@ -257,9 +257,10 @@ mod tests {
         assert_eq!(complete["status"], "complete", "{complete}");
         let published = std::fs::read(&path).unwrap();
         assert_eq!(
-            vera20k_core::assets::pcx_file::PcxFile::from_bytes(&published)
+            image::load_from_memory(&published)
                 .unwrap()
-                .to_rgba(None),
+                .into_rgba8()
+                .into_raw(),
             [1, 2, 3, 255]
         );
         assert_eq!(
@@ -861,7 +862,7 @@ impl Files {
                                     PreparedFile::HdPreview(p,_)=>p.apply(),
                                     PreparedFile::Image(p)=> {
                                         let stamp=ra2_map_io::editor_io::Stamp::bytes(&p.bytes);
-                                        p.apply().map(|image|Saved { stamp, warning:image.partial_alpha.then(||"Partial PNG alpha was converted to binary PCX transparency".into()) })
+                                        p.apply().map(|_| Saved { stamp, warning: None })
                                     }
                                 });
                             let receipt=match &result {
@@ -932,15 +933,18 @@ impl Files {
             }
             FileOperation::ImportUiPng { source } => {
                 let source = PathBuf::from(source);
-                ensure!(source.is_absolute(), "PNG source must be an absolute path");
+                ensure!(
+                    source.is_absolute(),
+                    "Image source must be an absolute path"
+                );
                 let map = view
                     .editor
                     .target()
-                    .context("Save the current map before importing PNG")?
+                    .context("Save the current map before importing an image")?
                     .clone();
                 ensure!(
                     map.is_absolute() && map.is_file(),
-                    "Save the current map before importing PNG"
+                    "Save the current map before importing an image"
                 );
                 (
                     map.display().to_string(),

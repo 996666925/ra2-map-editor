@@ -411,12 +411,18 @@ pub(crate) fn prepare_with_maps(
     let declared_strings = project.strings.clone();
     let mut maps = Vec::new();
     for m in &project.missions {
-        let bytes = if let Some(bytes) = overrides.get(&m.file.to_ascii_lowercase()) {
+        let mut bytes = if let Some(bytes) = overrides.get(&m.file.to_ascii_lowercase()) {
             bytes.to_vec()
         } else {
             read_bounded(&root.join(&m.source))?
         };
-        let map = crate::editor_io::validate(&bytes)?;
+        let mut map = crate::editor_io::validate(&bytes)?;
+        crate::map_ui_art::Plan::read(&map.ini).apply(
+            &mut bytes,
+            &mut map,
+            &install.manager,
+            &mut payload,
+        )?;
         crate::wasm_mission::verify_map(&map.ini).with_context(|| m.file.clone())?;
         ensure!(
             !map.ini
@@ -447,6 +453,12 @@ pub(crate) fn prepare_with_maps(
         }
         payload.insert(m.file.to_ascii_lowercase(), bytes);
         maps.push(map);
+    }
+    if maps
+        .iter()
+        .any(|map| crate::map_ui_text::uses_default_art(&map.ini))
+    {
+        crate::map_ui_text::include_default_art(&mut payload, &install.manager)?;
     }
     if !declared_strings.is_empty() {
         let empty: Vec<u8> = [0x43534620u32, 3, 0, 0, 0, 9]

@@ -19,6 +19,24 @@ fn csf(entries: &[(&str, &str)]) -> Vec<u8> {
 }
 
 #[test]
+fn default_art_is_case_insensitive_and_never_overwrites_conflicting_resources() {
+    use vera20k_core::rules::ini_parser::IniFile;
+    let fixture = ra2_map_assets::test_support::Fixture::new();
+    let ini = IniFile::from_bytes(b"[veraui.Photo]\nType=Image\naRt=RA2UI_DEFAULT.PCX\n").unwrap();
+    assert!(uses_default_art(&ini));
+    let other = IniFile::from_bytes(b"[Other]\nArt=ra2ui_default.pcx\n").unwrap();
+    assert!(!uses_default_art(&other));
+    let mut payload = BTreeMap::from([(DEFAULT_ART.to_owned(), b"custom".to_vec())]);
+    let install = fixture.install();
+    assert!(include_default_art(&mut payload, &install.manager).is_err());
+    assert_eq!(payload[DEFAULT_ART], b"custom");
+    std::fs::write(fixture.0.join(DEFAULT_ART), b"collision").unwrap();
+    let mut files = BTreeMap::new();
+    assert!(include_default_art(&mut files, &fixture.install().manager).is_err());
+    assert!(files.is_empty());
+}
+
+#[test]
 fn compiles_utf8_labels_to_stable_ascii_and_keeps_other_map_bytes() {
     let authored = concat!(
         "; authored\r\n",

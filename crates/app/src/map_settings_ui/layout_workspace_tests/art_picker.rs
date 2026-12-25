@@ -100,7 +100,11 @@ fn art_picker_allows_custom_names_and_clearing_button_art_without_resources() {
     select(&mut harness, "Card");
     let before = bytes(&harness);
     open_art_picker(&mut harness);
-    assert!(harness.query_by_label("没有可选的图像资源").is_some());
+    assert!(
+        harness
+            .query_by_label("选择图像 ra2ui_default.pcx")
+            .is_some()
+    );
     harness.get_by_label("手动输入…").click();
     harness.run();
     assert!(harness.ctx.text_edit_focused());
@@ -304,4 +308,105 @@ fn art_picker_blocks_background_tree_shortcuts_after_search_loses_focus() {
     assert!(harness.query_by_label("搜索图像资源").is_some());
     assert_eq!(bytes(&harness), before);
     finish(harness);
+}
+
+#[test]
+fn art_picker_switches_palette_without_edits_and_keeps_search_text_centered() {
+    use ra2_map_assets::ui_art::ArtPreview;
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let fixture = ui_art_fixture();
+    let resources = fixture.install().mission_resources();
+    let mut h = workspace(true);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    for asset in [false, true] {
+        loop {
+            let preview = if asset {
+                resources.ui_art.request_asset("adoguico.shp", &h.ctx)
+            } else {
+                resources.ui_art.request("adoguico.shp", &h.ctx)
+            };
+            match preview {
+                ArtPreview::Ready(_) => break,
+                ArtPreview::Unavailable => panic!("missing cameo preview"),
+                ArtPreview::Pending => {
+                    assert!(std::time::Instant::now() < deadline);
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        }
+    }
+    h.state_mut().scene.mission_resources = resources;
+    h.run();
+    select(&mut h, "Card");
+    let before = bytes(&h);
+    open_art_picker(&mut h);
+    for query in ["", "adoguico", "图标"] {
+        if !query.is_empty() {
+            replace_input(&mut h, "搜索图像资源", query);
+        }
+        let input = h
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "搜索图像资源")
+            .rect();
+        let text = if query.is_empty() {
+            "搜索文件名或来源"
+        } else {
+            query
+        };
+        let text = h
+            .output()
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(shape) if shape.galley.text() == text => {
+                    Some(shape.galley.rect.translate(shape.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .expect("search text must be painted");
+        assert!(
+            (text.center().y - input.center().y).abs() <= 1.,
+            "{text:?} {input:?}"
+        );
+    }
+    replace_input(&mut h, "搜索图像资源", "adoguico");
+    for (mode, rgb, filename) in [
+        ("素材原色", [192, 128, 48], "art-browser-asset-colors.png"),
+        (
+            "游戏界面效果",
+            [56, 120, 192],
+            "art-browser-game-colors.png",
+        ),
+        (
+            "素材原色",
+            [192, 128, 48],
+            "art-browser-asset-colors-restored.png",
+        ),
+    ] {
+        h.get_by_label(mode).click();
+        h.run();
+        assert_eq!(bytes(&h), before);
+        assert_eq!(doc(&h).undo_name(), None);
+        #[cfg(feature = "ui-test-video")]
+        {
+            let tile = h.get_by_label("选择图像 adoguico.shp").rect();
+            let image = h.render().unwrap();
+            let pixel = image.get_pixel(
+                tile.center().x.round() as u32,
+                (tile.top() + 55.).round() as u32,
+            );
+            assert_eq!(&pixel.0[..3], &rgb, "{mode}");
+            let output =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/map-interface-editor");
+            std::fs::create_dir_all(&output).unwrap();
+            image.save(output.join(filename)).unwrap();
+        }
+        #[cfg(not(feature = "ui-test-video"))]
+        let _ = (rgb, filename);
+    }
+    h.get_by_label("选择图像 adoguico.shp").click();
+    h.run();
+    assert_eq!(doc(&h).ini_text("VeraUI.Card", "Art"), "adoguico.shp");
+    toolbar(&mut h, "撤销");
+    assert_eq!(bytes(&h), before);
+    finish(h);
 }

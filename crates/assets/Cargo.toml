@@ -17,6 +17,7 @@ crc32fast = "1.5.6"
 egui.workspace = true
 fnv.workspace = true
 glam.workspace = true
+image = { workspace = true, features = ["webp"] }
 log.workspace = true
 lru = { version = "0.19.2", default-features = false }
 serde.workspace = true

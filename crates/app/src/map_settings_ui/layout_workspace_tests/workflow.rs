@@ -20,6 +20,121 @@ fn save_capture(h: &mut WorkspaceHarness, name: &str) {
 }
 
 #[test]
+fn new_image_uses_real_default_art_in_design_preview_and_history() {
+    use ra2_map_assets::ui_art::DEFAULT_ART;
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let mut h = workspace(false);
+    art_choices(&mut h, vec![("custom.pcx".into(), "custom.mix".into())]);
+    let before = bytes(&h);
+    toolbar(&mut h, "插入图片");
+    assert_eq!(selected(&h), ["Part1"]);
+    assert_eq!(doc(&h).ini_text("VeraUI.Part1", "Art"), DEFAULT_ART);
+    assert_eq!(doc(&h).ini_text("VeraUI.Part1", "X"), "272");
+    assert_eq!(doc(&h).ini_text("VeraUI.Part1", "Y"), "204");
+    let inserted = bytes(&h);
+    let check = |h: &WorkspaceHarness| {
+        let rect = response_rect(h, egui::Id::unique(("map-interface-preview-part", 0usize)));
+        let scale = h
+            .ctx
+            .data(|d| d.get_temp::<f32>(egui::Id::unique("map-interface-canvas-scale")))
+            .unwrap();
+        assert!((rect.size() / scale - egui::vec2(256., 192.)).length() < 0.1);
+        assert!(h.output().shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default()
+            && (mesh.calc_bounds().min - rect.min).length() < 0.1
+            && (mesh.calc_bounds().size() - rect.size()).length() < 0.1)));
+    };
+    check(&h);
+    assert!(h.query_by_label("图像预览 ra2ui_default.pcx").is_some());
+    save_capture(&mut h, "image-design");
+    h.get_by_label("预览").click();
+    h.run();
+    check(&h);
+    save_capture(&mut h, "image-preview");
+    h.get_by_label("设计").click();
+    h.run();
+    assert_eq!(bytes(&h), inserted);
+    open_art_picker(&mut h);
+    assert!(h.query_by_label("清除图像").is_none());
+    h.get_by_label("选择图像 custom.pcx").click();
+    h.run();
+    assert_eq!(doc(&h).ini_text("VeraUI.Part1", "Art"), "custom.pcx");
+    assert!(h.query_by_label("恢复缺省图").is_none());
+    assert!(h.query_by_label("导入图片…").is_none());
+    open_art_picker(&mut h);
+    assert!(h.query_by_label("导入图片…").is_some());
+    h.get_by_label("选择图像 ra2ui_default.pcx").click();
+    h.run();
+    assert_eq!(bytes(&h), inserted);
+    toolbar(&mut h, "撤销");
+    assert_eq!(doc(&h).ini_text("VeraUI.Part1", "Art"), "custom.pcx");
+    toolbar(&mut h, "撤销");
+    assert_eq!(bytes(&h), inserted);
+    toolbar(&mut h, "撤销");
+    assert_eq!(bytes(&h), before);
+    toolbar(&mut h, "重做");
+    assert_eq!(bytes(&h), inserted);
+    finish(h);
+}
+
+#[cfg(feature = "ui-test-video")]
+#[test]
+fn image_palette_is_shared_by_design_tools_and_game_preview_uses_runtime_colors() {
+    use ra2_map_assets::ui_art::ArtPreview;
+    let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
+    let fixture = ui_art_fixture();
+    let mut h = workspace(false);
+    let resources = fixture.install().mission_resources();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !matches!(
+        resources.ui_art.request_asset("adoguico.shp", &h.ctx),
+        ArtPreview::Ready(_)
+    ) || !matches!(
+        resources.ui_art.request("adoguico.shp", &h.ctx),
+        ArtPreview::Ready(_)
+    ) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    h.state_mut().scene.mission_resources = resources;
+    h.run();
+    toolbar(&mut h, "插入图片");
+    open_art_picker(&mut h);
+    h.get_by_label("选择图像 adoguico.shp").click();
+    h.run();
+    let selected = bytes(&h);
+    let check = |h: &mut WorkspaceHarness, rgb: [u8; 3], preview: bool| {
+        let canvas = response_rect(h, egui::Id::unique(("map-interface-preview-part", 0usize)));
+        let mut points = vec![canvas.center() + egui::vec2(3., 3.)];
+        if !preview {
+            points.push(h.get_by_label("图像预览 adoguico.shp").rect().center());
+            points.push(tree_rect(h, "Part1").left_center() + egui::vec2(15., 0.));
+        }
+        let rendered = h.render().unwrap();
+        for point in points {
+            let color = rendered.get_pixel(point.x.round() as u32, point.y.round() as u32);
+            assert_eq!(color.0[..3], rgb, "point {point:?}");
+        }
+        assert_eq!(bytes(h), selected);
+    };
+    let asset = [192, 128, 48];
+    let runtime = [56, 120, 192];
+    save_capture(&mut h, "image-asset-colors");
+    check(&mut h, asset, false);
+    for (label, color, preview) in [
+        ("游戏界面效果", runtime, false),
+        ("素材原色", asset, false),
+        ("预览", runtime, true),
+        ("设计", asset, false),
+    ] {
+        h.get_by_label(label).click();
+        h.run();
+        check(&mut h, color, preview);
+    }
+    finish(h);
+}
+
+#[test]
 fn command_search_text_is_vertically_centered_for_hint_latin_and_chinese() {
     let _language = crate::i18n::enter(crate::i18n::Language::Chinese);
     let mut h = workspace(true);

@@ -359,6 +359,28 @@ fn ui_art_fixture() -> ra2_map_assets::test_support::Fixture {
         }
     }
     std::fs::write(fixture.0.join("command_button.shp"), shp).unwrap();
+    let mut cameo_palette = vec![0u8; 768];
+    cameo_palette[3..6].copy_from_slice(&[48, 32, 12]);
+    cameo_palette[12..15].copy_from_slice(&[60, 60, 60]);
+    std::fs::write(fixture.0.join("cameo.pal"), cameo_palette).unwrap();
+    let mut cameo = Vec::new();
+    for value in [0u16, 60, 48, 1] {
+        cameo.extend(value.to_le_bytes());
+    }
+    cameo.resize(32, 0);
+    cameo[12..14].copy_from_slice(&60u16.to_le_bytes());
+    cameo[14..16].copy_from_slice(&48u16.to_le_bytes());
+    cameo[28..32].copy_from_slice(&32u32.to_le_bytes());
+    for y in 0..48 {
+        for x in 0..60 {
+            cameo.push(if x == 0 || x == 59 || y == 0 || y == 47 {
+                4
+            } else {
+                1
+            });
+        }
+    }
+    std::fs::write(fixture.0.join("adoguico.shp"), cameo).unwrap();
     for (name, color) in [
         ("faction_blue.pcx", [55u8, 130, 205]),
         ("faction_gold.pcx", [220, 165, 55]),

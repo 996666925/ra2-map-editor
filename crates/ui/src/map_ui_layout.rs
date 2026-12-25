@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 pub mod art_import;
 mod art_picker;
+mod art_preview;
 mod canvas;
 mod canvas_tools;
 mod commands;
@@ -17,10 +18,12 @@ mod inspector;
 mod measure;
 mod palette;
 mod panel;
+mod placeholder;
 mod renderer;
 pub mod view;
 
 pub use palette::insertion_tools;
+use ra2_map_assets::ui_art::DEFAULT_ART;
 use renderer::{PreviewArt, PreviewRenderer};
 #[cfg(test)]
 use renderer::{preview_group_children, preview_size};
@@ -868,6 +871,7 @@ fn add_part(draft: &mut Draft, parent: Option<usize>, kind: ComponentKind) -> us
     match kind {
         ComponentKind::Button => fields.push(("Label".into(), "新按钮".into())),
         ComponentKind::Text => fields.push(("Label".into(), "新文本".into())),
+        ComponentKind::Image => fields.push(("Art".into(), DEFAULT_ART.into())),
         _ => {}
     }
     draft.parts.push(Part {
@@ -1096,6 +1100,7 @@ pub fn begin_session(ctx: &egui::Context, document_id: u64) {
             data.remove::<egui::Vec2>(egui::Id::unique("map-interface-requested-pan"));
             data.remove::<egui::Vec2>(egui::Id::unique("map-interface-last-actual-pan"));
             data.remove::<bool>(egui::Id::unique(canvas::PREVIEW_ONLY_ID));
+            data.remove::<bool>(egui::Id::unique(art_preview::GAME_COLORS));
             data.remove::<view::Configuration>(egui::Id::unique(view::DESIGN_VIEW));
             data.remove::<bool>(egui::Id::unique(canvas::FOCUS_SELECTION));
         });

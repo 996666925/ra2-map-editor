@@ -12,7 +12,9 @@ ra2-map-document.workspace = true
 ra2-map-scene.workspace = true
 ra2-map-assets.workspace = true
 vera20k-wasm-ext.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["jpeg", "bmp", "webp", "gif", "tiff", "ico"] }
+gif = "0.14"
+png = "0.18"
 anyhow.workspace = true
 log.workspace = true
 egui.workspace = true

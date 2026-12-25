@@ -7,6 +7,7 @@ pub mod cli;
 mod file_output;
 pub(crate) mod map_input;
 pub mod map_picture;
+mod map_ui_art;
 mod map_ui_text;
 pub mod mission_project;
 pub mod playtest;

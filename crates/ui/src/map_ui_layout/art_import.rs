@@ -1,4 +1,4 @@
-//! PNG import request boundary. The picker never edits files or the active draft.
+//! Image import request boundary. The picker never edits files or the active draft.
 use super::*;
 use ra2_map_io::ui_image_import::ImportedImage;
 use std::{
@@ -9,6 +9,36 @@ use std::{
 const TARGET: &str = "map-interface-image-import-target";
 const REQUEST: &str = "map-interface-image-import-request";
 const ERROR: &str = "map-interface-image-import-error";
+const REFRESHING: &str = "map-interface-imported-images";
+
+// The draft already references the imported file while the previous scene
+// is still on screen. Only that scene's lookup should report it as loading.
+#[derive(Clone, Default)]
+struct Refreshing(Vec<(u64, String)>);
+
+pub fn awaiting_refresh(ctx: &egui::Context, revision: u64, name: &str) {
+    ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<Refreshing>(egui::Id::unique(REFRESHING))
+            .0
+            .push((revision, name.to_owned()));
+    });
+}
+
+pub(super) fn refreshing(ctx: &egui::Context, revision: u64, name: &str) -> bool {
+    ctx.data(|data| {
+        data.get_temp::<Refreshing>(egui::Id::unique(REFRESHING))
+            .is_some_and(|pending| {
+                pending
+                    .0
+                    .iter()
+                    .any(|(id, file)| *id == revision && file.eq_ignore_ascii_case(name))
+            })
+    })
+}
+
+pub fn finish_refresh(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove::<Refreshing>(egui::Id::unique(REFRESHING)));
+}
 
 #[derive(Clone)]
 struct Target {
@@ -70,14 +100,17 @@ pub(super) fn button(ui: &mut egui::Ui, part: &Part) -> bool {
     let clicked = ui
         .add_enabled(
             enabled,
-            egui::Button::new(tr!(layout.import_png)).min_size(egui::vec2(104., 32.)),
+            egui::Button::new(tr!(layout.import_image)).min_size(egui::vec2(104., 32.)),
         )
         .on_disabled_hover_text(tr!(files.save_map_before_importing_images))
-        .on_hover_text(tr!(layout.converts_pcx_alpha_below_50_becomes))
+        .on_hover_text(tr!(layout.image_import_hint))
         .clicked();
     clicked
         && rfd::FileDialog::new()
-            .add_filter("PNG", &["png"])
+            .add_filter(
+                tr!(layout.image),
+                ra2_map_io::ui_image_import::IMAGE_EXTENSIONS,
+            )
             .pick_file()
             .is_some_and(|source| queue(ui.ctx(), part, source))
 }
@@ -111,7 +144,7 @@ impl Pending {
     ) -> anyhow::Result<Self> {
         let job = request.clone();
         let receiver = crate::background::spawn(&ctx, "ui-image-import", move || {
-            ra2_map_io::ui_image_import::import_png(&job.source, &job.map, &reserved)
+            ra2_map_io::ui_image_import::import_image(&job.source, &job.map, &reserved)
         })?;
         Ok(Self { request, receiver })
     }

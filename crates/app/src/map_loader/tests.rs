@@ -547,6 +547,90 @@ fn terrain_refreshes_reuse_worker_resources_and_rebuild_geometry_across_history(
 }
 
 #[test]
+fn consecutive_png_imports_refresh_previews_in_the_same_resource_folder() {
+    use ra2_map_assets::ui_art::ArtPreview;
+    use ra2_map_document::{document::MapDocument, new_map::NewMapOptions};
+    use ra2_map_io::ui_image_import::import_image;
+
+    let game = crate::test_support::map_loader_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let map = root.path().join("mission.yrm");
+    let name = map.to_string_lossy().into_owned();
+    let bytes = NewMapOptions {
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    std::fs::write(&map, bytes).unwrap();
+    let ctx = egui::Context::default();
+    let loader = MapLoader::new(ctx.clone()).unwrap();
+    loader.request(1, game.0.clone(), name.clone()).unwrap();
+    let receive = || {
+        loader
+            .results
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap()
+            .result
+            .unwrap()
+    };
+    let initial = receive();
+    let doc = MapDocument::new(initial.source.edit_base.as_ref().unwrap().clone());
+    let mut imported = Vec::new();
+    let mut previous_config = None;
+    for generation in [2, 3] {
+        let source = root.path().join("透明图标.png");
+        let alpha = generation as u8 * 64;
+        image::RgbaImage::from_pixel(8, 4, image::Rgba([20, 40, 60, alpha]))
+            .save(&source)
+            .unwrap();
+        let image = import_image(&source, &map, &imported).unwrap();
+        imported.push(image.name);
+        let config = MapResources::read(&map).unwrap().unwrap();
+        if let Some(previous) = previous_config.replace(config.clone()) {
+            assert_eq!(previous, config);
+            assert_ne!(imported[0], imported[1]);
+        }
+        loader.invalidate_map_resources();
+        loader
+            .preview_profile_reusing_base_revision(
+                generation,
+                game.0.clone(),
+                name.clone(),
+                doc.snapshot(),
+                Default::default(),
+            )
+            .unwrap();
+        let scene = receive();
+        let resources = &scene.mission_resources;
+        for name in &imported {
+            assert!(
+                resources.choices["UiArt"]
+                    .iter()
+                    .any(|(entry, _)| entry == name),
+                "missing {name} after import {generation}"
+            );
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            match resources.ui_art.request(imported.last().unwrap(), &ctx) {
+                ArtPreview::Ready(image) => {
+                    assert_eq!(image.original_size, [8, 4]);
+                    assert_eq!(image.image.pixels()[0].a(), alpha);
+                    break;
+                }
+                ArtPreview::Unavailable => panic!("unavailable after import {generation}"),
+                ArtPreview::Pending => {
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn map_resource_refresh_reuses_base_revision_instead_of_rescanning_game_archives() {
     use ra2_map_assets::map_resources::{MapResources, ResourcePath};
     use ra2_map_document::{document::MapDocument, new_map::NewMapOptions};

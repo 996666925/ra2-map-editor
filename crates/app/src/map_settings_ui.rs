@@ -1416,17 +1416,11 @@ impl MapSettingsUi {
         match result {
             Ok(image) => {
                 self.layout_art_resources = Some(image.folder);
+                art_import::awaiting_refresh(ctx, scene.mission_resources.ui_art.id(), &image.name);
                 if art_import::apply(self.ui_layout.as_mut().unwrap(), &job.request, &image.name) {
                     self.sync_ui_layout(editor, scene);
                 }
-                let message = if image.partial_alpha {
-                    tr!(
-                        settings.imported_name_partial_alpha_converted_binary,
-                        name = image.name
-                    )
-                } else {
-                    tr!(settings.imported_name, name = image.name)
-                };
+                let message = tr!(settings.imported_name, name = image.name);
                 editor.status = message.clone();
                 self.message = message;
             }
