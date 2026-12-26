@@ -486,7 +486,7 @@ fn selectable_starts_follow_pending_waypoint_edits_and_history() {
     assert_eq!(map_starts(&doc), vec![0]);
 }
 
-fn playtest_harness(players: u8, options: PlayOptions) -> egui_kittest::Harness<'static, Editor> {
+fn playtest_editor(players: u8, options: PlayOptions) -> Editor {
     let (mut editor, _ctx, _root) = crate::test_support::editor();
     let bytes = crate::new_map::NewMapOptions {
         players,
@@ -500,11 +500,98 @@ fn playtest_harness(players: u8, options: PlayOptions) -> egui_kittest::Harness<
     ));
     editor.executable = std::env::current_exe().unwrap().display().to_string();
     editor.play_options = options;
+    editor
+}
+
+fn playtest_harness(players: u8, options: PlayOptions) -> egui_kittest::Harness<'static, Editor> {
+    let editor = playtest_editor(players, options);
     egui_kittest::Harness::<Editor>::builder()
         .with_context_setup(setup)
         .with_accessibility_check(false)
         .with_size([720., 1300.])
         .build_ui_state(|ui, editor| editor.playtest_controls(ui), editor)
+}
+
+#[test]
+fn playtest_form_reflows_and_keeps_launch_visible_in_both_languages() {
+    use crate::i18n::{self, Language};
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable as _;
+    for language in [Language::Chinese, Language::English] {
+        let _language = i18n::enter(language);
+        for (width, height) in [(660., 690.), (380., 460.)] {
+            let mut editor = playtest_editor(8, PlayOptions::default());
+            editor.play_displays = vec![monitor(1, [1920, 1080]), monitor(2, [2560, 1440])];
+            let mut harness = crate::test_support::harness()
+                .with_context_setup(setup)
+                .with_accessibility_check(false)
+                .with_size([width, height])
+                .build_ui(|ui| editor.playtest_window(ui.ctx(), &mut true, false));
+            harness.run();
+            let player = harness
+                .get_by_role_and_label(Role::ComboBox, tr!(playtest.player_country))
+                .rect();
+            let ai = harness
+                .get_by_role_and_label(Role::ComboBox, tr!(playtest.ai_count))
+                .rect();
+            let launch = harness.get_by_label(tr!(playtest.launch_playtest)).rect();
+            if width == 660. {
+                assert!(player.right() < ai.left() && (player.top() - ai.top()).abs() < 1.);
+            } else {
+                assert!(player.bottom() < ai.top() && (player.left() - ai.left()).abs() < 1.);
+                harness.get_by_label(tr!(common.choose)).scroll_to_me();
+                harness.run();
+            }
+            let browse = harness.get_by_label(tr!(common.choose)).rect();
+            assert!(
+                browse.right() <= width && browse.bottom() + 8. <= launch.top(),
+                "{language:?} {width} {browse:?} {launch:?}"
+            );
+            assert_eq!(
+                harness.get_by_label(tr!(playtest.launch_playtest)).rect(),
+                launch
+            );
+            assert!(launch.right() <= width && launch.bottom() <= height);
+        }
+    }
+}
+
+#[test]
+fn switching_modes_retains_opponents_and_keeps_shared_settings_available() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable as _;
+    let mut harness = playtest_harness(
+        4,
+        PlayOptions {
+            ai: 2,
+            ..Default::default()
+        },
+    );
+    harness
+        .get_by_role_and_label(Role::ComboBox, tr!(playtest.ai_difficulty))
+        .click();
+    harness.run();
+    harness.get_by_label("VERA AI").click();
+    harness.run();
+    assert_eq!(harness.state().play_options.difficulty, 3);
+    harness
+        .get_by_label(tr!(playtest.single_player_mission))
+        .click();
+    harness.run();
+    harness.get_by_label(tr!(playtest.mission_difficulty));
+    assert!(
+        harness
+            .query_by_label(tr!(playtest.credits_units_game_rules))
+            .is_none()
+    );
+    harness.get_by_label(tr!(playtest.full_path_vera20k_exe));
+    harness.get_by_label(tr!(playtest.fullscreen)).click();
+    harness.run();
+    harness.get_by_label(tr!(playtest.skirmish)).click();
+    harness.run();
+    let options = &harness.state().play_options;
+    assert!(!options.mission && options.full_screen);
+    assert_eq!((options.ai, options.difficulty), (2, 3));
 }
 
 #[test]

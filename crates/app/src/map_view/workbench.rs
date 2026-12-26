@@ -1474,25 +1474,9 @@ impl MapView {
             self.workbench.settings = open;
         }
         if self.workbench.playtest {
-            theme::window(
-                ctx,
-                tr!(map.vera20k_playtest_settings),
-                "playtest-settings",
-                egui::vec2(520., 600.),
-            )
-            .open(&mut self.workbench.playtest)
-            .resizable(true)
-            .show(ctx, |ui| {
-                let draft =
-                    self.workbench.mission.has_draft() || self.workbench.map_settings.dirty();
-                if draft {
-                    ui.colored_label(
-                        theme::WARNING,
-                        tr!(map.finish_cancel_mission_input_apply_edits),
-                    );
-                }
-                ui.add_enabled_ui(!draft, |ui| self.editor.playtest_controls(ui));
-            });
+            let draft = self.workbench.mission.has_draft() || self.workbench.map_settings.dirty();
+            self.editor
+                .playtest_window(ctx, &mut self.workbench.playtest, draft);
         }
         self.workbench
             .wasm_mission

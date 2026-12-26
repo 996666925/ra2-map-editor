@@ -1,4 +1,5 @@
-//! Play setup stays visible; optional economy/rules settings can be expanded.
+//! Playtest settings, launch validation and process recovery.
+mod controls;
 use super::*;
 use crate::i18n::tr;
 use crate::ui_theme as theme;
@@ -56,119 +57,6 @@ fn map_starts(doc: &MapDocument) -> Vec<u8> {
     ra2_map_io::playtest::contiguous_player_starts(ra2_map_document::player_starts::from_document(
         doc,
     ))
-}
-
-fn country(ui: &mut egui::Ui, id: &str, label: &str, value: &mut u8) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        egui::ComboBox::from_id_salt(id)
-            .selected_text(crate::i18n::text(COUNTRIES[usize::from(*value).min(9)]))
-            .show_ui(ui, |ui| {
-                for (i, name) in COUNTRIES.iter().enumerate() {
-                    ui.selectable_value(value, i as u8, crate::i18n::text(name));
-                }
-            });
-    });
-}
-
-fn speed(ui: &mut egui::Ui, options: &mut PlayOptions) {
-    let mut position = SPEEDS
-        .iter()
-        .position(|&(_, speed)| speed == options.speed)
-        .unwrap_or(2);
-    ui.horizontal(|ui| {
-        ui.label(tr!(playtest.game_speed));
-        if ui
-            .add(
-                egui::Slider::new(&mut position, 0..=7).custom_formatter(|n, _| {
-                    crate::i18n::text(SPEEDS[(n as usize).min(7)].0).to_owned()
-                }),
-            )
-            .changed()
-        {
-            options.speed = SPEEDS[position].1;
-        }
-    });
-    ui.small(tr!(playtest.move_right_faster_gameplay_fastest_setting));
-}
-
-fn display(ui: &mut egui::Ui, options: &mut PlayOptions, displays: &[PlayDisplay]) {
-    if displays.len() <= 1 {
-        return;
-    }
-    ui.horizontal(|ui| {
-        let label = ui.label(tr!(playtest.monitor));
-        egui::ComboBox::from_id_salt("playtest-display")
-            .selected_text(
-                displays
-                    .iter()
-                    .find(|display| options.display.as_ref() == Some(&display.id))
-                    .map_or(tr!(playtest.automatic_system_default), |display| {
-                        display.label.as_str()
-                    }),
-            )
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut options.display,
-                    None,
-                    tr!(playtest.automatic_system_default),
-                );
-                for display in displays {
-                    ui.selectable_value(
-                        &mut options.display,
-                        Some(display.id.clone()),
-                        &display.label,
-                    );
-                }
-            })
-            .response
-            .labelled_by(label.id);
-    });
-}
-
-fn resolution(ui: &mut egui::Ui, options: &mut PlayOptions, surface: [u32; 2]) {
-    let [width, height] = surface;
-    // Match the existing game's Zoom choices and its minimum 640x480 view.
-    let largest = ((width * 100 / 640).min(height * 100 / 480) / 50 * 50).max(100);
-    if options.zoom != 0 {
-        options.zoom = options.zoom.clamp(100, largest);
-    }
-    let label_for = |zoom: u32| {
-        let percent = if zoom == 0 {
-            (width / 800).min(height / 600).max(1) * 100
-        } else {
-            zoom.clamp(100, largest)
-        };
-        let (width, height) = (width * 100 / percent, height * 100 / percent);
-        if zoom == 0 {
-            tr!(
-                playtest.automatic_width_height,
-                width = width,
-                height = height
-            )
-        } else {
-            format!("{width} × {height}")
-        }
-    };
-    ui.horizontal(|ui| {
-        let label = ui.label(tr!(playtest.game_resolution));
-        egui::ComboBox::from_id_salt("playtest-resolution")
-            .selected_text(label_for(options.zoom))
-            .show_ui(ui, |ui| {
-                for zoom in std::iter::once(0).chain((100..=largest).step_by(50)) {
-                    ui.selectable_value(&mut options.zoom, zoom, label_for(zoom));
-                }
-            })
-            .response
-            .labelled_by(label.id)
-            .on_hover_text(tr!(playtest.resolutions_follow_selected_monitor_s));
-    });
-    ui.small(tr!(playtest.higher_resolutions_show_smaller_objects_more));
-    ui.small(tr!(
-        playtest.resolutions_monitor_size_width_height,
-        width = width,
-        height = height
-    ));
 }
 
 impl Editor {
@@ -292,313 +180,157 @@ impl Editor {
         }
     }
 
+    pub fn playtest_window(&mut self, ctx: &egui::Context, open: &mut bool, has_draft: bool) {
+        theme::window(
+            ctx,
+            tr!(map.vera20k_playtest_settings),
+            "playtest-settings",
+            egui::vec2(580., 590.),
+        )
+        .open(open)
+        .resizable(true)
+        .show(ctx, |ui| {
+            if has_draft {
+                ui.colored_label(
+                    theme::WARNING,
+                    tr!(map.finish_cancel_mission_input_apply_edits),
+                );
+            }
+            ui.add_enabled_ui(!has_draft, |ui| self.playtest_controls(ui));
+        });
+    }
+
     pub fn playtest_controls(&mut self, ui: &mut egui::Ui) {
-        let previous_executable = self.executable.clone();
-        let previous_options = self.play_options.clone();
-        let starts = self
-            .session
-            .document
-            .as_ref()
-            .map(map_starts)
-            .unwrap_or_default();
-        let mut invalid = None;
+        let mut executable = self.executable.clone();
+        let mut options = self.play_options.clone();
+        let starts = self.playtest_map_starts();
+
+        // The workbench also reports unrelated map edits and tool hints.
+        let show_status = !self.playtest_status.is_empty() && self.status == self.playtest_status;
+        let footer_height = if show_status { 76. } else { 54. };
+        // Keep the launch action outside the scrolling form, even during recovery.
         egui::ScrollArea::vertical()
             .id_salt("playtest-options")
             .auto_shrink([false, false])
-            // Reserve the footer for validation, launch and status even when
-            // several previous launches need attention.
             .min_scrolled_height(48.)
-            .max_height((ui.available_height() - 104.).max(48.))
+            .max_height((ui.available_height() - footer_height).max(48.))
             .show(ui, |ui| {
                 self.playtest_records_ui(ui);
-                ui.label(tr!(playtest.playtest_current_map_including_unsaved));
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(
-                        &mut self.play_options.mission,
-                        false,
-                        tr!(playtest.skirmish_configure_ai),
-                    );
-                    ui.selectable_value(
-                        &mut self.play_options.mission,
-                        true,
-                        tr!(playtest.single_player_mission),
-                    );
-                });
-                ui.separator();
-                let o = &mut self.play_options;
-                if o.mission {
-                    ui.strong(tr!(playtest.mission_difficulty));
-                    ui.horizontal_wrapped(|ui| {
-                        for (i, label) in [tr!(common.easy), tr!(common.normal), tr!(common.hard)]
-                            .iter()
-                            .enumerate()
-                        {
-                            ui.selectable_value(&mut o.mission_difficulty, i as u8, *label);
-                        }
-                    });
-                    ui.small(tr!(playtest.mission_defines_ai_sides_units_credits));
-                    if let Some(doc) = &self.session.document {
-                        let player = doc.ini_text("Basic", "Player");
-                        if !ra2_map_document::mission::ids(
-                            doc,
-                            ra2_map_document::mission::Kind::House,
-                        )
-                        .contains(&player)
-                        {
-                            invalid = Some(
-                                tr!(playtest.single_player_missions_require_valid_player)
-                                    .to_owned(),
-                            );
-                        }
-                    }
+                ui.spacing_mut().item_spacing.y = 6.;
+                controls::mode(ui, &mut options.mission);
+                if options.mission {
+                    controls::mission(ui, &mut options);
                 } else {
-                    ui.strong(tr!(playtest.players_ai));
-                    ui.checkbox(&mut o.observer, tr!(playtest.observe_ai_battle));
-                    if o.observer {
-                        ui.small(tr!(playtest.observer_takes_no_map_start_least));
-                    }
-                    let capacity = o.ai_capacity(starts.len());
-                    ui.add_enabled_ui(!o.observer, |ui| {
-                        country(
-                            ui,
-                            "playtest-player-country",
-                            tr!(playtest.player_country),
-                            &mut o.side,
-                        );
-                        ui.horizontal(|ui| {
-                            ui.label(tr!(common.player_starts));
-                            egui::ComboBox::from_id_salt("playtest-start")
-                                .selected_text(tr!(common.waypoint_number, start = o.start))
-                                .show_ui(ui, |ui| {
-                                    for start in &starts {
-                                        ui.selectable_value(
-                                            &mut o.start,
-                                            *start,
-                                            tr!(common.waypoint_number, start = start),
-                                        );
-                                    }
-                                });
-                        });
-                    });
-                    ui.horizontal(|ui| {
-                        let label = ui.label(tr!(playtest.ai_count));
-                        egui::ComboBox::from_id_salt("playtest-ai-count")
-                            .selected_text(if o.ai == 0 {
-                                tr!(playtest.no_ai_opponents).into()
-                            } else {
-                                tr!(playtest.ai_opponents, count = o.ai)
-                            })
-                            .show_ui(ui, |ui| {
-                                if !o.observer {
-                                    ui.selectable_value(
-                                        &mut o.ai,
-                                        0,
-                                        tr!(playtest.no_ai_opponents),
-                                    );
-                                }
-                                for count in (if o.observer { 2 } else { 1 })..=capacity {
-                                    ui.selectable_value(
-                                        &mut o.ai,
-                                        count,
-                                        tr!(playtest.ai_opponents, count = count),
-                                    );
-                                }
-                            })
-                            .response
-                            .labelled_by(label.id);
-                    });
-                    ui.add_enabled_ui(o.ai > 0, |ui| {
-                        country(
-                            ui,
-                            "playtest-ai-country",
-                            tr!(playtest.ai_country),
-                            &mut o.ai_side,
-                        );
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(tr!(playtest.ai_difficulty));
-                            // Engine HouseHandicaps: 0 hard, 1 normal, 2 easy, 3 adaptive VERA AI.
-                            for (value, label) in [
-                                (2, tr!(common.easy)),
-                                (1, tr!(common.normal)),
-                                (0, tr!(common.hard)),
-                                (3, "VERA AI"),
-                            ] {
-                                ui.selectable_value(&mut o.difficulty, value, label);
-                            }
-                        });
-                    });
-                    if o.ai_bot.is_empty() {
-                        ui.small(tr!(playtest.ai_control_native_ai));
-                    } else {
-                        ui.small(tr!(playtest.ai_control_wasm_module_extension_system));
-                        ui.small(tr!(playtest.select_validate_remove_module_ai_extension));
-                        if o.ai > 0 {
-                            match std::fs::symlink_metadata(&o.ai_bot) {
-                                Ok(meta) if vera20k_core::util::file_system::is_link(&meta) => {
-                                    invalid = Some(tr!(
-                                        playtest.failed_read_playtest_ai_module_path,
-                                        path = o.ai_bot
-                                    ));
-                                }
-                                Ok(meta) if meta.is_file() => {}
-                                _ => {
-                                    invalid =
-                                        Some(tr!(playtest.ai_wasm_module_file_does_not).into())
-                                }
-                            }
-                        }
-                    }
-                    ui.small(tr!(
-                        playtest.player_starts_available_up_capacity_ai,
-                        arg0 = starts.len(),
-                        capacity = capacity
-                    ));
-                    ui.small(tr!(playtest.all_ai_opponents_use_country_difficulty));
-                    if o.ai >= PLAYER_COLOR_COUNT {
-                        ui.small(tr!(playtest.above_8_players_existing_8_colors));
-                    }
-                    if o.observer && o.ai < 2 {
-                        invalid = Some(tr!(playtest.observing_ai_battle_requires_least_2).into());
-                    } else if !o.observer && !starts.contains(&o.start) {
-                        invalid =
-                            Some(tr!(playtest.playtest_starts_numbered_consecutively).to_owned());
-                    } else if o.ai > capacity {
-                        invalid = Some(tr!(
-                            playtest.map_supports_up_capacity_ai_opponents,
-                            capacity = capacity
-                        ));
-                    }
+                    let bases = self
+                        .session
+                        .document
+                        .as_ref()
+                        .is_none_or(ra2_map_document::map_settings::starting_bases);
+                    controls::skirmish(ui, &mut options, &starts, bases);
                 }
-                ui.separator();
-                display(ui, o, &self.play_displays);
-                ui.checkbox(&mut o.full_screen, tr!(playtest.fullscreen));
-                let surface = resolution_surface(o, &self.play_displays);
-                resolution(ui, o, surface);
-                speed(ui, o);
-                if !o.mission {
-                    egui::CollapsingHeader::new(tr!(playtest.credits_units_game_rules))
-                        .id_salt("playtest-game-rules")
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut o.credits)
-                                    .range(0..=1_000_000)
-                                    .prefix(tr!(playtest.starting_credits)),
-                            );
-                            ui.add(
-                                egui::Slider::new(&mut o.units, 0..=50)
-                                    .text(tr!(playtest.starting_units)),
-                            );
-                            ui.add(
-                                egui::Slider::new(&mut o.tech, 0..=10)
-                                    .text(tr!(playtest.tech_level)),
-                            );
-                            ui.add_enabled(
-                                !o.observer,
-                                egui::Slider::new(&mut o.color, 0..=PLAYER_COLOR_COUNT - 1)
-                                    .text(tr!(playtest.player_color)),
-                            );
-                            ui.add(
-                                egui::DragValue::new(&mut o.seed).prefix(tr!(playtest.random_seed)),
-                            );
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(tr!(settings.fog_war));
-                                let choices = [
-                                    (PlaytestFog::Map, tr!(common.use_default)),
-                                    (PlaytestFog::On, tr!(settings.enabled)),
-                                    (PlaytestFog::Off, tr!(common.off)),
-                                ];
-                                egui::ComboBox::from_id_salt("playtest-fog")
-                                    .selected_text(
-                                        choices
-                                            .iter()
-                                            .find(|(mode, _)| *mode == o.fog_of_war)
-                                            .unwrap()
-                                            .1,
-                                    )
-                                    .show_ui(ui, |ui| {
-                                        for (mode, label) in choices {
-                                            ui.selectable_value(&mut o.fog_of_war, mode, label);
-                                        }
-                                    })
-                                    .response
-                                    .accessible_name(tr!(settings.fog_war));
-                            });
-                            ui.horizontal_wrapped(|ui| {
-                                ui.checkbox(&mut o.superweapons, tr!(playtest.superweapons));
-                                ui.checkbox(&mut o.crates, tr!(common.random_crates));
-                                // A no-bases map temporarily overrides the saved preference.
-                                let bases = self
-                                    .session
-                                    .document
-                                    .as_ref()
-                                    .is_none_or(ra2_map_document::map_settings::starting_bases);
-                                let mut short_game = bases && o.short_game;
-                                if ui
-                                    .add_enabled(
-                                        bases,
-                                        egui::Checkbox::new(
-                                            &mut short_game,
-                                            tr!(playtest.short_game),
-                                        ),
-                                    )
-                                    .changed()
-                                {
-                                    o.short_game = short_game;
-                                }
-                            });
-                        });
-                }
-                egui::CollapsingHeader::new(tr!(playtest.game_executable))
-                    .id_salt("playtest-game-executable")
-                    .show(ui, |ui| {
-                        if theme::path_entry(
-                            ui,
-                            &mut self.executable,
-                            tr!(playtest.full_path_vera20k_exe),
-                            tr!(common.choose),
-                        ) && let Some(path) = rfd::FileDialog::new()
-                            .add_filter("VERA20k", &["exe"])
-                            .pick_file()
-                        {
-                            self.executable = path.display().to_string();
-                        }
-                    });
+                controls::display(ui, &mut options, &self.play_displays);
+                controls::executable(ui, &mut executable);
             });
-        if self.executable != previous_executable || self.play_options != previous_options {
-            let executable = std::mem::replace(&mut self.executable, previous_executable);
-            let options = std::mem::replace(&mut self.play_options, previous_options);
-            if let Err(error) = self.configure_playtest(executable, options) {
-                invalid = Some(error.to_string());
-            }
-        }
-        if !Path::new(&self.executable).is_file() {
-            invalid = Some(tr!(playtest.select_vera20k_exe_under_game_executable).into());
+
+        let mut invalid = None;
+        if (executable != self.executable || options != self.play_options)
+            && let Err(error) = self.configure_playtest(executable, options)
+        {
+            invalid = Some(error.to_string());
         }
         if self.session.document.is_none() {
             invalid = Some(tr!(playtest.open_create_editable_map_first).into());
+        } else if !Path::new(&self.executable).is_file() {
+            invalid = Some(tr!(playtest.select_vera20k_exe_under_game_executable).into());
+        } else if invalid.is_none() {
+            invalid = self.playtest_mode_error(&starts);
         }
-        if let Some(message) = &invalid {
-            ui.colored_label(theme::WARNING, message);
+        self.playtest_footer(ui, invalid.as_deref());
+        if show_status {
+            ui.add(egui::Label::new(&self.playtest_status).truncate())
+                .on_hover_text(&self.playtest_status);
         }
+    }
+
+    fn playtest_mode_error(&self, starts: &[u8]) -> Option<String> {
+        let o = &self.play_options;
+        if o.mission {
+            let doc = self.session.document.as_ref()?;
+            let player = doc.ini_text("Basic", "Player");
+            return (!ra2_map_document::mission::ids(doc, ra2_map_document::mission::Kind::House)
+                .contains(&player))
+            .then(|| tr!(playtest.single_player_missions_require_valid_player).to_owned());
+        }
+
+        let capacity = o.ai_capacity(starts.len());
+        if o.observer && o.ai < 2 {
+            return Some(tr!(playtest.observing_ai_battle_requires_least_2).into());
+        }
+        if !o.observer && !starts.contains(&o.start) {
+            return Some(tr!(playtest.playtest_starts_numbered_consecutively).into());
+        }
+        if o.ai > capacity {
+            return Some(tr!(
+                playtest.map_supports_up_capacity_ai_opponents,
+                capacity = capacity
+            ));
+        }
+        if o.ai > 0 && !o.ai_bot.is_empty() {
+            match std::fs::symlink_metadata(&o.ai_bot) {
+                Ok(meta) if vera20k_core::util::file_system::is_link(&meta) => {
+                    return Some(tr!(
+                        playtest.failed_read_playtest_ai_module_path,
+                        path = o.ai_bot
+                    ));
+                }
+                Ok(meta) if meta.is_file() => {}
+                _ => return Some(tr!(playtest.ai_wasm_module_file_does_not).into()),
+            }
+        }
+        None
+    }
+
+    fn playtest_footer(&mut self, ui: &mut egui::Ui, invalid: Option<&str>) {
         ui.separator();
-        if ui
-            .add_enabled(
-                invalid.is_none() && self.can_start_playtest() && !self.gesture_active(),
-                theme::primary(if self.launching {
-                    tr!(playtest.preparing_playtest)
-                } else {
-                    tr!(playtest.launch_playtest)
-                }),
-            )
-            .clicked()
-        {
-            self.play();
-        }
-        // The workbench also reports unrelated map edits and tool hints.
-        if !self.playtest_status.is_empty() && self.status == self.playtest_status {
-            ui.add(egui::Label::new(&self.status).truncate())
-                .on_hover_text(&self.status);
-        }
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 34.),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                if ui
+                    .add_enabled(
+                        invalid.is_none() && self.can_start_playtest() && !self.gesture_active(),
+                        theme::primary(if self.launching {
+                            tr!(playtest.preparing_playtest)
+                        } else {
+                            tr!(playtest.launch_playtest)
+                        })
+                        .min_size(egui::vec2(110., 32.)),
+                    )
+                    .clicked()
+                {
+                    self.play();
+                }
+                let (message, color) = match invalid {
+                    Some(error) => (error, theme::WARNING),
+                    None => (
+                        tr!(playtest.playtest_current_map_including_unsaved),
+                        theme::MUTED,
+                    ),
+                };
+                // Keep long paths from pushing the launch button outside the window.
+                // A truncated label automatically exposes the full message on hover.
+                let mut job = egui::text::LayoutJob::simple(
+                    message.to_owned(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    color,
+                    ui.available_width(),
+                );
+                job.wrap.max_rows = 2;
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(job).wrap());
+                });
+            },
+        );
     }
 
     fn playtest_records_ui(&mut self, ui: &mut egui::Ui) {
