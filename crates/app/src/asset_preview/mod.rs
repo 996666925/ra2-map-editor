@@ -148,6 +148,7 @@ pub(crate) struct Browser {
     export_draw3d: Option<(u64, egui::PaintCallback)>,
     camera: camera::Camera,
     filters: library::Filters,
+    mix: preview::MixRequest,
     source_counts: std::collections::BTreeMap<CatalogSource, usize>,
     palette_draft: String,
     manual_index: usize,
@@ -232,6 +233,7 @@ impl Browser {
             export_draw3d: None,
             camera: Default::default(),
             filters: Default::default(),
+            mix: Default::default(),
             source_counts: Default::default(),
             filtered: Vec::new(),
             keyboard_row: None,
@@ -248,7 +250,12 @@ impl Browser {
     }
 
     pub(crate) fn save(&self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, "asset-browser-v1", &self.preferences);
+        let mut preferences = self.preferences.clone();
+        // Member IDs and private names only make sense in the selected archive.
+        if self.mix.member.is_some() {
+            preferences.name.clear();
+        }
+        eframe::set_value(storage, "asset-browser-v1", &preferences);
     }
 
     pub(crate) fn hide(&mut self) {
@@ -313,6 +320,10 @@ impl Browser {
         let game_model = matches!(&action, PreviewAction::GameModel3d(_));
         self.game_model_pending = false;
         let request = PreviewRequest {
+            mix: preview::MixRequest {
+                file: self.mix.file.clone(),
+                member: self.selection.as_ref().and(self.mix.member.clone()),
+            },
             source,
             refresh,
             action,
@@ -406,8 +417,16 @@ impl Browser {
             self.options3d.art_section.clear();
         }
         source.theater = source.theater.trim().to_ascii_uppercase();
+        let file = self.mix.file.take().filter(|_| {
+            self.source.as_ref().is_some_and(|previous| {
+                previous.directory == source.directory
+                    && previous.resources == source.resources
+                    && previous.revision == source.revision
+            })
+        });
         self.source = Some(source);
         self.clear_catalog();
+        self.mix.file = file;
         self.selection = None;
         self.submit(PreviewAction::Catalog, refresh, false);
     }
@@ -490,12 +509,38 @@ impl Browser {
         self.preferences.name = name;
     }
 
-    fn select(&mut self, name: String, kind: AssetKind) {
-        self.select_at(name, kind, 0);
+    pub(super) fn select_at(&mut self, name: String, kind: AssetKind, index: usize) {
+        let member = match &self.filters.source {
+            Some(CatalogSource::Mix(archive)) => {
+                let leaf = self
+                    .catalog
+                    .as_ref()
+                    .and_then(|catalog| catalog.mixes.get(archive))
+                    .and_then(|entries| {
+                        entries
+                            .iter()
+                            .find(|entry| entry.name.eq_ignore_ascii_case(&name))
+                    })
+                    .and_then(|entry| match &entry.source {
+                        CatalogSource::Mix(source) => Some(source),
+                        CatalogSource::Loose => None,
+                    })
+                    .unwrap_or(archive);
+                Some((leaf.clone(), name.clone()))
+            }
+            _ => None,
+        };
+        self.set_member(member);
+        self.select_resource(name, kind, index, false);
     }
 
-    pub(super) fn select_at(&mut self, name: String, kind: AssetKind, index: usize) {
-        self.select_resource(name, kind, index, false);
+    fn set_member(&mut self, member: Option<(Arc<str>, String)>) {
+        if self.mix.member != member {
+            self.audio_layout = None;
+            self.options3d.art_section.clear();
+            self.options3d.hva.clear();
+            self.mix.member = member;
+        }
     }
 
     fn select_resource(
@@ -535,6 +580,9 @@ impl Browser {
             self.options3d.hva.clear();
         }
         let name = name.trim().to_owned();
+        if keep_aircraft {
+            self.mix.member = None;
+        }
         self.preferences.name.clone_from(&name);
         let selection = PreviewSelection {
             kind,
@@ -681,7 +729,12 @@ impl Browser {
             let native_result = matches!(&response.result, Ok(PreviewOutput::VxlRaster(_)));
             match response.result {
                 Ok(PreviewOutput::Catalog(_)) => {
-                    if !self.preferences.name.trim().is_empty() {
+                    if let Some(path) = &self.mix.file {
+                        self.filters.source =
+                            Some(CatalogSource::Mix(path.to_string_lossy().into()));
+                    } else if !self.preferences.name.trim().is_empty()
+                        && !self.preferences.name.starts_with('#')
+                    {
                         let name = self.preferences.name.clone();
                         self.open_name(name, 0);
                     }

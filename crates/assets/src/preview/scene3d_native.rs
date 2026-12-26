@@ -72,7 +72,9 @@ impl Backend {
         let mut backend = Self {
             source: source.clone(),
             catalog: Arc::new(PreviewCatalog::default()),
-            _view: view,
+            view: Some(view),
+            mix: Default::default(),
+            archives: Default::default(),
             root,
             manager,
             limits,
@@ -142,7 +144,7 @@ impl Backend {
         self.pictures.clear();
         self.picture_key.clear();
         if !pair {
-            self.manager = open_manager(&self.source, &self._view, &self.root)?;
+            self.reopen_sources()?;
         }
         self.retained.clear();
         let limits = self.limits;

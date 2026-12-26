@@ -35,8 +35,7 @@ impl Backend {
         if self.retained.len() != wanted.len()
             || wanted.iter().any(|name| !self.retained.contains_key(name))
         {
-            self.manager = open_manager(&self.source, &self._view, &self.root)?;
-            self.retained.clear();
+            self.reopen_sources()?;
         }
         let mut limits = self.limits.audio;
         if kind == AssetKind::Audio || request.entry.is_some() {

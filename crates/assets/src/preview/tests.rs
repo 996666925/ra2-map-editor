@@ -81,6 +81,7 @@ fn backend(fixture: &Fixture) -> Backend {
 }
 fn request(source: PreviewSource, action: PreviewAction) -> PreviewRequest {
     PreviewRequest {
+        mix: Default::default(),
         source,
         refresh: false,
         action,
@@ -128,6 +129,140 @@ fn two_frame_shp(fixture: &Fixture, empty_second: bool) {
     bytes.extend(second);
     bytes.extend_from_slice(&original[32..]);
     fs::write(fixture.0.join("two.shp"), bytes).unwrap();
+}
+
+#[test]
+fn mix_library_opens_anonymous_and_shadowed_members_without_changing_normal_lookup() {
+    use vera20k_core::assets::mix_archive::test_support::make_new_format_mix_bytes;
+    let fixture = Fixture::with_startup_archives();
+    let mut shp = fs::read(fixture.0.join("gi.shp")).unwrap();
+    shp[32] = 2;
+    let mix = make_new_format_mix_bytes(&[
+        ("gi.shp", &shp),
+        ("unknown-name.shp", &shp),
+        ("named.shp", &shp),
+        ("local mix database.dat", b"named.shp\0"),
+        ("ignore.ini", b"[General]\n"),
+    ]);
+    let path = fixture.0.join("extras.mix");
+    fs::write(&path, mix).unwrap();
+    let mut b = backend(&fixture);
+    let entries = &b.catalog.mixes["extras.mix"];
+    assert_eq!(entries.len(), 3, "{entries:?}");
+    let anon = entries
+        .iter()
+        .find(|e| e.name.starts_with('#'))
+        .unwrap()
+        .name
+        .clone();
+    assert!(b.catalog.search("named.shp", None).next().is_none());
+    for name in ["gi.shp", &anon, "named.shp"] {
+        b.select_member(Some(&("extras.mix".into(), name.into())))
+            .unwrap();
+        b.reopen_sources().unwrap();
+        let loaded = b
+            .decode(&selection(AssetKind::Shp, name, 0), &|| false)
+            .unwrap();
+        assert_eq!(loaded.indices, [2, 0]);
+        assert_eq!(loaded.metadata.source, "extras.mix");
+    }
+    b.select_member(None).unwrap();
+    assert_eq!(
+        b.decode(&selection(AssetKind::Shp, "gi.shp", 0), &|| false)
+            .unwrap()
+            .indices,
+        [1, 0]
+    );
+}
+
+#[test]
+fn mix_library_standalone_shp_uses_grayscale_if_palette_is_missing() {
+    use vera20k_core::assets::mix_archive::test_support::make_new_format_mix_bytes;
+    let fixture = Fixture::with_startup_archives();
+    let mut source = source(&fixture);
+    source.directory.clear();
+    let path = fixture.0.join("images.mix");
+    let shp = fs::read(fixture.0.join("gi.shp")).unwrap();
+    fs::write(&path, make_new_format_mix_bytes(&[("gi.shp", &shp)])).unwrap();
+    let mut backend =
+        Backend::open_with_mix(&source, Some(&path), PreviewLimits::default(), &|| false).unwrap();
+    backend
+        .select_member(Some(&(path.to_string_lossy().into(), "gi.shp".into())))
+        .unwrap();
+    let mut request = selection(AssetKind::Shp, "gi.shp", 0);
+    assert_eq!(backend.decode(&request, &|| false).unwrap().indices, [1, 0]);
+    request.palette = PaletteSelection::Named("missing.pal".into());
+    assert!(backend.decode(&request, &|| false).is_err());
+}
+
+#[test]
+#[ignore = "requires a Yuri's Revenge installation in RA2_DIR"]
+fn mix_library_installed_archives() {
+    let source = PreviewSource {
+        directory: std::env::var_os("RA2_DIR").unwrap().into(),
+        resources: None,
+        theater: "TEMPERATE".into(),
+        bundled_ice: false,
+        revision: String::new(),
+    };
+    let start = Instant::now();
+    let mut b = Backend::open(&source, PreviewLimits::default(), &|| false).unwrap();
+    eprintln!(
+        "catalog: {:?}, {} known, {} mixes, truncated={}",
+        start.elapsed(),
+        b.catalog.entries.len(),
+        b.catalog.mixes.len(),
+        b.catalog.truncated
+    );
+    for name in ["ra2.mix", "ra2md.mix"] {
+        let entries = &b.catalog.mixes[name];
+        eprintln!(
+            "{name}: {} assets, {} anonymous",
+            entries.len(),
+            entries.iter().filter(|e| e.name.starts_with('#')).count()
+        );
+        assert!(entries.iter().any(
+            |entry| matches!(&entry.source, CatalogSource::Mix(leaf) if leaf.contains(" -> "))
+        ));
+    }
+    assert!(!b.catalog.truncated);
+    for anonymous in [false, true] {
+        let entry = b.catalog.mixes["ra2.mix"]
+            .iter()
+            .find(|e| e.kind == AssetKind::Shp && e.name.starts_with('#') == anonymous)
+            .unwrap();
+        let CatalogSource::Mix(source) = entry.source.clone() else {
+            panic!("missing archive")
+        };
+        let name = entry.name.clone();
+        b.select_member(Some(&(source.clone(), name.clone())))
+            .unwrap();
+        let loaded = b
+            .decode(&selection(AssetKind::Shp, &name, 0), &|| false)
+            .unwrap();
+        assert_eq!(loaded.metadata.source, source.as_ref());
+        eprintln!("{source} / {name} -> {:?}", loaded.canvas);
+    }
+    let path = source.directory.join("ra2.mix");
+    let mut standalone = source;
+    standalone.directory.clear();
+    let mut single =
+        Backend::open_with_mix(&standalone, Some(&path), PreviewLimits::default(), &|| {
+            false
+        })
+        .unwrap();
+    let root = path.to_string_lossy();
+    let entries = &single.catalog.mixes[root.as_ref()];
+    eprintln!("standalone ra2.mix: {} assets", entries.len());
+    let child: Arc<str> = format!("{root} -> conquer.mix").into();
+    assert!(single.catalog.mixes.contains_key(&child));
+    single
+        .select_member(Some(&(child.clone(), "120mm.shp".into())))
+        .unwrap();
+    let loaded = single
+        .decode(&selection(AssetKind::Shp, "120mm.shp", 0), &|| false)
+        .unwrap();
+    assert_eq!(loaded.metadata.source, child.as_ref());
 }
 
 #[test]

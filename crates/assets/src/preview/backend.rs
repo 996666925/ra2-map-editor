@@ -23,6 +23,8 @@ use vera20k_core::{
 mod audio_backend;
 #[path = "decode.rs"]
 mod decode;
+#[path = "mix_library.rs"]
+mod mix_library;
 #[path = "picture.rs"]
 pub(super) mod picture;
 #[path = "raster_backend.rs"]
@@ -38,7 +40,9 @@ pub(super) struct Backend {
     pub source: PreviewSource,
     pub catalog: Arc<PreviewCatalog>,
     // Own the lease for the entire lifetime of the manager's mapped resources.
-    _view: ResourceView,
+    view: Option<ResourceView>,
+    pub(super) mix: MixRequest,
+    archives: BTreeMap<Arc<str>, MixArchive>,
     root: PathBuf,
     manager: AssetManager,
     limits: PreviewLimits,
@@ -54,39 +58,73 @@ impl Backend {
     /// source accounting and every decoder/plan together; a same-name image in
     /// the new manager must never reuse pixels from an older snapshot.
     pub(super) fn reopen_sources(&mut self) -> Result<()> {
-        let manager = open_manager(&self.source, &self._view, &self.root)?;
+        let mut manager = if let Some(view) = &self.view {
+            open_manager(&self.source, view, &self.root)?
+        } else {
+            AssetManager::from_archives_only(Vec::new())
+        };
+        if let Some(member) = &self.mix.member {
+            manager.pin_names(Some(self.member_pins(member)?));
+        }
         self.release_picture_decoders();
         self.retained.clear();
         self.manager = manager;
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn open(
         source: &PreviewSource,
         limits: PreviewLimits,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self> {
+        Self::open_with_mix(source, None, limits, cancelled)
+    }
+
+    pub(super) fn open_with_mix(
+        source: &PreviewSource,
+        file: Option<&Path>,
+        limits: PreviewLimits,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
         check(cancelled)?;
         definition(source)?;
-        let view = ResourceView::open(&source.directory, source.resources.as_ref(), cancelled)?;
-        ensure!(
-            source.revision.is_empty() || view.revision.id() == source.revision,
-            tr!(preview.preview_uses_different_resource_version)
-        );
-        let root = view.materialize(&source.theater, cancelled)?;
+        let (view, root, manager) = if source.directory.as_os_str().is_empty() && file.is_some() {
+            (
+                None,
+                PathBuf::new(),
+                AssetManager::from_archives_only(Vec::new()),
+            )
+        } else {
+            let view = ResourceView::open(&source.directory, source.resources.as_ref(), cancelled)?;
+            ensure!(
+                source.revision.is_empty() || view.revision.id() == source.revision,
+                tr!(preview.preview_uses_different_resource_version)
+            );
+            let root = view.materialize(&source.theater, cancelled)?;
+            check(cancelled)?;
+            let manager = open_manager(source, &view, &root)?;
+            (Some(view), root, manager)
+        };
         check(cancelled)?;
-        let manager = open_manager(source, &view, &root)?;
-        check(cancelled)?;
-        let catalog = Arc::new(build_catalog(&manager, source, limits, cancelled)?);
-        // Catalog discovery reads only a few bounded INIs. Drop those engine
-        // first-read snapshots before starting the independently bounded viewer.
+        let (catalog, archives) = build_catalog(&manager, source, file, limits, cancelled)?;
+        // Drop discovery's first-read INI snapshots before decoding.
         drop(manager);
         check(cancelled)?;
-        let manager = open_manager(source, &view, &root)?;
+        let manager = if let Some(view) = &view {
+            open_manager(source, view, &root)?
+        } else {
+            AssetManager::from_archives_only(Vec::new())
+        };
         Ok(Self {
             source: source.clone(),
-            catalog,
-            _view: view,
+            catalog: Arc::new(catalog),
+            view,
+            mix: MixRequest {
+                file: file.map(Path::to_owned),
+                member: None,
+            },
+            archives,
             root,
             manager,
             limits,
@@ -244,6 +282,17 @@ impl Backend {
                 (
                     Palette::from_bytes(&[0; 768])?,
                     LocalizedString::new(|| tr!(preview.z_bytes_no_palette).to_owned()),
+                    String::new(),
+                )
+            } else if self.view.is_none()
+                && !matches!(selection.palette, PaletteSelection::Named(_))
+                && !self.manager.contains(palette_name)
+            {
+                // An isolated archive may not include the game's theater palettes.
+                let gray = std::array::from_fn::<_, 768, _>(|i| ((i / 3) / 4) as u8);
+                (
+                    Palette::from_bytes(&gray)?,
+                    LocalizedString::new(|| tr!(preview.mix_grayscale).to_owned()),
                     String::new(),
                 )
             } else {
@@ -405,6 +454,8 @@ struct CatalogBuilder<'a> {
     manager: &'a AssetManager,
     archives: Vec<(Arc<str>, &'a MixArchive)>,
     loose: BTreeSet<String>,
+    hints: BTreeMap<i32, String>,
+    disk_mixes: Vec<PathBuf>,
     entries: BTreeMap<String, (AssetKind, CatalogSource)>,
     limits: PreviewLimits,
     scanned: usize,
@@ -443,6 +494,11 @@ impl CatalogBuilder<'_> {
         let Some(kind) = AssetKind::from_name(&name) else {
             return;
         };
+        if self.hints.len() < self.limits.max_scan_entries {
+            self.hints
+                .entry(mix_hash(&name))
+                .or_insert_with(|| name.clone());
+        }
         if self.entries.contains_key(&name) {
             return;
         }
@@ -463,12 +519,15 @@ impl CatalogBuilder<'_> {
     }
 }
 
+type ArchiveMap = BTreeMap<Arc<str>, MixArchive>;
+
 fn build_catalog(
     manager: &AssetManager,
     source: &PreviewSource,
+    file: Option<&Path>,
     limits: PreviewLimits,
     cancelled: &dyn Fn() -> bool,
-) -> Result<PreviewCatalog> {
+) -> Result<(PreviewCatalog, ArchiveMap)> {
     let mut builder = CatalogBuilder {
         manager,
         archives: manager
@@ -476,6 +535,8 @@ fn build_catalog(
             .map(|(name, mix)| (Arc::from(name), mix))
             .collect(),
         loose: BTreeSet::new(),
+        hints: BTreeMap::new(),
+        disk_mixes: Vec::new(),
         entries: BTreeMap::new(),
         limits,
         scanned: 0,
@@ -487,6 +548,7 @@ fn build_catalog(
     // known TMP names packed into generated terrain archives.
     let mut roots: Vec<PathBuf> = std::iter::once(manager.ra2_dir())
         .chain(manager.mod_dir())
+        .filter(|path| !path.as_os_str().is_empty())
         .map(Path::to_owned)
         .collect();
     if let Some(config) = &source.resources {
@@ -535,6 +597,9 @@ fn build_catalog(
                 } else if kind.is_file() || kind.is_symlink() {
                     // Only these two nonrecursive roots supply loose files.
                     // Configured source trees also contain hints for generated MIXes.
+                    if loose_root && name.to_ascii_lowercase().ends_with(".mix") {
+                        builder.disk_mixes.push(entry.path());
+                    }
                     if loose_root && AssetKind::from_name(&name).is_some() {
                         builder.loose.insert(name.to_ascii_lowercase());
                     }
@@ -595,6 +660,9 @@ fn build_catalog(
         manager.ini_roots().theme(),
         "theme.ini",
     ] {
+        if manager.ra2_dir().as_os_str().is_empty() {
+            break;
+        }
         check(cancelled)?;
         let bytes = match manager.resolve_ref_bounded(name, limits.max_file_bytes.min(2 << 20)) {
             Ok(Some(asset)) => asset.bytes,
@@ -750,16 +818,21 @@ fn build_catalog(
             }
         }
     }
+    let (mixes, archives) = builder.index_mixes(file, cancelled, &mut notes)?;
     if builder.truncated {
         notes.push(deferred!(preview.catalog_scan_entry_limit_reached_still));
     }
-    Ok(PreviewCatalog {
-        entries: builder
-            .entries
-            .into_iter()
-            .map(|(name, (kind, source))| CatalogEntry { name, kind, source })
-            .collect(),
-        truncated: builder.truncated,
-        notes,
-    })
+    Ok((
+        PreviewCatalog {
+            mixes,
+            entries: builder
+                .entries
+                .into_iter()
+                .map(|(name, (kind, source))| CatalogEntry { name, kind, source })
+                .collect(),
+            truncated: builder.truncated,
+            notes,
+        },
+        archives,
+    ))
 }

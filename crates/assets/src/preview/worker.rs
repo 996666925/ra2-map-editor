@@ -83,13 +83,20 @@ impl PreviewService {
             };
             let mut available_catalog = None;
             let outcome = recover_request(|| {
-                if backend.as_ref().is_none_or(|b| b.source != request.source)
+                if backend
+                    .as_ref()
+                    .is_none_or(|b| b.source != request.source || b.mix.file != request.mix.file)
                     || epoch != refresh_epoch
                 {
                     // Never retain two installations or reuse a failed context.
                     backend = None;
                     epoch = refresh_epoch;
-                    match Backend::open(&request.source, limits, cancelled) {
+                    match Backend::open_with_mix(
+                        &request.source,
+                        request.mix.file.as_deref(),
+                        limits,
+                        cancelled,
+                    ) {
                         Ok(mut opened) => {
                             if let Some(factory) = &factory {
                                 opened.set_picture_factory(factory.clone());
@@ -106,6 +113,9 @@ impl PreviewService {
                 }
                 let catalog = backend.catalog.clone();
                 available_catalog = Some(catalog.clone());
+                if let Err(error) = backend.select_member(request.mix.member.as_ref()) {
+                    return (Ok(catalog), Err(error));
+                }
                 let result = match &request.action {
                     PreviewAction::Video(name) => backend
                         .open_video(name, cancelled)

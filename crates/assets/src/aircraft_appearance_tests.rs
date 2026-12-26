@@ -482,6 +482,7 @@ fn aircraft_real_installation_catalog_projection() -> anyhow::Result<()> {
                     }
                 }
                 let request_id = service.request(PreviewRequest {
+                    mix: Default::default(),
                     source: preview_source.clone(),
                     refresh: false,
                     action: PreviewAction::Scene3d(Selection3d {

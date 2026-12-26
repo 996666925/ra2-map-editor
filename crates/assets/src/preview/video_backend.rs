@@ -67,7 +67,10 @@ impl Backend {
         let mut fallback_note = None;
         // Match the pinned movie_media native replacement policy. Explicit WebM
         // requests have no BIK fallback. WASM core disables automatic replacement.
-        if format == VideoFormat::Bink && cfg!(not(target_arch = "wasm32")) {
+        if self.mix.member.is_none()
+            && format == VideoFormat::Bink
+            && cfg!(not(target_arch = "wasm32"))
+        {
             let replacement = replacement_name(name);
             validate_name(&replacement)?;
             match self.open_video_candidate(name, &replacement, VideoFormat::Webm, &is_cancelled) {
@@ -121,8 +124,7 @@ impl Backend {
             // Remount releases the previous manager and its immutable snapshots
             // before the next payload is read. Failed replacement sessions and
             // their Arc inputs have already dropped before the BIK attempt.
-            self.manager = open_manager(&self.source, &self._view, &self.root)?;
-            self.retained.clear();
+            self.reopen_sources()?;
         }
         check(cancelled)?;
         let limits = VideoLimits::default();

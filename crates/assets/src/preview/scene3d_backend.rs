@@ -165,8 +165,7 @@ impl Backend {
         // rebuild. Even failed previous requests may have first-read snapshots.
         self.pictures.clear();
         self.picture_key.clear();
-        self.manager = open_manager(&self.source, &self._view, &self.root)?;
-        self.retained.clear();
+        self.reopen_sources()?;
         check(cancelled)?;
         let limits = self.limits;
         let mut budget = Budget {

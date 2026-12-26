@@ -231,6 +231,51 @@ fn resource_browser_keeps_controls_and_canvas_usable_at_native_minimum_size() {
 }
 
 #[test]
+fn explicit_mix_opens_and_previews_a_member_without_a_game_directory() {
+    use vera20k_core::assets::mix_archive::test_support::make_new_format_mix_bytes;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("art.mix");
+    let child = make_new_format_mix_bytes(&[("unnamed.pal", &[1; 768])]);
+    let bytes = make_new_format_mix_bytes(&[
+        ("child.mix", &child),
+        ("local mix database.dat", b"child.mix\0"),
+    ]);
+    std::fs::write(&path, bytes).unwrap();
+    let mut h = harness([900., 600.], 0);
+    h.state_mut().browser.source = None;
+    h.state_mut().browser.open_mix_file(path.clone());
+    let wait = |h: &mut Harness<'_, UiState>| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while h.state().browser.request_id.is_some() {
+            h.step();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        h.run();
+        assert!(
+            h.state().browser.error.is_none(),
+            "{:?}",
+            h.state().browser.error
+        );
+    };
+    wait(&mut h);
+    let browser = &h.state().browser;
+    let key = path.to_string_lossy();
+    let entries = &browser.catalog.as_ref().unwrap().mixes[key.as_ref()];
+    assert_eq!(browser.filtered, [0]);
+    assert!(entries[0].name.starts_with('#'));
+    h.get_by_label(&entries[0].name).click();
+    wait(&mut h);
+    let displayed = h.state().browser.displayed.as_ref().unwrap();
+    assert_eq!(displayed.metadata.source, format!("{key} -> child.mix"));
+    assert_eq!(displayed.metadata.kind, AssetKind::Palette);
+    h.get_by_label(tr!(preview.reset_filters)).click();
+    h.run();
+    assert_eq!(h.state().browser.filtered, [0]);
+    assert!(h.state().browser.displayed.is_some());
+}
+
+#[test]
 fn mix_filter_combines_with_search_and_kind_and_keeps_the_preview() {
     let mut h = harness([900., 600.], 0);
     let mix = CatalogSource::Mix("ra2.mix -> local.mix".into());

@@ -104,8 +104,16 @@ pub enum PreviewAction {
     VxlRaster(scene3d::RasterSelection3d),
 }
 
+/// File chosen in the browser, independent of the current list filter.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MixRequest {
+    pub file: Option<PathBuf>,
+    pub member: Option<(Arc<str>, String)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct PreviewRequest {
+    pub mix: MixRequest,
     pub source: PreviewSource,
     pub refresh: bool,
     pub action: PreviewAction,
@@ -186,6 +194,8 @@ pub struct CatalogEntry {
 pub struct PreviewCatalog {
     /// Known names only: MIX hashes cannot in general be reversed to filenames.
     pub entries: Vec<CatalogEntry>,
+    /// Each MIX has its own rows, including copies shadowed in normal lookup.
+    pub mixes: std::collections::BTreeMap<Arc<str>, Vec<CatalogEntry>>,
     pub truncated: bool,
     pub notes: Vec<ra2_map_i18n::Message>,
 }

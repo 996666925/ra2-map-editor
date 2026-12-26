@@ -58,7 +58,12 @@ impl Browser {
                 }
                 if let Some(source) = &self.source {
                     ui.separator();
-                    ui.label(source.directory.display().to_string());
+                    if !source.directory.as_os_str().is_empty() {
+                        ui.label(source.directory.display().to_string());
+                    }
+                    if let Some(path) = &self.mix.file {
+                        ui.label(path.display().to_string());
+                    }
                     ui.small(&source.theater);
                 }
             });
@@ -131,6 +136,7 @@ impl Browser {
             }
             if ui.button(tr!(preview.load_directory)).clicked() || enter || open {
                 self.preferences.map_source = false;
+                self.mix.file = None;
                 self.mount(
                     PreviewSource {
                         directory: PathBuf::from(directory.trim()),

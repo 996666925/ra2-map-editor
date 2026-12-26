@@ -940,6 +940,7 @@ fn model_worker_routes_glb_to_scene_and_wrong_cpu_decode_rejects_before_palette(
     let service = crate::preview::PreviewService::new(egui::Context::default()).unwrap();
     service
         .request(PreviewRequest {
+            mix: Default::default(),
             source: backend.source.clone(),
             refresh: false,
             action: PreviewAction::Model3d(selection("worker.glb")),
