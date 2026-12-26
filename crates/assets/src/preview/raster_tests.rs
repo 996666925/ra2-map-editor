@@ -249,6 +249,10 @@ fn raster_formats_decode_from_mix_and_loose_files_keep_precedence() {
             test_webp([2, 1], &[([0, 0, 2, 1], 50, [12, 23, 34, 255].repeat(2))]),
         ),
         (
+            "fallback.webp",
+            test_webp([2, 1], &[([0, 0, 2, 1], 50, [9, 20, 30, 255].repeat(2))]),
+        ),
+        (
             "packed.pcx",
             encode_direct_rgb(2, 1, &[11, 22, 33, 44, 55, 66]).unwrap(),
         ),
@@ -268,7 +272,15 @@ fn raster_formats_decode_from_mix_and_loose_files_keep_precedence() {
     for bytes in entries.values() {
         archive.extend(bytes);
     }
+    // Both archives contain the names. Only the higher-priority copy should
+    // appear, including when a PNG hint resolves to an archived WebP.
+    fs::write(fixture.0.join("cache.mix"), &archive).unwrap();
     fs::write(fixture.0.join("cachemd.mix"), archive).unwrap();
+    fs::write(
+        fixture.0.join("artmd.ini"),
+        b"[Packed]\nImage=packed.png\nIcon=packed.pcx\nOther=packed.webp\nPicture=fallback.png\n",
+    )
+    .unwrap();
     let mut backend = backend(&fixture);
     for (name, kind, expected) in [
         ("packed.png", AssetKind::Picture, [9, 8, 7, 128].repeat(2)),
@@ -276,6 +288,11 @@ fn raster_formats_decode_from_mix_and_loose_files_keep_precedence() {
             "packed.webp",
             AssetKind::Picture,
             [12, 23, 34, 255].repeat(2),
+        ),
+        (
+            "fallback.png",
+            AssetKind::Picture,
+            [9, 20, 30, 255].repeat(2),
         ),
         (
             "packed.pcx",
@@ -287,6 +304,16 @@ fn raster_formats_decode_from_mix_and_loose_files_keep_precedence() {
             .decode(&selection(kind, name, 0), &|| false)
             .unwrap();
         assert_eq!(result.image.rgba, expected);
+        let entry = backend
+            .catalog
+            .entries
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap();
+        assert_eq!(
+            entry.source,
+            CatalogSource::Mix(result.metadata.source.as_str().into())
+        );
         assert!(
             result
                 .metadata
@@ -304,6 +331,15 @@ fn raster_formats_decode_from_mix_and_loose_files_keep_precedence() {
     drop(backend);
     write_picture(&fixture, "packed.png", &[[88, 77, 66, 255].repeat(2)]);
     let mut backend = super::backend(&fixture);
+    assert_eq!(
+        backend
+            .catalog
+            .search("packed.png", None)
+            .next()
+            .unwrap()
+            .source,
+        CatalogSource::Loose
+    );
     assert_eq!(
         backend
             .decode(&picture_selection("packed.png", 0), &|| false)

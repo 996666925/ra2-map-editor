@@ -1,5 +1,7 @@
 {
   "preview": {
+    "all_sources": "全部来源",
+    "all_types": "全部类型",
     "allocate_png_canvas": "无法分配 PNG 画布",
     "anonymous_mix_hashes_cannot_all_reversed": "MIX 的匿名哈希条目无法全部还原；可直接输入文件名。",
     "apply_palette": "应用调色板",
@@ -102,6 +104,7 @@
     "isolated_web_p_pair_host_source": "隔离解码 WebP 图片与遮罩，主进程源文件和通信预算 %{host} MiB，子进程内存提交上限 %{child} MiB",
     "load_directory": "加载目录",
     "load_directory_browse_resources": "加载目录后显示可浏览的资源。",
+    "loose_files": "散装文件",
     "mask": "遮罩 A",
     "mask_b": "遮罩 B",
     "mask_channel_name_source_showing_raw": "遮罩 %{channel}：%{name}（%{source}），显示原始通道值，未应用游戏着色",
@@ -110,6 +113,8 @@
     "mask_preflight_plan_unavailable": "遮罩预检计划不可用",
     "mask_r": "遮罩 R",
     "mask_stream_not_ready": "遮罩流未就绪",
+    "mix_source": "MIX 来源",
+    "mix_source_hint": "按实际加载来源筛选。同名文件只列出优先生效的版本。",
     "mount_resource_source_before_dependency": "请先挂载资源来源再重新加载依赖",
     "mounted_assets_do_not_include_required": "已挂载资源中没有对象所需的 SHP",
     "native_context_preview_request_id_exhausted": "原生地图快照预览请求 ID 已耗尽",
@@ -167,6 +172,8 @@
     "recognized_preview_not_implemented": "已识别 · 预览待实现",
     "relative_offset_overflow_tmp_extra_plane": "TMP extra 平面相对偏移溢出",
     "rescan": "重新扫描",
+    "reset_filters": "清空筛选",
+    "reset_mix_filter": "重置 MIX 筛选",
     "reset_type_filter": "重置类型筛选",
     "resolve_png_destination_directory": "无法解析 PNG 目标目录",
     "resolved_file_name": "实际文件：%{name}",

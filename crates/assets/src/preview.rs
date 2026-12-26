@@ -167,10 +167,19 @@ pub struct PreviewMetadata {
     pub empty: bool,
 }
 
+/// Winning location in the mounted catalog, before reading any asset bytes.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CatalogSource {
+    Loose,
+    Mix(Arc<str>),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogEntry {
+    /// Slash-separated filename normalized to ASCII lowercase.
     pub name: String,
     pub kind: AssetKind,
+    pub source: CatalogSource,
 }
 
 #[derive(Clone, Debug, Default)]

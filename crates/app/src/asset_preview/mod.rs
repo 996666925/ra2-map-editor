@@ -13,6 +13,7 @@ mod game_model3d;
 mod image_playback;
 mod image_settings;
 mod layout;
+mod library;
 mod media_controls;
 mod model3d;
 mod model_animation;
@@ -52,9 +53,9 @@ use eframe::egui;
 use ra2_map_assets::{
     assets::{AssetSelection, DecodedImage},
     preview::{
-        self, AssetKind, PaletteSelection, PictureView, PreviewAction, PreviewCatalog,
-        PreviewMetadata, PreviewOptions, PreviewOutput, PreviewRequest, PreviewSelection,
-        PreviewService, PreviewSource,
+        self, AssetKind, CatalogSource, PaletteSelection, PictureView, PreviewAction,
+        PreviewCatalog, PreviewMetadata, PreviewOptions, PreviewOutput, PreviewRequest,
+        PreviewSelection, PreviewService, PreviewSource,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -146,13 +147,13 @@ pub(crate) struct Browser {
     pending_export3d: Option<PathBuf>,
     export_draw3d: Option<(u64, egui::PaintCallback)>,
     camera: camera::Camera,
-    search: String,
-    filter: Option<AssetKind>,
+    filters: library::Filters,
+    source_counts: std::collections::BTreeMap<CatalogSource, usize>,
     palette_draft: String,
     manual_index: usize,
     filtered: Vec<usize>,
     keyboard_row: Option<usize>,
-    filter_key: Option<(String, Option<AssetKind>)>,
+    filter_key: Option<library::Filters>,
     error: Option<String>,
     notice: Option<String>,
     playing: bool,
@@ -230,8 +231,8 @@ impl Browser {
             pending_export3d: None,
             export_draw3d: None,
             camera: Default::default(),
-            search: String::new(),
-            filter: None,
+            filters: Default::default(),
+            source_counts: Default::default(),
             filtered: Vec::new(),
             keyboard_row: None,
             filter_key: None,
@@ -356,7 +357,7 @@ impl Browser {
         self.export_draw3d = None;
         self.source = None;
         self.followed_map = None;
-        self.catalog = None;
+        self.clear_catalog();
         self.view3d = None;
         self.native3d = Default::default();
         self.selection3d = None;
@@ -366,8 +367,6 @@ impl Browser {
         self.displayed = None;
         self.selection = None;
         self.request_id = None;
-        self.filter_key = None;
-        self.filtered.clear();
         self.error = None;
         self.notice = None;
         self.playing = false;
@@ -408,9 +407,7 @@ impl Browser {
         }
         source.theater = source.theater.trim().to_ascii_uppercase();
         self.source = Some(source);
-        self.catalog = None;
-        self.filter_key = None;
-        self.filtered.clear();
+        self.clear_catalog();
         self.selection = None;
         self.submit(PreviewAction::Catalog, refresh, false);
     }
@@ -575,25 +572,6 @@ impl Browser {
         }
     }
 
-    fn refresh_filter(&mut self) {
-        let key = (self.search.clone(), self.filter);
-        if self.filter_key.as_ref() != Some(&key) {
-            self.keyboard_row = None;
-            self.filtered = self
-                .catalog
-                .as_ref()
-                .map(|c| {
-                    c.entries
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, entry)| matches_entry(entry, &self.search, self.filter))
-                        .map(|(index, _)| index)
-                        .collect()
-                })
-                .unwrap_or_default();
-            self.filter_key = Some(key);
-        }
-    }
     fn accepts(&self, response: &preview::PreviewResponse) -> bool {
         self.request_id == Some(response.id) && self.source.as_ref() == Some(&response.source)
     }
@@ -665,21 +643,6 @@ impl Browser {
             Ok(_) => {
                 self.error = Some(tr!(preview.video_request_returned_non_video_response).into());
                 self.playing = false;
-            }
-        }
-    }
-
-    fn accept_catalog(&mut self, catalog: Result<Arc<PreviewCatalog>>) {
-        if let Ok(catalog) = catalog {
-            let changed = self.catalog.as_ref().is_none_or(|old| {
-                !Arc::ptr_eq(old, &catalog)
-                    && (old.entries != catalog.entries
-                        || old.truncated != catalog.truncated
-                        || old.notes != catalog.notes)
-            });
-            self.catalog = Some(catalog);
-            if changed {
-                self.filter_key = None;
             }
         }
     }
@@ -971,15 +934,6 @@ impl Browser {
 
 fn kind_for_name(name: &str) -> Option<AssetKind> {
     AssetKind::from_name(name)
-}
-fn matches_entry(entry: &preview::CatalogEntry, text: &str, filter: Option<AssetKind>) -> bool {
-    filter.is_none_or(|kind| kind == entry.kind)
-        && text.split_whitespace().all(|token| {
-            entry
-                .name
-                .to_ascii_lowercase()
-                .contains(&token.to_ascii_lowercase())
-        })
 }
 fn neighbor(indices: &[usize], index: usize, direction: i32, wrap: bool) -> Option<usize> {
     if indices.len() < 2 {

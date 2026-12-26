@@ -9,6 +9,8 @@ use std::{
 use vera20k_core::{
     assets::{
         asset_manager::{AssetManager, MediaArchiveMode},
+        mix_archive::MixArchive,
+        mix_hash::mix_hash,
         pal_file::Palette,
     },
     rules::{
@@ -401,7 +403,9 @@ fn validate_name(name: &str) -> Result<()> {
 
 struct CatalogBuilder<'a> {
     manager: &'a AssetManager,
-    entries: BTreeMap<String, AssetKind>,
+    archives: Vec<(Arc<str>, &'a MixArchive)>,
+    loose: BTreeSet<String>,
+    entries: BTreeMap<String, (AssetKind, CatalogSource)>,
     limits: PreviewLimits,
     scanned: usize,
     truncated: bool,
@@ -416,6 +420,21 @@ impl CatalogBuilder<'_> {
             true
         }
     }
+    // Match the manager's loose-first, then first-registered MIX lookup.
+    // resolve_ref would read and retain payloads for the whole catalog.
+    fn source(&self, name: &str) -> Option<CatalogSource> {
+        if !self.manager.contains(name) {
+            return None;
+        }
+        if !self.loose.contains(name) {
+            let id = mix_hash(name);
+            if let Some((source, _)) = self.archives.iter().find(|(_, mix)| mix.contains_id(id)) {
+                return Some(CatalogSource::Mix(source.clone()));
+            }
+        }
+        Some(CatalogSource::Loose)
+    }
+
     fn add(&mut self, name: &str) {
         let name = name.trim().replace('\\', "/").to_ascii_lowercase();
         if validate_name(&name).is_err() {
@@ -424,26 +443,23 @@ impl CatalogBuilder<'_> {
         let Some(kind) = AssetKind::from_name(&name) else {
             return;
         };
-        // Presence probe, NOT resolve_ref: listing must not cache every SHP.
-        let present = if kind == AssetKind::Picture {
-            vera20k_core::assets::picture_file::find_picture(&name, |candidate| {
-                self.manager.contains(candidate).then_some(())
-            })
-            .is_some()
-        } else {
-            self.manager.contains(&name)
-        };
-        if !present {
-            return;
-        }
         if self.entries.contains_key(&name) {
             return;
         }
+        let source = if kind == AssetKind::Picture {
+            vera20k_core::assets::picture_file::find_picture(&name, |candidate| {
+                self.source(candidate)
+            })
+            .map(|(_, source)| source)
+        } else {
+            self.source(&name)
+        };
+        let Some(source) = source else { return };
         if self.entries.len() >= self.limits.max_catalog_entries {
             self.truncated = true;
             return;
         }
-        self.entries.insert(name, kind);
+        self.entries.insert(name, (kind, source));
     }
 }
 
@@ -455,6 +471,11 @@ fn build_catalog(
 ) -> Result<PreviewCatalog> {
     let mut builder = CatalogBuilder {
         manager,
+        archives: manager
+            .registered_archives()
+            .map(|(name, mix)| (Arc::from(name), mix))
+            .collect(),
+        loose: BTreeSet::new(),
         entries: BTreeMap::new(),
         limits,
         scanned: 0,
@@ -484,6 +505,8 @@ fn build_catalog(
         let mut pending = vec![(root, String::new(), 0)];
         while let Some((directory, prefix, depth)) = pending.pop() {
             check(cancelled)?;
+            let loose_root =
+                manager.mod_dir() == Some(directory.as_path()) || directory == manager.ra2_dir();
             let entries = match std::fs::read_dir(&directory) {
                 Ok(entries) => entries,
                 Err(error) => {
@@ -507,13 +530,14 @@ fn build_catalog(
                     continue;
                 };
                 let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
-                if kind.is_dir()
-                    && depth < 16
-                    && manager.mod_dir() != Some(directory.as_path())
-                    && directory != manager.ra2_dir()
-                {
+                if kind.is_dir() && depth < 16 && !loose_root {
                     pending.push((entry.path(), format!("{name}/"), depth + 1));
                 } else if kind.is_file() || kind.is_symlink() {
+                    // Only these two nonrecursive roots supply loose files.
+                    // Configured source trees also contain hints for generated MIXes.
+                    if loose_root && AssetKind::from_name(&name).is_some() {
+                        builder.loose.insert(name.to_ascii_lowercase());
+                    }
                     builder.add(&name);
                 }
             }
@@ -733,7 +757,7 @@ fn build_catalog(
         entries: builder
             .entries
             .into_iter()
-            .map(|(name, kind)| CatalogEntry { name, kind })
+            .map(|(name, (kind, source))| CatalogEntry { name, kind, source })
             .collect(),
         truncated: builder.truncated,
         notes,

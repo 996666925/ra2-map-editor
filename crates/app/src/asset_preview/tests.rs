@@ -96,9 +96,17 @@ fn filenames_filters_and_exports_are_not_case_sensitive_or_path_sensitive() {
     let entry = preview::CatalogEntry {
         name: "clear01.tem".into(),
         kind: AssetKind::Tmp,
+        source: CatalogSource::Loose,
     };
-    assert!(matches_entry(&entry, " CLEAR 01 ", Some(AssetKind::Tmp)));
-    assert!(!matches_entry(&entry, "clear", Some(AssetKind::Shp)));
+    let mut filters = library::Filters {
+        search: " CLEAR 01 ".into(),
+        kind: Some(AssetKind::Tmp),
+        source: None,
+    };
+    let entries = [entry];
+    assert_eq!(filters.matching_rows(&entries).next(), Some(0));
+    filters.kind = Some(AssetKind::Shp);
+    assert_eq!(filters.matching_rows(&entries).next(), None);
 }
 
 #[test]
@@ -169,15 +177,16 @@ fn harness(size: [f32; 2], count: usize) -> Harness<'static, UiState> {
                 let ctx = egui::Context::default();
                 let mut browser = browser(&ctx);
                 browser.source = Some(source(PathBuf::from("fixture")));
-                browser.catalog = Some(Arc::new(PreviewCatalog {
+                browser.accept_catalog(Ok(Arc::new(PreviewCatalog {
                     entries: (0..count)
                         .map(|i| preview::CatalogEntry {
                             name: format!("unit{i:05}.shp"),
+                            source: CatalogSource::Loose,
                             kind: AssetKind::Shp,
                         })
                         .collect(),
                     ..Default::default()
-                }));
+                })));
                 // A texture created in a different context would not render in GPU
                 // tests; these layout tests inspect only widget geometry.
                 display(&ctx, &mut browser);
@@ -222,9 +231,77 @@ fn resource_browser_keeps_controls_and_canvas_usable_at_native_minimum_size() {
 }
 
 #[test]
+fn mix_filter_combines_with_search_and_kind_and_keeps_the_preview() {
+    let mut h = harness([900., 600.], 0);
+    let mix = CatalogSource::Mix("ra2.mix -> local.mix".into());
+    let other = CatalogSource::Mix("cachemd.mix".into());
+    let browser = &mut h.state_mut().browser;
+    browser.accept_catalog(Ok(Arc::new(PreviewCatalog {
+        entries: [
+            ("gi.pal", mix.clone()),
+            ("gi.shp", mix.clone()),
+            ("gi2.shp", other.clone()),
+            ("gi3.shp", CatalogSource::Loose),
+            ("unit.shp", mix.clone()),
+        ]
+        .into_iter()
+        .map(|(name, source)| preview::CatalogEntry {
+            name: name.into(),
+            kind: kind_for_name(name).unwrap(),
+            source,
+        })
+        .collect(),
+        ..Default::default()
+    })));
+    assert_eq!(browser.source_counts[&mix], 3);
+    let image = browser.displayed.as_ref().unwrap().image.clone();
+    browser.filters.search = "GI".into();
+    browser.filters.kind = Some(AssetKind::Shp);
+    h.run();
+    assert_eq!(h.state().browser.filtered, [1, 2, 3]);
+    h.state_mut().browser.keyboard_row = Some(2);
+    for (label, index) in [
+        ("ra2.mix -> local.mix", 1),
+        ("cachemd.mix", 2),
+        (tr!(preview.loose_files), 3),
+    ] {
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, tr!(preview.mix_source))
+            .click();
+        h.run();
+        h.get_by_label(label).click();
+        h.run();
+        let browser = &h.state().browser;
+        assert_eq!(browser.filtered, [index]);
+        assert!(browser.keyboard_row.is_none());
+        assert!(browser.request_id.is_none());
+        assert!(Arc::ptr_eq(
+            &image,
+            &browser.displayed.as_ref().unwrap().image
+        ));
+    }
+    h.state_mut().browser.filters.kind = Some(AssetKind::Palette);
+    h.run();
+    h.get_by_label(tr!(common.no_matching_resources));
+    h.get_by_label(tr!(preview.reset_mix_filter)).click();
+    h.run();
+    assert_eq!(h.state().browser.filtered, [0]);
+    h.get_by_label(tr!(preview.reset_filters)).click();
+    h.run();
+    assert_eq!(h.state().browser.filtered.len(), 5);
+    h.state_mut().browser.filters.source = Some(other);
+    h.run();
+    h.state_mut()
+        .browser
+        .accept_catalog(Ok(Arc::new(PreviewCatalog::default())));
+    h.run();
+    assert!(h.state().browser.filters.source.is_none());
+    assert!(h.state().browser.source_counts.is_empty());
+}
+
+#[test]
 fn library_search_keyboard_moves_and_opens_the_filtered_selection() {
     let mut harness = harness([900., 600.], 100);
-    harness.state_mut().browser.search = "unit0001".into();
+    harness.state_mut().browser.filters.search = "unit0001".into();
     harness.run();
     harness
         .get_by_role_and_label(
@@ -254,12 +331,12 @@ fn library_search_keyboard_moves_and_opens_the_filtered_selection() {
 #[test]
 fn empty_search_is_recoverable_and_does_not_change_committed_preview() {
     let mut harness = harness([900., 600.], 100);
-    harness.state_mut().browser.search = "not-a-real-file".into();
+    harness.state_mut().browser.filters.search = "not-a-real-file".into();
     harness.run();
     harness.get_by_label(tr!(common.no_matching_resources));
     harness.get_by_label(tr!(common.clear_search)).click();
     harness.run();
-    assert!(harness.state().browser.search.is_empty());
+    assert!(harness.state().browser.filters.search.is_empty());
     assert_eq!(harness.state().browser.filtered.len(), 100);
     assert_eq!(
         harness
@@ -1239,13 +1316,13 @@ fn resource_tasks_stay_discoverable_without_a_published_map() {
 #[test]
 fn empty_type_filter_recovers_without_reloading_the_committed_preview() {
     let mut h = harness([900., 600.], 100);
-    h.state_mut().browser.filter = Some(AssetKind::Audio);
+    h.state_mut().browser.filters.kind = Some(AssetKind::Audio);
     h.run();
     assert!(h.state().browser.filtered.is_empty());
     let image = h.state().browser.displayed.as_ref().unwrap().image.clone();
     h.get_by_label(tr!(preview.reset_type_filter)).click();
     h.run();
-    assert!(h.state().browser.filter.is_none());
+    assert!(h.state().browser.filters.kind.is_none());
     assert_eq!(h.state().browser.filtered.len(), 100);
     assert!(h.state().browser.request_id.is_none());
     assert!(Arc::ptr_eq(

@@ -1,5 +1,7 @@
 {
   "preview": {
+    "all_sources": "All sources",
+    "all_types": "All types",
     "allocate_png_canvas": "Allocate PNG canvas",
     "anonymous_mix_hashes_cannot_all_reversed": "Anonymous MIX hashes cannot all be reversed. You can enter a filename directly.",
     "apply_palette": "Apply palette",
@@ -102,6 +104,7 @@
     "isolated_web_p_pair_host_source": "Isolated WebP pair. Host source and IPC budget: %{host} MiB. Child committed-memory limit: %{child} MiB.",
     "load_directory": "Load directory",
     "load_directory_browse_resources": "Load a directory to browse resources.",
+    "loose_files": "Loose files",
     "mask": "Mask A",
     "mask_b": "Mask B",
     "mask_channel_name_source_showing_raw": "Mask %{channel}: %{name} (%{source}). Showing the raw channel without game shading.",
@@ -110,6 +113,8 @@
     "mask_preflight_plan_unavailable": "Mask preflight plan unavailable",
     "mask_r": "Mask R",
     "mask_stream_not_ready": "Mask stream is not ready",
+    "mix_source": "MIX source",
+    "mix_source_hint": "Filter by the active source. Only the highest priority copy of a filename is listed.",
     "mount_resource_source_before_dependency": "Mount resource source before dependency reload",
     "mounted_assets_do_not_include_required": "The mounted assets do not include the required SHP for this object",
     "native_context_preview_request_id_exhausted": "Native context preview request ID exhausted",
@@ -167,6 +172,8 @@
     "recognized_preview_not_implemented": "Recognized · preview not implemented",
     "relative_offset_overflow_tmp_extra_plane": "Relative offset overflow in the TMP extra plane",
     "rescan": "Rescan",
+    "reset_filters": "Clear filters",
+    "reset_mix_filter": "Reset MIX filter",
     "reset_type_filter": "Reset type filter",
     "resolve_png_destination_directory": "Resolve PNG destination directory",
     "resolved_file_name": "Resolved file: %{name}",
