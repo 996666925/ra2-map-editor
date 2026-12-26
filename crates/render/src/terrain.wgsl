@@ -1,23 +1,23 @@
 struct View { origin: vec2<f32>, extent: vec2<f32> }
-struct Instance { position: vec2<f32>, size: vec2<f32>, atlas: vec2<u32>, base: i32, padding: u32 }
+struct Instance { position: vec2<f32>, size: vec2<f32>, atlas: vec2<u32>, base: i32, page: u32 }
 @group(0) @binding(0) var<uniform> camera: View;
-@group(0) @binding(1) var colors: texture_2d<f32>;
-@group(0) @binding(2) var depths: texture_2d<u32>;
+@group(0) @binding(1) var colors: texture_2d_array<f32>;
+@group(0) @binding(2) var depths: texture_2d_array<u32>;
 @group(0) @binding(3) var<storage,read> instances: array<Instance>;
 const corners = array<vec2<f32>,6>(vec2(0.,0.),vec2(1.,0.),vec2(0.,1.),vec2(0.,1.),vec2(1.,0.),vec2(1.,1.));
-struct TerrainVertex { @builtin(position) position:vec4<f32>, @location(0) uv:vec2<f32>, @location(1) @interpolate(flat) base:i32 }
+struct TerrainVertex { @builtin(position) position:vec4<f32>, @location(0) uv:vec2<f32>, @location(1) @interpolate(flat) base:i32, @location(2) @interpolate(flat) page:u32 }
 @vertex fn terrain_vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->TerrainVertex {
     let inst=instances[i];let p=corners[v];
     let ndc=(inst.position+p*inst.size-camera.origin)/camera.extent;
     var out:TerrainVertex;out.position=vec4(ndc.x*2.-1.,1.-ndc.y*2.,0.,1.);
-    out.uv=vec2<f32>(inst.atlas)+p*inst.size;out.base=inst.base;return out;
+    out.uv=vec2<f32>(inst.atlas)+p*inst.size;out.base=inst.base;out.page=inst.page;return out;
 }
 struct TerrainPixel { @location(0) color:vec4<f32>, @builtin(frag_depth) depth:f32 }
 @fragment fn terrain_pixel(input:TerrainVertex)->TerrainPixel {
-    let pixel=vec2<i32>(floor(input.uv));let color=textureLoad(colors,pixel,0);
+    let pixel=vec2<i32>(floor(input.uv));let color=textureLoad(colors,pixel,i32(input.page),0);
     if color.a<0.5 {discard;}
     var out:TerrainPixel;out.color=color;
-    let word=(input.base+i32(textureLoad(depths,pixel,0).r))&65535;
+    let word=(input.base+i32(textureLoad(depths,pixel,i32(input.page),0).r))&65535;
     out.depth=f32(word)/65535.;return out;
 }
 @group(1) @binding(0) var rendered: texture_2d<f32>;

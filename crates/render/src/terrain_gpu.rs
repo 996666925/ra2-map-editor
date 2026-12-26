@@ -13,15 +13,30 @@ use vera20k_core::map::theater::{TileImage, TileKey};
 
 mod pan;
 
+struct AtlasLayout {
+    placements: HashMap<TileKey, [u32; 3]>,
+    size: [u32; 3],
+}
+
+impl AtlasLayout {
+    fn bytes(&self) -> usize {
+        self.size.into_iter().map(|n| n as usize).product::<usize>() * 5
+    }
+}
+
 fn pack_pixels(
     images: &HashMap<TileKey, Arc<TileImage>>,
-    placements: &HashMap<TileKey, [u32; 2]>,
+    placements: &HashMap<TileKey, [u32; 3]>,
     width: u32,
     height: u32,
+    page: u32,
 ) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut rgba = vec![0; width as usize * height as usize * 4];
     let mut depth = vec![0; width as usize * height as usize];
     for (key, pos) in placements {
+        if pos[2] != page {
+            continue;
+        }
         let image = &images[key];
         ensure!(
             pos[0] + image.width <= width && pos[1] + image.height <= height,
@@ -48,9 +63,13 @@ fn atlas_layout(
     keys: &[TileKey],
     width: u32,
     limit: u32,
-) -> Option<(HashMap<TileKey, [u32; 2]>, u32)> {
+    max_pages: u32,
+) -> Option<AtlasLayout> {
+    if width == 0 || width > limit || max_pages == 0 {
+        return None;
+    }
     let mut placements = HashMap::with_capacity(keys.len());
-    let (mut column, mut top, mut row) = (0, 0, 0);
+    let (mut column, mut top, mut row, mut page, mut height) = (0, 0, 0, 0, 1);
     for &key in keys {
         let image = &images[&key];
         if image.width > width || image.height > limit {
@@ -62,13 +81,23 @@ fn atlas_layout(
             row = 0;
         }
         if top + image.height > limit {
-            return None;
+            height = height.max(top + row);
+            page += 1;
+            if page >= max_pages {
+                return None;
+            }
+            column = 0;
+            top = 0;
+            row = 0;
         }
-        placements.insert(key, [column, top]);
+        placements.insert(key, [column, top, page]);
         column += image.width;
         row = row.max(image.height);
     }
-    Some((placements, (top + row).max(1)))
+    Some(AtlasLayout {
+        placements,
+        size: [width, height.max(top + row), page + 1],
+    })
 }
 
 #[repr(C)]
@@ -78,7 +107,7 @@ struct Instance {
     size: [f32; 2],
     atlas: [u32; 2],
     base: i32,
-    padding: u32,
+    page: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -96,8 +125,8 @@ pub struct TerrainGpu {
     pipelines: Arc<TerrainPipelines>,
     atlas: wgpu::Texture,
     zatlas: wgpu::Texture,
-    atlas_size: [u32; 2],
-    placements: Arc<HashMap<TileKey, [u32; 2]>>,
+    atlas_size: [u32; 3],
+    placements: Arc<HashMap<TileKey, [u32; 3]>>,
     atlas_images: Arc<[(TileKey, Arc<TileImage>)]>,
     instances: wgpu::Buffer,
     terrain_instances: Arc<[Instance]>,
@@ -174,6 +203,7 @@ impl TerrainGpu {
             "uploaded_terrain_instance_chunks": self.uploaded_terrain_instance_chunks,
             "terrain_atlas_reused": self.atlas_reused,
             "terrain_atlas_bytes": self.atlas_bytes,
+            "terrain_atlas_pages": self.atlas_size[2],
             "terrain_instance_count": self.count,
             "terrain_atlas_layout_ms": self.atlas_layout_ms,
             "terrain_atlas_pack_ms": self.atlas_pack_ms,
@@ -337,29 +367,38 @@ impl TerrainGpu {
                 .map(|key| (*key, scene.images[key].clone()))
                 .collect::<Vec<_>>()
                 .into();
-            let layout = std::time::Instant::now();
-            let (width, placements, height) = [2048, 4096, 8192]
+            let layout_started = std::time::Instant::now();
+            // Prefer a single page, then minimize the padded array allocation.
+            let layout = [2048, 4096, 8192]
                 .into_iter()
                 .filter(|&width| width <= limit)
                 .chain(std::iter::once(limit))
-                .find_map(|width| {
-                    atlas_layout(&scene.images, &keys, width, limit)
-                        .map(|(placements, height)| (width, placements, height))
+                .filter_map(|width| {
+                    atlas_layout(
+                        &scene.images,
+                        &keys,
+                        width,
+                        limit,
+                        device.limits().max_texture_array_layers.min(32),
+                    )
                 })
+                .min_by_key(|layout| (layout.size[2] > 1, layout.bytes()))
                 .ok_or_else(|| {
                     anyhow::anyhow!(tr!(
                         render.terrain_atlas_exceeds_limit_limit_budget,
                         limit = limit
                     ))
                 })?;
-            let atlas_layout_ms = layout.elapsed().as_secs_f64() * 1000.;
+            let [width, height, pages] = layout.size;
+            let placements = layout.placements;
+            let atlas_layout_ms = layout_started.elapsed().as_secs_f64() * 1000.;
             let texture = |label, format| {
                 device.create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
                     size: wgpu::Extent3d {
                         width,
                         height,
-                        depth_or_array_layers: 1,
+                        depth_or_array_layers: pages,
                     },
                     mip_level_count: 1,
                     sample_count: 1,
@@ -367,36 +406,51 @@ impl TerrainGpu {
                     format,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
-                    texture_binding_view_dimension: None,
+                    texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
                 })
             };
             let atlas = texture("TMP color atlas", wgpu::TextureFormat::Rgba8Unorm);
             let zatlas = texture("TMP depth atlas", wgpu::TextureFormat::R8Uint);
-            let packing = std::time::Instant::now();
-            let (rgba, depth) = pack_pixels(&scene.images, &placements, width, height)?;
-            let atlas_pack_ms = packing.elapsed().as_secs_f64() * 1000.;
-            // Two contiguous transfers instead of per-image staging work.
-            let uploading = std::time::Instant::now();
-            for (tex, bytes, bpp) in [(&atlas, &rgba, 4), (&zatlas, &depth, 1)] {
-                queue.write_texture(
-                    tex.as_image_copy(),
-                    bytes,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(width * bpp),
-                        rows_per_image: Some(height),
-                    },
-                    tex.size(),
-                );
+            let mut atlas_pack_ms = 0.;
+            let mut texture_upload_ms = 0.;
+            // Keep CPU staging bounded to one page, with two transfers per page.
+            for page in 0..pages {
+                let packing = std::time::Instant::now();
+                let (rgba, depth) = pack_pixels(&scene.images, &placements, width, height, page)?;
+                atlas_pack_ms += packing.elapsed().as_secs_f64() * 1000.;
+                let uploading = std::time::Instant::now();
+                for (tex, bytes, bpp) in [(&atlas, &rgba, 4), (&zatlas, &depth, 1)] {
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            origin: wgpu::Origin3d {
+                                x: 0,
+                                y: 0,
+                                z: page,
+                            },
+                            ..tex.as_image_copy()
+                        },
+                        bytes,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(width * bpp),
+                            rows_per_image: Some(height),
+                        },
+                        wgpu::Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+                texture_upload_ms += uploading.elapsed().as_secs_f64() * 1000.;
             }
-            let texture_upload_ms = uploading.elapsed().as_secs_f64() * 1000.;
             (
                 atlas,
                 zatlas,
-                [width, height],
+                [width, height, pages],
                 Arc::new(placements),
                 atlas_images,
-                width as usize * height as usize * 5,
+                width as usize * height as usize * pages as usize * 5,
                 atlas_layout_ms,
                 atlas_pack_ms,
                 texture_upload_ms,
@@ -415,15 +469,19 @@ impl TerrainGpu {
                         cell.screen_y + image.offset_y as f32,
                     ],
                     size: [image.width as f32, image.height as f32],
-                    atlas,
+                    atlas: [atlas[0], atlas[1]],
                     base: i32::from(pixel_depth(cell, 0)),
-                    padding: 0,
+                    page: atlas[2],
                 })
             })
             .collect::<Vec<_>>()
             .into();
         let count = terrain_instances.len() as u32;
-        let atlas_bytes = atlas_size[0] as usize * atlas_size[1] as usize * 5;
+        let atlas_bytes = atlas_size
+            .into_iter()
+            .map(|n| n as usize)
+            .product::<usize>()
+            * 5;
         let stride = std::mem::size_of::<Instance>();
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Replacement terrain instances"),
@@ -554,15 +612,21 @@ impl TerrainGpu {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(
-                        &self.atlas.create_view(&Default::default()),
-                    ),
+                    resource: wgpu::BindingResource::TextureView(&self.atlas.create_view(
+                        &wgpu::TextureViewDescriptor {
+                            dimension: Some(wgpu::TextureViewDimension::D2Array),
+                            ..Default::default()
+                        },
+                    )),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::TextureView(
-                        &self.zatlas.create_view(&Default::default()),
-                    ),
+                    resource: wgpu::BindingResource::TextureView(&self.zatlas.create_view(
+                        &wgpu::TextureViewDescriptor {
+                            dimension: Some(wgpu::TextureViewDimension::D2Array),
+                            ..Default::default()
+                        },
+                    )),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -900,8 +964,8 @@ mod tests {
                 }),
             ),
         ]);
-        let placements = HashMap::from([(key(1), [1, 1]), (key(2), [0, 3])]);
-        let (rgba, depth) = pack_pixels(&images, &placements, 4, 4).unwrap();
+        let placements = HashMap::from([(key(1), [1, 1, 0]), (key(2), [0, 3, 0])]);
+        let (rgba, depth) = pack_pixels(&images, &placements, 4, 4, 0).unwrap();
         assert_eq!(&rgba[5 * 4..7 * 4], &[1, 2, 3, 255, 4, 5, 6, 0]);
         assert_eq!(&rgba[9 * 4..11 * 4], &[7, 8, 9, 255, 10, 11, 12, 255]);
         assert_eq!(&rgba[12 * 4..13 * 4], &[50, 60, 70, 255]);
@@ -912,7 +976,17 @@ mod tests {
         for i in [0, 1, 2, 3, 4, 7, 8, 11, 13, 14, 15] {
             assert_eq!(&rgba[i * 4..i * 4 + 4], &[0; 4]);
         }
-        assert!(pack_pixels(&images, &placements, 2, 4).is_err());
+        assert!(pack_pixels(&images, &placements, 2, 4, 0).is_err());
+
+        // Identical coordinates on different pages must never share pixels.
+        let placements = HashMap::from([(key(1), [0, 0, 0]), (key(2), [0, 0, 1])]);
+        let (rgba, depth) = pack_pixels(&images, &placements, 2, 2, 0).unwrap();
+        assert_eq!(rgba, images[&key(1)].rgba);
+        assert_eq!(depth, images[&key(1)].depth);
+        let (rgba, depth) = pack_pixels(&images, &placements, 2, 2, 1).unwrap();
+        assert_eq!(&rgba[..4], &[50, 60, 70, 255]);
+        assert_eq!(&rgba[4..], &[0; 12]);
+        assert_eq!(depth, [91, 0, 0, 0]);
     }
     #[test]
     fn truncated_depth_plane_is_an_error_instead_of_invalid_texture_upload() {
@@ -928,7 +1002,45 @@ mod tests {
                 offset_y: 0,
             }),
         )]);
-        assert!(pack_pixels(&images, &HashMap::from([(key(1), [0, 0])]), 1, 1).is_err());
+        assert!(pack_pixels(&images, &HashMap::from([(key(1), [0, 0, 0])]), 1, 1, 0).is_err());
+    }
+
+    #[test]
+    fn terrain_larger_than_8192_square_spills_into_pages_with_bounded_dimensions() {
+        // Layout only: no need to allocate hundreds of MiB of fixture pixels.
+        let images = (0..65)
+            .map(|id| {
+                (
+                    key(id),
+                    Arc::new(TileImage {
+                        mip_mask: Vec::new(),
+                        rgba: Vec::new(),
+                        depth: Vec::new(),
+                        width: 8192,
+                        height: 4096,
+                        offset_x: 0,
+                        offset_y: 0,
+                    }),
+                )
+            })
+            .collect();
+        let keys = [key(0), key(1), key(2)];
+        assert!(atlas_layout(&images, &keys, 8192, 8192, 1).is_none());
+        let layout = atlas_layout(&images, &keys, 8192, 8192, 32).unwrap();
+        assert_eq!(layout.size, [8192, 8192, 2]);
+        assert_eq!(layout.placements[&key(0)], [0, 0, 0]);
+        assert_eq!(layout.placements[&key(1)], [0, 4096, 0]);
+        assert_eq!(layout.placements[&key(2)], [0, 0, 1]);
+        assert_eq!(layout.bytes(), 8192 * 8192 * 2 * 5);
+        assert!(atlas_layout(&images, &keys, 4096, 8192, 32).is_none());
+        assert!(atlas_layout(&images, &keys, 8192, 4096, 32).is_none());
+        assert!(atlas_layout(&images, &keys, 8192, 8192, 0).is_none());
+        let keys = (0..65).map(key).collect::<Vec<_>>();
+        let full = atlas_layout(&images, &keys[..64], 8192, 8192, 32).unwrap();
+        assert_eq!(full.size, [8192, 8192, 32]);
+        assert!(atlas_layout(&images, &keys, 8192, 8192, 32).is_none());
+        let empty = atlas_layout(&HashMap::new(), &[], 2048, 8192, 32).unwrap();
+        assert_eq!(empty.size, [2048, 1, 1]);
     }
 }
 

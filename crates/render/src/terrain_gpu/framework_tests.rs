@@ -3,6 +3,10 @@ use super::*;
 use ra2_map_scene::visual::ViewOptions;
 
 fn gpu_device() -> (wgpu::Device, wgpu::Queue) {
+    gpu_device_with_limits(wgpu::Limits::default())
+}
+
+fn gpu_device_with_limits(limits: wgpu::Limits) -> (wgpu::Device, wgpu::Queue) {
     struct Wake(std::thread::Thread);
     impl std::task::Wake for Wake {
         fn wake(self: Arc<Self>) {
@@ -14,7 +18,13 @@ fn gpu_device() -> (wgpu::Device, wgpu::Queue) {
     let mut context = std::task::Context::from_waker(&waker);
     let mut future = std::pin::pin!(async {
         let adapter = instance.request_adapter(&Default::default()).await.unwrap();
-        adapter.request_device(&Default::default()).await.unwrap()
+        adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: limits,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
     });
     loop {
         match std::future::Future::poll(future.as_mut(), &mut context) {
@@ -22,6 +32,131 @@ fn gpu_device() -> (wgpu::Device, wgpu::Queue) {
             std::task::Poll::Pending => std::thread::park(),
         }
     }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter; forces multiple terrain pages with small synthetic textures"]
+fn paged_terrain_preserves_color_alpha_depth_and_cached_updates() {
+    let (device, queue) = gpu_device_with_limits(wgpu::Limits {
+        max_texture_dimension_2d: 64,
+        ..Default::default()
+    });
+    let fixture = ra2_map_assets::test_support::Fixture::new();
+    let mut install = fixture.install();
+    let mut scene = ra2_map_scene::map::load_scene_bytes(
+        &mut install,
+        "paged-terrain.map",
+        "test".into(),
+        ra2_map_document::new_map::NewMapOptions {
+            width: 20,
+            height: 20,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap(),
+        std::time::Instant::now(),
+    )
+    .unwrap();
+    let mut cells = scene.cells.iter().take(3).cloned().collect::<Vec<_>>();
+    let mut images = HashMap::new();
+    for (id, (cell, color)) in cells
+        .iter_mut()
+        .zip([[200, 0, 0, 255], [0, 200, 0, 255], [0, 0, 200, 255]])
+        .enumerate()
+    {
+        cell.tile_id = id as u16;
+        cell.sub_tile = 0;
+        cell.variant = 0;
+        cell.screen_x = 0.;
+        cell.screen_y = 0.;
+        cell.z = 0;
+        let mut rgba = color.repeat(64 * 64);
+        if id == 1 {
+            rgba[3] = 0;
+        }
+        images.insert(
+            MapScene::key(cell),
+            Arc::new(TileImage {
+                mip_mask: Vec::new(),
+                rgba,
+                depth: vec![[20, 10, 30][id]; 64 * 64],
+                width: 64,
+                height: 64,
+                offset_x: 0,
+                offset_y: 0,
+            }),
+        );
+    }
+    scene.cells = cells.into();
+    scene.images = Arc::new(images);
+    scene.visual = Arc::new(ra2_map_scene::visual::VisualScene::default());
+    let mut pipelines = None;
+    let gpu = TerrainGpu::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &scene,
+        &mut pipelines,
+    )
+    .unwrap();
+    assert_eq!(gpu.atlas_size, [64, 64, 3]);
+    assert_eq!(gpu.update_stats()["terrain_atlas_pages"], 3);
+    assert_eq!(gpu.atlas_bytes, 64 * 64 * 3 * 5);
+    assert_eq!(gpu.uploaded_texture_bytes, gpu.atlas_bytes);
+    let render = |gpu: &TerrainGpu| {
+        let target = gpu.target(&device, [64, 64]);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        gpu.render(
+            &mut encoder,
+            &queue,
+            &target,
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(64., 64.)),
+        );
+        queue.submit([encoder.finish()]);
+        target
+            .read_region(&device, &queue, [0, 0], [64, 64])
+            .unwrap()
+    };
+    let before = render(&gpu);
+    assert_eq!(&before[..4], &[200, 0, 0, 255]);
+    assert!(
+        before[4..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p == &[0, 200, 0, 255])
+    );
+    scene.cells.make_mut()[2].z = 2;
+    let updated = TerrainGpu::new_cached(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &scene,
+        &mut pipelines,
+        Some(&gpu),
+    )
+    .unwrap();
+    assert!(updated.atlas_reused);
+    assert_eq!(updated.uploaded_texture_bytes, 0);
+    assert_eq!(updated.atlas_size, gpu.atlas_size);
+    let full = TerrainGpu::new(
+        &device,
+        &queue,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &scene,
+        &mut pipelines,
+    )
+    .unwrap();
+    let after = render(&updated);
+    assert!(
+        after
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p == &[0, 0, 200, 255])
+    );
+    assert_eq!(after, render(&full));
+    assert_eq!(render(&gpu), before);
 }
 
 #[test]

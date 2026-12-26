@@ -21,7 +21,7 @@
     "invalid_tmp_image_depth_data_length": "Invalid TMP image or depth data length",
     "object_image_exceeds_gpu_atlas_size": "Object image exceeds the GPU atlas size limit",
     "static_scene_exceeds_32_page_atlas": "Static scene exceeds the 32-page atlas limit",
-    "terrain_atlas_exceeds_limit_limit_budget": "Terrain atlas exceeds the %{limit}×%{limit} budget",
+    "terrain_atlas_exceeds_limit_limit_budget": "Terrain atlas cannot fit in paged textures (%{limit}×%{limit} per page, up to 32 pages subject to GPU limits)",
     "tmp_atlas_coordinates_out_range": "TMP atlas coordinates out of range",
     "triangle_index_count_3d_part_name": "The triangle index count for 3D part %{name} is not a multiple of 3",
     "value_3d_export_queue_full_most_two": "3D export queue full (at most two outstanding readbacks)",

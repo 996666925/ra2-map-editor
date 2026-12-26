@@ -21,7 +21,7 @@
     "invalid_tmp_image_depth_data_length": "TMP 图像/深度长度错误",
     "object_image_exceeds_gpu_atlas_size": "对象图像超过 GPU 图集尺寸",
     "static_scene_exceeds_32_page_atlas": "静态场景图集超过 32 页预算",
-    "terrain_atlas_exceeds_limit_limit_budget": "地形图集超过 %{limit}×%{limit} 预算",
+    "terrain_atlas_exceeds_limit_limit_budget": "地形图集无法装入分页纹理（单页上限 %{limit}×%{limit}，最多 32 页，受 GPU 限制）",
     "tmp_atlas_coordinates_out_range": "TMP 图集坐标越界",
     "triangle_index_count_3d_part_name": "3D 部件 %{name} 的三角形索引数量不是 3 的倍数",
     "value_3d_export_queue_full_most_two": "3D 导出队列已满（最多两个未释放的读回请求）",

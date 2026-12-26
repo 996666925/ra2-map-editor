@@ -358,7 +358,7 @@ async fn run() -> Result<()> {
         );
         reports.push(serde_json::json!({"size":[width,height],"map":path,"objects":count,"terrain_cells":scene.cells.len(),"draws":scene.visual.draws.len(),"open_ms":open_ms,"gpu_prepare_ms":upload_ms,"memory":memory(),"viewport":viewport,"incremental":incremental,"cancellation":{"mid_raster":true,"checkpoints":checks.get(),"response_ms":cancel_ms}}));
     }
-    let report = serde_json::json!({"passed":true,"gpu":adapter.get_info().name,"resources_ms":install_ms,"profile":install.revision,"build":"dev opt-level=1","maps":reports,"scope":"record-only incremental material/index/GPU chunks; terrain and global rules use native full resolution"});
+    let report = serde_json::json!({"passed":true,"gpu":adapter.get_info().name,"resources_ms":install_ms,"profile":install.revision.as_ref(),"build":"dev opt-level=1","maps":reports,"scope":"record-only incremental material/index/GPU chunks; terrain and global rules use native full resolution"});
     std::fs::write(
         output.join("report.json"),
         serde_json::to_vec_pretty(&report)?,
