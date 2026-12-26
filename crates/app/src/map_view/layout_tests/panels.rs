@@ -907,7 +907,7 @@ fn map_settings_tabs_stay_inside_the_viewport_without_document_writes() {
         crate::i18n::Language::English,
     ] {
         let _language = crate::i18n::enter(language);
-        for tab in 0..=6 {
+        for tab in [0, 1, 2, 3, 4, 5, 6, crate::map_information_ui::loadout::TAB] {
             settings.tab = tab;
             let mut harness = crate::test_support::harness()
                 .with_context_setup(setup)
@@ -992,10 +992,13 @@ fn map_settings_tabs_stay_inside_the_viewport_without_document_writes() {
                     .get_by_label(crate::i18n::tr!(settings.basic_information))
                     .click();
                 harness.run();
-                for group in ra2_map_document::map_information::Group::ALL
-                    .into_iter()
-                    .skip(1)
-                {
+                use ra2_map_document::map_information::Group;
+                for group in Group::ALL.into_iter().filter(|group| {
+                    !matches!(
+                        group,
+                        Group::Listing | Group::Loadout | Group::LoadoutOverrides
+                    )
+                }) {
                     let name = crate::i18n::text(group.label());
                     harness.get_by_label(name).scroll_to_me();
                     harness.run();
