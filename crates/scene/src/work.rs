@@ -236,14 +236,27 @@ pub fn update_records_planned(
     let mut sprite_prepare_ms = 0.;
     let mut planned_object_types = 0;
     let mut planned_overlay_frames = 0;
-    if plan.kind != SceneUpdateKind::MissionOnly {
+    let sprite_plan = if plan.kind != SceneUpdateKind::MissionOnly {
         scene.included_entities = crate::map::included_entity_records(&scene.source, &map);
-        let sprite_plan = crate::map::sprite_plan(
+        Some(crate::map::sprite_plan(
             &scene.source,
             &map,
             &scene.catalog,
             &scene.included_entities,
-        );
+        ))
+    } else if !old.sprites.complete {
+        // An edit can supersede background completion of the first map palette.
+        // Extend it only if cargo actually needs an unprepared type.
+        let cargo = crate::map::cargo_sprites(&map, &scene.catalog);
+        cargo
+            .objects
+            .iter()
+            .any(|key| !old.sprites.entries.contains_key(key))
+            .then_some(cargo)
+    } else {
+        None
+    };
+    if let Some(sprite_plan) = sprite_plan {
         let sprite_started = std::time::Instant::now();
         scene.sprites = install.map_sprite_palette_seeded_controlled(
             &scene.catalog,

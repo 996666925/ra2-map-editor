@@ -76,17 +76,17 @@ impl BuildingActivitySession {
             vera20k_core::rules::ares_switch::read_ares_way(install.manager.ships_ares());
         let mut owner = crate::mission_resources::rules_process_owner(&install.manager, extra_art)
             .map_err(anyhow::Error::msg)?;
-        let (mut rules, processed_ini, art, _) = owner
-            .load_scenario(
-                if multiplayer {
-                    NativeScenarioRulesPrefix::NonCampaign(mode)
-                } else {
-                    NativeScenarioRulesPrefix::Campaign(mode)
-                },
-                map,
-            )
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?
-            .into_parts();
+        let (mut rules, processed_ini, art, _) = crate::mission_resources::load_scenario_rules(
+            &mut owner,
+            if multiplayer {
+                NativeScenarioRulesPrefix::NonCampaign(mode)
+            } else {
+                NativeScenarioRulesPrefix::Campaign(mode)
+            },
+            map,
+        )
+        .map_err(anyhow::Error::msg)?
+        .into_parts();
         ensure!(!cancelled(), "building activity preparation cancelled");
         let _dialect =
             vera20k_core::rules::ares_switch::read_ares_way(install.manager.ships_ares());

@@ -2,11 +2,13 @@
 use crate::i18n::tr;
 use crate::map::MapScene;
 use eframe::egui;
-use ra2_map_document::map_information::{Draft, FIELDS, Group, Kind};
+use ra2_map_document::map_information::{Draft, FIELDS, Field, Group, Kind};
 use ra2_map_document::{
     document::MapDocument,
     mission::{self, schema::ParameterKind},
 };
+
+pub(crate) mod loadout;
 
 pub(crate) struct IdentityFields<'a> {
     pub name: &'a mut String,
@@ -24,19 +26,20 @@ pub(crate) fn show(
 ) {
     let label_width = (ui.available_width() * 0.28).clamp(140., 210.);
     for group in Group::ALL {
+        let help = match group {
+            Group::Loadout | Group::LoadoutOverrides => continue,
+            Group::Listing => tr!(settings.descriptions_support_multiple_lines_game),
+            Group::Environment => tr!(settings.ice_growth_applies_snowy_maps_ice),
+            Group::Special => tr!(settings.special_rules_apply_campaign_editor_loads),
+            Group::Campaign => tr!(settings.missions_campaigns_select_house_waypoints),
+            Group::Media => tr!(settings.select_themes_movies_current_game_mod),
+            Group::Multiplayer => tr!(settings.multiplayer_defaults_stored_map_launcher),
+        };
         crate::ui_theme::section_frame().show(ui, |ui| {
             // Frame has already subtracted padding AND border strokes.
             // Using the parent's width minus padding grows the outer frame
             // by its border each pass, and Resize then grows the window.
             ui.set_min_width(ui.available_width());
-            let help = match group {
-                Group::Listing => tr!(settings.descriptions_support_multiple_lines_game),
-                Group::Environment => tr!(settings.ice_growth_applies_snowy_maps_ice),
-                Group::Special => tr!(settings.special_rules_apply_campaign_editor_loads),
-                Group::Campaign => tr!(settings.missions_campaigns_select_house_waypoints),
-                Group::Media => tr!(settings.select_themes_movies_current_game_mod),
-                Group::Multiplayer => tr!(settings.multiplayer_defaults_stored_map_launcher),
-            };
             let section = egui::CollapsingHeader::new(
                 egui::RichText::new(crate::i18n::text(group.label()))
                     .strong()
@@ -57,105 +60,7 @@ pub(crate) fn show(
                                 && (f.key != "VeraIce"
                                     || doc.base.header.theater.eq_ignore_ascii_case("SNOW"))
                         }) {
-                            let label = crate::i18n::text(field.label);
-                            field_label(ui, label, label_width)
-                                .on_hover_text(format!("[{}] {}", field.section, field.key));
-                            let value = draft.values.get_mut(&(field.section, field.key)).unwrap();
-                            match field.kind {
-                                Kind::Boolean => {
-                                    let parsed =
-                                        vera20k_core::rules::ini_parser::IniFile::from_str(
-                                            &format!("[Value]\nKey={value}\n"),
-                                        )
-                                        .section_or_empty("Value")
-                                        .read_bool_value("Key");
-                                    let selected = if value.trim().is_empty() {
-                                        tr!(common.use_default)
-                                    } else {
-                                        match parsed {
-                                            Some(true) => tr!(settings.enabled),
-                                            Some(false) => tr!(common.off),
-                                            None => tr!(settings.keep_original_value),
-                                        }
-                                    };
-                                    egui::ComboBox::from_id_salt((field.section, field.key))
-                                        .width(235.)
-                                        .selected_text(selected)
-                                        .show_ui(ui, |ui| {
-                                            for (raw, text) in [
-                                                ("", tr!(common.use_default)),
-                                                ("yes", tr!(settings.enabled)),
-                                                ("no", tr!(common.off)),
-                                            ] {
-                                                ui.selectable_value(value, raw.to_owned(), text);
-                                            }
-                                        })
-                                        .response
-                                        .accessible_name(label);
-                                }
-                                Kind::Briefing => {
-                                    ui.add(
-                                        egui::TextEdit::multiline(value)
-                                            .desired_rows(3)
-                                            .desired_width(320.)
-                                            .hint_text(
-                                                tr!(settings.description_displayed_map_list),
-                                            ),
-                                    )
-                                    .accessible_name(label);
-                                }
-                                Kind::Speed => speed(ui, value, label),
-                                _ if field.key == "GameMode" => modes(ui, value, scene, label),
-                                _ if matches!(field.key, "Player" | "HomeCell" | "AltHomeCell") => {
-                                    let kind = if field.key == "Player" {
-                                        ParameterKind::Reference(mission::Kind::House)
-                                    } else {
-                                        ParameterKind::Waypoint { letters: false }
-                                    };
-                                    let choices =
-                                        crate::mission_ui::choices::get(ui.ctx(), kind, doc, scene);
-                                    crate::completion::picker(
-                                        ui,
-                                        ui.make_persistent_id((field.section, field.key)),
-                                        value,
-                                        &choices,
-                                        label,
-                                    );
-                                }
-                                _ if field.group == Group::Media => {
-                                    let resource = if field.key == "Theme" {
-                                        "Theme"
-                                    } else {
-                                        "Movie"
-                                    };
-                                    let choices = scene
-                                        .mission_resources
-                                        .choices
-                                        .get(resource)
-                                        .map_or(&[][..], Vec::as_slice);
-                                    crate::completion::picker(
-                                        ui,
-                                        ui.make_persistent_id((field.section, field.key)),
-                                        value,
-                                        choices,
-                                        label,
-                                    );
-                                }
-                                Kind::Integer(min, max) => {
-                                    integer(ui, field.key, value, label, min, max)
-                                }
-                                Kind::Fraction => fraction(ui, value, label),
-                                _ => {
-                                    if map_file(ui, value, label)
-                                        && let Some(path) = rfd::FileDialog::new()
-                                            .add_filter(tr!(common.map), &["map", "yrm", "mpr"])
-                                            .pick_file()
-                                        && let Some(name) = path.file_name()
-                                    {
-                                        *value = name.to_string_lossy().into_owned();
-                                    }
-                                }
-                            }
+                            field_row(ui, draft, field, doc, scene, label_width);
                             ui.end_row();
                         }
                     });
@@ -193,6 +98,138 @@ pub(crate) fn show(
     }
     if let Err(error) = draft.validate(original) {
         ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+    }
+}
+
+fn field_row(
+    ui: &mut egui::Ui,
+    draft: &mut Draft,
+    field: &Field,
+    doc: &MapDocument,
+    scene: &MapScene,
+    label_width: f32,
+) {
+    let label = crate::i18n::text(field.label);
+    field_label(ui, label, label_width).on_hover_text(format!("[{}] {}", field.section, field.key));
+    let value = draft.values.get_mut(&(field.section, field.key)).unwrap();
+    let width = ui.available_width().clamp(100., 235.);
+    match field.kind {
+        Kind::Boolean => {
+            let parsed = vera20k_core::rules::ini_parser::IniFile::from_str(&format!(
+                "[Value]\nKey={value}\n"
+            ))
+            .section_or_empty("Value")
+            .read_bool_value("Key");
+            let selected = if value.trim().is_empty() {
+                tr!(common.use_default)
+            } else {
+                match parsed {
+                    Some(true) => tr!(settings.enabled),
+                    Some(false) => tr!(common.off),
+                    None => tr!(settings.keep_original_value),
+                }
+            };
+            egui::ComboBox::from_id_salt((field.section, field.key))
+                .width(width)
+                .wrap_mode(egui::TextWrapMode::Truncate)
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    for (raw, text) in [
+                        ("", tr!(common.use_default)),
+                        ("yes", tr!(settings.enabled)),
+                        ("no", tr!(common.off)),
+                    ] {
+                        ui.selectable_value(value, raw.to_owned(), text);
+                    }
+                })
+                .response
+                .accessible_name(label);
+        }
+        Kind::Briefing => {
+            ui.add(
+                egui::TextEdit::multiline(value)
+                    .desired_rows(3)
+                    .desired_width(320.)
+                    .hint_text(tr!(settings.description_displayed_map_list)),
+            )
+            .accessible_name(label);
+        }
+        Kind::Choice(choices) => {
+            let selected = if value.is_empty() {
+                tr!(common.use_default)
+            } else {
+                loadout_choice(value)
+            };
+            egui::ComboBox::from_id_salt((field.section, field.key))
+                .width(width)
+                .wrap_mode(egui::TextWrapMode::Truncate)
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(value, String::new(), tr!(common.use_default));
+                    for &choice in choices {
+                        ui.selectable_value(value, choice.to_owned(), loadout_choice(choice));
+                    }
+                })
+                .response
+                .accessible_name(label);
+        }
+
+        Kind::Multiplier | Kind::Limits | Kind::Units => {
+            ui.add(
+                egui::TextEdit::singleline(value)
+                    .desired_width(width)
+                    .hint_text(tr!(common.use_default)),
+            )
+            .accessible_name(label);
+        }
+        Kind::Speed => speed(ui, value, label),
+        _ if field.key == "GameMode" => modes(ui, value, scene, label),
+        _ if matches!(field.key, "Player" | "HomeCell" | "AltHomeCell") => {
+            let kind = if field.key == "Player" {
+                ParameterKind::Reference(mission::Kind::House)
+            } else {
+                ParameterKind::Waypoint { letters: false }
+            };
+            let choices = crate::mission_ui::choices::get(ui.ctx(), kind, doc, scene);
+            crate::completion::picker(
+                ui,
+                ui.make_persistent_id((field.section, field.key)),
+                value,
+                &choices,
+                label,
+            );
+        }
+        _ if field.group == Group::Media || field.key == "DropshipTheme" => {
+            let resource = if matches!(field.key, "Theme" | "DropshipTheme") {
+                "Theme"
+            } else {
+                "Movie"
+            };
+            let choices = scene
+                .mission_resources
+                .choices
+                .get(resource)
+                .map_or(&[][..], Vec::as_slice);
+            crate::completion::picker(
+                ui,
+                ui.make_persistent_id((field.section, field.key)),
+                value,
+                choices,
+                label,
+            );
+        }
+        Kind::Integer(min, max) => integer(ui, field.key, value, label, min, max),
+        Kind::Fraction => fraction(ui, value, label),
+        _ => {
+            if map_file(ui, value, label)
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter(tr!(common.map), &["map", "yrm", "mpr"])
+                    .pick_file()
+                && let Some(name) = path.file_name()
+            {
+                *value = name.to_string_lossy().into_owned();
+            }
+        }
     }
 }
 
@@ -295,6 +332,10 @@ fn integer(ui: &mut egui::Ui, key: &str, value: &mut String, label: &str, min: i
         "UnitCount" => defaults.unit_count,
         "TechLevel" => defaults.tech_level,
         "MinPlayers" => 2,
+        "StartingDropships" | "DropshipCount" | "DropshipLoadout.StartingDropships" => 1,
+        "DropshipCountdown" => 60,
+        "DropshipStartCountdown" => 5,
+        "DropshipMoney" | "DropshipLoadout.Money" => -1,
         _ => 0,
     }
     .clamp(min, max);
@@ -328,7 +369,7 @@ fn integer(ui: &mut egui::Ui, key: &str, value: &mut String, label: &str, min: i
                     if crate::form_edit::number(
                         ui,
                         egui::DragValue::new(&mut number)
-                            .range(min.max(0)..=max)
+                            .range(if key == "CarryOverCap" { 0 } else { min }..=max)
                             .clamp_existing_to_range(false)
                             .speed(speed),
                         label,
@@ -410,6 +451,21 @@ fn speed(ui: &mut egui::Ui, value: &mut String, label: &str) {
         })
         .response
         .accessible_name(label);
+}
+
+fn loadout_choice(value: &str) -> &str {
+    match value {
+        "Default" => tr!(settings.delivery_default),
+        "Trigger" => tr!(settings.delivery_trigger),
+        "Paradrop" => tr!(settings.delivery_paradrop),
+        "Chrono" => tr!(settings.delivery_chrono),
+        "Countdown" => tr!(settings.wait_countdown),
+        "All" => tr!(settings.wait_all),
+        "Modern" => tr!(settings.screen_modern),
+        "Legacy" => tr!(settings.screen_legacy),
+        "Sidebar" => tr!(settings.screen_sidebar),
+        _ => value,
+    }
 }
 
 fn modes(ui: &mut egui::Ui, value: &mut String, scene: &MapScene, label: &str) {

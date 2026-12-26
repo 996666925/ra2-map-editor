@@ -5,6 +5,7 @@ use vera20k_core::rules::ini_parser::IniFile;
 
 pub(crate) struct MissionFields {
     visual_sections: HashSet<String>,
+    stable_carrier: bool,
     definitions: HashMap<String, Option<&'static str>>,
 }
 
@@ -62,12 +63,39 @@ impl MissionFields {
                 }
             }
         }
+        // A count crossing zero can add or remove the engine's synthetic
+        // VERADROP aircraft. Its registry must be rebuilt on those transitions.
+        let stable_carrier = [("Basic", "StartingDropships"), ("General", "DropshipCount")]
+            .into_iter()
+            .all(|(section, key)| {
+                let enabled = |ini: &IniFile| ini.section_or_empty(section).read_int(key, 0) > 0;
+                enabled(before) == enabled(after)
+            });
         Self {
+            stable_carrier,
             visual_sections,
             definitions,
         }
     }
     pub fn contains(&self, section: &str, key: &str) -> bool {
+        // General is normally an installation rules section. Only the known
+        // pre-battle settings are independent of the static map projection.
+        // Basic.DropshipLoadout.* can activate Phobos and change object art.
+        if (section.eq_ignore_ascii_case("Basic") || section.eq_ignore_ascii_case("General"))
+            && ra2_map_document::map_information::FIELDS
+                .iter()
+                .any(|field| {
+                    use ra2_map_document::map_information::Group;
+                    (field.group == Group::Loadout
+                        || (field.group == Group::LoadoutOverrides && field.section == "General"))
+                        && (self.stable_carrier
+                            || !matches!(field.key, "StartingDropships" | "DropshipCount"))
+                        && field.section.eq_ignore_ascii_case(section)
+                        && field.key.eq_ignore_ascii_case(key)
+                })
+        {
+            return true;
+        }
         let section_lower = section.to_ascii_lowercase();
         if self.visual_sections.contains(&section_lower) {
             return false;

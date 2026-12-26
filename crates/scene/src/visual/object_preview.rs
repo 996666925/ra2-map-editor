@@ -36,6 +36,7 @@ pub(super) struct HouseBlackoutDraws {
 /// This is a composition template, not an animation clock or lifecycle.
 #[derive(Clone)]
 pub(super) struct BuildingActivityDraws {
+    pub(super) has_pad: bool,
     pub(super) point: [f32; 2],
     pub(super) at: [u16; 2],
     pub(super) level: i16,
@@ -93,6 +94,7 @@ impl BuildingActivityDraws {
             self.ramp.as_ref(),
             DepthStyle::Building {
                 shape: self.shape.as_deref(),
+                pad_columns: 0,
                 foundation: self.foundation,
                 move_point: self.move_point,
                 adjust: self.adjust,
@@ -199,7 +201,9 @@ impl VisualScene {
                 tr!(placement.missing_replacement_building_draw)
             );
             let (shadow, body) = pose.build(&mut visual, owner);
-            Some((shadow_pass.clone(), body_pass.start, shadow, body))
+            let replaced =
+                body_pass.start..body_pass.start + 1 + usize::from(pose.template.has_pad);
+            Some((shadow_pass.clone(), replaced, shadow, body))
         } else {
             None
         };
@@ -208,17 +212,18 @@ impl VisualScene {
             if index % 128 == 0 {
                 crate::work::checkpoint(cancelled)?;
             }
-            if let Some((shadow_range, body_index, shadow, body)) = &alternate {
+            if let Some((shadow_range, body_range, shadow, body)) = &alternate {
                 if index == shadow_range.start
                     && let Some(shadow) = shadow
                 {
                     visual.draws.push(shadow.clone());
                 }
-                if index == *body_index {
+                if index == body_range.start {
                     visual.draws.push(body.clone());
                     continue;
                 }
-                if shadow_range.contains(&index) {
+                // A yard's read-only cliff correction belongs to the replaced body.
+                if shadow_range.contains(&index) || body_range.contains(&index) {
                     continue;
                 }
             }

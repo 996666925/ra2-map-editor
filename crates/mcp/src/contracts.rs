@@ -202,6 +202,14 @@ pub struct PlaytestEdit {
     pub request_id: String,
     pub patch: PlaytestPatch,
 }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaytestFog {
+    Map,
+    On,
+    Off,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlaytestPatch {
@@ -258,6 +266,8 @@ pub struct PlaytestPatch {
     pub crates: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub short_game: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fog_of_war: Option<PlaytestFog>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = -2147483648i64, max = 2147483647))]
     pub seed: Option<i32>,

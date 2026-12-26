@@ -250,6 +250,22 @@ pub fn rules_process_owner(
     sources.into_owner(Arc::new(sounds), Arc::new(eva))
 }
 
+/// Keep the engine's synthetic carrier and teams in the processed scenario only.
+/// The original document remains the source for authoring and serialization.
+pub fn load_scenario_rules(
+    owner: &mut vera20k_core::rules::process_owner::NativeRulesProcessOwner,
+    prefix: vera20k_core::rules::process_owner::NativeScenarioRulesPrefix<'_>,
+    map: &IniFile,
+) -> Result<vera20k_core::rules::process_owner::NativeScenarioRulesLoad, String> {
+    let augmented = vera20k_core::map::default_dropship::added_to(
+        map,
+        std::iter::once(owner.selected_rules_root()).chain(prefix.named_rules()),
+    );
+    owner
+        .load_scenario(prefix, augmented.as_ref().unwrap_or(map))
+        .map_err(|error| error.to_string())
+}
+
 /// A saved map carries one set of overrides. Include types that match in any
 /// selectable multiplayer mode so those overrides also work in that mode.
 pub fn include_multiplayer_production_types(
@@ -282,9 +298,12 @@ pub fn include_multiplayer_production_types(
         }
         let layer = select_mode_ini(manager, Some(&mode.override_file))?;
         let mut owner = rules_process_owner(manager, None)?;
-        let loaded = owner
-            .load_scenario(NativeScenarioRulesPrefix::NonCampaign(layer.as_ref()), map)
-            .map_err(|error| format!("{}: {error}", mode.override_file))?;
+        let loaded = load_scenario_rules(
+            &mut owner,
+            NativeScenarioRulesPrefix::NonCampaign(layer.as_ref()),
+            map,
+        )
+        .map_err(|error| format!("{}: {error}", mode.override_file))?;
         for (id, groups) in ra2_map_document::production_settings::inventory(loaded.rules()) {
             inventory.entry(id).or_default().extend(groups);
         }
@@ -304,17 +323,16 @@ pub fn scenario_registries_with_art(
         object_type::ObjectCategory, process_owner::NativeScenarioRulesPrefix,
     };
     let mut owner = rules_process_owner(manager, extra_art)?;
-    let (mut rules, processed_ini, art, _) = owner
-        .load_scenario(
-            if multiplayer {
-                NativeScenarioRulesPrefix::NonCampaign(mode)
-            } else {
-                NativeScenarioRulesPrefix::Campaign(mode)
-            },
-            map,
-        )
-        .map_err(|error| error.to_string())?
-        .into_parts();
+    let (mut rules, processed_ini, art, _) = load_scenario_rules(
+        &mut owner,
+        if multiplayer {
+            NativeScenarioRulesPrefix::NonCampaign(mode)
+        } else {
+            NativeScenarioRulesPrefix::Campaign(mode)
+        },
+        map,
+    )?
+    .into_parts();
     let theater = map
         .section_or_empty("Map")
         .read_name("Theater", 32)
@@ -741,6 +759,32 @@ mod tests {
         let projected = scenario_registries(&install.manager, &collisions, false, None).unwrap();
         assert_eq!(projected.country_names["first"], "ZCountry");
         assert_eq!(projected.country_names["zcountry"], "ZCountry");
+    }
+
+    #[test]
+    fn dropship_rules_follow_map_and_mode_without_mutating_the_authored_map() {
+        let fixture = crate::test_support::Fixture::new();
+        std::fs::write(fixture.0.join("rulesmd.ini"), b"[General]\n").unwrap();
+        std::fs::write(fixture.0.join("artmd.ini"), b"[Movies]\n").unwrap();
+        let install = fixture.install();
+        let plain = IniFile::from_str("[Waypoints]\n0=1000\n");
+        let mode = IniFile::from_str("[General]\nDropshipCount=1\n");
+        let custom = IniFile::from_str("[Basic]\nStartingDropships=1\n[VERADROP]\nImage=MYSHIP\n");
+        for (map, mode, expected) in [
+            (&plain, None, false),
+            (&plain, Some(&mode), true),
+            (&custom, None, true),
+        ] {
+            let registries = scenario_registries(&install.manager, map, true, mode).unwrap();
+            assert_eq!(
+                registries
+                    .aircraft_appearances
+                    .get("VERADROP")
+                    .is_some_and(|a| a.is_dropship),
+                expected
+            );
+            assert!(map.section("AircraftTypes").is_none());
+        }
     }
 
     #[test]

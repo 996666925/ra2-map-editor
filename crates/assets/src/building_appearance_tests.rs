@@ -28,6 +28,36 @@ fn fixture() -> Fixture {
 }
 
 #[test]
+fn yard_pad_requires_enabled_rules_and_default_depth_on_a_four_by_four_yard() {
+    let fixture = fixture();
+    fs::write(
+        fixture.0.join("rulesmd.ini"),
+        b"[BuildingTypes]\n0=YARD\n1=OTHER\n2=SMALL\n3=MOVED\n4=DEPTH\n\
+          [YARD]\nConstructionYard=yes\n[OTHER]\nStrength=100\n\
+          [SMALL]\nConstructionYard=yes\n[MOVED]\nConstructionYard=yes\n\
+          [DEPTH]\nConstructionYard=yes\n",
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("artmd.ini"),
+        b"[YARD]\nFoundation=4x4\n[OTHER]\nFoundation=4x4\n[SMALL]\nFoundation=3x3\n\
+          [MOVED]\nFoundation=4x4\nZShapePointMove=30,15\n\
+          [DEPTH]\nFoundation=4x4\nNormalZAdjust=-10\n",
+    )
+    .unwrap();
+    let install = fixture.install();
+    for (setting, enabled) in [("no", false), ("yes", true)] {
+        let map = IniFile::from_str(&format!("[General]\nFixOriginalBugs={setting}\n"));
+        let projected = scenario_registries(&install.manager, &map, false, None).unwrap();
+        let buildings = projected.building_appearances;
+        assert_eq!(buildings["YARD"].fix_yard_pad, enabled);
+        for id in ["OTHER", "SMALL", "MOVED", "DEPTH"] {
+            assert!(!buildings[id].fix_yard_pad, "{id}");
+        }
+    }
+}
+
+#[test]
 fn authored_building_health_keeps_sign_and_snaps_near_full() {
     for (authored, strength, expected) in [
         (-129, 101, -50),

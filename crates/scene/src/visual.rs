@@ -2,6 +2,7 @@
 use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 mod aircraft_context;
 mod lamps;
+mod yard_pad;
 pub use lamps::{LampMode, Lamps};
 mod object_preview;
 use crate::map::MapScene;
@@ -660,6 +661,7 @@ impl VisualScene {
                                     .dimensions();
                                 DepthStyle::Building {
                                     shape: shape.as_deref(),
+                                    pad_columns: 0,
                                     foundation,
                                     move_point: art.map_or((0, 0), |a| a.z_shape_point_move),
                                     adjust: art.map_or(0, |a| a.normal_z_adjust),
@@ -721,6 +723,24 @@ impl VisualScene {
                         } else {
                             light.building_body_tint_at((at[0], at[1]))
                         };
+                        let pad = match style {
+                            DepthStyle::Building {
+                                shape: Some(shape),
+                                foundation: (4, 4),
+                                move_point: (0, 0),
+                                adjust: 0,
+                                ..
+                            } if !shape.frames.is_empty()
+                                && scene
+                                    .catalog
+                                    .building_appearances
+                                    .get(&type_id.to_ascii_uppercase())
+                                    .is_some_and(|b| b.fix_yard_pad) =>
+                            {
+                                yard_pad::columns(resolved, at)
+                            }
+                            _ => None,
+                        };
                         if !turret_part
                             && appearance.draw_body
                             && let DepthStyle::Building {
@@ -731,6 +751,7 @@ impl VisualScene {
                             } = style
                         {
                             let template = BuildingActivityDraws {
+                                has_pad: pad.is_some(),
                                 point,
                                 at,
                                 level,
@@ -755,23 +776,44 @@ impl VisualScene {
                             out.building_activities.insert(id, template);
                         }
                         if turret_part || appearance.draw_body {
-                            out.add_sprite(
-                                &mut cache,
-                                image,
-                                point,
-                                at,
-                                level,
-                                lamp_mode,
-                                2,
-                                (!read_only).then_some(id),
-                                tint,
-                                if turret_part && !appearance.shp_turret.as_ref().unwrap().remap {
-                                    None
-                                } else {
-                                    ramp.as_ref()
-                                },
-                                style,
-                            );
+                            let mut draw = |style| {
+                                out.add_sprite(
+                                    &mut cache,
+                                    image,
+                                    point,
+                                    at,
+                                    level,
+                                    lamp_mode,
+                                    2,
+                                    (!read_only).then_some(id),
+                                    tint,
+                                    if turret_part && !appearance.shp_turret.as_ref().unwrap().remap
+                                    {
+                                        None
+                                    } else {
+                                        ramp.as_ref()
+                                    },
+                                    style,
+                                )
+                            };
+                            draw(style);
+                            if let Some(pad_columns) = pad
+                                && let DepthStyle::Building {
+                                    shape,
+                                    foundation,
+                                    move_point,
+                                    adjust,
+                                    ..
+                                } = style
+                            {
+                                draw(DepthStyle::Building {
+                                    shape,
+                                    foundation,
+                                    move_point,
+                                    adjust,
+                                    pad_columns,
+                                });
+                            }
                         }
                         if !turret_part && let Some(turret) = &appearance.voxel_turret {
                             let lift =
@@ -883,14 +925,20 @@ impl VisualScene {
                 ..
             } => (2, foundation, move_point, adjust),
         };
+        let pad_columns = match style {
+            DepthStyle::Building { pad_columns, .. } => pad_columns,
+            _ => 0,
+        };
         let key = format!(
-            "{}:{top}:{level}:{style_key:?}:{:?}:{:?}",
+            "{}:{top}:{level}:{pad_columns}:{style_key:?}:{:?}:{:?}",
             Arc::as_ptr(image) as usize,
             ramp.map(|r| r.map(|c| [c.r, c.g, c.b])),
             [point[0] - position[0], point[1] - position[1]]
         );
         let surface = *cache.entry(key).or_insert_with(|| {
-            let rgba = ramp.map_or_else(|| image.rgba.clone(), |ramp| image.remapped_rgba(ramp));
+            let mut original = image.rgba.clone();
+            let mut rgba =
+                ramp.map_or_else(|| image.rgba.clone(), |ramp| image.remapped_rgba(ramp));
             let height = image.info.height as i32;
             let mut depth = Vec::with_capacity((image.info.width * image.info.height) as usize);
             let gradient = if matches!(
@@ -952,7 +1000,20 @@ impl VisualScene {
                         } else {
                             0
                         };
-                        32768 - height - top + 1 + adjust - i32::from(native_z::zshape_remap(byte))
+                        let delta = native_z::zshape_remap(byte);
+                        let flat = 32768 - height - top + 1 + adjust;
+                        if pad_columns != 0 {
+                            // Correct only recessed pixels, retaining the original Z for
+                            // later units and animations on both the CPU and the GPU.
+                            if !yard_pad::covers(pad_columns, sx, frame.frame_width, delta) {
+                                let alpha = depth.len() * 4 + 3;
+                                rgba[alpha] = 0;
+                                original[alpha] = 0;
+                            }
+                            flat
+                        } else {
+                            flat - i32::from(delta)
+                        }
                     } else {
                         if let DepthStyle::Foot { split: true, .. } = style {
                             let packed = native_z::pack_voxel_z_gradient(ZGradient::Vertical, true);
@@ -981,8 +1042,8 @@ impl VisualScene {
             let id = self.surfaces.len();
             self.surfaces.push(Arc::new(Surface {
                 size: [image.info.width, image.info.height],
+                original,
                 rgba,
-                original: image.rgba.clone(),
                 framework: Vec::new(),
                 mip_mask: Vec::new(),
                 unlit: image
@@ -1006,7 +1067,10 @@ impl VisualScene {
             light_level: lamp_mode.map(|mode| (level, mode)),
             tint,
             layer,
-            writes: matches!(style, DepthStyle::Building { .. } | DepthStyle::Bridge),
+            writes: matches!(
+                style,
+                DepthStyle::Building { pad_columns: 0, .. } | DepthStyle::Bridge
+            ),
             owner,
         });
     }
@@ -1401,6 +1465,7 @@ enum DepthStyle<'a> {
     },
     Building {
         shape: Option<&'a ShpFile>,
+        pad_columns: u16,
         foundation: (u16, u16),
         move_point: (i32, i32),
         adjust: i32,

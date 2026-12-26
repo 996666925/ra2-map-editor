@@ -114,6 +114,81 @@ fn interactive_palette_decodes_only_authored_overlay_frames() {
 }
 
 #[test]
+fn unplaced_loadout_sprites_are_ready_on_first_paint_and_early_edits() {
+    use ra2_map_assets::{catalog::Catalog, test_support::Fixture};
+    use ra2_map_document::{document::MapDocument, lighting::Profile, new_map::NewMapOptions};
+    let fixture = Fixture::new();
+    let mut bytes = NewMapOptions {
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    bytes.extend_from_slice(b"\n[InfantryTypes]\n0=CUSTOM\n1=SECOND\n[CUSTOM]\nImage=GI\n[SECOND]\nImage=GI\n[VehicleTypes]\n0=TANK\n[TANK]\nImage=GI\n[General]\nDropship1FixedUnits=custom,CUSTOM\nDropship3InitialUnits=Tank\n");
+    let mut install = fixture.install();
+    install.catalog = Catalog::load(&install.manager, &install.theater);
+    let scene = load_scene_bytes_interactive_controlled(
+        &mut install,
+        "loadout.map",
+        "fixture".into(),
+        bytes,
+        Instant::now(),
+        Profile::Normal,
+        &|| false,
+    )
+    .unwrap();
+    assert!(!scene.sprites.complete);
+    assert_eq!(scene.refresh_metrics.planned_object_types, 2);
+    assert_eq!(scene.catalog.loadout_unit("tAnK"), Some(("Units", "TANK")));
+    assert!(scene.sprites.get("Units", "TANK").unwrap().image.is_some());
+    let first = scene
+        .sprites
+        .get("Infantry", "CUSTOM")
+        .unwrap()
+        .image
+        .as_ref()
+        .unwrap();
+    assert!(scene.sprites.get("Infantry", "SECOND").is_none());
+
+    // Author another unit before the background worker has finished.
+    let mut doc = MapDocument::new(scene.source.edit_base.as_ref().unwrap().clone());
+    let before = doc.snapshot();
+    doc.set_ini("General", "Dropship2InitialUnits", Some(b"SECOND".to_vec()))
+        .unwrap();
+    doc.commit("early cargo");
+    let updated = crate::work::update_records(
+        &scene,
+        &before,
+        &doc.snapshot(),
+        &install,
+        Profile::Normal,
+        &|| false,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(!updated.sprites.complete);
+    assert!(Arc::ptr_eq(
+        first,
+        updated
+            .sprites
+            .get("Infantry", "CUSTOM")
+            .unwrap()
+            .image
+            .as_ref()
+            .unwrap()
+    ));
+    assert!(
+        updated
+            .sprites
+            .get("Infantry", "SECOND")
+            .unwrap()
+            .image
+            .is_some()
+    );
+}
+
+#[test]
 fn interactive_sprite_plan_prepares_map_local_custom_registry_types() {
     use ra2_map_assets::{catalog::Catalog, test_support::Fixture};
     use ra2_map_document::{document::MapDocument, new_map::NewMapOptions};

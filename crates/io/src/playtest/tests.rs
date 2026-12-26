@@ -32,6 +32,36 @@ fn map_starting_bases_are_forwarded_to_spawn() {
 }
 
 #[test]
+fn fog_inherits_the_map_unless_explicitly_overridden() {
+    for enabled in [false, true] {
+        let mut bytes = ra2_map_document::new_map::NewMapOptions::default()
+            .bytes()
+            .unwrap();
+        bytes.extend_from_slice(
+            format!("[MultiplayerDialogSettings]\nFogOfWar={enabled}\n").as_bytes(),
+        );
+        let map = vera20k_core::map::map_file::load_from_bytes(bytes).unwrap();
+        for (fog_of_war, expected) in [
+            (PlaytestFog::Map, enabled),
+            (PlaytestFog::On, true),
+            (PlaytestFog::Off, false),
+        ] {
+            let options = PlayOptions {
+                fog_of_war,
+                ..Default::default()
+            };
+            let text = options.spawn_ini(&map).unwrap();
+            let ini = vera20k_core::rules::ini_parser::IniFile::from_str(&text);
+            assert_eq!(
+                ini.section_or_empty("Settings")
+                    .read_bool("FogOfWar", !expected),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
 fn extended_map_exposes_all_offline_spawn_starts() {
     let map = vera20k_core::map::map_file::load_from_bytes(
         ra2_map_document::new_map::NewMapOptions {
@@ -253,6 +283,7 @@ fn mission_uses_map_house_and_complementary_campaign_difficulty() {
     assert_eq!(s.read_string("Ares", "", 16), "Auto");
     assert_eq!(s.read_int("DifficultyModeComputer", -1), 0);
     assert!(!s.is_present("AIPlayers"));
+    assert!(!s.is_present("FogOfWar"));
     let fast = PlayOptions {
         speed: vera20k_core::sim::game_options::GAME_SPEED_90_TPS,
         ..o.clone()

@@ -18,19 +18,25 @@ pub enum Group {
     Campaign,
     Media,
     Multiplayer,
+    Loadout,
+    LoadoutOverrides,
 }
 
 impl Group {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Listing,
         Self::Environment,
         Self::Special,
         Self::Campaign,
         Self::Media,
         Self::Multiplayer,
+        Self::Loadout,
+        Self::LoadoutOverrides,
     ];
     pub fn label(self) -> &'static str {
         match self {
+            Self::LoadoutOverrides => source!(settings.loadout_overrides),
+            Self::Loadout => source!(settings.loadout),
             Self::Listing => source!(settings.basic_information),
             Self::Environment => source!(settings.resources_scenario_rules),
             Self::Special => source!(settings.special_rules),
@@ -49,6 +55,10 @@ pub enum Kind {
     Text(usize),
     Briefing,
     Speed,
+    Choice(&'static [&'static str]),
+    Units,
+    Limits,
+    Multiplier,
 }
 
 pub struct Field {
@@ -68,6 +78,36 @@ const fn basic(group: Group, key: &'static str, label: &'static str, kind: Kind)
         kind,
     }
 }
+const fn loadout(
+    section: &'static str,
+    key: &'static str,
+    label: &'static str,
+    kind: Kind,
+) -> Field {
+    Field {
+        group: Group::Loadout,
+        section,
+        key,
+        label,
+        kind,
+    }
+}
+
+const fn loadout_override(
+    section: &'static str,
+    key: &'static str,
+    label: &'static str,
+    kind: Kind,
+) -> Field {
+    Field {
+        group: Group::LoadoutOverrides,
+        section,
+        key,
+        label,
+        kind,
+    }
+}
+
 const fn special(key: &'static str, label: &'static str) -> Field {
     Field {
         group: Group::Special,
@@ -179,6 +219,205 @@ pub const FIELDS: &[Field] = &[
         Group::Environment,
         "IgnoreGlobalAITriggers",
         source!(settings.ignore_global_ai_triggers),
+        Kind::Boolean,
+    ),
+    Field {
+        group: Group::Environment,
+        section: "General",
+        key: "SpySatPasses",
+        label: source!(settings.spy_sat_passes),
+        kind: Kind::Boolean,
+    },
+    loadout(
+        "Basic",
+        "StartingDropships",
+        source!(settings.starting_dropships),
+        Kind::Integer(0, 3),
+    ),
+    loadout(
+        "Basic",
+        "AllowableUnits",
+        source!(settings.allowable_units),
+        Kind::Units,
+    ),
+    loadout(
+        "Basic",
+        "AllowableUnitMaximums",
+        source!(settings.unit_limits),
+        Kind::Limits,
+    ),
+    loadout(
+        "General",
+        "DropshipDelivery",
+        source!(settings.dropship_delivery),
+        Kind::Choice(&["Default", "Trigger", "Paradrop", "Chrono"]),
+    ),
+    loadout(
+        "General",
+        "DropshipMoney",
+        source!(settings.dropship_money),
+        Kind::Integer(-1, i32::MAX),
+    ),
+    loadout(
+        "General",
+        "DropshipCostMultiplier",
+        source!(settings.dropship_multiplier),
+        Kind::Multiplier,
+    ),
+    loadout(
+        "General",
+        "DropshipAddUnusedMoney",
+        source!(settings.dropship_unused),
+        Kind::Boolean,
+    ),
+    loadout(
+        "General",
+        "DropshipOpenAtStart",
+        source!(settings.dropship_open),
+        Kind::Boolean,
+    ),
+    loadout(
+        "General",
+        "DropshipWait",
+        source!(settings.dropship_wait),
+        Kind::Choice(&["Countdown", "All"]),
+    ),
+    loadout(
+        "General",
+        "DropshipCountdown",
+        source!(settings.dropship_timer),
+        Kind::Integer(5, 300),
+    ),
+    loadout(
+        "General",
+        "DropshipStartCountdown",
+        source!(settings.dropship_start_timer),
+        Kind::Integer(0, 10),
+    ),
+    loadout(
+        "General",
+        "DropshipType",
+        source!(settings.dropship_type),
+        Kind::Choice(&["Modern", "Legacy", "Sidebar"]),
+    ),
+    loadout(
+        "General",
+        "DropshipStyle",
+        source!(settings.dropship_style),
+        Kind::Choice(&[
+            "Auto",
+            "Flightline",
+            "CoastalAirbase",
+            "SignalCorps",
+            "RedAlert",
+            "WinterDepot",
+            "Dominion",
+            "PsiGrid",
+            "CliffsideDock",
+            "TransportHarbor",
+            "Hangar",
+        ]),
+    ),
+    loadout(
+        "General",
+        "DropshipTheme",
+        source!(settings.dropship_theme),
+        Kind::Text(127),
+    ),
+    loadout(
+        "General",
+        "Dropship1FixedUnits",
+        source!(settings.dropship_1_fixed),
+        Kind::Units,
+    ),
+    loadout(
+        "General",
+        "Dropship1InitialUnits",
+        source!(settings.dropship_1_initial),
+        Kind::Units,
+    ),
+    loadout(
+        "General",
+        "Dropship2FixedUnits",
+        source!(settings.dropship_2_fixed),
+        Kind::Units,
+    ),
+    loadout(
+        "General",
+        "Dropship2InitialUnits",
+        source!(settings.dropship_2_initial),
+        Kind::Units,
+    ),
+    loadout(
+        "General",
+        "Dropship3FixedUnits",
+        source!(settings.dropship_3_fixed),
+        Kind::Units,
+    ),
+    loadout(
+        "General",
+        "Dropship3InitialUnits",
+        source!(settings.dropship_3_initial),
+        Kind::Units,
+    ),
+    loadout(
+        "General",
+        "DropshipCarriers",
+        source!(settings.dropship_carriers),
+        Kind::Units,
+    ),
+    loadout(
+        "General",
+        "DropshipCarrierSizeLimit",
+        source!(settings.dropship_capacity),
+        Kind::Limits,
+    ),
+    loadout_override(
+        "General",
+        "DropshipCount",
+        source!(settings.dropship_count_override),
+        Kind::Integer(0, 3),
+    ),
+    loadout_override(
+        "General",
+        "DropshipAllowableUnits",
+        source!(settings.dropship_units_override),
+        Kind::Units,
+    ),
+    loadout_override(
+        "General",
+        "DropshipAllowableUnitMaximums",
+        source!(settings.dropship_limits_override),
+        Kind::Limits,
+    ),
+    loadout_override(
+        "Basic",
+        "DropshipLoadout.StartingDropships",
+        source!(settings.phobos_count),
+        Kind::Integer(0, 3),
+    ),
+    loadout_override(
+        "Basic",
+        "DropshipLoadout.Money",
+        source!(settings.phobos_budget),
+        Kind::Integer(-1, i32::MAX),
+    ),
+    loadout_override(
+        "Basic",
+        "DropshipLoadout.CostMultiplier",
+        source!(settings.phobos_cost),
+        Kind::Multiplier,
+    ),
+    loadout_override(
+        "Basic",
+        "DropshipLoadout.OpenAtStart",
+        source!(settings.phobos_open),
+        Kind::Boolean,
+    ),
+    loadout_override(
+        "Basic",
+        "DropshipLoadout.AddUnusedMoneyToPlayer",
+        source!(settings.phobos_unused),
         Kind::Boolean,
     ),
     special("MCVDeploy", source!(settings.deploy_starting_mcvs)),
@@ -462,6 +701,45 @@ impl Draft {
                         )
                     );
                 }
+                Kind::Choice(choices) => ensure!(
+                    choices
+                        .iter()
+                        .any(|choice| choice.eq_ignore_ascii_case(value)),
+                    tr!(
+                        settings.invalid_choice,
+                        field = ra2_map_i18n::text(field.label),
+                        choices = choices.join(", ")
+                    )
+                ),
+                Kind::Multiplier => ensure!(
+                    value.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.),
+                    tr!(settings.invalid_multiplier)
+                ),
+                Kind::Units | Kind::Limits => {
+                    // The engine reads at most 511 bytes per INI line, including the key.
+                    let max = 511 - field.key.len() - 1;
+                    ensure!(
+                        value.len() <= max,
+                        tr!(
+                            settings.field_cannot_exceed_max_bytes,
+                            field = ra2_map_i18n::text(field.label),
+                            max = max
+                        )
+                    );
+                    ensure!(
+                        value
+                            .split(',')
+                            .map(str::trim)
+                            .all(|token| match field.kind {
+                                Kind::Units => !token.is_empty(),
+                                _ => token.parse::<i32>().is_ok_and(|n| n >= -1),
+                            }),
+                        tr!(
+                            settings.invalid_list,
+                            field = ra2_map_i18n::text(field.label)
+                        )
+                    );
+                }
                 Kind::Fraction => {
                     let number = value.trim_end_matches('%').parse::<f64>()?
                         / if value.ends_with('%') { 100. } else { 1. };
@@ -527,6 +805,13 @@ impl Draft {
                     .replace('\r', "\n");
                 let value = if matches!(field.kind, Kind::Briefing) {
                     value.replace('\n', "@")
+                } else if matches!(field.kind, Kind::Units | Kind::Limits) {
+                    // The engine splits on commas without trimming individual IDs.
+                    value
+                        .split(',')
+                        .map(str::trim)
+                        .collect::<Vec<_>>()
+                        .join(",")
                 } else {
                     value
                 };

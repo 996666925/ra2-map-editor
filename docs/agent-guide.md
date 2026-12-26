@@ -157,6 +157,8 @@ MCP 有 15 个工具，上下文、请求 ID 和异步轮询由桥接程序管�
 
 编辑结果默认显示摘要。按 `response_details.arrays[].read` 给出的参数读取省略内容，下一页使用返回的 `next_arguments`。完整任务结果也可用 `manage_document(op='job_status', reference=plan_id或job_id, verbosity='full')` 获取；取消和释放结果分别用 `job_cancel`、`job_release`，传同一个 `reference`。
 
+地图信息可先查询 `information_fields`，按返回的节名、键名和约束调用 `edit_map_settings` 的 `information` 操作。例如将 `Basic.StartingDropships` 设为 `1`、`General.DropshipDelivery` 设为 `Trigger`，再为任务添加动作 901。单位清单按输入顺序保存，购买上限与之逐项对应。试玩配置中的 `fog_of_war` 可设为 `map`、`on` 或 `off`，分别表示继承地图、开启或关闭遭遇战迷雾。
+
 校验报告用 `validate_and_playtest(op='validation_report', job_id=..., section=..., offset=...)` 分页，试玩报告用 `op='playtest_report'`。扩展报告用 `wasm_extension(op='report', job_id=..., offset=...)`。自动读取的试玩、扩展和地图尺寸变更报告会按偏移拼接，并校验 SHA-256。
 
 ## MCP 范围

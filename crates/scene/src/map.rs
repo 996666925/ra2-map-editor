@@ -986,6 +986,32 @@ fn scenario_catalog(
     })
 }
 
+/// Cargo has no placed map records. Prepare up to one row per ship before
+/// publishing the scene so the bay works even while the catalog is loading.
+pub(crate) fn cargo_sprites(
+    map: &vera20k_core::map::map_file::MapFile,
+    catalog: &catalog::Catalog,
+) -> ra2_map_assets::sprites::SpritePlan {
+    use vera20k_core::sim::dropship_loadout::{MAX_DROPSHIPS, SLOTS_PER_DROPSHIP};
+    let general = map.ini.section_or_empty("General");
+    let mut plan = ra2_map_assets::sprites::SpritePlan::default();
+    for ship in 1..=MAX_DROPSHIPS {
+        let cargo = ["Fixed", "Initial"]
+            .into_iter()
+            .filter_map(|role| general.read_name(&format!("Dropship{ship}{role}Units"), 512))
+            .flat_map(|value| value.split(','))
+            .filter(|id| !id.trim().is_empty())
+            .take(SLOTS_PER_DROPSHIP);
+        for id in cargo {
+            if let Some((section, canonical)) = catalog.loadout_unit(id.trim()) {
+                plan.objects
+                    .insert((section.to_owned(), canonical.to_owned()));
+            }
+        }
+    }
+    plan
+}
+
 pub(crate) fn sprite_plan(
     source: &SourceMap,
     map: &vera20k_core::map::map_file::MapFile,
@@ -993,7 +1019,7 @@ pub(crate) fn sprite_plan(
     included: &[(u64, ra2_map_document::document::Record)],
 ) -> ra2_map_assets::sprites::SpritePlan {
     use ra2_map_document::document::MapDocument;
-    let mut plan = ra2_map_assets::sprites::SpritePlan::default();
+    let mut plan = cargo_sprites(map, catalog);
     let mut add_record = |record: &ra2_map_document::document::Record| {
         let id = record.type_id();
         if let Some(resolved) = catalog.object_types.get(&record.section).and_then(|ids| {

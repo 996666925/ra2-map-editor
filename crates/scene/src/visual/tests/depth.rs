@@ -427,3 +427,75 @@ fn shared_depth_hides_pixels_behind_cliffs_and_picking_agrees_with_publication()
     let rgba = s.raster(rect, [2, 1], o).unwrap();
     assert_eq!(rgba, [50, 100, 150, 255, 0, 128, 0, 255]);
 }
+
+#[test]
+fn yard_pad_uses_a_separate_read_only_surface_and_masks_both_palettes() {
+    use ra2_map_assets::assets::AssetInfo;
+    use vera20k_core::assets::{pal_file::Color, shp_file::ShpFrame};
+    let mut scene = VisualScene::default();
+    let mut cache = HashMap::new();
+    let origin = native_z::zshape_origin(native_z::ZSHAPE_ANCHOR, (0, 0), (4, 4), (0, 0), (0, 0));
+    let shape = ShpFile {
+        width: 300,
+        height: 1,
+        frames: vec![ShpFrame {
+            frame_x: 0,
+            frame_y: 0,
+            frame_width: 300,
+            frame_height: 1,
+            format: 0,
+            radar_color: [0; 3],
+            pixels: vec![1; 300],
+        }],
+    };
+    let image = Arc::new(DecodedImage {
+        info: AssetInfo {
+            name: "yard".into(),
+            source: String::new(),
+            palette: String::new(),
+            palette_source: String::new(),
+            index: 0,
+            count: 1,
+            offset: [origin.0 + 29, origin.1],
+            width: 2,
+            height: 1,
+        },
+        rgba: [120, 10, 20, 255].repeat(2),
+        indices: vec![16; 2],
+        model_remap_gain: None,
+    });
+    let ramp = [Color {
+        r: 10,
+        g: 20,
+        b: 30,
+        a: 255,
+    }; 16];
+    for pad_columns in [0, 1] {
+        scene.add_sprite(
+            &mut cache,
+            &image,
+            [0., 0.],
+            [0, 0],
+            0,
+            None,
+            2,
+            Some(1),
+            [1.; 3],
+            Some(&ramp),
+            DepthStyle::Building {
+                shape: Some(&shape),
+                foundation: (4, 4),
+                move_point: (0, 0),
+                adjust: 0,
+                pad_columns,
+            },
+        );
+    }
+    assert!(scene.draws[0].writes && !scene.draws[1].writes);
+    let body = &scene.surfaces[scene.draws[0].surface];
+    let pad = &scene.surfaces[scene.draws[1].surface];
+    assert_eq!(body.depth[0] - pad.depth[0], 64);
+    assert_eq!(body.original, image.rgba);
+    assert_eq!(pad.original, [120, 10, 20, 255, 120, 10, 20, 0]);
+    assert_eq!(pad.rgba, [10, 20, 30, 255, 10, 20, 30, 0]);
+}

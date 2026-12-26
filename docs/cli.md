@@ -160,6 +160,20 @@ target/release/ra2-map-editor.exe publish --preset examples/presets/publish.exam
 
 可用 `validate --help`、`export --help`、`publish --help` 查看批处理帮助。
 
+## 无窗口场景检查
+
+`scenario-check` 用内置引擎加载一张地图并推进模拟。默认从普通难度的新任务开始，使用固定种子 0x5eed，最多运行 300 步。
+
+```powershell
+ra2-map-editor.exe scenario-check --game-dir 'D:/Games/YR' --difficulty 2 --frames 600 mission.map
+ra2-map-editor.exe scenario-check --game-dir 'D:/Games/YR' --mod-dir 'D:/Mods/Test' --battle battle.yrm
+```
+
+- 游戏目录也可通过 `RA2_DIR` 指定。默认读取地图旁的资源配置。指定 `--mod-dir` 后改用该 Mod 的清单和资源，可传入文件路径或包内地图名。
+- `--difficulty` 的 0、1、2 分别对应简单、普通、困难。`--battle` 选择遭遇战，使用一名美国玩家和一名普通难度俄罗斯 AI，与难度参数互斥。
+- `--frames` 必须是正整数。配载阶段自动接受预设货物，之后才开始计步。对局结束会提前停止。检查不继承上关进度，也不注入启动器的地图代码。
+- 标准输出为 JSON，包含触发器数量、已执行步数、已提交帧数、首次消息与胜负结果。最后一步可能产生胜负但未提交新帧。命令成功表示模拟正常完成，胜负请查看 `outcome`。
+
 ## Wasm 扩展命令
 
 编辑器“扩展系统”新建项目支持 C# 和 TS (AssemblyScript)。创建 C# 项目时，编辑器自动检查模板，缺少时从 NuGet 安装当前可用版本（包含预发行版），无需手动安装或填写版本号。以下为可选的命令行创建和构建方式（模板已经由编辑器安装）：

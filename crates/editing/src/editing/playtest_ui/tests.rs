@@ -197,6 +197,7 @@ fn playtest_settings_survive_restart_and_map_loading() {
         superweapons: false,
         crates: true,
         short_game: false,
+        fog_of_war: PlaytestFog::On,
         seed: 42,
     };
     let mut storage = SettingsStorage::default();

@@ -1,5 +1,13 @@
 {
   "schema": {
+    "dropship_transport": "Deliver dropship loadout",
+    "dropship_index": "Dropship index (zero-based)",
+    "dropship_override": "Override carrier owner",
+    "dropship_owner": "Owner index (country or player slot)",
+    "dropship_persist": "Keep cargo for repeated delivery",
+    "dropship_hint": "Requires DropshipDelivery=Trigger or Phobos. Use a team with a single dropship and a landing waypoint. The owner override affects the carrier only. Cargo stays with its original player.",
+    "dropship_bool": "(0 off, 1 on)",
+    "dropship_slot": "(zero-based)",
     "activates_production_selected_house": "Activates production for the selected house.",
     "affects_buildings_attached_current_tag": "Only affects buildings attached to the current tag.",
     "affects_infantry_attached_current_tag": "Only affects infantry attached to the current tag.",

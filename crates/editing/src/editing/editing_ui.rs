@@ -978,7 +978,7 @@ fn fit_size(size: egui::Vec2, bound: egui::Vec2) -> egui::Vec2 {
         .min(bound.y / size.y.max(1.))
         .min(1.)
 }
-pub(super) fn sprite_texture(
+pub fn sprite_texture(
     cache: &mut HashMap<(String, String), TextureHandle>,
     ctx: &egui::Context,
     scene: &MapScene,

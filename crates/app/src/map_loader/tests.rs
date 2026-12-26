@@ -256,6 +256,86 @@ fn interactive_load_publishes_the_map_before_full_sprite_completion() {
 }
 
 #[test]
+fn loadout_edits_keep_unplaced_unit_sprites_through_history() {
+    use ra2_map_document::{document::MapDocument, lighting::Profile, new_map::NewMapOptions};
+    let fixture = crate::test_support::map_loader_fixture();
+    std::fs::write(
+        fixture.0.join("rulesmd.ini"),
+        b"[General]\nBuildSpeed=1\n[InfantryTypes]\n0=GI\n[GI]\nName=GI\n",
+    )
+    .unwrap();
+    let path = fixture.0.join("loadout.map");
+    let name = path.to_string_lossy().into_owned();
+    let bytes = NewMapOptions {
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let (source, _) =
+        ra2_map_document::source::SourceMap::parse(name.clone(), "fixture".into(), bytes).unwrap();
+    let mut doc = MapDocument::new(source.edit_base.unwrap());
+    doc.set_ini("Basic", "StartingDropships", Some(b"1".to_vec()))
+        .unwrap();
+    std::fs::write(&path, doc.snapshot().bytes().unwrap()).unwrap();
+    let loader = MapLoader::new(egui::Context::default()).unwrap();
+    let wait = Duration::from_secs(20);
+    loader.request(1, fixture.0.clone(), name.clone()).unwrap();
+    let initial = loader.results.recv_timeout(wait).unwrap().result.unwrap();
+    let full = loader
+        .sprite_results
+        .recv_timeout(wait)
+        .unwrap()
+        .result
+        .unwrap();
+    assert!(full.get("Infantry", "GI").unwrap().image.is_some());
+    let mut doc = MapDocument::new(initial.source.edit_base.as_ref().unwrap().clone());
+    doc.set_ini("General", "Dropship1InitialUnits", Some(b"GI".to_vec()))
+        .unwrap();
+    doc.commit("load cargo");
+    for generation in 2..=5 {
+        match generation {
+            3 => assert!(doc.undo()),
+            4 => assert!(doc.redo()),
+            5 => {
+                doc.set_ini("Basic", "StartingDropships", Some(b"2".to_vec()))
+                    .unwrap();
+                doc.set_ini("Basic", "AllowableUnits", Some(b"GI".to_vec()))
+                    .unwrap();
+                doc.set_ini(
+                    "General",
+                    "DropshipAllowableUnitMaximums",
+                    Some(b"2".to_vec()),
+                )
+                .unwrap();
+                doc.commit("fleet and roster");
+            }
+            _ => {}
+        }
+        loader
+            .preview_profile(
+                generation,
+                fixture.0.clone(),
+                name.clone(),
+                doc.snapshot(),
+                Profile::Normal,
+            )
+            .unwrap();
+        let result = loader.results.recv_timeout(wait).unwrap();
+        let scene = result.result.unwrap();
+        assert!(
+            Arc::ptr_eq(&full, &scene.sprites),
+            "refresh {generation}, plan {:?}, complete={}, GI present={}",
+            result.timings.update_plan,
+            scene.sprites.complete,
+            scene.sprites.get("Infantry", "GI").is_some()
+        );
+        assert_eq!(scene.source.bytes(), doc.snapshot().bytes().unwrap());
+    }
+}
+
+#[test]
 fn mission_refreshes_reuse_the_worker_visual_across_history_and_then_reload_lighting() {
     use ra2_map_document::{document::MapDocument, lighting::Profile, new_map::NewMapOptions};
     let fixture = crate::test_support::map_loader_fixture();

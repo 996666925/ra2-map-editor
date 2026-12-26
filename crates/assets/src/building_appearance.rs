@@ -16,6 +16,8 @@ pub struct BuildingAppearance {
     pub(crate) custom_palette: Option<Arc<Palette>>,
     light: vera20k_core::rules::building_light::BuildingLightRules,
     foundation: (u16, u16),
+    /// Only the engine's opt-in 4x4 construction yard correction.
+    pub fix_yard_pad: bool,
     strength: i32,
     yellow: f64,
     red: f64,
@@ -158,6 +160,12 @@ pub(crate) fn project(
                     custom_palette,
                     light: object.building_light(),
                     foundation: object.foundation.dimensions(),
+                    fix_yard_pad: rules.fixes_original_bugs()
+                        && object.construction_yard
+                        && object.foundation.dimensions() == (4, 4)
+                        && art.is_some_and(|a| {
+                            a.normal_z_adjust == 0 && a.z_shape_point_move == (0, 0)
+                        }),
                     strength: object.strength,
                     yellow: rules.general.condition_yellow,
                     red: rules.general.condition_red,

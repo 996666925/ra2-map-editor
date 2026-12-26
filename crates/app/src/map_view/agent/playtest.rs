@@ -229,10 +229,11 @@ mod tests {
         let mut foreign = edit(&initial, json!({"seed":8}));
         foreign.client = "b".into();
         assert!(settings.handle(&foreign, &mut view, &ctx).is_err());
-        let changed=settings.handle(&edit(&initial,json!({"executable":"D:/游戏/尚未安装.exe","mission":true,"observer":true,"full_screen":true,"zoom":200,"mission_difficulty":2,"side":9,"color":7,"start":119,"ai":119,"ai_side":8,"difficulty":3,"credits":2147483647u32,"speed":8,"units":255,"tech":0,"superweapons":false,"crates":true,"short_game":true,"seed":-7,"display":{"op":"automatic"}})),&mut view,&ctx).unwrap();
+        let changed=settings.handle(&edit(&initial,json!({"executable":"D:/游戏/尚未安装.exe","mission":true,"observer":true,"full_screen":true,"zoom":200,"mission_difficulty":2,"side":9,"color":7,"start":119,"ai":119,"ai_side":8,"difficulty":3,"credits":2147483647u32,"speed":8,"units":255,"tech":0,"superweapons":false,"crates":true,"short_game":true,"fog_of_war":"off","seed":-7,"display":{"op":"automatic"}})),&mut view,&ctx).unwrap();
         assert_eq!(changed["changed"], true);
         assert_eq!(view.editor.play_options.ai, 119);
         assert_eq!(view.editor.play_options.seed, -7);
+        assert_eq!(changed["state"]["options"]["fog_of_war"], "off");
         assert!(view.editor.process.is_none() && !view.editor.launching);
         assert!(view.editor.document().is_none());
         let actual = view.editor.playtest_control_state();

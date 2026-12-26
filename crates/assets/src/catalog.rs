@@ -269,6 +269,17 @@ impl Catalog {
         crate::infantry_appearance::physical_shp_frame(record, facing, 0)
     }
 
+    /// Resolve map-authored cargo IDs to the exact keys used by the sprite palette.
+    pub fn loadout_unit(&self, id: &str) -> Option<(&'static str, &str)> {
+        ["Infantry", "Units"].into_iter().find_map(|section| {
+            self.object_types
+                .get(section)?
+                .iter()
+                .find(|candidate| candidate.eq_ignore_ascii_case(id))
+                .map(|canonical| (section, canonical.as_str()))
+        })
+    }
+
     /// Display names never replace the type IDs used by authoring operations.
     pub fn object_name<'a>(&'a self, id: &'a str) -> &'a str {
         self.object_names

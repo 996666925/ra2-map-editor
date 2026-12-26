@@ -238,3 +238,94 @@ fn map_information_defaults_remove_overrides_and_invalid_edits_are_atomic() {
     );
     assert!(GameOptions::from_multiplayer_dialog_settings(&map.ini).bases);
 }
+
+#[test]
+fn dropship_settings_roundtrip_through_engine_without_synthetic_definitions() {
+    use vera20k_core::rules::{
+        phobos_dropship_loadout::DropshipLoadoutRules,
+        ruleset::general::{DropshipDeliveryMode, GeneralRules},
+    };
+    let mut doc = document();
+    let original = doc.snapshot().bytes().unwrap();
+    let mut draft = Draft::read(&doc);
+    for (section, key, value) in [
+        ("Basic", "StartingDropships", "2"),
+        ("Basic", "AllowableUnits", "E1, MTNK, E2"),
+        ("Basic", "AllowableUnitMaximums", "0, -1"),
+        ("General", "DropshipDelivery", "Trigger"),
+        ("General", "DropshipCountdown", "45"),
+        ("General", "DropshipStartCountdown", "0"),
+        ("Basic", "DropshipLoadout.Money", "6000"),
+        ("General", "DropshipMoney", "4000"),
+        ("General", "DropshipCostMultiplier", "1.25"),
+        ("General", "Dropship1FixedUnits", "E1,E1"),
+        ("General", "Dropship2InitialUnits", "MTNK"),
+        ("General", "DropshipAddUnusedMoney", "yes"),
+        ("General", "SpySatPasses", "yes"),
+    ] {
+        draft.values.insert((section, key), value.into());
+    }
+    draft.apply(&mut doc).unwrap();
+    assert!(doc.commit("loadout"));
+    let bytes = doc.snapshot().bytes().unwrap();
+    let map = map_file::load_from_bytes(bytes.clone()).unwrap();
+    assert_eq!(map.basic.starting_dropships, Some(2));
+    assert_eq!(map.basic.allowable_units.unwrap(), ["E1", "MTNK", "E2"]);
+    assert_eq!(map.basic.allowable_unit_maximums.unwrap(), [0, -1]);
+    let general = GeneralRules::from_ini(&map.ini);
+    assert_eq!(general.dropship_delivery, DropshipDeliveryMode::Trigger);
+    assert_eq!(general.dropship_countdown, 45);
+    assert_eq!(general.dropship_start_countdown, 0);
+    assert!(general.spy_sat_passes);
+    let rules = DropshipLoadoutRules::from_ini(&map.ini);
+    let setup = rules.scenario(false);
+    assert_eq!(setup.budget(), Some(4000));
+    assert_eq!(rules.scenario(true).budget(), Some(4000));
+    assert_eq!(doc.ini_text("Basic", "DropshipLoadout.Money"), "6000");
+    assert_eq!(setup.cost_multiplier(), 1.25);
+    assert!(setup.add_unused_money_to_player());
+    let preset = rules.preset("Americans").unwrap();
+    assert_eq!(preset.fixed[0].as_ref().unwrap(), &["E1", "E1"]);
+    assert_eq!(preset.initial[1].as_ref().unwrap(), &["MTNK"]);
+    assert!(map.ini.section("VERADROP").is_none());
+    doc.undo();
+    assert_eq!(doc.snapshot().bytes().unwrap(), original);
+    doc.redo();
+    assert_eq!(doc.snapshot().bytes().unwrap(), bytes);
+}
+
+#[test]
+fn loadout_validation_rejects_truncation_and_preserves_unedited_legacy_values() {
+    let mut doc = document();
+    doc.set_ini(
+        "General",
+        "DropshipDelivery",
+        Some(b"Chronosphere".to_vec()),
+    )
+    .unwrap();
+    let mut original = Draft::read(&doc);
+    original
+        .values
+        .insert(("Basic", "StartingDropships"), "1".into());
+    original.apply(&mut doc).unwrap();
+    assert_eq!(doc.ini_text("General", "DropshipDelivery"), "Chronosphere");
+    let before = doc.snapshot().bytes().unwrap();
+    for (section, key, value) in [
+        ("Basic", "StartingDropships", "4"),
+        ("Basic", "AllowableUnits", "E1,,MTNK"),
+        ("Basic", "AllowableUnits", &"X".repeat(511)),
+        ("Basic", "AllowableUnitMaximums", "-2,0"),
+        ("General", "DropshipCountdown", "4"),
+        ("General", "DropshipStartCountdown", "11"),
+        ("General", "DropshipDelivery", "Helicopter"),
+        ("General", "DropshipCostMultiplier", "NaN"),
+    ] {
+        let mut draft = original.clone();
+        draft
+            .values
+            .insert(("General", "SpySatPasses"), "yes".into());
+        draft.values.insert((section, key), value.into());
+        assert!(draft.apply(&mut doc).is_err(), "{key}");
+        assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    }
+}

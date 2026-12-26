@@ -1278,7 +1278,13 @@ fn typed_map_information_validates_deliberate_edits_and_undoes_player_starts() {
         &mut editor,
         &scene,
         "map_settings_edit",
-        json!({"context_id":c["context_ref"],"request_id":"info","mode":"apply","operations":[{"op":"players","count":4},{"op":"information","section":"Basic","key":"Briefing","value":{"op":"set","value":"First line\nSecond line"}},{"op":"information","section":"MultiplayerDialogSettings","key":"Money","value":{"op":"set","value":"12345"}}]}),
+        json!({"context_id":c["context_ref"],"request_id":"info","mode":"apply","operations":[
+            {"op":"players","count":4},
+            {"op":"information","section":"Basic","key":"Briefing","value":{"op":"set","value":"First line\nSecond line"}},
+            {"op":"information","section":"MultiplayerDialogSettings","key":"Money","value":{"op":"set","value":"12345"}},
+            {"op":"information","section":"General","key":"DropshipDelivery","value":{"op":"set","value":"Trigger"}},
+            {"op":"information","section":"Basic","key":"AllowableUnits","value":{"op":"set","value":"E1, MTNK"}}
+        ]}),
     );
     assert_eq!(
         doc(&editor).unwrap().ini_text("Basic", "Briefing"),
@@ -1299,6 +1305,20 @@ fn typed_map_information_validates_deliberate_edits_and_undoes_player_starts() {
             .iter()
             .any(|f| f["key"] == "Money" && f["value"] == "12345")
     );
+    let items = query["items"].as_array().unwrap();
+    let delivery = items
+        .iter()
+        .find(|f| f["key"] == "DropshipDelivery")
+        .unwrap();
+    assert_eq!(delivery["section"], "General");
+    assert_eq!(delivery["value"], "Trigger");
+    assert_eq!(
+        delivery["constraint"]["options"],
+        json!(["Default", "Trigger", "Paradrop", "Chrono"])
+    );
+    let units = items.iter().find(|f| f["key"] == "AllowableUnits").unwrap();
+    assert_eq!(units["value"], "E1,MTNK");
+    assert_eq!(units["constraint"]["items"], "type_id");
     let exact = doc(&editor).unwrap().snapshot().bytes().unwrap();
     let bad=agent.handle(&Call{client:"test".into(),tool:"map_settings_edit".into(),arguments:json!({"context_id":applied["context"]["context_ref"],"request_id":"bad-info","mode":"apply","operations":[{"op":"author","author":"must rollback"},{"op":"information","section":"MultiplayerDialogSettings","key":"GameSpeed","value":{"op":"set","value":"7"}}]})},&mut editor,&scene);
     assert!(bad.get("error").is_some());

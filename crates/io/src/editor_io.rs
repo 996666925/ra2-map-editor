@@ -1003,6 +1003,11 @@ fn pin_playtest_mod_loading(directory: &Path) -> Result<()> {
                     writeln!(bytes, "{key}={value}")?;
                 }
             }
+            if definition.unit_command_panel || definition.radar_coverage {
+                writeln!(bytes, "[HUD]")?;
+                writeln!(bytes, "UnitCommandPanel={}", definition.unit_command_panel)?;
+                writeln!(bytes, "RadarCoverage={}", definition.radar_coverage)?;
+            }
         }
         bytes.extend_from_slice(loading);
         fs::write(path, bytes)?;

@@ -181,6 +181,10 @@ pub(super) fn query(document: &MapDocument, scene: &MapScene, query: &Query) -> 
                     Kind::Text(max) => json!({"kind":"text","max_length":max}),
                     Kind::Briefing => json!({"kind":"briefing"}),
                     Kind::Speed => json!({"kind":"speed"}),
+                    Kind::Choice(options) => json!({"kind":"choice","options":options}),
+                    Kind::Units => json!({"kind":"csv","items":"type_id","max_bytes":510-f.key.len()}),
+                    Kind::Limits => json!({"kind":"csv","items":"integer","minimum":-1,"max_bytes":510-f.key.len()}),
+                    Kind::Multiplier => json!({"kind":"number","minimum":0}),
                 };
                 json!({"section":f.section,"key":f.key,"label":f.label,"group":format!("{:?}",f.group),"constraint":constraint,"value":draft.values.get(&(f.section,f.key))})
             }).collect()

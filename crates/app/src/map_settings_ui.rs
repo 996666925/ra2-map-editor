@@ -1,5 +1,6 @@
 //! Map information, geometry planning, automatic lighting/crate edits and read-only previews.
 use crate::i18n::tr;
+use crate::map_information_ui::loadout;
 use crate::{editing::Editor, map::MapScene};
 use eframe::egui;
 use ra2_map_document::{
@@ -65,6 +66,7 @@ pub(crate) struct MapSettingsUi {
     light_editing: bool,
     crates_editing: bool,
     info_editing: bool,
+    loadout: loadout::Panel,
 }
 impl MapSettingsUi {
     #[cfg(any(test, feature = "smoke-test"))]
@@ -111,6 +113,9 @@ impl MapSettingsUi {
         }
     }
     fn load(&mut self, doc: &MapDocument) {
+        if self.identity.is_none_or(|(id, _)| id != doc.id) {
+            self.loadout = Default::default();
+        }
         self.identity = Some((doc.id, doc.state_id));
         self.options = Some(Options::from_document(doc));
         self.room_options = Some(crate::room_options_ui::Draft::read(doc));
@@ -256,7 +261,7 @@ impl MapSettingsUi {
             }
         }
         if self.info_editing
-            && self.tab == 3
+            && matches!(self.tab, 3 | loadout::TAB)
             && (self.name != self.original_name
                 || self.players != self.original_players
                 || self.author != self.original_author
@@ -272,7 +277,11 @@ impl MapSettingsUi {
             let identity = self.identity;
             let result = editor.edit_document(
                 scene,
-                crate::i18n::source!(settings.change_map_information),
+                if self.tab == loadout::TAB {
+                    crate::i18n::source!(settings.loadout)
+                } else {
+                    crate::i18n::source!(settings.change_map_information)
+                },
                 |doc| {
                     anyhow::ensure!(
                         identity == Some((doc.id, doc.state_id)),
@@ -305,8 +314,12 @@ impl MapSettingsUi {
                     self.info = Some(ra2_map_document::map_information::Draft::read(doc));
                     self.original_info = self.info.clone();
                     self.info_editing = false;
-                    self.message =
-                        tr!(settings.map_information_applied_automatically_undone).into();
+                    self.message = if self.tab == loadout::TAB {
+                        tr!(settings.loadout_applied)
+                    } else {
+                        tr!(settings.map_information_applied_automatically_undone)
+                    }
+                    .into();
                 }
                 Err(error) => {
                     self.message = tr!(common.not_applied_error, error = format!("{:#}", error))
@@ -382,6 +395,7 @@ impl MapSettingsUi {
                 ui.add_enabled_ui(!self.dirty() && finish_close.is_none(), |ui| {
                     for (tab, label) in [
                         (3, tr!(common.map_information)),
+                        (loadout::TAB, tr!(settings.loadout_tab)),
                         (0, tr!(settings.size_playable_area)),
                         (1, tr!(settings.lighting)),
                         (2, tr!(settings.crate_settings)),
@@ -403,7 +417,7 @@ impl MapSettingsUi {
                         match self.tab {
                             1 => tr!(settings.finish_lighting_input),
                             2 => tr!(settings.finish_crate_settings_input),
-                            3 => tr!(settings.finish_map_information_input),
+                            3 | loadout::TAB => tr!(settings.finish_map_information_input),
                             4 => tr!(settings.unapplied_production_restrictions),
                             5 | 6 => tr!(settings.unapplied_room_option_changes),
                             _ => tr!(settings.unapplied_size_changes),
@@ -424,7 +438,15 @@ impl MapSettingsUi {
                 ctx.memory_mut(|memory| memory.surrender_focus(field));
             }
             egui::ScrollArea::vertical()
-                .max_height((ui.available_height() - 100.).max(140.))
+                .id_salt((
+                    "map-settings-page",
+                    self.tab,
+                    (self.tab == loadout::TAB).then(|| self.loadout.page_id()),
+                ))
+                .max_height(
+                    (ui.available_height() - if self.tab == loadout::TAB { 68. } else { 100. })
+                        .max(140.),
+                )
                 .show(ui, |ui| {
                     if self.tab <= 4 {
                         let (title, description, badge) = match self.tab {
@@ -764,6 +786,14 @@ impl MapSettingsUi {
                                 }
                             });
                         });
+                    } else if self.tab == loadout::TAB {
+                        self.loadout.show(
+                            ui,
+                            self.info.as_mut().unwrap(),
+                            self.original_info.as_ref().unwrap(),
+                            doc,
+                            scene,
+                        );
                     } else if self.tab == 3 {
                         crate::map_information_ui::show(
                             ui,
@@ -868,7 +898,10 @@ impl MapSettingsUi {
         if self.crates != crates_before {
             self.crates_editing = true;
         }
-        if self.name != name_before
+        if self.tab == loadout::TAB && self.info != info_before && self.info == self.original_info {
+            self.info_editing = false;
+            self.message.clear();
+        } else if self.name != name_before
             || self.players != players_before
             || self.author != author_before
             || self.info != info_before
@@ -901,7 +934,7 @@ impl MapSettingsUi {
         // Draw the numeric editor once more after surrendering focus so it can publish its value.
         if !open
             && finish_close.is_none()
-            && self.tab == 3
+            && matches!(self.tab, 3 | loadout::TAB)
             && ctx.text_edit_focused()
             && let Some(field) = ctx.memory(|memory| memory.focused())
             && let Some(window) = window

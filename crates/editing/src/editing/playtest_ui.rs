@@ -2,7 +2,7 @@
 use super::*;
 use crate::i18n::tr;
 use crate::ui_theme as theme;
-use ra2_map_io::playtest::{PLAYER_COLOR_COUNT, PlayOptions};
+use ra2_map_io::playtest::{PLAYER_COLOR_COUNT, PlayOptions, PlaytestFog};
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -500,6 +500,29 @@ impl Editor {
                             ui.add(
                                 egui::DragValue::new(&mut o.seed).prefix(tr!(playtest.random_seed)),
                             );
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(tr!(settings.fog_war));
+                                let choices = [
+                                    (PlaytestFog::Map, tr!(common.use_default)),
+                                    (PlaytestFog::On, tr!(settings.enabled)),
+                                    (PlaytestFog::Off, tr!(common.off)),
+                                ];
+                                egui::ComboBox::from_id_salt("playtest-fog")
+                                    .selected_text(
+                                        choices
+                                            .iter()
+                                            .find(|(mode, _)| *mode == o.fog_of_war)
+                                            .unwrap()
+                                            .1,
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        for (mode, label) in choices {
+                                            ui.selectable_value(&mut o.fog_of_war, mode, label);
+                                        }
+                                    })
+                                    .response
+                                    .accessible_name(tr!(settings.fog_war));
+                            });
                             ui.horizontal_wrapped(|ui| {
                                 ui.checkbox(&mut o.superweapons, tr!(playtest.superweapons));
                                 ui.checkbox(&mut o.crates, tr!(common.random_crates));

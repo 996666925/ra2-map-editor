@@ -218,6 +218,11 @@ fn visual_unknown_and_mixed_changes_keep_the_full_refresh_path() {
         ("Basic", "MultiplayerOnly", "no"),
         ("Basic", "Player", "Neutral"),
         ("Basic", "UnknownExtension", "1"),
+        ("Basic", "DropshipLoadout.Money", "6000"),
+        ("Basic", "StartingDropships", "1"),
+        ("General", "DropshipCount", "2"),
+        ("General", "DropshipUnknownExtension", "1"),
+        ("General", "BuildSpeed", "1"),
         ("SCRIPT", "UnknownExtension", "1"),
         ("Extension", "0", "1"),
     ] {

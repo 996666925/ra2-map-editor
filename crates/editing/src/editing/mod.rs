@@ -21,6 +21,7 @@ use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 const MAX_BRUSH_SIZE: u16 = 50;
 
+pub use editing_ui::sprite_texture;
 pub use symmetry::SymmetryMode;
 pub(crate) mod symmetry;
 

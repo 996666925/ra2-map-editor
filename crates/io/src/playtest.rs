@@ -72,6 +72,14 @@ pub fn map_player_starts(map: &MapFile) -> Vec<u8> {
             .filter_map(|w| u8::try_from(w.index).ok()),
     ))
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaytestFog {
+    Map,
+    On,
+    Off,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct PlayOptions {
@@ -98,6 +106,7 @@ pub struct PlayOptions {
     pub superweapons: bool,
     pub crates: bool,
     pub short_game: bool,
+    pub fog_of_war: PlaytestFog,
     pub seed: i32,
 }
 impl Default for PlayOptions {
@@ -123,6 +132,7 @@ impl Default for PlayOptions {
             superweapons: true,
             crates: false,
             short_game: false,
+            fog_of_war: PlaytestFog::Map,
             seed: 12345,
         }
     }
@@ -261,8 +271,16 @@ impl PlayOptions {
             .ini
             .section_or_empty("MultiplayerDialogSettings")
             .read_bool("Bases", true);
+        let fog = match self.fog_of_war {
+            PlaytestFog::Map => map
+                .ini
+                .section_or_empty("MultiplayerDialogSettings")
+                .read_bool("FogOfWar", false),
+            PlaytestFog::On => true,
+            PlaytestFog::Off => false,
+        };
         let mut out = format!(
-            "[Settings]\nScenario=spawnmap.ini\nAres={ares}\nIsSinglePlayer=No\nGameMode=1\nSpecialHouseIsAlly=No\nPlayerCount=1\nAIPlayers={}\nGameSpeed={}\nSeed={}\nCredits={}\nUnitCount={}\nTechLevel={}\nBases={}\nSuperweapons={}\nCrates={}\nShortGame={}\n",
+            "[Settings]\nScenario=spawnmap.ini\nAres={ares}\nIsSinglePlayer=No\nGameMode=1\nSpecialHouseIsAlly=No\nPlayerCount=1\nAIPlayers={}\nGameSpeed={}\nSeed={}\nCredits={}\nUnitCount={}\nTechLevel={}\nBases={}\nSuperweapons={}\nCrates={}\nShortGame={}\nFogOfWar={}\n",
             self.ai,
             self.speed,
             self.seed,
@@ -272,7 +290,8 @@ impl PlayOptions {
             yes(bases),
             yes(self.superweapons),
             yes(self.crates),
-            yes(bases && self.short_game)
+            yes(bases && self.short_game),
+            yes(fog)
         );
         if self.observer {
             out.push_str("[IsSpectator]\nMulti1=yes\n[SpawnLocations]\n");

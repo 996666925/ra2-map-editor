@@ -255,3 +255,38 @@ fn graph_refuses_ordinal_and_malformed_references_without_partial_edits() {
     assert!(graph::copy(&mut doc, Kind::Trigger, &start, "COPY", true).is_err());
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
 }
+
+#[test]
+fn dropship_action_preserves_team_reference_and_validates_payload() {
+    let mut doc = fixture();
+    let trigger = ids(&doc, Kind::Trigger)[0].clone();
+    let team = ids(&doc, Kind::Team)[0].clone();
+    let mut row = schema::row(false, 901).unwrap();
+    row[2] = team.clone();
+    row[3] = "2".into();
+    row[4] = "1".into();
+    row[5] = "4475".into();
+    row[6] = "1".into();
+    let text = encode_list(&[row.clone()]);
+    assert_eq!(text, format!("1,901,1,{team},2,1,4475,1,A"));
+    put(&mut doc, "Actions", &trigger, text).unwrap();
+    let loaded = parse(doc.snapshot().bytes().unwrap());
+    assert!(
+        references(&loaded)
+            .iter()
+            .any(|r| r.from == (Kind::Trigger, trigger.clone())
+                && r.to == (Kind::Team, team.clone()))
+    );
+    let errors = |doc: &MapDocument| {
+        diagnostics(doc, None)
+            .iter()
+            .any(|d| d.field == "Actions" && d.severity == Severity::Error)
+    };
+    assert!(!errors(&loaded));
+    for (index, value) in [(3, "-1"), (3, "3"), (4, "2"), (6, "2")] {
+        let mut invalid = row.clone();
+        invalid[index] = value.into();
+        put(&mut doc, "Actions", &trigger, encode_list(&[invalid])).unwrap();
+        assert!(errors(&doc));
+    }
+}

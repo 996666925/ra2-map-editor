@@ -568,7 +568,7 @@ fn playtest_mod_staging_normalizes_names_before_resource_overlays() {
         pin_playtest_mod_loading(&staged).unwrap();
         assert_eq!(fs::read(staged.join("mod.ini")).unwrap(), declarations);
     }
-    let mut maximum_metadata = b"[Mod]\nName=Large manifest\nVersion=1\nAuthor=Author\nAbout=About\nTerms=Terms\nNeeds=Needs\n;".to_vec();
+    let mut maximum_metadata = b"[Mod]\nName=Large manifest\nVersion=1\nAuthor=Author\nAbout=About\nTerms=Terms\nNeeds=Needs\n[HUD]\nUnitCommandPanel=yes\nRadarCoverage=yes\n;".to_vec();
     maximum_metadata.resize(64 * 1024, b'x');
     fs::write(staged.join("mod.ini"), &maximum_metadata).unwrap();
     let before = vera20k_core::assets::mod_definition::ModDefinition::read(&staged).unwrap();
@@ -581,6 +581,7 @@ fn playtest_mod_staging_normalizes_names_before_resource_overlays() {
     assert_eq!(after.about, before.about);
     assert_eq!(after.terms, before.terms);
     assert_eq!(after.needs, before.needs);
+    assert!(after.unit_command_panel && after.radar_coverage);
     fs::remove_dir_all(root).unwrap();
 }
 

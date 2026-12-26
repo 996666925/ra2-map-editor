@@ -1934,6 +1934,43 @@ pub const ACTIONS: &[Opcode] = &[
         [],
         source!(schema.clears_active_trigger_house_alternate)
     ),
+    opcode!(
+        901,
+        source!(schema.dropship_transport),
+        1,
+        [
+            TEAM,
+            int(
+                3,
+                source!(schema.dropship_index),
+                0,
+                2,
+                source!(schema.dropship_slot)
+            ),
+            int(
+                4,
+                source!(schema.dropship_override),
+                0,
+                1,
+                source!(schema.dropship_bool)
+            ),
+            opaque_int(
+                5,
+                source!(schema.dropship_owner),
+                0,
+                i32::MAX,
+                source!(schema.dropship_slot)
+            ),
+            int(
+                6,
+                source!(schema.dropship_persist),
+                0,
+                1,
+                source!(schema.dropship_bool)
+            )
+        ],
+        source!(schema.dropship_hint)
+    ),
 ];
 #[path = "mission_ares.rs"]
 pub mod ares;

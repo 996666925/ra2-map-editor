@@ -17,12 +17,93 @@ use std::path::{Path, PathBuf};
 pub enum Headless {
     /// Validate maps and their dependencies.
     Validate(BatchOptions),
+    /// Run an authored mission or Battle in the engine and print its JSON report.
+    ScenarioCheck(ScenarioOptions),
     /// Export full-map PNG images.
     Export(BatchOptions),
     /// Publish maps with PreviewPack and version sidecars.
     Publish(BatchOptions),
     #[command(flatten)]
     Wasm(crate::wasm_mission::WasmCommand),
+}
+
+#[derive(clap::Args, Debug)]
+pub struct ScenarioOptions {
+    /// Resource installation (defaults to RA2_DIR).
+    #[arg(long)]
+    game_dir: Option<PathBuf>,
+    /// Use a standalone mod instead of the editor's map resource sidecar.
+    #[arg(long)]
+    mod_dir: Option<PathBuf>,
+    /// Run Battle with one normal AI instead of a fresh campaign mission.
+    #[arg(long, conflicts_with = "difficulty")]
+    battle: bool,
+    /// Campaign difficulty, from 0 (easy) through 2 (hard). Defaults to 1.
+    #[arg(long, value_parser = clap::value_parser!(i32).range(0..=2))]
+    difficulty: Option<i32>,
+    /// Maximum simulation steps after accepting the default dropship loadout.
+    #[arg(long, default_value = "300")]
+    frames: std::num::NonZeroU32,
+    /// Loose map path or archive entry.
+    map: String,
+}
+
+impl ScenarioOptions {
+    fn run(self) -> Result<i32> {
+        use vera20k_core::{
+            GameAssetManager,
+            assets::{
+                asset_manager::{MediaArchiveMode, mod_resources},
+                mod_definition::ModDefinition,
+            },
+            util::mod_package::ModFolder,
+        };
+        let game = self
+            .game_dir
+            .or_else(|| std::env::var_os("RA2_DIR").map(PathBuf::from))
+            .context("--game-dir or RA2_DIR is required")?;
+        let mut assets = if let Some(path) = self.mod_dir {
+            let folder = ModFolder::open(&path, None)?;
+            let definition = ModDefinition::read(&folder).map_err(anyhow::Error::msg)?;
+            let config = mod_resources(&folder, &definition, &Default::default())
+                .map_err(anyhow::Error::msg)?;
+            let mut manager = GameAssetManager::with_mod_and_ares(
+                &game,
+                Some(&folder),
+                MediaArchiveMode::STOCK_DIGITAL,
+                config
+                    .effective_ares(Default::default())
+                    .map_err(anyhow::Error::msg)?,
+                &config.archives,
+            )?
+            .with_resource_config(&config)?;
+            manager.set_phobos_setting(
+                config
+                    .effective_phobos(Default::default())
+                    .map_err(anyhow::Error::msg)?,
+            );
+            manager.set_kratos_setting(
+                config
+                    .effective_kratos(Default::default())
+                    .map_err(anyhow::Error::msg)?,
+            );
+            manager
+        } else {
+            let resources =
+                ra2_map_assets::map_resources::MapResources::read(Path::new(&self.map))?;
+            ra2_map_assets::assets::open_manager(&game, resources.as_ref())?
+        };
+        assets.open_for_play();
+        let difficulty = (!self.battle).then_some(self.difficulty.unwrap_or(1));
+        let report = vera20k_core::headless_scenario::check_selected(
+            &mut assets,
+            &self.map,
+            difficulty,
+            self.frames,
+        )?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        Ok(0)
+    }
 }
 
 #[derive(clap::Args, Debug)]
@@ -455,6 +536,14 @@ impl Headless {
                 cmd.run()?;
                 return Ok(0);
             }
+            Self::ScenarioCheck(opts) => {
+                // Scenario bootstrap needs the game's larger stack on Windows.
+                return std::thread::Builder::new()
+                    .stack_size(vera20k_core::util::GAME_STACK_BYTES)
+                    .spawn(move || opts.run())?
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            }
             Self::Validate(opts) => opts.resolve("validate")?,
             Self::Export(opts) => opts.resolve("export")?,
             Self::Publish(opts) => opts.resolve("publish")?,
@@ -559,8 +648,28 @@ mod tests {
             Headless::Validate(o) => o.resolve("validate"),
             Headless::Export(o) => o.resolve("export"),
             Headless::Publish(o) => o.resolve("publish"),
-            Headless::Wasm(_) => unreachable!(),
+            Headless::Wasm(_) | Headless::ScenarioCheck(_) => unreachable!(),
         }
+    }
+
+    #[test]
+    fn scenario_check_validates_step_budget_and_distinguishes_battle_from_mission() {
+        let parse = |args: &[&str]| {
+            Headless::try_parse_from(
+                ["editor", "scenario-check", "test.map"]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+        };
+        let Headless::ScenarioCheck(opts) = parse(&["--battle", "--frames", "7"]).unwrap() else {
+            panic!()
+        };
+        assert!(opts.battle);
+        assert_eq!(opts.frames.get(), 7);
+        assert!(parse(&["--frames", "0"]).is_err());
+        assert!(parse(&["--difficulty", "3"]).is_err());
+        assert!(parse(&["--difficulty", "1", "--battle"]).is_err());
+        assert!(parse(&["--difficulty", "0", "--mod-dir", "mod"]).is_ok());
     }
 
     #[test]

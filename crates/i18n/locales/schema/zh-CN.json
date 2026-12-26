@@ -1,5 +1,13 @@
 {
   "schema": {
+    "dropship_transport": "投送战前配载",
+    "dropship_index": "运输机序号（从 0 开始）",
+    "dropship_override": "覆盖运输机所属方",
+    "dropship_owner": "所属方索引（国家或玩家槽位）",
+    "dropship_persist": "保留货物以重复投送",
+    "dropship_hint": "需要 DropshipDelivery=Trigger 或启用 Phobos。小队须仅含一架运输机，使用小队路径点。覆盖所属方只影响运输机，货物仍属于原玩家。",
+    "dropship_bool": "（0 关，1 开）",
+    "dropship_slot": "（从 0 开始）",
     "activates_production_selected_house": "激活所选 House 的生产行为。",
     "affects_buildings_attached_current_tag": "仅作用于当前 Tag 的建筑。",
     "affects_infantry_attached_current_tag": "仅作用于当前 Tag 的步兵。",

@@ -369,6 +369,10 @@ impl MapView {
             ui.separator();
             for (label, tab) in [
                 (tr!(map.map_information), 3),
+                (
+                    tr!(settings.loadout),
+                    crate::map_information_ui::loadout::TAB,
+                ),
                 (tr!(map.map_size_lighting), 0),
                 (tr!(map.crate_settings), 2),
                 (tr!(map.production_restrictions), 4),

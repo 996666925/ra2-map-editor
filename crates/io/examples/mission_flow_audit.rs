@@ -129,6 +129,11 @@ fn run(install: &Install, bytes: &[u8], difficulty: i32, loss: bool) -> Result<s
         .map_err(anyhow::Error::msg)?
         .into_owner(Arc::clone(audio.sounds()), Arc::clone(audio.eva()))
         .map_err(anyhow::Error::msg)?;
+    if let Some(expanded) =
+        vera20k_core::map::default_dropship::added_to(&map.ini, [owner.selected_rules_root()])
+    {
+        map.ini = expanded;
+    }
     let (mut rules, _, art, receipt) = owner
         .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)?
         .into_parts();

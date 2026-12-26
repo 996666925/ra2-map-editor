@@ -39,9 +39,9 @@ log = "0.4"
 rfd = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-vera20k-core = { git = "https://github.com/YuriPlanet/vera20k", rev = "dcdef05233ccca9a29dfdc3b0e2d158f874f5cc4", default-features = false }
-vera20k-render = { git = "https://github.com/YuriPlanet/vera20k", rev = "dcdef05233ccca9a29dfdc3b0e2d158f874f5cc4" }
-vera20k-wasm-ext = { git = "https://github.com/YuriPlanet/vera20k", rev = "dcdef05233ccca9a29dfdc3b0e2d158f874f5cc4" }
+vera20k-core = { git = "https://github.com/YuriPlanet/vera20k", rev = "9ba20b997b49dfed3899a58576fd471d4e3b003a", default-features = false }
+vera20k-render = { git = "https://github.com/YuriPlanet/vera20k", rev = "9ba20b997b49dfed3899a58576fd471d4e3b003a" }
+vera20k-wasm-ext = { git = "https://github.com/YuriPlanet/vera20k", rev = "9ba20b997b49dfed3899a58576fd471d4e3b003a" }
 wgpu = "=31.0.1"
 
 [package]
