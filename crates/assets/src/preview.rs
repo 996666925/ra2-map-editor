@@ -94,6 +94,7 @@ pub struct ObjectShpFrame {
 #[derive(Clone, Debug)]
 pub enum PreviewAction {
     Catalog,
+    Thumbnail(PreviewSelection),
     Audio(AudioRequest),
     Video(String),
     Decode(PreviewSelection),
@@ -129,6 +130,7 @@ pub struct PreviewResponse {
 
 pub enum PreviewOutput {
     Catalog(Arc<PreviewCatalog>),
+    Thumbnail(egui::ColorImage),
     Audio(Box<AudioResource>),
     Video(Box<VideoResource>),
     Loaded(Box<Loaded>),
@@ -240,6 +242,7 @@ impl Default for PreviewLimits {
     }
 }
 
+mod thumbnail;
 #[path = "preview/worker.rs"]
 mod worker;
 pub use worker::PreviewService;

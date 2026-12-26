@@ -117,6 +117,12 @@ impl PreviewService {
                     return (Ok(catalog), Err(error));
                 }
                 let result = match &request.action {
+                    PreviewAction::Thumbnail(selection) => {
+                        let image = thumbnail::decode(backend, selection, cancelled);
+                        // A tile never needs a second frame from a retained picture session.
+                        backend.release_picture_decoders();
+                        image.map(PreviewOutput::Thumbnail)
+                    }
                     PreviewAction::Video(name) => backend
                         .open_video(name, cancelled)
                         .map(|video| PreviewOutput::Video(Box::new(video))),

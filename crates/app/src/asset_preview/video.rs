@@ -746,7 +746,7 @@ impl Browser {
 
     pub(super) fn preview_video(&mut self, ui: &mut egui::Ui) {
         self.canvas_rect = None;
-        let mut panes = layout::preview_panes(ui, "video");
+        let mut panes = layout::preview_panes(ui, "video", self.selection.as_ref());
         let mut retry = false;
         if let Some(settings) = panes.settings.as_mut() {
             egui::ScrollArea::vertical()
@@ -966,8 +966,10 @@ impl Browser {
                         }
                     }
 
-                    ui.add(egui::Label::new(&view.name).truncate())
-                        .on_hover_text(&view.name);
+                    if self.selection.as_ref().is_none_or(|s| s.name != view.name) {
+                        ui.add(egui::Label::new(&view.name).truncate())
+                            .on_hover_text(&view.name);
+                    }
                     let source = format!("{} · {}", view.resolved_name, view.source);
                     ui.add(egui::Label::new(egui::RichText::new(&source).small()).truncate())
                         .on_hover_text(&source);

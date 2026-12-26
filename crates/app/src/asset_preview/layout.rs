@@ -6,28 +6,34 @@ pub(super) struct PreviewPanes {
     pub canvas: egui::Ui,
 }
 
-pub(super) fn preview_panes(ui: &mut egui::Ui, salt: &'static str) -> PreviewPanes {
+pub(super) fn preview_panes(
+    ui: &mut egui::Ui,
+    salt: &'static str,
+    selection: Option<&PreviewSelection>,
+) -> PreviewPanes {
     let id = ui.make_persistent_id(("preview-panes", salt));
     let mut open = ui.ctx().data_mut(|data| {
         data.get_persisted::<bool>(id)
             .unwrap_or(ui.available_width() >= 560.)
     });
-    ui.horizontal(|ui| {
-        ui.strong(tr!(common.preview));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add(egui::Button::new(tr!(common.preview_settings)).selected(open))
-                .clicked()
-            {
-                open = !open;
-            }
+    theme::right_to_left(ui, |ui| {
+        if ui
+            .add(egui::Button::selectable(open, tr!(common.preview_settings)))
+            .clicked()
+        {
+            open = !open;
+        }
+        let title = selection.map_or(tr!(common.preview), |s| s.name.as_str());
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(title).strong().size(15.)).truncate())
+                .on_hover_text(title);
         });
     });
     ui.ctx().data_mut(|data| data.insert_persisted(id, open));
     let area = ui.available_rect_before_wrap();
     ui.allocate_rect(area, egui::Sense::hover());
     let mut canvas_rect = area;
-    let settings = if open && area.width() > 240. {
+    let settings = if open && area.width() > 248. {
         let width_id = id.with("width");
         let max_width = (area.width() * 0.46).clamp(240., 420.);
         let mut width = ui
@@ -43,16 +49,21 @@ pub(super) fn preview_panes(ui: &mut egui::Ui, salt: &'static str) -> PreviewPan
         if drag.dragged() {
             width = (width - ui.input(|input| input.pointer.delta().x)).clamp(240., max_width);
         }
+        let resizing = drag.hovered() || drag.dragged();
         drag.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         ui.ctx()
             .data_mut(|data| data.insert_persisted(width_id, width));
         let rect = egui::Rect::from_min_max(egui::pos2(area.right() - width, area.top()), area.max);
         canvas_rect.max.x = rect.left() - 8.;
-        ui.painter().vline(
-            rect.left() - 4.,
-            area.y_range(),
-            egui::Stroke::new(1., theme::SURFACE),
-        );
+        ui.painter().rect_filled(rect, 3., theme::PANEL);
+        if resizing {
+            ui.painter().vline(
+                rect.left() - 4.,
+                area.y_range(),
+                egui::Stroke::new(1., theme::ACCENT),
+            );
+        }
+        let rect = rect.shrink(8.);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt(id.with("settings"))
@@ -62,7 +73,7 @@ pub(super) fn preview_panes(ui: &mut egui::Ui, salt: &'static str) -> PreviewPan
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         child.set_width(rect.width());
         child.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        child.spacing_mut().slider_width = (width - 90.).clamp(48., 140.);
+        child.spacing_mut().slider_width = (rect.width() - 90.).clamp(48., 140.);
         Some(child)
     } else {
         None

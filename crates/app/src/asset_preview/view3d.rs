@@ -340,7 +340,7 @@ impl Browser {
         let mut voxel_operation = None;
         use super::scene_controls::PlaybackOperation as Playback;
         let mut export = false;
-        let mut panes = layout::preview_panes(ui, "model3d");
+        let mut panes = layout::preview_panes(ui, "model3d", self.selection.as_ref());
         #[cfg(test)]
         let inspector_rect = panes
             .settings

@@ -46,7 +46,14 @@ impl Browser {
             });
             return;
         }
-        let mut panes = layout::preview_panes(ui, "image");
+        let has_format_controls = self.selection.as_ref().is_some_and(|s| {
+            matches!(s.kind, AssetKind::Pcx | AssetKind::Picture | AssetKind::Tmp)
+        });
+        if self.displayed.is_none() && self.request_id.is_none() && !has_format_controls {
+            self.empty_image(ui);
+            return;
+        }
+        let mut panes = layout::preview_panes(ui, "image", self.selection.as_ref());
         if let Some(settings) = panes.settings.as_mut() {
             egui::ScrollArea::vertical()
                 .id_salt("asset-preview-inspector")
@@ -58,7 +65,19 @@ impl Browser {
         if self.displayed.is_some() {
             self.canvas(ui);
         } else {
-            self.canvas_rect = None;
+            self.empty_image(ui);
+        }
+    }
+
+    fn empty_image(&mut self, ui: &mut egui::Ui) {
+        self.canvas_rect = None;
+        if self.error.is_some() || self.notice.is_some() {
+            ui.add_space((ui.available_height() * 0.45 - 70.).max(0.));
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(ui.available_width().min(440.));
+                self.image_diagnostics(ui);
+            });
+        } else {
             ui.centered_and_justified(|ui| {
                 ui.label(if self.request_id.is_some() {
                     tr!(common.loading_game_assets)
@@ -74,6 +93,9 @@ impl Browser {
             return;
         };
         let kind = selection.kind;
+        if !matches!(kind, AssetKind::Pcx | AssetKind::Picture | AssetKind::Tmp) {
+            return;
+        }
         let before = self.image_settings();
         ui.horizontal_wrapped(|ui| match kind {
             AssetKind::Pcx => {
@@ -116,14 +138,11 @@ impl Browser {
             }
             _ => "",
         };
-        if matches!(kind, AssetKind::Pcx | AssetKind::Picture | AssetKind::Tmp) {
-            layout::status_line(ui, note);
-        }
+        layout::status_line(ui, note);
         self.finish_image_settings(before);
     }
 
-    fn inspector(&mut self, ui: &mut egui::Ui) {
-        self.format_controls(ui);
+    fn image_diagnostics(&mut self, ui: &mut egui::Ui) {
         if let Some(notice) = &self.notice {
             ui.colored_label(theme::ACCENT, tr!(preview.format_information));
             ui.label(notice);
@@ -134,16 +153,12 @@ impl Browser {
                 .inner_margin(10)
                 .show(ui, |ui| {
                     ui.colored_label(egui::Color32::LIGHT_RED, tr!(preview.cannot_preview_asset));
-                    if self.object_view.is_some() {
-                        ui.add(egui::Label::new(error).wrap());
-                    } else {
-                        egui::ScrollArea::vertical()
-                            .id_salt("preview-error")
-                            .max_height(90.)
-                            .show(ui, |ui| {
-                                ui.label(error);
-                            });
-                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("preview-error")
+                        .max_height(90.)
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(error).wrap());
+                        });
                 });
             if ui.button(tr!(common.retry_selected_asset)).clicked() {
                 if self.object_view.is_some() {
@@ -159,6 +174,13 @@ impl Browser {
                 }
             }
         }
+    }
+
+    fn inspector(&mut self, ui: &mut egui::Ui) {
+        self.format_controls(ui);
+        if self.displayed.is_some() {
+            self.image_diagnostics(ui);
+        }
         let Some(metadata) = self
             .displayed
             .as_ref()
@@ -167,44 +189,18 @@ impl Browser {
         else {
             return;
         };
-        ui.heading(&metadata.name);
-        ui.small(tr!(
-            preview.canvas_width_height_image_image_width,
-            width = metadata.canvas_size[0],
-            height = metadata.canvas_size[1],
-            image_width = metadata.actual_size[0],
-            image_height = metadata.actual_size[1],
-            x = metadata.offset[0],
-            y = metadata.offset[1]
-        ));
-        egui::CollapsingHeader::new(tr!(common.source_palette))
-            .id_salt("preview-source-palette")
-            .show(ui, |ui| {
-                ui.add(egui::Label::new(tr!(common.source, source = metadata.source)).wrap());
-                ui.label(tr!(
-                    preview.resolved_file_name,
-                    name = metadata.resolved_name
-                ));
-                ui.label(tr!(preview.palette_value, arg0 = metadata.palette));
-                if let Some(ms) = metadata.frame_duration_ms {
-                    ui.label(tr!(preview.file_frame_duration_ms_ms, ms = ms));
-                }
-                if !metadata.view_note.is_empty() {
-                    ui.small(metadata.view_note.as_str());
-                }
-                ui.add(
-                    egui::Label::new(tr!(
-                        preview.palette_source_source,
-                        source = metadata.palette_source
-                    ))
-                    .wrap(),
-                );
-                if self.object_view.is_some() {
-                    ui.small(tr!(preview.infantry_shp_action_frame_current_map));
-                } else {
-                    ui.small(tr!(preview.raw_file_preview_art_sequences_building));
-                }
-            });
+        if self.selection.is_none() {
+            ui.heading(&metadata.name);
+        }
+        theme::section(ui, tr!(preview.image_details), metadata.kind.label());
+        let [width, height] = metadata.canvas_size;
+        theme::field(ui, tr!(preview.canvas_size), format!("{width} × {height}"));
+        let [width, height] = metadata.actual_size;
+        theme::field(ui, tr!(preview.image_size), format!("{width} × {height}"));
+        let [x, y] = metadata.offset;
+        theme::field(ui, tr!(preview.image_offset), format!("{x}, {y}"));
+        ui.separator();
+
         let busy = self.request_id.is_some();
         let requested = self.selection.as_ref().map_or(metadata.index, |s| s.index);
         let mut next_frame = None;
@@ -212,75 +208,76 @@ impl Browser {
         let mut fps = self.preferences.fps;
         let mut native_timing = self.preferences.native_timing;
         let whole_template = metadata.kind == AssetKind::Tmp && self.options.tmp_template;
+        let max = metadata.count.saturating_sub(1);
         if self.object_view.is_some() {
             ui.small(tr!(
                 object_preview.shp_file_frame_index_max_zero,
                 index = metadata.index,
-                max = metadata.count.saturating_sub(1)
+                max = max
             ));
         } else {
             ui.add_enabled_ui(!whole_template && self.displayed.is_some(), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let frame_label = ui.label(if metadata.kind == AssetKind::Tmp {
+                ui.horizontal(|ui| {
+                    let frame_label = ui.strong(if metadata.kind == AssetKind::Tmp {
                         tr!(common.subtile)
                     } else {
                         tr!(common.frame)
                     });
-                    let previous = neighbor(&metadata.available_indices, requested, -1, false);
-                    if ui
-                        .add_enabled(
-                            previous.is_some(),
-                            egui::Button::new(tr!(common.previous_frame)),
-                        )
-                        .clicked()
-                    {
-                        next_frame = previous;
-                        playing = false;
-                    }
-                    let mut index = requested;
-                    let max = metadata.count.saturating_sub(1);
-                    if ui
-                        .add(egui::DragValue::new(&mut index).range(0..=max))
-                        .labelled_by(frame_label.id)
-                        .changed()
-                    {
-                        next_frame = Some(nearest_index(&metadata.available_indices, index));
-                        playing = false;
-                    }
-                    ui.label(format!("/ {max}"));
-                    let next = neighbor(&metadata.available_indices, requested, 1, false);
-                    if ui
-                        .add_enabled(next.is_some(), egui::Button::new(tr!(common.next_frame)))
-                        .clicked()
-                    {
-                        next_frame = next;
-                        playing = false;
-                    }
-                    if metadata.kind.can_play() {
+                    theme::right_to_left(ui, |ui| {
+                        ui.weak(format!("/ {max}"));
+                        let mut index = requested;
                         if ui
+                            .add(egui::DragValue::new(&mut index).range(0..=max))
+                            .labelled_by(frame_label.id)
+                            .changed()
+                        {
+                            next_frame = Some(nearest_index(&metadata.available_indices, index));
+                            playing = false;
+                        }
+                    });
+                });
+                ui.columns_const(|[left, right]| {
+                    for (ui, label, step) in [
+                        (left, tr!(common.previous_frame), -1),
+                        (right, tr!(common.next_frame), 1),
+                    ] {
+                        let target = neighbor(&metadata.available_indices, requested, step, false);
+                        if ui
+                            .add_enabled(target.is_some(), egui::Button::new(label))
+                            .clicked()
+                        {
+                            next_frame = target;
+                            playing = false;
+                        }
+                    }
+                });
+                if metadata.kind.can_play() {
+                    ui.columns_const(|[left, right]| {
+                        let play = if self.playing {
+                            tr!(common.pause)
+                        } else {
+                            tr!(common.play)
+                        };
+                        if left
                             .add_enabled(
                                 metadata.available_indices.len() > 1,
-                                egui::Button::new(if self.playing {
-                                    tr!(common.pause)
-                                } else {
-                                    tr!(common.play)
-                                }),
+                                egui::Button::new(play),
                             )
                             .clicked()
                         {
                             playing = !self.playing;
                         }
-                        if metadata.kind == AssetKind::Picture {
-                            ui.checkbox(&mut native_timing, tr!(preview.file_timing_10_ms_minimum));
-                        }
-                        ui.add_enabled(
+                        right.add_enabled(
                             metadata.kind != AssetKind::Picture || !native_timing,
                             egui::DragValue::new(&mut fps)
                                 .range(1. ..=30.)
                                 .suffix(" fps"),
                         );
+                    });
+                    if metadata.kind == AssetKind::Picture {
+                        ui.checkbox(&mut native_timing, tr!(preview.file_timing_10_ms_minimum));
                     }
-                });
+                }
             });
         }
         if metadata.kind == AssetKind::Tmp {
@@ -295,37 +292,33 @@ impl Browser {
                 },
             );
         }
-        let mut exporting = false;
-        ui.horizontal_wrapped(|ui| {
-            if ui
+        ui.separator();
+        let zoom = self.camera.zoom() * ui.ctx().pixels_per_point() * 100.;
+        theme::section(ui, tr!(preview.view_zoom), &format!("{zoom:.0}%"));
+        ui.columns_const(|[left, right]| {
+            if left
                 .button(tr!(common.fit_view))
                 .on_hover_text(tr!(model.drag_pan_scroll_zoom_double_click))
                 .clicked()
             {
                 self.camera.reset_fit();
             }
-            if ui.button("1:1").clicked() {
-                self.camera.one_to_one(ui.ctx().pixels_per_point());
-            }
-            ui.label(format!(
-                "{:.0}%",
-                self.camera.zoom() * ui.ctx().pixels_per_point() * 100.
-            ));
-            if ui
-                .add_enabled(
-                    self.displayed.is_some()
-                        && !busy
-                        && self.error.is_none()
-                        && !self.exporter.busy(),
-                    egui::Button::new(tr!(common.export_png)),
-                )
-                .on_hover_text(tr!(preview.exports_current_image_mask_channel_depth))
-                .clicked()
-            {
-                exporting = true;
-                playing = false;
+            if right.button("1:1").clicked() {
+                self.camera.one_to_one(right.ctx().pixels_per_point());
             }
         });
+        ui.add_space(4.);
+        let exporting = ui
+            .add_enabled(
+                self.displayed.is_some() && !busy && self.error.is_none() && !self.exporter.busy(),
+                egui::Button::new(tr!(common.export_png))
+                    .min_size(egui::vec2(ui.available_width(), 28.)),
+            )
+            .on_hover_text(tr!(preview.exports_current_image_mask_channel_depth))
+            .clicked();
+        if exporting {
+            playing = false;
+        }
         let status = if busy || self.error.is_some() {
             tr!(
                 preview.showing_frame_index_requested_frame_not,
@@ -368,6 +361,34 @@ impl Browser {
                 }
             }
         }
+        egui::CollapsingHeader::new(tr!(common.source_palette))
+            .id_salt("preview-source-palette")
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(tr!(common.source, source = metadata.source)).wrap());
+                ui.label(tr!(
+                    preview.resolved_file_name,
+                    name = metadata.resolved_name
+                ));
+                ui.label(tr!(preview.palette_value, arg0 = metadata.palette));
+                if let Some(ms) = metadata.frame_duration_ms {
+                    ui.label(tr!(preview.file_frame_duration_ms_ms, ms = ms));
+                }
+                if !metadata.view_note.is_empty() {
+                    ui.small(metadata.view_note.as_str());
+                }
+                ui.add(
+                    egui::Label::new(tr!(
+                        preview.palette_source_source,
+                        source = metadata.palette_source
+                    ))
+                    .wrap(),
+                );
+                if self.object_view.is_some() {
+                    ui.small(tr!(preview.infantry_shp_action_frame_current_map));
+                } else {
+                    ui.small(tr!(preview.raw_file_preview_art_sequences_building));
+                }
+            });
         self.publish_image_playing(playing && next_frame.is_none());
         let _ = self.publish_image_timing(fps, native_timing);
         if let Some(index) = next_frame {
@@ -430,9 +451,9 @@ impl Browser {
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::drag());
         self.canvas_rect = Some(rect);
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0, theme::SURFACE);
+        painter.rect_filled(rect, 0, theme::PANEL);
         if self.preferences.checkerboard {
-            let step = 24.;
+            let step = 20.;
             for y in 0..(rect.height() / step).ceil() as usize {
                 for x in 0..(rect.width() / step).ceil() as usize {
                     if (x + y) % 2 == 0 {
@@ -443,7 +464,7 @@ impl Browser {
                             )
                             .intersect(rect),
                             0,
-                            theme::BACKGROUND,
+                            theme::TAB_BAR,
                         );
                     }
                 }
@@ -467,7 +488,7 @@ impl Browser {
         painter.rect_stroke(
             bounds,
             0,
-            egui::Stroke::new(1., theme::MUTED),
+            egui::Stroke::new(1., theme::BORDER),
             egui::StrokeKind::Outside,
         );
         if !empty {

@@ -197,7 +197,7 @@ impl Browser {
         let raw_before = self.native_voxel_configuration();
         let mut export = false;
         let mut cancel = false;
-        let mut panes = layout::preview_panes(ui, "native-voxel");
+        let mut panes = layout::preview_panes(ui, "native-voxel", self.selection.as_ref());
         if let Some(settings) = panes.settings.as_mut() {
             egui::ScrollArea::vertical()
                 .id_salt("native-voxel-inspector")
@@ -208,7 +208,13 @@ impl Browser {
                     let Some(selection) = &self.selection3d else {
                         return;
                     };
-                    ui.heading(&selection.name);
+                    if self
+                        .selection
+                        .as_ref()
+                        .is_none_or(|s| s.name != selection.name)
+                    {
+                        ui.heading(&selection.name);
+                    }
                     let view = &mut self.native3d;
                     if !view.aircraft {
                         ui.small(tr!(model.fixed_raster_pinned_engine_primary_vxl));

@@ -199,6 +199,67 @@ fn harness(size: [f32; 2], count: usize) -> Harness<'static, UiState> {
 }
 
 #[test]
+fn empty_browser_offers_sources_without_inactive_file_controls() {
+    let mut h = harness([900., 600.], 0);
+    h.state_mut().browser.unmount();
+    h.state_mut().directory.clear();
+    h.run();
+    for label in [tr!(preview.choose_directory), tr!(preview.open_mix)] {
+        let action = h.get_by_role_and_label(egui::accesskit::Role::Button, label);
+        assert!(!action.accesskit_node().is_disabled());
+        assert!(h.ctx.content_rect().contains_rect(action.rect()));
+    }
+    assert!(h.query_by_label(tr!(preview.search_filenames)).is_none());
+    assert!(h.query_by_label(tr!(common.preview_settings)).is_none());
+}
+
+#[test]
+fn file_search_and_filters_stay_aligned_when_the_result_count_changes() {
+    use egui::accesskit::Role;
+    for language in [
+        crate::i18n::Language::Chinese,
+        crate::i18n::Language::English,
+    ] {
+        let _language = crate::i18n::enter(language);
+        let mut h = harness([900., 600.], 100);
+        h.run();
+        let search = tr!(preview.search_filenames);
+        let input = h.get_by_role_and_label(Role::TextInput, search);
+        let original = input.rect();
+        let kind = h
+            .get_by_role_and_label(Role::ComboBox, tr!(common.type_label))
+            .rect();
+        let source = h
+            .get_by_role_and_label(Role::ComboBox, tr!(preview.mix_source))
+            .rect();
+        assert_eq!(kind.top(), source.top());
+        assert!(kind.right() < source.left());
+        assert!((original.left() - kind.left()).abs() < 1.);
+        assert!((original.right() - source.right()).abs() < 1.);
+        let modes = h.get_by_label(tr!(preview.file_preview)).rect();
+        let settings = h.get_by_label(tr!(preview.display_settings)).rect();
+        assert_eq!(modes.center().y, settings.center().y);
+        input.click();
+        h.run();
+        h.get_by_role_and_label(Role::TextInput, search)
+            .type_text("unit0001");
+        h.run();
+        assert_eq!(h.state().browser.filtered.len(), 10);
+        assert_eq!(
+            h.get_by_role_and_label(Role::TextInput, search).rect(),
+            original
+        );
+        h.get_by_label(tr!(preview.reset_filters)).click();
+        h.run();
+        assert_eq!(h.state().browser.filtered.len(), 100);
+        assert_eq!(
+            h.get_by_role_and_label(Role::TextInput, search).rect(),
+            original
+        );
+    }
+}
+
+#[test]
 fn resource_browser_keeps_controls_and_canvas_usable_at_native_minimum_size() {
     for size in [[900., 600.], [1280., 800.]] {
         let mut harness = harness(size, 50_000);
@@ -259,11 +320,17 @@ fn explicit_mix_opens_and_previews_a_member_without_a_game_directory() {
         );
     };
     wait(&mut h);
+    finish_thumbnails(&mut h);
     let browser = &h.state().browser;
     let key = path.to_string_lossy();
     let entries = &browser.catalog.as_ref().unwrap().mixes[key.as_ref()];
     assert_eq!(browser.filtered, [0]);
     assert!(entries[0].name.starts_with('#'));
+    assert!(matches!(
+        browser.thumbnails.get(browser.filters.archive(), 0),
+        Some(Some(_))
+    ));
+    assert!(browser.displayed.is_none());
     h.get_by_label(&entries[0].name).click();
     wait(&mut h);
     let displayed = h.state().browser.displayed.as_ref().unwrap();
@@ -682,6 +749,190 @@ fn finish_ui_preview_request(harness: &mut Harness<'_, UiState>) {
     let ctx = harness.ctx.clone();
     finish_preview_request(&mut harness.state_mut().browser, &ctx);
     harness.run();
+}
+
+fn finish_thumbnails(h: &mut Harness<'_, UiState>) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    h.step();
+    while h.state().browser.thumbnails.busy() {
+        assert!(Instant::now() < deadline, "thumbnail worker did not finish");
+        std::thread::sleep(Duration::from_millis(3));
+        h.step();
+    }
+}
+
+#[test]
+fn thumbnail_grid_shares_cached_pixels_with_list_and_keeps_the_main_preview() {
+    let fixture = raster_fixture();
+    std::fs::write(fixture.0.join("picture-bad.png"), b"invalid").unwrap();
+    let mut h = harness([900., 600.], 0);
+    let browser = &mut h.state_mut().browser;
+    use_fixture(browser, &fixture);
+    browser.filters.search = "picture".into();
+    browser.open_name("color.pcx".into(), 0);
+    finish_ui_preview_request(&mut h);
+    finish_thumbnails(&mut h);
+    let texture = |h: &Harness<'_, UiState>, name: &str| {
+        let browser = &h.state().browser;
+        let index = browser
+            .catalog
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|entry| entry.name == name)
+            .unwrap();
+        browser
+            .thumbnails
+            .get(None, index)
+            .unwrap()
+            .as_ref()
+            .map(|texture| texture.id())
+    };
+    assert!(texture(&h, "picture-bad.png").is_none());
+    let id = texture(&h, "picture.png").expect("decoded PNG");
+    assert_ne!(texture(&h, "picture.mask.png"), Some(id));
+    assert!(h.state().browser.error.is_none());
+    let current = h.state().browser.displayed.as_ref().unwrap().image.clone();
+    let first = h.get_by_label("picture-bad.png").rect();
+    let second = h.get_by_label("picture.png").rect();
+    assert_eq!(first.top(), second.top());
+    assert!(!first.intersects(second));
+    h.get_by_label(tr!(preview.thumbnail_list)).click();
+    h.run();
+    assert!(
+        h.get_by_label("picture-bad.png").rect().bottom()
+            < h.get_by_label("picture.png").rect().top()
+    );
+    assert_eq!(texture(&h, "picture.png"), Some(id));
+    assert!(!h.state().browser.thumbnails.busy());
+    assert!(Arc::ptr_eq(
+        &current,
+        &h.state().browser.displayed.as_ref().unwrap().image
+    ));
+    h.get_by_label("picture.png").click();
+    h.step();
+    finish_ui_preview_request(&mut h);
+    assert_eq!(
+        h.state().browser.displayed.as_ref().unwrap().metadata.name,
+        "picture.png"
+    );
+    let browser = &mut h.state_mut().browser;
+    browser.mount(browser.source.clone().unwrap(), true);
+    finish_ui_preview_request(&mut h);
+    finish_thumbnails(&mut h);
+    assert_ne!(texture(&h, "picture.png").unwrap(), id);
+}
+
+#[test]
+fn thumbnails_distinguish_a_shadowed_mix_member_from_the_winning_file() {
+    use vera20k_core::assets::mix_archive::test_support::make_new_format_mix_bytes;
+    let fixture = ra2_map_assets::test_support::Fixture::with_startup_archives();
+    // Only the archive copy has two opaque pixels after transparent cropping.
+    let mut shp = std::fs::read(fixture.0.join("gi.shp")).unwrap();
+    shp[33] = 1;
+    let mix = make_new_format_mix_bytes(&[("gi.shp", &shp)]);
+    std::fs::write(fixture.0.join("extras.mix"), mix).unwrap();
+    let mut h = harness([900., 600.], 0);
+    let browser = &mut h.state_mut().browser;
+    use_fixture(browser, &fixture);
+    browser.filters.search = "gi.shp".into();
+    browser.open_name("gi.shp".into(), 0);
+    finish_ui_preview_request(&mut h);
+    let check = |h: &mut Harness<'_, UiState>, width| {
+        finish_thumbnails(h);
+        let browser = &h.state().browser;
+        let texture = browser
+            .thumbnails
+            .get(browser.filters.archive(), browser.filtered[0])
+            .unwrap()
+            .as_ref()
+            .unwrap();
+        assert_eq!(texture.resolution(), [width, 1]);
+        assert_eq!(browser.displayed.as_ref().unwrap().image.indices, [1, 0]);
+    };
+    check(&mut h, 1);
+    h.state_mut().browser.filters.source = Some(CatalogSource::Mix("extras.mix".into()));
+    check(&mut h, 2);
+    h.state_mut().browser.filters.source = None;
+    check(&mut h, 1);
+}
+
+#[test]
+fn changing_view_keeps_the_first_visible_file_after_scrolling() {
+    let mut h = harness([900., 600.], 500);
+    h.run();
+    let list = h.state().browser.list_rect.unwrap();
+    h.hover_at(list.center());
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        delta: egui::vec2(0., -1600.),
+        modifiers: Default::default(),
+    });
+    h.run();
+    assert!(h.query_by_label("unit00000.shp").is_none());
+    let first = (0..500)
+        .map(|i| format!("unit{i:05}.shp"))
+        .find(|name| {
+            h.query_by_label(name)
+                .is_some_and(|item| list.intersects(item.rect()))
+        })
+        .unwrap();
+    h.get_by_label(tr!(preview.thumbnail_list)).click();
+    h.run();
+    assert!(list.intersects(h.get_by_label(&first).rect()));
+    h.get_by_label(tr!(preview.thumbnail_grid)).click();
+    h.run();
+    assert!(list.intersects(h.get_by_label(&first).rect()));
+}
+
+#[test]
+fn thumbnail_and_opened_cameo_use_the_same_local_palette_and_honor_manual_choice() {
+    let fixture = ra2_map_assets::test_support::Fixture::with_startup_archives();
+    std::fs::copy(fixture.0.join("gi.shp"), fixture.0.join("giicon.shp")).unwrap();
+    std::fs::write(fixture.0.join("cameo.pal"), [42; 768]).unwrap();
+    let mut h = harness([900., 600.], 0);
+    let browser = &mut h.state_mut().browser;
+    use_fixture(browser, &fixture);
+    browser.filters.search = "giicon".into();
+    browser.open_name("gi.shp".into(), 0);
+    finish_ui_preview_request(&mut h);
+    finish_thumbnails(&mut h);
+    let index = h.state().browser.filtered[0];
+    let thumbnail = |h: &Harness<'_, UiState>| {
+        h.state()
+            .browser
+            .thumbnails
+            .get(None, index)
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .id()
+    };
+    let auto = thumbnail(&h);
+    h.get_by_label("giicon.shp").click();
+    h.step();
+    finish_ui_preview_request(&mut h);
+    assert_eq!(
+        h.state()
+            .browser
+            .displayed
+            .as_ref()
+            .unwrap()
+            .metadata
+            .palette,
+        "cameo.pal"
+    );
+    let browser = &mut h.state_mut().browser;
+    browser.preferences.palette = "unittem.pal".into();
+    assert_eq!(
+        browser.palette(AssetKind::Shp, "giicon.shp"),
+        PaletteSelection::Named("unittem.pal".into())
+    );
+    finish_thumbnails(&mut h);
+    assert_ne!(thumbnail(&h), auto);
 }
 
 #[test]

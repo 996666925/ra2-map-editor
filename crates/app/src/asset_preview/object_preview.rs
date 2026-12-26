@@ -113,11 +113,7 @@ impl Browser {
     pub(super) fn aircraft_mode_button(&mut self, ui: &mut egui::Ui) {
         let available = self.current_objects().is_some();
         let active = self.aircraft_view.is_some();
-        if ui
-            .add_enabled(
-                available,
-                egui::Button::new(tr!(object_preview.aircraft_models)).selected(active),
-            )
+        if theme::navigation_tab(ui, tr!(object_preview.aircraft_models), active, available)
             .on_disabled_hover_text(tr!(object_preview.available_after_opening_map_loading))
             .clicked()
             && !active
@@ -572,11 +568,7 @@ impl Browser {
     pub(super) fn object_mode_button(&mut self, ui: &mut egui::Ui) {
         let available = self.current_objects().is_some();
         let active = self.object_view.is_some();
-        if ui
-            .add_enabled(
-                available,
-                egui::Button::new(tr!(object_preview.infantry_actions)).selected(active),
-            )
+        if theme::navigation_tab(ui, tr!(object_preview.infantry_actions), active, available)
             .on_disabled_hover_text(tr!(object_preview.available_after_opening_map_loading))
             .clicked()
             && !active

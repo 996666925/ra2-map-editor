@@ -1,5 +1,12 @@
 //! File catalog and filters. Browsing never changes the committed preview.
 use super::*;
+mod tile;
+use tile::{file_button, view_button};
+
+pub(super) struct ScrollAnchor {
+    columns: usize,
+    first: usize,
+}
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Filters {
@@ -9,7 +16,21 @@ pub(super) struct Filters {
 }
 
 impl Filters {
-    fn entries<'a>(&self, catalog: &'a PreviewCatalog) -> &'a [preview::CatalogEntry] {
+    pub(super) fn archive(&self) -> Option<&Arc<str>> {
+        match &self.source {
+            Some(CatalogSource::Mix(source)) => Some(source),
+            _ => None,
+        }
+    }
+
+    pub(super) fn member(&self, entry: &preview::CatalogEntry) -> Option<(Arc<str>, String)> {
+        match (self.archive(), &entry.source) {
+            (Some(_), CatalogSource::Mix(source)) => Some((source.clone(), entry.name.clone())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn entries<'a>(&self, catalog: &'a PreviewCatalog) -> &'a [preview::CatalogEntry] {
         if let Some(CatalogSource::Mix(source)) = &self.source
             && let Some(entries) = catalog.mixes.get(source)
         {
@@ -64,8 +85,53 @@ fn short_source(source: &CatalogSource) -> &str {
     leaf.rsplit(['/', '\\']).next().unwrap_or(leaf)
 }
 
+// The winning catalog is sorted by normalized filename. A pinned MIX can
+// supply a local palette even when no game directory has been mounted.
+pub(super) fn uses_cameo_palette(
+    catalog: &PreviewCatalog,
+    name: &str,
+    member: Option<&Arc<str>>,
+) -> bool {
+    let lookup = |key: &str| {
+        catalog
+            .entries
+            .binary_search_by(|e| e.name.as_str().cmp(key))
+            .ok()
+            .map(|i| &catalog.entries[i])
+    };
+    let name = name.to_ascii_lowercase();
+    let archive = member.map(|s| s.as_ref()).or_else(|| {
+        lookup(&name).and_then(|entry| match &entry.source {
+            CatalogSource::Mix(source) => Some(source.as_ref()),
+            CatalogSource::Loose => None,
+        })
+    });
+    let from_cameo = archive.is_some_and(|source| {
+        let leaf = source
+            .rsplit(" -> ")
+            .next()
+            .unwrap_or(source)
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default();
+        leaf.eq_ignore_ascii_case("cameo.mix") || leaf.eq_ignore_ascii_case("cameomd.mix")
+    });
+    (from_cameo || name.ends_with("icon.shp") || name.ends_with("ico.shp"))
+        && (lookup("cameo.pal").is_some()
+            || member
+                .and_then(|source| catalog.mixes.get(source))
+                .is_some_and(|rows| {
+                    rows.binary_search_by(|entry| {
+                        (entry.name.starts_with('#'), entry.name.as_str())
+                            .cmp(&(false, "cameo.pal"))
+                    })
+                    .is_ok()
+                }))
+}
+
 impl Browser {
     pub(super) fn clear_catalog(&mut self) {
+        self.thumbnails = Default::default();
         self.catalog = None;
         self.mix = Default::default();
         self.source_counts.clear();
@@ -73,6 +139,7 @@ impl Browser {
         self.filter_key = None;
         self.filtered.clear();
         self.keyboard_row = None;
+        self.file_scroll = None;
     }
 
     pub(super) fn accept_catalog(&mut self, catalog: Result<Arc<PreviewCatalog>>) {
@@ -81,6 +148,7 @@ impl Browser {
             !Arc::ptr_eq(old, &catalog)
                 && (old.entries != catalog.entries || old.mixes != catalog.mixes)
         }) {
+            self.thumbnails = Default::default();
             self.source_counts.clear();
             for entry in &catalog.entries {
                 *self.source_counts.entry(entry.source.clone()).or_default() += 1;
@@ -170,27 +238,56 @@ impl Browser {
         self.submit(PreviewAction::Catalog, true, false);
     }
 
+    pub(super) fn choose_source(&mut self, ui: &mut egui::Ui, directory: &mut String) {
+        ui.add_space((ui.available_height() * 0.45 - 65.).max(0.));
+        ui.vertical_centered(|ui| {
+            ui.heading(tr!(preview.choose_source));
+            ui.add_space(4.);
+            ui.weak(tr!(preview.choose_source_hint));
+            ui.add_space(12.);
+            if ui
+                .add(theme::primary(tr!(preview.choose_directory)))
+                .clicked()
+            {
+                self.browse_directory(directory);
+            }
+            self.open_mix_button(ui);
+        });
+    }
+
+    fn open_mix_button(&mut self, ui: &mut egui::Ui) {
+        if theme::button_with_height(
+            ui,
+            theme::Icon::Folder,
+            tr!(preview.open_mix),
+            0.,
+            24.,
+            false,
+        )
+        .on_hover_text(tr!(preview.read))
+        .clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .set_title(tr!(preview.open_mix))
+                .add_filter("MIX", &["mix"])
+                .pick_file()
+        {
+            self.open_mix_file(path);
+        }
+    }
+
     pub(super) fn library(&mut self, ui: &mut egui::Ui) {
         egui::Panel::bottom("preview-manual-open")
-            .frame(egui::Frame::NONE)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                top: 8,
+                ..Default::default()
+            }))
             .show(ui, |ui| self.manual_open(ui));
 
         ui.horizontal(|ui| {
-            ui.strong(tr!(common.resource_files));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button(tr!(preview.open_mix))
-                    .on_hover_text(tr!(preview.read))
-                    .clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .set_title(tr!(preview.open_mix))
-                        .add_filter("MIX", &["mix"])
-                        .pick_file()
-                {
-                    self.open_mix_file(path);
-                }
-            });
+            ui.heading(tr!(common.resource_files));
+            theme::right_to_left(ui, |ui| self.open_mix_button(ui));
         });
+        ui.add_space(4.);
         let search_id = ui.make_persistent_id("preview-file-search");
         let navigation = ui.memory(|memory| memory.has_focus(search_id)).then(|| {
             ui.input_mut(|input| {
@@ -200,37 +297,28 @@ impl Browser {
                 (i8::from(down) - i8::from(up), take(egui::Key::Enter))
             })
         });
-        ui.horizontal(|ui| {
-            let active = self.filters != Filters::default();
-            let width = ui.available_width() - if active { 94. } else { 0. };
-            ui.add(
-                egui::TextEdit::singleline(&mut self.filters.search)
-                    .id(search_id)
-                    .hint_text(tr!(preview.search_filenames))
-                    .desired_width(width.max(48.)),
-            )
-            .accessible_name(tr!(preview.search_filenames))
-            .on_hover_text(tr!(preview.use_up_down_search_field_select));
-
-            if active && ui.small_button(tr!(preview.reset_filters)).clicked() {
-                self.filters = Filters::default();
-            }
-        });
+        ui.add_sized(
+            [ui.available_width(), 28.],
+            egui::TextEdit::singleline(&mut self.filters.search)
+                .id(search_id)
+                .hint_text(tr!(preview.search_filenames)),
+        )
+        .accessible_name(tr!(preview.search_filenames))
+        .on_hover_text(tr!(preview.use_up_down_search_field_select));
         self.file_selectors(ui);
         let changed = self.refresh_filter();
         self.file_summary(ui);
-        self.file_rows(ui, navigation, changed);
+        // A reset can switch from archive members back to the catalog.
+        // Rebuild indices before the virtual list reads from that new slice.
+        let reset = self.refresh_filter();
+        self.file_rows(ui, navigation, changed || reset);
     }
 
     fn file_selectors(&mut self, ui: &mut egui::Ui) {
-        let label_size = [72., 24.];
         ui.horizontal(|ui| {
-            let label = ui.add_sized(
-                label_size,
-                egui::Label::new(tr!(common.type_label)).halign(egui::Align::LEFT),
-            );
+            let width = (ui.available_width() - ui.spacing().item_spacing.x) * 0.45;
             egui::ComboBox::from_id_salt("preview-kind-filter")
-                .width(ui.available_width())
+                .width(width)
                 .truncate()
                 .selected_text(
                     self.filters
@@ -244,15 +332,12 @@ impl Browser {
                     }
                 })
                 .response
-                .labelled_by(label.id);
-        });
-        ui.horizontal(|ui| {
-            let label = ui
-                .add_sized(
-                    label_size,
-                    egui::Label::new(tr!(preview.mix_source)).halign(egui::Align::LEFT),
-                )
-                .on_hover_text(tr!(preview.mix_source_hint));
+                .accessible_name(tr!(common.type_label))
+                .on_hover_text(
+                    self.filters
+                        .kind
+                        .map_or(tr!(common.type_label), AssetKind::label),
+                );
             let standalone = self.standalone_mix();
             let selected = &mut self.filters.source;
             egui::ComboBox::from_id_salt("preview-mix-filter")
@@ -293,7 +378,7 @@ impl Browser {
                     }
                 })
                 .response
-                .labelled_by(label.id)
+                .accessible_name(tr!(preview.mix_source))
                 .on_hover_text(
                     selected
                         .as_ref()
@@ -303,25 +388,30 @@ impl Browser {
     }
 
     fn manual_open(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(5.);
-        ui.small(tr!(preview.open_name_including_unlisted_mix_files));
-        let input = ui.add(
-            egui::TextEdit::singleline(&mut self.preferences.name)
-                .hint_text("gi.shp / clear01.tem")
-                .desired_width(f32::INFINITY),
-        );
+        let title = ui
+            .strong(tr!(preview.open_by_name))
+            .on_hover_text(tr!(preview.open_name_including_unlisted_mix_files));
+        let input = ui
+            .add(
+                egui::TextEdit::singleline(&mut self.preferences.name)
+                    .hint_text("gi.shp / clear01.tem")
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(title.id);
         let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let open = ui
             .horizontal(|ui| {
-                let open = ui
-                    .add_enabled(
+                let index = ui.label(egui::RichText::new(tr!(preview.index)).weak());
+                ui.add(egui::DragValue::new(&mut self.manual_index).range(0..=65535))
+                    .labelled_by(index.id);
+                theme::right_to_left(ui, |ui| {
+                    ui.add_enabled(
                         self.source.is_some(),
                         egui::Button::new(tr!(preview.open_asset)),
                     )
-                    .clicked();
-                ui.label(tr!(preview.index));
-                ui.add(egui::DragValue::new(&mut self.manual_index).range(0..=65535));
-                open
+                    .clicked()
+                })
+                .inner
             })
             .inner;
         if open || enter {
@@ -331,23 +421,25 @@ impl Browser {
     }
 
     fn file_summary(&mut self, ui: &mut egui::Ui) {
-        ui.separator();
+        ui.add_space(2.);
         ui.horizontal(|ui| {
+            theme::toolbar_style(ui);
             let in_mix = matches!(self.filters.source, Some(CatalogSource::Mix(_)));
-            ui.small(if in_mix {
+            let summary = if in_mix {
                 tr!(preview.mix_count, count = self.filtered.len())
             } else {
                 tr!(preview.count_known_filenames, count = self.filtered.len())
-            });
-            ui.label("ⓘ").on_hover_text(if in_mix {
-                tr!(preview.mix_source_hint)
-            } else {
-                tr!(preview.anonymous_mix_hashes_cannot_all_reversed)
-            });
+            };
+            ui.label(egui::RichText::new(summary).small().weak())
+                .on_hover_text(if in_mix {
+                    tr!(preview.mix_source_hint)
+                } else {
+                    tr!(preview.anonymous_mix_hashes_cannot_all_reversed)
+                });
             if let Some(catalog) = &self.catalog
                 && !catalog.notes.is_empty()
             {
-                ui.menu_button(tr!(preview.notes), |ui| {
+                ui.menu_button("ⓘ", |ui| {
                     egui::ScrollArea::vertical()
                         .max_height(180.)
                         .show(ui, |ui| {
@@ -355,8 +447,28 @@ impl Browser {
                                 ui.label(note.to_string());
                             }
                         });
-                });
+                })
+                .response
+                .accessible_name(tr!(preview.notes))
+                .on_hover_text(tr!(preview.notes));
             }
+            theme::right_to_left(ui, |ui| {
+                for (list, label) in [
+                    (true, tr!(preview.thumbnail_list)),
+                    (false, tr!(preview.thumbnail_grid)),
+                ] {
+                    if view_button(ui, label, list, self.preferences.file_list == list).clicked() {
+                        self.preferences.file_list = list;
+                    }
+                }
+                if self.filters != Filters::default()
+                    && ui
+                        .link(egui::RichText::new(tr!(preview.reset_filters)).small())
+                        .clicked()
+                {
+                    self.filters = Filters::default();
+                }
+            });
         });
         if let Some(catalog) = &self.catalog
             && catalog.truncated
@@ -390,13 +502,30 @@ impl Browser {
     }
 
     fn file_rows(&mut self, ui: &mut egui::Ui, navigation: Option<(i8, bool)>, changed: bool) {
-        const ROW_HEIGHT: f32 = 28.;
+        let compact = self.preferences.file_list;
+        let columns = if compact {
+            1
+        } else {
+            ((ui.available_width() + 5.) / 81.).floor().max(2.) as usize
+        };
+        let height = if compact { 46. } else { 78. };
+        ui.spacing_mut().item_spacing = if compact {
+            egui::vec2(0., 2.)
+        } else {
+            egui::vec2(5., 5.)
+        };
         let mut clicked = None;
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("preview-files")
             .auto_shrink([false, false]);
+        let stride = height + ui.spacing().item_spacing.y;
         if changed {
             scroll = scroll.vertical_scroll_offset(0.);
+        } else if let Some(anchor) = &self.file_scroll
+            && anchor.columns != columns
+        {
+            // Preserve the first visible resource when switching layouts or resizing.
+            scroll = scroll.vertical_scroll_offset((anchor.first / columns) as f32 * stride);
         }
         if let Some((step, open)) = navigation
             && !self.filtered.is_empty()
@@ -409,8 +538,8 @@ impl Browser {
                         row.saturating_add_signed(isize::from(step)).min(last)
                     });
                 self.keyboard_row = Some(row);
-                let stride = ROW_HEIGHT + ui.spacing().item_spacing.y;
-                let centered = (row as f32 * stride - ui.available_height() * 0.4).max(0.);
+                let centered =
+                    ((row / columns) as f32 * stride - ui.available_height() * 0.4).max(0.);
                 scroll = scroll.vertical_scroll_offset(centered);
             }
             if open && let Some(catalog) = &self.catalog {
@@ -419,52 +548,45 @@ impl Browser {
                 clicked = Some(entry.clone());
             }
         }
-        let list = scroll.show_rows(ui, ROW_HEIGHT, self.filtered.len(), |ui, range| {
-            if let Some(catalog) = &self.catalog {
-                for index in range {
-                    let entry = &self.filters.entries(catalog)[self.filtered[index]];
+        let count = self.filtered.len();
+        let list = scroll.show_rows(ui, height, count.div_ceil(columns), |ui, rows| {
+            self.load_thumbnails(
+                ui.ctx(),
+                rows.start * columns..(rows.end * columns).min(count),
+            );
+            let Some(catalog) = &self.catalog else { return };
+            let entries = self.filters.entries(catalog);
+            let spacing = ui.spacing().item_spacing.x;
+            let width = ((ui.available_width() + spacing) / columns as f32 - spacing).floor();
+            for row in rows {
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), height),
+                    egui::Sense::hover(),
+                );
+                for column in 0..columns {
+                    let index = row * columns + column;
+                    let Some(&file) = self.filtered.get(index) else {
+                        break;
+                    };
+                    let entry = &entries[file];
                     let same_archive = match &self.mix.member {
                         Some((source, _)) => {
                             matches!(&entry.source, CatalogSource::Mix(leaf) if leaf == source)
                         }
-                        None => !matches!(self.filters.source, Some(CatalogSource::Mix(_))),
+                        None => self.filters.archive().is_none(),
                     };
                     let selected = same_archive
                         && self
                             .selection
                             .as_ref()
                             .is_some_and(|s| s.name.eq_ignore_ascii_case(&entry.name));
-                    let mut label = egui::RichText::new(&entry.name);
-                    if navigation.is_some() && self.keyboard_row == Some(index) {
-                        label = label.strong().color(theme::ACCENT);
-                    }
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), ROW_HEIGHT],
-                            egui::Button::selectable(
-                                selected,
-                                (
-                                    label,
-                                    egui::Atom::grow(),
-                                    egui::RichText::new(
-                                        if self.filters.source.as_ref() == Some(&entry.source) {
-                                            entry.kind.label()
-                                        } else {
-                                            short_source(&entry.source)
-                                        },
-                                    )
-                                    .small()
-                                    .weak(),
-                                ),
-                            )
-                            .truncate(),
-                        )
-                        .accessible_name(&entry.name)
-                        .on_hover_ui(|ui| {
-                            ui.strong(&entry.name);
-                            ui.label(source_label(&entry.source));
-                        })
-                        .clicked()
+                    let focused = navigation.is_some() && self.keyboard_row == Some(index);
+                    let min = rect.min + egui::vec2(column as f32 * (width + spacing), 0.);
+                    let tile = egui::Rect::from_min_size(min, egui::vec2(width, height));
+                    let id = ui.make_persistent_id(("preview-file", self.filters.archive(), file));
+                    let response = ui.interact(tile, id, egui::Sense::click());
+                    let image = self.thumbnails.get(self.filters.archive(), file);
+                    if file_button(ui, response, entry, image, selected, focused, compact).clicked()
                     {
                         clicked = Some(entry.clone());
                     }
@@ -472,14 +594,12 @@ impl Browser {
             }
         });
         self.list_rect = Some(list.inner_rect);
+        self.file_scroll = Some(ScrollAnchor {
+            columns,
+            first: (list.state.clamped_offset().y / stride).floor() as usize * columns,
+        });
         if let Some(entry) = clicked {
-            let member = match (&self.filters.source, entry.source) {
-                (Some(CatalogSource::Mix(_)), CatalogSource::Mix(source)) => {
-                    Some((source, entry.name.clone()))
-                }
-                _ => None,
-            };
-            self.set_member(member);
+            self.set_member(self.filters.member(&entry));
             self.select_resource(entry.name, entry.kind, 0, false);
         }
     }

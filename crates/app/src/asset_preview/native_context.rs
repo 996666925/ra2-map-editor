@@ -279,7 +279,7 @@ impl Browser {
         let mut generate = false;
         let mut cancel = false;
         let mut export = false;
-        let mut panes = layout::preview_panes(ui, "native-context");
+        let mut panes = layout::preview_panes(ui, "native-context", self.selection.as_ref());
         if let Some(settings) = panes.settings.as_mut() {
             egui::ScrollArea::vertical()
                 .id_salt("native-context-inspector")

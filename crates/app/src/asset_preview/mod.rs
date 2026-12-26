@@ -39,6 +39,7 @@ mod smoke_model_compare;
 #[cfg(feature = "smoke-test")]
 #[path = "smoke_support/smoke_vehicle.rs"]
 mod smoke_vehicle;
+mod thumbnails;
 mod vehicle_preview;
 mod video;
 mod video_output;
@@ -75,6 +76,7 @@ struct Preferences {
     fps: f32,
     native_timing: bool,
     checkerboard: bool,
+    file_list: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -86,6 +88,7 @@ impl Default for Preferences {
             fps: 8.,
             native_timing: true,
             checkerboard: true,
+            file_list: false,
         }
     }
 }
@@ -148,12 +151,14 @@ pub(crate) struct Browser {
     export_draw3d: Option<(u64, egui::PaintCallback)>,
     camera: camera::Camera,
     filters: library::Filters,
+    thumbnails: thumbnails::Thumbnails,
     mix: preview::MixRequest,
     source_counts: std::collections::BTreeMap<CatalogSource, usize>,
     palette_draft: String,
     manual_index: usize,
     filtered: Vec<usize>,
     keyboard_row: Option<usize>,
+    file_scroll: Option<library::ScrollAnchor>,
     filter_key: Option<library::Filters>,
     error: Option<String>,
     notice: Option<String>,
@@ -163,6 +168,14 @@ pub(crate) struct Browser {
     export_status: Option<String>,
     canvas_rect: Option<egui::Rect>,
     list_rect: Option<egui::Rect>,
+}
+
+fn preview_service(ctx: egui::Context) -> Result<PreviewService> {
+    PreviewService::with_picture_factory(
+        ctx,
+        preview::PreviewLimits::default(),
+        Arc::new(ra2_map_io::picture_process::PictureProcessFactory::current_editor()?),
+    )
 }
 
 impl Browser {
@@ -190,11 +203,7 @@ impl Browser {
         Ok(Self {
             palette_draft: preferences.palette.clone(),
             manual_index: legacy.frame,
-            service: PreviewService::with_picture_factory(
-                ctx,
-                preview::PreviewLimits::default(),
-                Arc::new(ra2_map_io::picture_process::PictureProcessFactory::current_editor()?),
-            )?,
+            service: preview_service(ctx)?,
             preview_visible: true,
             pending_request: None,
             video_initialization: VideoInitialization::default(),
@@ -233,10 +242,12 @@ impl Browser {
             export_draw3d: None,
             camera: Default::default(),
             filters: Default::default(),
+            thumbnails: Default::default(),
             mix: Default::default(),
             source_counts: Default::default(),
             filtered: Vec::new(),
             keyboard_row: None,
+            file_scroll: None,
             filter_key: None,
             error: None,
             notice: None,
@@ -262,6 +273,7 @@ impl Browser {
         // The map calls this every frame. Cancel once per visible -> hidden
         // transition, or once if an explicit off-screen request was queued.
         if self.preview_visible || self.request_id.is_some() {
+            self.thumbnails.suspend();
             self.suspended_request = self.pending_request.take();
             self.service.cancel();
             self.request_id = None;
@@ -448,6 +460,19 @@ impl Browser {
     }
 
     fn palette(&self, kind: AssetKind, resource_name: &str) -> PaletteSelection {
+        self.file_palette(
+            kind,
+            resource_name,
+            self.mix.member.as_ref().map(|(archive, _)| archive),
+        )
+    }
+
+    fn file_palette(
+        &self,
+        kind: AssetKind,
+        resource_name: &str,
+        member: Option<&Arc<str>>,
+    ) -> PaletteSelection {
         let name = self.preferences.palette.trim();
         if !name.is_empty() {
             PaletteSelection::Named(name.to_owned())
@@ -458,6 +483,11 @@ impl Browser {
                 .is_some_and(|leaf| leaf.eq_ignore_ascii_case("mouse.sha"))
         {
             PaletteSelection::Named("mousepal.pal".into())
+        } else if kind == AssetKind::Shp
+            && let Some(catalog) = &self.catalog
+            && library::uses_cameo_palette(catalog, resource_name, member)
+        {
+            PaletteSelection::Named("cameo.pal".into())
         } else if kind == AssetKind::Tmp {
             PaletteSelection::Iso
         } else {
@@ -728,6 +758,7 @@ impl Browser {
             self.accept_catalog(response.catalog);
             let native_result = matches!(&response.result, Ok(PreviewOutput::VxlRaster(_)));
             match response.result {
+                Ok(PreviewOutput::Thumbnail(_)) => unreachable!("thumbnails use their own service"),
                 Ok(PreviewOutput::Catalog(_)) => {
                     if let Some(path) = &self.mix.file {
                         self.filters.source =
@@ -917,6 +948,18 @@ impl Browser {
             .show(ui, |ui| {
                 self.toolbar(ui, directory, map_source.as_ref());
             });
+        if self.source.is_none()
+            && self.selection.is_none()
+            && self.error.is_none()
+            && self.notice.is_none()
+        {
+            self.canvas_rect = None;
+            self.list_rect = None;
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(theme::BACKGROUND))
+                .show(ui, |ui| self.choose_source(ui, directory));
+            return;
+        }
         egui::Panel::left("asset-browser-list")
             .default_size(260.)
             .min_size(220.)
@@ -937,7 +980,7 @@ impl Browser {
                 }
             });
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().inner_margin(12).fill(theme::BACKGROUND))
+            .frame(egui::Frame::new().inner_margin(8).fill(theme::BACKGROUND))
             .show(ui, |ui| {
                 self.preview(ui);
             });

@@ -239,7 +239,7 @@ impl Browser {
 
     pub(super) fn preview_audio(&mut self, ui: &mut egui::Ui) {
         self.canvas_rect = None;
-        let mut panes = layout::preview_panes(ui, "audio");
+        let mut panes = layout::preview_panes(ui, "audio", self.selection.as_ref());
         if let Some(settings) = panes.settings.as_mut() {
             egui::ScrollArea::vertical()
                 .id_salt("audio-format-settings")
@@ -297,6 +297,7 @@ impl Browser {
         }
         let pending = self.request_id.is_some();
         let Some(view) = &mut self.audio_view else {
+            let ui = &mut panes.canvas;
             ui.label(if pending {
                 tr!(common.reading_assets)
             } else {
@@ -335,7 +336,13 @@ impl Browser {
                 .id_salt("audio-settings")
                 .auto_shrink([false, false])
                 .show(settings, |ui| {
-                    ui.strong(&view.resource.name);
+                    if self
+                        .selection
+                        .as_ref()
+                        .is_none_or(|s| s.name != view.resource.name)
+                    {
+                        ui.strong(&view.resource.name);
+                    }
                     ui.label(tr!(common.source, source = &view.resource.source));
                     if let Some(source) = &view.resource.index_source {
                         ui.label(tr!(media.index_source_source, source = source));

@@ -95,13 +95,9 @@ fn show_workbench_menu(
 
 /// Both normal use and smoke tests render the same resource workbench.
 /// Do not add smoke-only page chrome: GPU readbacks are an offscreen check.
-fn show_main_panel(ui: &mut egui::Ui, show_map: bool, content: impl FnOnce(&mut egui::Ui)) {
+fn show_main_panel(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
     egui::CentralPanel::default()
-        .frame(
-            egui::Frame::new()
-                .fill(crate::ui_theme::BACKGROUND)
-                .inner_margin(if show_map { 0 } else { 16 }),
-        )
+        .frame(egui::Frame::new().fill(crate::ui_theme::BACKGROUND))
         .show(ui, content);
 }
 
@@ -646,7 +642,7 @@ impl eframe::App for EditorApp {
                 )
                 .show(ui, |ui| self.map.status_bar(ui));
         }
-        show_main_panel(ui, self.show_map, |ui| {
+        show_main_panel(ui, |ui| {
             if self.show_map {
                 self.browser.hide();
                 if self.map.scene.is_some() {

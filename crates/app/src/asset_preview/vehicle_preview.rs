@@ -20,13 +20,14 @@ impl Browser {
 
     pub(super) fn vehicle_mode_button(&mut self, ui: &mut egui::Ui) {
         let available = self.current_objects().is_some();
-        if ui
-            .add_enabled(
-                available,
-                egui::Button::new(tr!(object_preview.vehicle_models))
-                    .selected(self.vehicle_view.is_some()),
-            )
-            .clicked()
+        if theme::navigation_tab(
+            ui,
+            tr!(object_preview.vehicle_models),
+            self.vehicle_view.is_some(),
+            available,
+        )
+        .on_disabled_hover_text(tr!(object_preview.available_after_opening_map_loading))
+        .clicked()
             && self.vehicle_view.is_none()
         {
             self.enter_vehicle_mode();

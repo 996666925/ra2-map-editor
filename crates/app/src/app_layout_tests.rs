@@ -20,7 +20,7 @@ fn resource_workbench_keeps_full_width_when_switching_pages() {
                         // build_ui_state supplies a padded host; compare against
                         // that available area, not absolute window coordinates.
                         state.outer = ui.available_rect_before_wrap();
-                        show_main_panel(ui, state.show_map, |ui| {
+                        show_main_panel(ui, |ui| {
                             state.content = ui.available_rect_before_wrap();
                             ui.label(if state.show_map {
                                 "Map"
@@ -41,12 +41,8 @@ fn resource_workbench_keeps_full_width_when_switching_pages() {
                 harness.step();
                 let rect = harness.state().content;
                 let outer = harness.state().outer;
-                let margin = if show_map { 0. } else { 16. };
-                assert!((rect.left() - outer.left() - margin).abs() < 1., "{rect:?}");
-                assert!(
-                    (rect.width() - (outer.width() - 2. * margin)).abs() < 1.,
-                    "{rect:?}"
-                );
+                assert!((rect.min - outer.min).length() < 1., "{rect:?}");
+                assert!((rect.max - outer.max).length() < 1., "{rect:?}");
                 harness.get_by_label(if show_map {
                     "Map"
                 } else {
