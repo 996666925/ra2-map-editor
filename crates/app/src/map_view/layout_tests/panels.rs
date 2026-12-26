@@ -1,6 +1,101 @@
 use super::*;
 
 #[test]
+fn inspector_pages_keep_the_selection_and_fit_the_narrow_dock() {
+    use crate::i18n::{self, Language, tr};
+    use egui::accesskit::Role;
+    for language in [Language::Chinese, Language::English] {
+        let _language = i18n::enter(language);
+        let (mut view, root) = view();
+        let scene = terrain_scene();
+        view.editor.attach(&scene);
+        let id = view
+            .editor
+            .document_mut_for_test()
+            .unwrap()
+            .add_record("Units", [20, 20], "Americans", "HTNK")
+            .unwrap();
+        view.editor.commit(&scene, "place");
+        view.scene = Some(scene);
+        let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
+        let mut h = egui_kittest::Harness::<MapView>::builder()
+            .with_context_setup(setup)
+            .with_accessibility_check(false)
+            .with_size([218., 630.])
+            .build_ui_state(|ui, view| view.inspector(ui), view);
+        h.run();
+        h.get_by_role_and_label(Role::CheckBox, tr!(map.map_boundaries));
+        h.state_mut().editor.select(Some(id));
+        h.run();
+        let tab = h.get_by_label(tr!(map.selection)).rect();
+        for (role, label) in [
+            (Role::TextInput, tr!(editing.object_type_id)),
+            (Role::TextInput, tr!(editing.house_id)),
+            (Role::ComboBox, tr!(common.house)),
+            (Role::ComboBox, tr!(editing.starting_owner)),
+            (Role::TextInput, tr!(document.initial_mission)),
+            (Role::TextInput, tr!(document.follow_vehicle_record)),
+        ] {
+            let rect = h.get_by_role_and_label(role, label).rect();
+            assert!(
+                rect.left() >= 0. && rect.right() <= 218.,
+                "{language:?} {label} {rect:?}"
+            );
+        }
+        h.get_by_label(tr!(editing.delete_selection)).scroll_to_me();
+        h.run();
+        assert_eq!(h.get_by_label(tr!(map.selection)).rect(), tab);
+        let delete = h.get_by_label(tr!(editing.delete_selection)).rect();
+        assert!(
+            delete.bottom() <= 630. && delete.right() <= 218.,
+            "{delete:?}"
+        );
+        h.get_by_label(tr!(layout.layers)).click();
+        h.run();
+        h.get_by_role_and_label(Role::CheckBox, tr!(map.map_boundaries));
+        h.get_by_label(tr!(common.map)).click();
+        h.run();
+        h.get_by_label(tr!(map.playable_size));
+        h.get_by_label(tr!(map.selection)).click();
+        h.run();
+        assert_eq!(h.get_by_label(tr!(editing.delete_selection)).rect(), delete);
+        assert_eq!(h.state().editor.selected, Some(id));
+        h.get_by_label(tr!(common.navigator)).click();
+        h.run();
+        h.get_by_role_and_label(Role::ComboBox, tr!(common.house))
+            .scroll_to_me();
+        h.run();
+        h.get_by_role_and_label(Role::ComboBox, tr!(common.house))
+            .click();
+        h.run();
+        h.get_by_label("Neutral").click();
+        h.run();
+        assert_eq!(h.state().editor.records()[&id].fields()[0], "Neutral");
+        let view = h.state_mut();
+        view.editor.history(false, view.scene.as_ref().unwrap());
+        h.run();
+        assert_eq!(h.state().editor.records()[&id].fields()[0], "Americans");
+        h.state_mut().editor.select(None);
+        h.state_mut().editor.tool = crate::editing::Tool::Select;
+        h.state_mut().selected = Some(0);
+        h.run();
+        h.get_by_label(tr!(map.cell_coordinates));
+        assert_eq!(
+            h.state()
+                .editor
+                .document()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
+        drop(h);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
 fn map_loading_progress_follows_language_changes_without_restarting_the_job() {
     use crate::i18n::{self, Language};
     let (mut view, root) = view();

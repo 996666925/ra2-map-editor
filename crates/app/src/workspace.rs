@@ -625,11 +625,7 @@ impl Behavior<Pane> for WorkspaceBehavior<'_> {
                 ui.set_min_size(ui.available_size());
                 match pane {
                     Pane::Tools => self.view.toolbox(ui),
-                    Pane::Inspector => {
-                        egui::ScrollArea::vertical()
-                            .id_salt("inspector-scroll")
-                            .show(ui, |ui| self.view.inspector(ui));
-                    }
+                    Pane::Inspector => self.view.inspector(ui),
                     Pane::Materials => self.view.terrain_materials(ui),
                     Pane::Components => self.view.layout_components(ui),
                     Pane::Properties => {
