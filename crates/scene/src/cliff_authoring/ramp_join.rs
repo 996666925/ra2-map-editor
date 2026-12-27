@@ -3,6 +3,20 @@
 use super::*;
 use ra2_map_document::document::{Target, Value};
 
+mod inner;
+pub(super) use inner::from_piece as inner_from_piece;
+
+pub(super) fn inner_corner(
+    doc: &MapDocument,
+    scene: &MapScene,
+    start: Cell,
+    end: Cell,
+    base: u8,
+) -> Option<Result<PlateauPlan>> {
+    let shape = inner::pick(doc, scene, start, end, base)?;
+    Some(finish(doc, scene, shape, base, start).and_then(|p| finish_shore(doc, scene, p)))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Shape {
     Straight {
@@ -15,6 +29,11 @@ pub(super) enum Shape {
         outward: [i32; 2],
         extra: [i32; 2],
     },
+    Inner {
+        center: Cell,
+        outward: [i32; 2],
+        extra: [i32; 2],
+    },
 }
 impl Shape {
     fn outward(self) -> [i32; 2] {
@@ -22,11 +41,16 @@ impl Shape {
             Self::Straight { direction, .. } => {
                 [[0, 1], [1, 0], [0, -1], [-1, 0]][usize::from(direction)]
             }
-            Self::Corner { outward, .. } => outward,
+            Self::Corner { outward, .. } | Self::Inner { outward, .. } => outward,
         }
     }
 
-    fn geometry(self, doc: &MapDocument, scene: &MapScene, base: u8) -> Result<PlateauPlan> {
+    pub(super) fn geometry(
+        self,
+        doc: &MapDocument,
+        scene: &MapScene,
+        base: u8,
+    ) -> Result<PlateauPlan> {
         match self {
             Self::Straight {
                 origin,
@@ -38,9 +62,14 @@ impl Shape {
                 outward,
                 extra,
             } => corner_geometry(doc, scene, center, outward, extra, base),
+            Self::Inner {
+                center,
+                outward,
+                extra,
+            } => inner::geometry(doc, scene, center, outward, extra, base),
         }
     }
-    fn union(self, other: Self) -> Option<Self> {
+    pub(super) fn union(self, other: Self) -> Option<Self> {
         match (self, other) {
             (
                 Self::Straight {
@@ -84,9 +113,32 @@ impl Shape {
                 outward,
                 extra: [a[0].max(b[0]), a[1].max(b[1])],
             }),
-            (Self::Straight { .. }, Self::Corner { .. }) => other.union(self),
+            (
+                Self::Inner {
+                    center,
+                    outward,
+                    extra: a,
+                },
+                Self::Inner {
+                    center: cb,
+                    outward: ob,
+                    extra: b,
+                },
+            ) => (center == cb && outward == ob).then_some(Self::Inner {
+                center,
+                outward,
+                extra: [a[0].max(b[0]), a[1].max(b[1])],
+            }),
+            (Self::Inner { .. }, Self::Corner { .. })
+            | (Self::Corner { .. }, Self::Inner { .. }) => None,
+            (Self::Straight { .. }, _) => other.union(self),
             (
                 Self::Corner {
+                    center,
+                    outward,
+                    mut extra,
+                }
+                | Self::Inner {
                     center,
                     outward,
                     mut extra,
@@ -109,6 +161,19 @@ impl Shape {
                 let line = i32::from(center[normal]) + if outward[normal] < 0 { -3 } else { 0 };
                 if direction != expected || i32::from(origin[normal]) != line {
                     return None;
+                }
+                if matches!(self, Self::Inner { .. }) {
+                    let extent = if outward[axis] > 0 {
+                        i32::from(origin[axis]) + 2 + es - i32::from(center[axis]) - 3
+                    } else {
+                        i32::from(center[axis]) - 6 - i32::from(origin[axis])
+                    };
+                    extra[axis] = extra[axis].max(extent);
+                    return Some(Self::Inner {
+                        center,
+                        outward,
+                        extra,
+                    });
                 }
                 let extent = if outward[axis] > 0 {
                     i32::from(center[axis]) - 3 - i32::from(origin[axis])
@@ -153,6 +218,48 @@ fn end_at(doc: &MapDocument, scene: &MapScene, at: Cell) -> Option<End> {
         base: v.level.checked_sub(s.height)?,
     })
 }
+
+/// Normalize the small companion pieces on north/west ramps to their
+/// principal end. The origin is the corner of the entire 3-by-4 end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct StraightEnd {
+    pub direction: u8,
+    pub origin: Cell,
+    pub base: u8,
+    pub right: bool,
+}
+
+pub(super) fn straight_end(doc: &MapDocument, scene: &MapScene, at: Cell) -> Option<StraightEnd> {
+    let End {
+        index,
+        mut origin,
+        base,
+    } = end_at(doc, scene, at)?;
+    let (direction, right) = match index {
+        0 | 1 => (0, index == 1),
+        2 | 3 => (1, index == 2),
+        4..=6 => {
+            if index == 6 {
+                origin = offset(origin, -1, -2)?;
+            }
+            (2, index != 4)
+        }
+        7..=9 => {
+            if index == 9 {
+                origin = offset(origin, -2, -1)?;
+            }
+            (3, index != 7)
+        }
+        _ => return None,
+    };
+    Some(StraightEnd {
+        direction,
+        origin,
+        base,
+        right,
+    })
+}
+
 fn body_at(doc: &MapDocument, scene: &MapScene, at: Cell) -> Option<(u16, u8)> {
     let ids = scene.palette.tile_ids?;
     if ids.ramp_base < 0 {
@@ -160,7 +267,7 @@ fn body_at(doc: &MapDocument, scene: &MapScene, at: Cell) -> Option<(u16, u8)> {
     }
     let v = value(doc, scene, at);
     let shape = i32::from(tile(scene, v.tile)?) - ids.ramp_base + 1;
-    (v.sub == 0 && (1..=8).contains(&shape)).then_some((shape as u16, v.level))
+    (v.sub == 0 && (1..=12).contains(&shape)).then_some((shape as u16, v.level))
 }
 
 pub(super) fn infer_base(doc: &MapDocument, scene: &MapScene, start: Cell) -> Option<u8> {
@@ -263,6 +370,10 @@ fn recover(
         }
     }
     for (center, slope) in centers {
+        if slope >= 9 {
+            inner::recover(center, slope, &ends, &mut accept);
+            continue;
+        }
         let (outward, xend, yend, xoffset, yoffset) = match slope {
             5 => ([-1, -1], 5, 8, [1, -3], [-3, 1]),
             6 => ([1, -1], 4, 2, [-3, -3], [0, 1]),
@@ -318,7 +429,7 @@ pub(super) fn slope_cells(
             let Some(id) = tile(scene, terrain.tile) else {
                 continue;
             };
-            if ids.ramp_base >= 0 && (ids.ramp_base..ids.ramp_base + 8).contains(&i32::from(id)) {
+            if ids.ramp_base >= 0 && (ids.ramp_base..ids.ramp_base + 12).contains(&i32::from(id)) {
                 cells.insert(at);
             }
         }

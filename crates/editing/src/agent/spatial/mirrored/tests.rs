@@ -144,6 +144,7 @@ fn explicit_symmetry_and_legacy_requests_share_the_same_bounded_contract() {
         json!({"op":"water_polyline","path":[[30,30],[42,30],[42,42]]}),
         json!({"op":"water_outline","path":[[30,30],[42,30],[42,42]]}),
         json!({"op":"ramp","start":[30,30],"end":[42,30],"base":4}),
+        json!({"op":"graded_ramp","start":[30,30],"end":[42,30],"width":3,"end_level":8}),
         json!({"op":"ice","mark_growth":true,"soften_shore":true}),
         json!({"op":"ice_growth","enabled":true}),
         json!({"op":"road","path":[[30,30],[42,30]],"style":"paved"}),
@@ -576,6 +577,54 @@ fn ice_growth_mirrors_the_frozen_selection_and_rejects_an_unmappable_edge_atomic
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
     drop(editor);
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn graded_ramp_publishes_exact_profiles_and_rejects_a_blocked_reflection() {
+    let (_fixture, scene, mut editor, root) = setup();
+    let (start, end) = ([83, 52], [95, 56]);
+    let options = cliff_authoring::RampOptions {
+        width: 4,
+        end_level: Some(8),
+        ..Default::default()
+    };
+    let input = json!({"op":"graded_ramp","start":start,"end":end,"width":4,"end_level":8});
+    let mut expected = editor.document().unwrap().fork();
+    cliff_authoring::graded_ramp(&expected, &scene, start, end, options)
+        .unwrap()
+        .apply(&mut expected)
+        .unwrap();
+    publish_once(
+        &mut editor,
+        &scene,
+        serde_json::from_value(input.clone()).unwrap(),
+        &expected,
+    );
+    let reflected = [56, 95];
+    cliff_authoring::graded_ramp(&expected, &scene, [52, 83], reflected, options)
+        .unwrap()
+        .apply(&mut expected)
+        .unwrap();
+    publish_once(&mut editor, &scene, operation(input), &expected);
+
+    let mut blocked = editor.document().unwrap().fork();
+    blocked
+        .set(Target::Overlay(reflected), Some(Value::Overlay(1, 0)))
+        .unwrap();
+    let before = blocked.snapshot().bytes().unwrap();
+    assert!(
+        graded_ramp(
+            &blocked,
+            &scene,
+            [start, end],
+            options,
+            Some(configuration())
+        )
+        .is_err()
+    );
+    assert_eq!(blocked.snapshot().bytes().unwrap(), before);
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

@@ -401,7 +401,11 @@ impl TerrainCard {
 
 impl Editor {
     pub(super) fn terrain_placement_shortcuts(&mut self, ctx: &egui::Context, scene: &MapScene) {
-        if self.gesture_active() || self.tool != Tool::Terrain || self.session.document.is_none() {
+        if self.gesture_active()
+            || self.tool != Tool::Terrain
+            || self.session.document.is_none()
+            || self.two_point_ramp_selected()
+        {
             return;
         }
         let delta = ctx.input_mut(|i| {

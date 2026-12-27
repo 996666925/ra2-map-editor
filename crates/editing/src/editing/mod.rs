@@ -137,6 +137,7 @@ pub struct Editor {
     cliff_high_left: bool,
     plateau_cut_method: cliff_edit::PlateauCutMethod,
     cliff_cut: cliff_edit::CutOptions,
+    ramp: ra2_map_mcp::contracts::RampConfiguration,
     road_style: ra2_map_scene::road_tools::RoadStyle,
     pub bridge_kind: ra2_map_scene::bridge_tools::BridgeKind,
     bridge_repair_huts: bool,
@@ -313,6 +314,7 @@ impl Editor {
             cliff_high_left: true,
             plateau_cut_method: Default::default(),
             cliff_cut: Default::default(),
+            ramp: Default::default(),
             road_style: Default::default(),
             bridge_kind: Default::default(),
             bridge_repair_huts: false,
@@ -364,6 +366,7 @@ impl Editor {
         self.cliff_repair_base = 0;
         self.plateau_cut_method = Default::default();
         self.cliff_cut = Default::default();
+        self.ramp = Default::default();
         self.session.name = scene.source.name.clone();
         self.session.loaded_source = Some((scene.source.name.clone(), scene.source.shared_bytes()));
         self.session.input = scene.source.input.clone();

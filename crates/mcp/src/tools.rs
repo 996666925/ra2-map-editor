@@ -910,10 +910,49 @@ mod tests {
     }
 
     #[test]
+    fn graded_ramp_accepts_sampled_endpoints_and_bounds_explicit_values() {
+        let validate_ramp = |op| {
+            validate(
+                "terrain_edit",
+                &json!({
+                    "context_id":"c","request_id":"r","mode":"preview","operations":[op]
+                }),
+            )
+        };
+        let ramp = json!({"op":"graded_ramp","start":[50,50],"end":[63,54],"width":1});
+        assert!(validate_ramp(ramp.clone()).is_ok());
+        for (field, value) in [
+            ("width", json!(0)),
+            ("width", json!(51)),
+            ("start_level", json!(-1)),
+            ("end_level", json!(128)),
+            ("base", json!(4)),
+        ] {
+            let mut invalid = ramp.clone();
+            invalid[field] = value;
+            assert!(validate_ramp(invalid).is_err());
+        }
+    }
+
+    #[test]
     fn terrain_preferences_contract_is_complete_and_rejects_invented_fields_and_bounds() {
         let configuration = json!({"road_style":"paved","bridge_kind":"low_wood","bridge_repair_huts":true,"cliff_high_side":"right","cliff_repair_base":123,"cliff_brush_width":17,"shore_brush_width":29,"plateau_cut_method":"two_point","cut_side":"left","cut_height":{"mode":"fixed","level":126}});
         let arguments = |config| json!({"context_id":"c","request_id":"r","operations":[{"op":"terrain_options","configuration":config}]});
         assert!(validate("editor_map_view_edit", &arguments(configuration.clone())).is_ok());
+        let mut two_point = configuration.clone();
+        two_point["ramp"] = json!({"method":"two_point","width":50,"start_level":null,"end_level":127,"steep":true});
+        assert!(validate("editor_map_view_edit", &arguments(two_point.clone())).is_ok());
+        for (field, value) in [
+            ("method", json!("freehand")),
+            ("width", json!(0)),
+            ("width", json!(51)),
+            ("start_level", json!(128)),
+            ("end_level", json!(-1)),
+        ] {
+            let mut invalid = two_point.clone();
+            invalid["ramp"][field] = value;
+            assert!(validate("editor_map_view_edit", &arguments(invalid)).is_err());
+        }
         for (field, value) in [
             ("cliff_repair_base", json!(124)),
             ("cliff_brush_width", json!(0)),

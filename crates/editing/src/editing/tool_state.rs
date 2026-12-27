@@ -37,6 +37,7 @@ impl Editor {
             },
             cliff_repair_base: self.cliff_repair_base,
             cliff_brush_width: self.cliff_brush_width,
+            ramp: self.ramp,
             shore_brush_width: self.shore_brush_width,
             plateau_cut_method: match self.plateau_cut_method {
                 cliff_edit::PlateauCutMethod::Rectangle => c::PlateauCutMethod::Rectangle,
@@ -94,6 +95,14 @@ impl Editor {
             "Repair brush widths must be 1..50"
         );
         ensure!(
+            (1..=50).contains(&configuration.ramp.width)
+                && [configuration.ramp.start_level, configuration.ramp.end_level]
+                    .into_iter()
+                    .flatten()
+                    .all(|level| level <= 127),
+            "Ramp width must be 1..50 and levels must be 0..127"
+        );
+        ensure!(
             !matches!(configuration.cut_height,ra2_map_mcp::contracts::CutHeight::Fixed{level} if level>126),
             "Cut height must be 0..126"
         );
@@ -125,6 +134,7 @@ impl Editor {
         self.cliff_high_left = c.cliff_high_side == a::TerrainSide::Left;
         self.cliff_repair_base = c.cliff_repair_base;
         self.cliff_brush_width = c.cliff_brush_width;
+        self.ramp = c.ramp;
         self.shore_brush_width = c.shore_brush_width;
         self.plateau_cut_method = match c.plateau_cut_method {
             a::PlateauCutMethod::Rectangle => cliff_edit::PlateauCutMethod::Rectangle,

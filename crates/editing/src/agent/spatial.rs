@@ -900,6 +900,18 @@ pub(super) fn terrain_with_path(
             TerrainOperation::Ramp {
                 start, end, base, ..
             } => apply(doc, cliff_authoring::ramp(doc, scene, *start, *end, *base)?)?,
+            TerrainOperation::GradedRamp {
+                start, end, width, start_level, end_level, steep, symmetry,
+            } => {
+                let options = cliff_authoring::RampOptions {
+                    width: *width,
+                    start_level: *start_level,
+                    end_level: *end_level,
+                    steep: *steep,
+                };
+                let plan = mirrored::graded_ramp(doc, scene, [*start, *end], options, *symmetry)?;
+                apply(doc, plan)?;
+            }
             TerrainOperation::Bridge {
                 start,
                 end,

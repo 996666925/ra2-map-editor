@@ -589,6 +589,38 @@ pub struct TerrainConfiguration {
     pub plateau_cut_method: PlateauCutMethod,
     pub cut_side: TerrainSide,
     pub cut_height: CutHeight,
+    #[serde(default)]
+    pub ramp: RampConfiguration,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RampMethod {
+    Cliff,
+    TwoPoint,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RampConfiguration {
+    pub method: RampMethod,
+    #[schemars(range(min = 1, max = 50))]
+    pub width: u16,
+    /// A missing height samples the terrain at that end of the stroke.
+    #[schemars(range(max = 127))]
+    pub start_level: Option<u8>,
+    #[schemars(range(max = 127))]
+    pub end_level: Option<u8>,
+    pub steep: bool,
+}
+impl Default for RampConfiguration {
+    fn default() -> Self {
+        Self {
+            method: RampMethod::Cliff,
+            width: 3,
+            start_level: None,
+            end_level: None,
+            steep: false,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

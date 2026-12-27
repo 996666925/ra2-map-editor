@@ -461,11 +461,28 @@ pub enum TerrainOperation {
     },
     /// Repair broken cliff edges in the current scope using the GUI planner.
     CliffRepair,
+    /// Open or widen a native entrance along an existing cliff.
     Ramp {
         start: [u16; 2],
         end: [u16; 2],
         #[schemars(range(max = 123))]
         base: u8,
+        #[serde(default)]
+        symmetry: Option<crate::contracts::SymmetryConfiguration>,
+    },
+    /// Grade a strip between two landings. Omit either level to sample the
+    /// ground. The shoulders may extend beyond the strip's width.
+    GradedRamp {
+        start: [u16; 2],
+        end: [u16; 2],
+        #[schemars(range(min = 1, max = 50))]
+        width: u16,
+        #[schemars(range(max = 127))]
+        start_level: Option<u8>,
+        #[schemars(range(max = 127))]
+        end_level: Option<u8>,
+        #[serde(default)]
+        steep: bool,
         #[serde(default)]
         symmetry: Option<crate::contracts::SymmetryConfiguration>,
     },

@@ -243,7 +243,7 @@ fn verify(
             size[1],
             image::ColorType::Rgba8,
         )?;
-        if name.starts_with("closed-") {
+        if name.starts_with("closed-") || name.starts_with("graded-") {
             let original = scene.visual.raster(
                 bounds,
                 size,
@@ -266,14 +266,106 @@ fn verify(
         }
     }
     Ok(
-        serde_json::json!({"case":name,"terrain_cells":p.edits.len(),"overlay_cells":p.overlays.len(),"engine_reload":true,"undo_redo":true,"cliff_only_checked":name.starts_with("open-"),"pixel_coverage_checked":png && name.starts_with("closed-"),"joint_pixel_coverage_checked":png && name.starts_with("open-joint-")}),
+        serde_json::json!({"case":name,"terrain_cells":p.edits.len(),"overlay_cells":p.overlays.len(),"engine_reload":true,"undo_redo":true,"cliff_only_checked":name.starts_with("open-"),"pixel_coverage_checked":png && (name.starts_with("closed-") || name.starts_with("graded-")),"joint_pixel_coverage_checked":png && name.starts_with("open-joint-")}),
     )
+}
+fn audit_ramps(
+    install: &mut Install,
+    scene: &MapScene,
+    out: &Path,
+) -> Result<Vec<serde_json::Value>> {
+    let mut cases = Vec::new();
+    let mut doc = document(scene);
+    let mut plateau = cliff_tools::rectangle([50, 50], [94, 94]);
+    plateau.retain(|at| at[0] < 77 || at[1] < 77);
+    cliff_tools::plan(&doc, scene, plateau, 4)?.apply(&mut doc)?;
+    doc.commit("notched plateau");
+    for (name, start, end, width, end_level, steep) in [
+        ("graded-narrow", [63, 89], [63, 101], 1, None, false),
+        ("graded-oblique", [89, 60], [101, 66], 5, None, false),
+        ("graded-wide", [65, 43], [65, 56], 8, None, false),
+        ("graded-reverse", [43, 64], [55, 61], 3, None, false),
+        ("graded-convex", [101, 43], [89, 55], 3, None, false),
+        ("graded-concave", [71, 71], [84, 84], 3, None, false),
+        ("graded-gentle", [57, 64], [70, 68], 3, Some(11), false),
+        ("graded-steep", [62, 61], [68, 67], 2, Some(17), true),
+    ] {
+        let options = cliff_authoring::RampOptions {
+            width,
+            end_level,
+            steep,
+            ..Default::default()
+        };
+        let p =
+            cliff_authoring::graded_ramp(&doc, scene, start, end, options).with_context(|| name)?;
+        cases.push(verify(install, scene, &mut doc, &p, out, name, true)?);
+        doc.undo();
+    }
+    // Each stroke starts from the preceding map on disk, without editor state.
+    for (previous, name, start, end) in [
+        ("graded-narrow", "graded-reopen-widen", [63, 89], [63, 101]),
+        (
+            "graded-reopen-widen",
+            "graded-reopen-extend",
+            [63, 86],
+            [63, 104],
+        ),
+        ("graded-convex", "graded-reopen-convex", [89, 55], [101, 43]),
+        (
+            "graded-concave",
+            "graded-reopen-concave",
+            [84, 84],
+            [71, 71],
+        ),
+    ] {
+        let saved = load_scene_bytes(
+            install,
+            previous,
+            "audit reopen".into(),
+            std::fs::read(out.join(format!("{previous}.map")))?,
+            Instant::now(),
+        )?;
+        let mut reopened = document(&saved);
+        let options = cliff_authoring::RampOptions {
+            width: 7,
+            ..Default::default()
+        };
+        let plan = cliff_authoring::graded_ramp(&reopened, &saved, start, end, options)
+            .with_context(|| name)?;
+        ensure!(
+            plan.edits.iter().any(|(&at, &v)| {
+                ra2_map_scene::terrain_tools::value(&reopened, &saved, at) != v
+            }),
+            "{name}: stroke did not change the existing ramp"
+        );
+        cases.push(verify(
+            install,
+            &saved,
+            &mut reopened,
+            &plan,
+            out,
+            name,
+            true,
+        )?);
+    }
+    let p = cliff_authoring::ramp(&doc, scene, [77, 77], [81, 79], 4)?;
+    cases.push(verify(
+        install,
+        scene,
+        &mut doc,
+        &p,
+        out,
+        "graded-inner",
+        true,
+    )?);
+    Ok(cases)
 }
 fn audit(
     install: &mut Install,
     theater: &str,
     out: &Path,
     height_only: bool,
+    ramp_only: bool,
 ) -> Result<serde_json::Value> {
     std::fs::create_dir_all(out)?;
     let scene = load_scene_bytes(
@@ -303,6 +395,12 @@ fn audit(
             "unsupported cliff theater accepted"
         );
         return Ok(serde_json::json!({"theater":theater,"unsupported_cliffs_rejected":true}));
+    }
+    if !height_only {
+        cases.extend(audit_ramps(install, &scene, out)?);
+        if ramp_only {
+            return Ok(serde_json::json!({"theater":theater, "cases":cases}));
+        }
     }
     let mut standard_templates = 0;
     let mut standard_subtiles = 0;
@@ -1385,14 +1483,16 @@ fn main() -> Result<()> {
         .filter(|s| s != "ALL");
     let scope = args.next();
     ensure!(
-        scope
-            .as_ref()
-            .is_none_or(|s| s == "--height-only" || s == "--polyline-only" || s == "--cut-only"),
+        scope.as_ref().is_none_or(|s| s == "--height-only"
+            || s == "--polyline-only"
+            || s == "--cut-only"
+            || s == "--ramp-only"),
         "unknown audit scope"
     );
     let height_only = scope.as_ref().is_some_and(|s| s == "--height-only");
     let polyline_only = scope.as_ref().is_some_and(|s| s == "--polyline-only");
     let cut_only = scope.as_ref().is_some_and(|s| s == "--cut-only");
+    let ramp_only = scope.as_ref().is_some_and(|s| s == "--ramp-only");
     for (theater, _) in THEATERS {
         if filter.as_ref().is_some_and(|f| f != theater) {
             continue;
@@ -1404,7 +1504,13 @@ fn main() -> Result<()> {
             } else if polyline_only {
                 audit_polyline(&mut install, theater, &out.join(theater))
             } else {
-                audit(&mut install, theater, &out.join(theater), height_only)
+                audit(
+                    &mut install,
+                    theater,
+                    &out.join(theater),
+                    height_only,
+                    ramp_only,
+                )
             })
             .with_context(|| theater.to_owned())?,
         );

@@ -13,6 +13,9 @@ use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 mod cut;
 pub use cut::{CliffCut, CutSide};
 
+mod grade;
+pub use grade::{RampOptions, graded_ramp};
+
 mod repair;
 pub use repair::plan as repair;
 
@@ -1046,6 +1049,9 @@ pub fn ramp(
     {
         return Ok(plan);
     }
+    if let Some(plan) = ramp_join::inner_corner(doc, scene, start, end, base) {
+        return plan;
+    }
     if let Some(corner) = ramp_corner(doc, scene, start, base) {
         return corner_ramp(doc, scene, start, end, base, corner);
     }
@@ -1055,6 +1061,17 @@ pub fn ramp(
 struct RampCorner {
     center: Cell,
     outward: [i32; 2],
+}
+
+fn outer_corner(piece: u16, origin: Cell) -> Option<RampCorner> {
+    let (outward, center) = match piece + 1 {
+        1..=4 => ([-1, 1], offset(origin, 1, 0)?),
+        12..=14 => ([1, 1], offset(origin, -1, -1)?),
+        19..=22 => ([1, -1], offset(origin, 0, 1)?),
+        27..=30 => ([-1, -1], offset(origin, 1, 1)?),
+        _ => return None,
+    };
+    Some(RampCorner { center, outward })
 }
 
 fn ramp_corner(doc: &MapDocument, scene: &MapScene, start: Cell, base: u8) -> Option<RampCorner> {
@@ -1073,14 +1090,9 @@ fn ramp_corner(doc: &MapDocument, scene: &MapScene, start: Cell, base: u8) -> Op
             continue;
         }
         let (piece, _) = crate::coastal_cliffs::piece(scene, id)?;
-        let (outward, center) = match piece + 1 {
-            1..=4 => ([-1, 1], offset(origin, 1, 0)?),
-            12..=14 => ([1, 1], offset(origin, -1, -1)?),
-            19..=22 => ([1, -1], offset(origin, 0, 1)?),
-            27..=30 => ([-1, -1], offset(origin, 1, 1)?),
-            _ => continue,
-        };
-        return Some(RampCorner { center, outward });
+        if let Some(corner) = outer_corner(piece, origin) {
+            return Some(corner);
+        }
     }
     None
 }

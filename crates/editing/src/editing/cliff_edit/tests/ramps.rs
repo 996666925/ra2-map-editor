@@ -1,4 +1,259 @@
 use super::*;
+use ra2_map_mcp::contracts::RampMethod;
+
+#[test]
+fn two_point_ramp_options_switch_and_keep_cliff_height_separate() {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut e, ctx, root) = editor();
+    let scene = scene();
+    e.attach(&scene);
+    e.activate_terrain_mode(TerrainMode::RampEntrance);
+    let mut harness = egui_kittest::Harness::<Editor>::builder()
+        .with_context_setup(|ctx| {
+            ctx.add_font_provider(Arc::new(
+                egui_system_font_provider::SystemFontProvider::new(),
+            ));
+        })
+        .with_accessibility_check(false)
+        .with_size([300., 500.])
+        .build_ui_state(|ui, e| e.plateau_options(ui, &scene), e);
+    harness.run();
+    assert!(harness.query_by_label("指定低地基准高度").is_some());
+    harness.get_by_label("两点坡面").click();
+    harness.run();
+    assert!(harness.query_by_label("指定低地基准高度").is_none());
+    assert_eq!(harness.state().ramp.method, RampMethod::TwoPoint);
+    assert_eq!(harness.state().ramp.start_level, None);
+    assert_eq!(harness.state().ramp.end_level, None);
+    harness.get_by_label("指定终点高度").click();
+    harness.run();
+    harness.get_by_label("允许陡坡").click();
+    harness.run();
+    let config = harness.state().terrain_configuration();
+    assert_eq!(config.ramp.width, 3);
+    assert_eq!(config.ramp.end_level, Some(8));
+    assert!(config.ramp.steep);
+    let e = harness.state_mut();
+    e.template_level = Some(123);
+    polyline_key(e, &ctx, &scene, egui::Key::PageDown);
+    assert_eq!(e.template_level, Some(123));
+    harness.get_by_label("沿崖开口").click();
+    harness.run();
+    assert!(harness.query_by_label("指定低地基准高度").is_some());
+    assert!(harness.query_by_label("指定终点高度").is_none());
+    assert_eq!(harness.state().ramp.method, RampMethod::Cliff);
+    harness.state_mut().publish_terrain_configuration(&config);
+    assert_eq!(harness.state().terrain_configuration(), config);
+    drop(harness);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn two_point_ramp_uses_the_drag_preview_for_cancel_commit_and_undo() {
+    let (mut e, ctx, root) = editor();
+    let scene = scene();
+    e.attach(&scene);
+    e.activate_terrain_mode(TerrainMode::RampEntrance);
+    e.template_level = Some(123);
+    e.ramp.method = RampMethod::TwoPoint;
+    e.ramp.end_level = Some(7);
+    let before = e.document().unwrap().snapshot().bytes().unwrap();
+    let (start, end) = ([30, 33], [45, 39]);
+    let camera = crate::camera::MapCamera {
+        center: scene.bounds.center(),
+        zoom: 0.75,
+    };
+    for flat in [false, true] {
+        e.flat_view = flat;
+        e.pointer(&scene, Some(start), true, true, false, None);
+        e.pointer(&scene, Some(end), false, true, false, None);
+        let first = e.plateau_preview_plan(&scene, end).unwrap();
+        assert_eq!(first.base, 4);
+        assert!(Arc::ptr_eq(
+            &first,
+            &e.cut_terrain_preview(&scene, Some(end)).unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &first,
+            &e.plateau_preview_plan(&scene, end).unwrap()
+        ));
+        e.brush_modifiers(egui::Modifiers::SHIFT);
+        e.pointer(&scene, Some(end), false, true, false, None);
+        let steep = e.plateau_preview_plan(&scene, end).unwrap();
+        assert!(!Arc::ptr_eq(&first, &steep));
+        let frame = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+            e.terrain_preview(ui.painter(), &scene, ui.max_rect(), &camera, Some(end));
+        });
+        assert!(frame.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.text().contains("坡面 4 → 7 层 · 宽 3 格 · 陡坡")
+        )));
+        assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), before);
+        e.brush_modifiers(egui::Modifiers::NONE);
+        e.pointer(&scene, Some(end), false, true, false, None);
+        assert_eq!(
+            e.plateau_preview_plan(&scene, end).unwrap().edits,
+            first.edits
+        );
+        if flat {
+            e.pointer(&scene, Some(end), false, false, true, None);
+            assert!(!e.gesture_active(), "{}", e.status);
+            for (&at, &v) in &first.edits {
+                assert_eq!(e.document().unwrap().terrain(at), Some(v));
+            }
+            assert_eq!(
+                e.cut_terrain_preview(&scene, None).unwrap().edits,
+                first.edits
+            );
+            e.history(false, &scene);
+            assert!(e.cut_terrain_preview(&scene, None).is_none());
+        } else {
+            assert!(e.cancel_active(&scene));
+        }
+        assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), before);
+    }
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn two_point_ramp_continues_before_scene_refresh_and_undoes_each_stroke() {
+    let (mut e, _, root) = editor();
+    let scene = scene();
+    e.attach(&scene);
+    e.activate_terrain_mode(TerrainMode::RampEntrance);
+    e.ramp.method = RampMethod::TwoPoint;
+    e.ramp.end_level = Some(7);
+    let snapshot = |e: &Editor| e.document().unwrap().snapshot().bytes().unwrap();
+    let before = snapshot(&e);
+    let (start, joint, end) = ([30, 35], [41, 35], [52, 35]);
+    e.pointer(&scene, Some(start), true, true, false, None);
+    e.pointer(&scene, Some(joint), false, false, true, None);
+    let first = e.cut_terrain_preview(&scene, None).unwrap();
+    let after_first = snapshot(&e);
+    assert_ne!(before, after_first);
+    e.ramp.end_level = Some(9);
+    for cancel in [true, false] {
+        e.pointer(&scene, Some(joint), true, true, false, None);
+        assert!(Arc::ptr_eq(
+            &first,
+            &e.cut_terrain_preview(&scene, Some(joint)).unwrap()
+        ));
+        e.pointer(&scene, Some(end), false, true, false, None);
+        let next = e.plateau_preview_plan(&scene, end).unwrap();
+        assert_eq!(next.base, 7);
+        let combined = e.cut_terrain_preview(&scene, Some(end)).unwrap();
+        let mut expected = first.edits.clone();
+        expected.extend(&next.edits);
+        assert!(expected.len() > next.edits.len());
+        assert_eq!(combined.edits, expected);
+        assert_eq!(snapshot(&e), after_first);
+        if cancel {
+            assert!(e.cancel_active(&scene));
+            assert!(Arc::ptr_eq(
+                &first,
+                &e.cut_terrain_preview(&scene, None).unwrap()
+            ));
+        } else {
+            e.pointer(&scene, Some(end), false, false, true, None);
+            assert!(Arc::ptr_eq(
+                &combined,
+                &e.cut_terrain_preview(&scene, None).unwrap()
+            ));
+            for (&at, &v) in &combined.edits {
+                assert_eq!(e.document().unwrap().terrain(at), Some(v));
+            }
+        }
+    }
+    let after_both = snapshot(&e);
+    assert_ne!(after_both, after_first);
+    e.history(false, &scene);
+    assert_eq!(snapshot(&e), after_first);
+    assert!(e.cut_terrain_preview(&scene, None).is_none());
+    e.history(false, &scene);
+    assert_eq!(snapshot(&e), before);
+    e.history(true, &scene);
+    e.history(true, &scene);
+    assert_eq!(snapshot(&e), after_both);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn two_point_ramp_mirrors_endpoints_and_rejects_an_obstructed_reflection() {
+    let (mut e, _, root) = editor();
+    let scene = scene();
+    e.attach(&scene);
+    e.activate_terrain_mode(TerrainMode::RampEntrance);
+    e.symmetry = SymmetryMode::Vertical;
+    e.ramp.method = RampMethod::TwoPoint;
+    e.ramp.end_level = Some(6);
+    let (start, end) = ([26, 46], [36, 46]);
+    let reflected = [46, 36];
+    let before = e.document().unwrap().snapshot().bytes().unwrap();
+    e.pointer(&scene, Some(start), true, true, false, None);
+    let plan = e.plateau_preview_plan(&scene, end).unwrap();
+    assert!(plan.edits.contains_key(&end) && plan.edits.contains_key(&reflected));
+    e.pointer(&scene, Some(end), false, false, true, None);
+    for (&at, &v) in &plan.edits {
+        assert_eq!(e.document().unwrap().terrain(at), Some(v));
+    }
+    e.history(false, &scene);
+    assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), before);
+    let doc = e.session.document.as_mut().unwrap();
+    doc.set(Target::Overlay(reflected), Some(Value::Overlay(1, 0)))
+        .unwrap();
+    doc.commit("obstruction");
+    let blocked = doc.snapshot().bytes().unwrap();
+    e.pointer(&scene, Some(start), true, true, false, None);
+    assert!(e.plateau_preview_plan(&scene, end).is_err());
+    e.pointer(&scene, Some(end), false, false, true, None);
+    assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), blocked);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cliff_ramp_previews_both_fitted_entrances_and_aborts_if_one_is_blocked() {
+    let (mut e, _, root) = editor();
+    let scene = scene();
+    e.attach(&scene);
+    let doc = e.session.document.as_mut().unwrap();
+    cliff_tools::plan(doc, &scene, cliff_tools::rectangle([25, 25], [45, 45]), 4)
+        .unwrap()
+        .apply(doc)
+        .unwrap();
+    doc.commit("plateau");
+    let before = doc.snapshot().bytes().unwrap();
+    let (start, end) = ([35, 45], [37, 45]);
+    let reflected = [45, 35];
+    let mut expected = cliff_authoring::ramp(doc, &scene, start, end, 4).unwrap();
+    let other = cliff_authoring::ramp(doc, &scene, reflected, [45, 37], 4).unwrap();
+    expected.edits.extend(other.edits);
+    e.activate_terrain_mode(TerrainMode::RampEntrance);
+    e.symmetry = SymmetryMode::Vertical;
+    e.pointer(&scene, Some(start), true, true, false, None);
+    e.pointer(&scene, Some(end), false, true, false, None);
+    let preview = e.cut_terrain_preview(&scene, Some(end)).unwrap();
+    assert_eq!(preview.edits, expected.edits);
+    assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), before);
+    e.pointer(&scene, Some(end), false, false, true, None);
+    for (&at, &v) in &expected.edits {
+        assert_eq!(e.document().unwrap().terrain(at), Some(v));
+    }
+    e.history(false, &scene);
+    let doc = e.session.document.as_mut().unwrap();
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    doc.set(Target::Overlay(reflected), Some(Value::Overlay(1, 0)))
+        .unwrap();
+    doc.commit("obstruction");
+    let blocked = doc.snapshot().bytes().unwrap();
+    e.pointer(&scene, Some(start), true, true, false, None);
+    assert!(e.plateau_preview_plan(&scene, end).is_err());
+    e.pointer(&scene, Some(end), false, false, true, None);
+    assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), blocked);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
 
 #[test]
 fn manual_ramps_preview_and_stamp_from_the_lowest_subtile_on_level_zero() {

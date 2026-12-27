@@ -40,6 +40,26 @@ fn mapped_cell(
         .context("Terrain input cannot map completely across the explicit symmetry axis")
 }
 
+pub(super) fn graded_ramp(
+    doc: &MapDocument,
+    scene: &MapScene,
+    endpoints: [Cell; 2],
+    options: cliff_authoring::RampOptions,
+    configuration: Option<SymmetryConfiguration>,
+) -> Result<PlateauPlan> {
+    let (mode, offset) = if let Some(config) = configuration {
+        Editor::validate_symmetry_configuration(scene, config)?;
+        axes(config)
+    } else {
+        (SymmetryMode::Off, 0)
+    };
+    let mirror = |at| mapped_cell(doc, scene, at, mode, offset);
+    let mirror = (mode != SymmetryMode::Off).then_some(&mirror as &dyn Fn(Cell) -> Result<Cell>);
+    Editor::fit_ramp(endpoints, mirror, |start, end| {
+        cliff_authoring::graded_ramp(doc, scene, start, end, options)
+    })
+}
+
 fn expanded_cells(
     doc: &MapDocument,
     scene: &MapScene,

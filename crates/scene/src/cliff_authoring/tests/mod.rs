@@ -62,6 +62,8 @@ fn complete(doc: &MapDocument, scene: &MapScene, p: &PlateauPlan) {
 
 mod closed_polylines;
 mod cutting;
+mod grade;
+mod inner_corner;
 mod open_polylines;
 mod plateaus;
 mod ramp_joins;
