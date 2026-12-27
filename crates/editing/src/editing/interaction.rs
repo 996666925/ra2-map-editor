@@ -196,6 +196,9 @@ impl Editor {
 
     /// Cancel just the in-progress transaction; never pop committed history.
     pub fn cancel_active(&mut self, scene: &MapScene) -> bool {
+        if self.sketch.drawing() {
+            return self.sketch.cancel();
+        }
         if self.gesture_active() {
             self.gesture.cancel();
             if let Some(doc) = &mut self.session.document {
@@ -215,6 +218,10 @@ impl Editor {
     }
 
     pub fn cancel_operation(&mut self, scene: &MapScene) {
+        if self.sketch.active {
+            self.sketch.cancel();
+            return;
+        }
         if self.cancel_active(scene) {
             return;
         }

@@ -1873,7 +1873,10 @@ fn inspection_footprint(scene: &MapScene, record: &Record) -> (Vec<Cell>, Option
 
 /// Explain the same local mission cells guarded by PreserveMission. Included
 /// records have separate read-only identity; AllowMission cannot make them writable.
-fn inspection_protection(document: &MapDocument, scene: &MapScene) -> BTreeMap<Cell, Vec<Json>> {
+pub(crate) fn inspection_protection(
+    document: &MapDocument,
+    scene: &MapScene,
+) -> BTreeMap<Cell, Vec<Json>> {
     use ra2_map_document::{mission, startup_owner};
     let mut protected = BTreeMap::<Cell, Vec<Json>>::new();
     for (_, key, value) in document.ini_entries("CellTags") {

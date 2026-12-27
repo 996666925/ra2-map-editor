@@ -163,6 +163,7 @@ impl MapView {
     pub(crate) fn finish_save(&mut self, ctx: &egui::Context) {
         let requested = self.editor.take_save_request();
         if self.workbench.management.open
+            || self.editor.sketch.customizing()
             || self.pending.is_some()
             || self.loading
             || self.editor.structural_refresh_pending()
@@ -178,6 +179,10 @@ impl MapView {
         let Some(as_new) = requested.or_else(|| crate::form_edit::take_save_shortcut(ctx)) else {
             return;
         };
+        if self.editor.sketch.active && requested.is_none() && !self.editing_blocked() {
+            self.editor.save_sketch(as_new);
+            return;
+        }
         let Some(scene) = &self.scene else { return };
         self.workbench
             .map_settings
@@ -198,6 +203,7 @@ impl MapView {
     }
     pub(super) fn editing_blocked_except_mission(&self) -> bool {
         self.resource_committing
+            || self.editor.sketch.customizing()
             || self.workbench.management.open
             || self.pending.is_some()
             || self.workbench.new_map
@@ -247,7 +253,13 @@ impl MapView {
                 self.show_new_map();
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
-                self.pick_map(directory);
+                if self.editor.sketch.active {
+                    if !self.editor.gesture_active() {
+                        self.editor.open_sketch_file();
+                    }
+                } else {
+                    self.pick_map(directory);
+                }
             }
             if self.editor.document().is_some()
                 && !self.editor.gesture_active()
@@ -471,6 +483,13 @@ impl MapView {
 
     pub fn action_bar(&mut self, ui: &mut egui::Ui, directory: &str) {
         theme::toolbar_style(ui);
+        if self.editor.sketch.active && self.scene.is_some() {
+            if self.pending.is_none() {
+                self.editor.sketch.palette_dialog(ui.ctx());
+            }
+            ui.add_enabled_ui(!self.editing_blocked(), |ui| self.editor.sketch_actions(ui));
+            return;
+        }
         let toolbar_button_height = 26.;
         ui.spacing_mut().interact_size.y = toolbar_button_height;
         ui.horizontal(|ui| {
@@ -582,6 +601,14 @@ impl MapView {
         if self.editing_blocked() {
             ui.disable();
         }
+        if self.editor.sketch.active
+            && let Some(scene) = &self.scene
+        {
+            egui::ScrollArea::vertical()
+                .id_salt("sketch-palette")
+                .show(ui, |ui| self.editor.sketch_palette(ui, scene));
+            return;
+        }
         egui::ScrollArea::vertical()
             .id_salt((
                 "tool-workspace-scroll",
@@ -592,6 +619,7 @@ impl MapView {
     }
     pub(crate) fn terrain_materials_available(&self) -> bool {
         self.scene.is_some()
+            && !self.editor.sketch.active
             && self.editor.terrain_library_active()
             && !self.workbench.management.open
     }
@@ -698,6 +726,22 @@ impl MapView {
     }
     pub fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().interact_size.y = 20.;
+        if self.editor.sketch.active {
+            let cell = self
+                .hover
+                .and_then(|i| self.scene.as_ref()?.cells.get(i))
+                .map(|c| [c.rx, c.ry]);
+            let terrain = cell.and_then(|at| {
+                let scene = self.scene.as_ref()?;
+                let v = ra2_map_scene::terrain_tools::value(self.editor.document()?, scene, at);
+                Some((
+                    v.level,
+                    ra2_map_scene::flatten_tools::source_slope(scene, v),
+                ))
+            });
+            self.editor.sketch.status(ui, cell, terrain);
+            return;
+        }
         ui.horizontal(|ui| {
             let (color, text) = if self.loading {
                 (theme::ACCENT, self.stage_label())
@@ -1191,7 +1235,7 @@ impl MapView {
                             && self.workbench.mission.allow_leave()
                             && self.editor.check_property_draft()
                     }) {
-                        if self.editor.dirty() || self.editor.saving {
+                        if self.has_unsaved_work() {
                             self.pending = Some(Leave::Restore(path));
                             self.leave_after_save = false;
                         } else {

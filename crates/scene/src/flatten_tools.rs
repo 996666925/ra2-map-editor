@@ -177,9 +177,13 @@ pub fn window_with_force(
     Ok(cells)
 }
 
-// The stock slope patterns in the game's NW/NE/SE/SW corner order. FA2's
-// GetRampType also permits the duplicated saddle tiles at offsets 18 and 19.
-pub(crate) const RAMPS: [[u8; 4]; 21] = [
+mod regions;
+mod terraces;
+pub use regions::{RegionCell, region_surface, source_slope};
+pub use terraces::{is_cliff, sketch_surface};
+
+/// Stock slopes in NW/NE/SE/SW corner order, including duplicate saddles.
+pub const RAMPS: [[u8; 4]; 21] = [
     [0, 0, 0, 0],
     [0, 1, 1, 0],
     [0, 0, 1, 1],

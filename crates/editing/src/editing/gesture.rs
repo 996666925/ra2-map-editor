@@ -141,7 +141,7 @@ impl Editor {
 
     /// Includes multi-click drafts that remain active between pointer releases.
     pub fn gesture_active(&self) -> bool {
-        self.gesture.kind().is_some()
+        self.sketch.drawing() || self.gesture.kind().is_some()
     }
 
     /// Preview or completed-stroke cells; nonempty feedback does not imply an active gesture.
@@ -241,6 +241,10 @@ impl Editor {
         marker: Option<u64>,
     ) {
         if self.session.document.is_none() {
+            return;
+        }
+        if self.sketch.active {
+            self.sketch_pointer(at, press, down, release);
             return;
         }
         let active = self.gesture.kind();

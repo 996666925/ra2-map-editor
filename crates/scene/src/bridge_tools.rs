@@ -190,7 +190,20 @@ fn stamped_deck_level(
     Some(anchor_deck([x, y]))
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum BridgeKind {
     #[default]
     HighConcrete,
@@ -1059,7 +1072,7 @@ fn validate_mirrored_span(a: Cell, b: Cell, ma: Cell, mb: Cell) -> Result<()> {
     Ok(())
 }
 
-fn plan_with_footprint(
+pub fn plan_with_footprint(
     doc: &MapDocument,
     scene: &MapScene,
     a: Cell,

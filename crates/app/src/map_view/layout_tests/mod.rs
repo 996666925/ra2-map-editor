@@ -158,6 +158,7 @@ mod panels;
 mod polylines;
 mod repair;
 mod resource_refresh;
+mod sketch;
 mod terrain;
 
 mod asset_library;

@@ -21,6 +21,7 @@ struct Baseline {
     input: Option<ra2_map_document::source::MapInput>,
     resources: Option<String>,
     dirty: bool,
+    unsaved_sketch: Option<String>,
     directory: PathBuf,
 }
 impl Baseline {
@@ -31,7 +32,11 @@ impl Baseline {
             target: view.editor.target().cloned(),
             input: view.editor.source_input().cloned(),
             resources: view.scene.as_ref().map(|s| s.revision.id()),
-            dirty: view.editor.dirty(),
+            dirty: view.editor.dirty() || view.editor.sketch.dirty(),
+            unsaved_sketch: view
+                .editor
+                .sketch_id()
+                .filter(|_| view.editor.sketch.dirty()),
             directory: view.directory.clone(),
         }
     }
@@ -438,7 +443,7 @@ impl Documents {
         );
         ensure!(
             !baseline.dirty || matches!(request.dirty_policy, DirtyPolicy::Discard),
-            "Current map has unsaved changes; save it or explicitly choose dirty_policy=discard"
+            "Current map or sketch has unsaved changes; save it or explicitly choose dirty_policy=discard"
         );
         ensure!(
             self.plans
@@ -697,8 +702,10 @@ impl Documents {
             "Finish the active edit, loading or dialog first"
         );
         ensure!(
-            !view.editor.dirty() || plan.discard_dirty || plan.structure.is_some(),
-            "Current map has unsaved changes"
+            (!view.editor.dirty() && !view.editor.sketch.dirty())
+                || plan.discard_dirty
+                || plan.structure.is_some(),
+            "Current map or sketch has unsaved changes"
         );
         Ok(())
     }
@@ -1352,6 +1359,35 @@ mod tests {
     }
     pub(super) fn blank(directory: &Path, title: &str) -> Value {
         json!({"op":"new_blank","directory":directory,"options":{"title":title,"theater":"TEMPERATE","width":20,"height":20,"level":0,"players":2}})
+    }
+    #[test]
+    fn sketch_prevents_unintended_agent_document_replacement() {
+        let (mut view, root) = super::super::super::test_support::view();
+        let mut documents = Documents::default();
+        let ctx = egui::Context::default();
+        let old = request(&mut documents, &view, json!({"op":"close"}), "preview");
+        view.editor.sketch.active = true;
+        view.editor.sketch_pointer(Some([2, 2]), true, true, false);
+        view.editor.sketch_pointer(Some([2, 2]), false, false, true);
+        assert!(view.editor.sketch.dirty() && !view.editor.dirty());
+        assert!(
+            documents
+                .prepare(&old, &view, &ctx)
+                .unwrap_err()
+                .to_string()
+                .contains("changed")
+        );
+        let mut close = request(&mut documents, &view, json!({"op":"close"}), "preview");
+        close.arguments["dirty_policy"] = json!("reject");
+        assert!(
+            documents
+                .prepare(&close, &view, &ctx)
+                .unwrap_err()
+                .to_string()
+                .contains("unsaved")
+        );
+        drop(view);
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn cancelled_validation_finishes_original_apply_receipt_and_never_publishes() {

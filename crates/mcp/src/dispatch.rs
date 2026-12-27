@@ -27,6 +27,21 @@ pub fn dispatch<C: RpcClient>(
         "get_editor_state" => handle_editor_state(rpc, &args),
         "query_map" => handle_query_map(session, rpc, &args),
         "render_map" => handle_render_map(session, rpc, &args),
+        "edit_terrain" if args["op"] == "apply_sketch" => {
+            let mut request = args;
+            let id = identity("req");
+            request["request_id"] = json!(id);
+            if let Err(error) = crate::tools::validate("editor_apply_sketch", &request) {
+                error
+            } else {
+                let result = rpc.call("editor_apply_sketch", request);
+                if result["status"] == "preparing" {
+                    poll_job(rpc, &id)
+                } else {
+                    result
+                }
+            }
+        }
         "edit_terrain" => handle_domain_edit(session, rpc, "terrain_edit", "expand", &args),
         "edit_objects" => handle_domain_edit(session, rpc, "objects_edit", "strict", &args),
         "edit_region" => handle_domain_edit(session, rpc, "region_edit", "expand", &args),
@@ -189,6 +204,7 @@ fn handle_editor_state<C: RpcClient>(rpc: &mut C, args: &Value) -> Value {
         "map": state["map"],
         "document": state["document"],
         "busy": state["busy"],
+        "sketch": state["sketch"],
         "last_error": state["last_error"],
     });
     if let Some(doc) = state.get("document").and_then(Value::as_object) {
@@ -211,6 +227,12 @@ fn handle_query_map<C: RpcClient>(session: &Mutex<Session>, rpc: &mut C, args: &
     let Some(kind) = args["kind"].as_str() else {
         return failure("invalid_arguments", "Missing required field `kind`");
     };
+    if kind == "sketch" {
+        if let Err(error) = crate::tools::validate("editor_sketch", args) {
+            return error;
+        }
+        return rpc.call("editor_sketch", args.clone());
+    }
     let preview = match lookup_preview(session, args["preview_id"].as_str()) {
         Ok(p) => p,
         Err(e) => return e,

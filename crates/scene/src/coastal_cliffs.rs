@@ -45,7 +45,13 @@ pub(crate) fn legacy_ramp_end(scene: &MapScene, outward: [i32; 2]) -> Option<u16
 
 /// WaterCliffs only shares the first 22 orientations with CliffSet. Later
 /// entries are caves/shore joins, not the land set's back faces.
-pub(crate) fn piece(scene: &MapScene, tile: u16) -> Option<(u16, bool)> {
+pub fn piece(scene: &MapScene, tile: u16) -> Option<(u16, bool)> {
+    let tile = scene
+        .palette
+        .sketch_cliffs
+        .get(&tile)
+        .copied()
+        .unwrap_or(tile);
     let ids = scene.palette.tile_ids?;
     if let Some(base) = ids.cliffs.cliff_set
         && let Some(index) = tile.checked_sub(base).filter(|&index| index < 40)
@@ -95,13 +101,24 @@ pub fn supports(scene: &MapScene, index: u16) -> bool {
         })
 }
 pub(crate) fn adapt(doc: &MapDocument, scene: &MapScene, p: &mut PlateauPlan) -> Result<()> {
-    adapt_inner(doc, scene, p, false)
+    adapt_inner(doc, scene, p, false, &|_| None)
 }
+/// The sketch knows its future water levels before custom tiles are registered.
+pub(crate) fn adapt_sketch(
+    doc: &MapDocument,
+    scene: &MapScene,
+    p: &mut PlateauPlan,
+    proposed: &dyn Fn(Cell) -> Option<(u8, bool)>,
+) -> Result<()> {
+    adapt_inner(doc, scene, p, false, proposed)
+}
+
 fn adapt_inner(
     doc: &MapDocument,
     scene: &MapScene,
     p: &mut PlateauPlan,
     strict: bool,
+    proposed: &dyn Fn(Cell) -> Option<(u8, bool)>,
 ) -> Result<()> {
     let ids = scene
         .palette
@@ -130,13 +147,15 @@ fn adapt_inner(
         };
         if let Some(halves) = cliff_variants::narrow_halves(scene, s) {
             let [first, second] = [
-                touches_water(doc, scene, &p.edits, &halves[0]),
-                touches_water(doc, scene, &p.edits, &halves[1]),
+                touches_water(doc, scene, &p.edits, &halves[0], proposed),
+                touches_water(doc, scene, &p.edits, &halves[1], proposed),
             ];
             if first != second {
                 // At a shoreline boundary, converting the wide tile as a
                 // whole would also repaint the half whose foot stays dry.
-                let narrow_index = halves[0].tile - (s.tile - index);
+                let narrow_index = piece(scene, halves[0].tile)
+                    .context("Missing narrow cliff")?
+                    .0;
                 let targets = [first, second].map(|water| target(narrow_index, water));
                 if let [Some(a), Some(b)] = targets {
                     for (mut half, tile) in halves.into_iter().zip([a, b]) {
@@ -163,8 +182,8 @@ fn adapt_inner(
                 continue;
             }
         }
-        let water = touches_water(doc, scene, &p.edits, s);
-        let Some(tile) = target(index, water) else {
+        let water = touches_water(doc, scene, &p.edits, s, proposed);
+        let Some(native) = target(index, water) else {
             ensure!(
                 !strict,
                 tr!(
@@ -174,6 +193,12 @@ fn adapt_inner(
             );
             cliffs.push(s.clone());
             continue;
+        };
+        // A shoreline pass with unchanged water contact preserves local art.
+        let tile = if scene.palette.sketch_cliffs.get(&s.tile) == Some(&native) {
+            s.tile
+        } else {
+            native
         };
         if tile != s.tile {
             p.edits.extend(cliff_authoring::stamp_clipped(
@@ -191,6 +216,7 @@ fn touches_water(
     scene: &MapScene,
     edits: &BTreeMap<Cell, TerrainValue>,
     s: &CliffStamp,
+    proposed: &dyn Fn(Cell) -> Option<(u8, bool)>,
 ) -> bool {
     let template = &scene.palette.templates[&(s.tile, 0)];
     for (sub, meta) in template.cells.iter().enumerate() {
@@ -209,6 +235,9 @@ fn touches_water(
             .chain(crate::terrain_tools::neighbors(at))
             .any(|n| {
                 doc.contains_cell(n) && {
+                    if let Some((level, water)) = proposed(n) {
+                        return level == s.base && water;
+                    }
                     let v = edits
                         .get(&n)
                         .copied()
@@ -296,7 +325,7 @@ pub fn plan(doc: &MapDocument, scene: &MapScene, selection: BTreeSet<Cell>) -> R
         base: 0,
     };
     p.cliffs = stamps;
-    adapt_inner(doc, scene, &mut p, true)?;
+    adapt_inner(doc, scene, &mut p, true, &|_| None)?;
     p.edits.retain(|&at, v| *v != value(doc, scene, at));
     protect(doc, scene, &p.edits)?;
     Ok(p)

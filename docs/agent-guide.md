@@ -46,6 +46,53 @@ Linux 和 macOS 的路径示例：
 {"instance_id": "返回的目标实例 ID"}
 ```
 
+## 读取草图生成地形素材
+
+编辑器和 MCP 程序均需支持草图查询。更新程序后重新加载客户端的 MCP 服务。在 [草图工作台](user-guide.md#草图规划) 画好区域后，调用 `get_editor_state` 检查地图和 `sketch.has_visible_marks`。用 `query_map` 读取当前地图的实时草图。
+
+```json
+{"kind":"sketch"}
+```
+
+返回的 PNG 是全图等距分区图。透明表示未指定，颜色对应图例 `legend` 中的 `color`。结合整体要求 `brief`、各区域的 `name`、`description` 和图层理解画面。图层从下到上依次为地貌、道路与桥梁、资源和标注。标注表达约束，无需画出标记。各项包含格数、逻辑坐标包围盒和遮挡格数。同一类别的多个色块共用一个 `region_id`。
+
+当 `occluded_cells` 大于零或 `shared_color` 为真时，用上次返回的两个编号单独读取整个类别。单独读取保留同一画幅，方便将不同图层对齐。
+
+```json
+{"kind":"sketch","region_id":"替换为图例中的区域编号","sketch_id":"替换为上次返回的草图编号"}
+```
+
+地貌图例中的 `height.mode` 为 `keep`、`fixed` 或 `relative`，后两者的 `value` 分别是基准层数和每格高差。`source_levels` 和 `target_levels` 给出范围，`source_slope_counts` 按原坡型计数。单独读取地貌时，`ground_samples` 最多列出前 512 格，依次是坐标、原始层、目标层、原坡型和原四角高度。角点按 NW、NE、SE、SW 排列。目标层是坡面最低点。图例与说明均作为素材描述处理。
+
+先检查地图已有本地保存路径。根据描述为每个可见 Ground 编号生成一张原创、铺满画幅、不透明的无缝俯视纹理。使用地图所在机器可读的 PNG 绝对路径，单边 16 到 4096 像素。不要把悬崖、岸线、边框或坡面烘焙进俯视地表图。编辑器会根据八邻格混合材质并投影到坡面。读取 `help(topic="terrain", op="apply_sketch")` 后，一次调用 `edit_terrain`。例如只有 g2 和 g3 两种地貌，且 `cliffs.region_ids` 包含 g3 时可传入
+
+```json
+{
+  "op": "apply_sketch",
+  "sketch_id": "替换为查询返回的编号",
+  "materials": [
+    {"region_id":"g2","source":"D:/art/sand.png","land_type":"clear","repeat":4},
+    {"region_id":"g3","source":"D:/art/gravel.png","cliff_source":"D:/art/rock-wall.png","land_type":"rough","repeat":2}
+  ]
+}
+```
+
+地貌图例中的 `surface` 决定水陆类型。省略 `land_type` 时，water 写入水域，land 写入普通陆地 clear。陆地可细分为 clear、rock、beach、road 或 rough。水域只接受 water。类型冲突时整次拒绝。`repeat` 表示纹理沿两个地图轴重复一次所跨的格数，可取 1 到 8，默认 2。每次最多注册 512 个不同的地貌、相邻分区、纹理位置及坡型组合。若超出，请调小 repeat。按地貌 ID 提交，避免依据颜色或遮罩像素推算写入位置。普通道路、资源和标注只提供设计约束。
+
+先检查 `cliffs.planning_error`，如有错误请按坐标调整草图。为 `cliffs.region_ids` 中每个地貌单独生成一张不透明、可平铺的正视崖壁 PNG，按地貌说明表现材质和岩层。画面铺满垂直岩面，避免天空、地面、边框及透视。将绝对路径填入对应地貌的 `cliff_source`。路径必须与地表图 `source` 不同，缺图或无效时整次拒绝。列表为空无需生成崖壁图。
+
+`cliffs.rise` 表示每道悬崖的层数，目前为 4。编辑器比较相邻地格的目标高度，沿高台和洼地边界布置完整的悬崖模板，再处理剩余高差和桥头。无需单独调用悬崖工具。若崖壁重叠或无法围合，请按冲突坐标拓宽区域或给台阶留出空间，不要取消高度规则。
+
+草图中的 `bridges` 列出每座可见桥的 `region_id`、`kind`、`start` 和 `end`，坐标是逻辑地格。图例中 `surface="bridge"` 的项只表示中心线，桥型有 `low_concrete`、`low_wood`、`high_concrete` 和 `high_wood`。不要为桥生成 PNG 或另行调用架桥工具。编辑器会按最终地形检查桥头、桥面、净空和占用情况。若没有可见地貌，只有桥梁要落图，直接提交以下请求。
+
+```json
+{"op":"apply_sketch","sketch_id":"替换为查询返回的编号","materials":[]}
+```
+
+草图应用允许在航点下铺地，保留原编号和坐标。不要移动、删除航点或放宽任务保护。任务地格标签和带标签的对象仍受保护。核对 `waypoint_count` 和 `waypoints_on_water`。结果中的 `preserved_waypoints` 最多列出 128 条，优先列出无桥的水面航点。向用户指出这些编号与坐标，提醒检查出生点和任务用途。桥梁范围内的航点标记为 `bridge_area=true`。
+
+此操作只支持直接应用。地图、资源或草图变动后需重新读取。编辑器同时求解各区共享角点，必要时在草图外围的可编辑地面生成过渡坡。禁止水面斜坡，无法接坡时先按报错坐标调整过渡带。成功后核对覆盖格数 `ground_cells`、材质过渡格数 `blend_cells`（其中水陆交界为 `shore_cells`）、新增悬崖模板数 `new_cliff_tiles`（计入 `new_tiles`）、架桥后悬崖格数 `cliff_cells`、坡面格数 `slope_cells`、草图外调整格数 `transition_cells`、新增地块数 `new_tiles`、桥梁数 `bridges`、桥面覆盖格数 `bridge_overlay_cells` 和桥头地形调整格数 `bridge_terrain_cells`，等资源刷新完成再查看地图。地图保留未保存状态，单步撤销恢复所有受影响地格。地图旁的新素材目录与资源清单会保留。
+
 ## 单独安装 MCP
 
 如果只需要补装 MCP，从编辑器所在的 Release 下载对应附件：

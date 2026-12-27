@@ -22,6 +22,8 @@ pub struct TerrainPalette {
     /// Geometry is decoded on the resource worker, never while dragging a tool.
     pub templates: std::collections::HashMap<(u16, u8), TerrainTemplate>,
     pub tile_ids: Option<vera20k_core::map::rmg::TileIds>,
+    /// Local terrain ID -> native orientation template. Only exact footprint matches.
+    pub sketch_cliffs: std::collections::HashMap<u16, u16>,
     pub morphable: std::collections::HashSet<u16>,
     pub groups: std::collections::HashMap<u16, crate::terrain_library::TerrainGroup>,
     pub previews: std::collections::HashMap<(u16, u8), crate::assets::DecodedImage>,
@@ -101,13 +103,14 @@ impl WoodBridgeRim {
     }
 }
 
+#[derive(PartialEq, Eq)]
 pub struct TerrainTemplate {
     pub width: u16,
     pub height: u16,
     pub cells: Vec<Option<TerrainSubtile>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TerrainSubtile {
     pub height: u8,
     pub slope: u8,
@@ -551,6 +554,28 @@ impl Catalog {
                     palette
                         .framework_previews
                         .insert((tile_id, variant), preview);
+                }
+            }
+        }
+        // Keep generated sets compact: they contain only the orientations used
+        // by this sketch, so their IDs cannot be interpreted as CliffSet offsets.
+        if let Ok(ini) = IniFile::from_bytes(&theater.ini_data) {
+            for (i, bounds) in theater.lookup.bounds().iter().enumerate() {
+                let section = format!("TileSet{i:04}");
+                let sources =
+                    ini.section_or_empty(&section)
+                        .read_string("SketchCliffSources", "", 4096);
+                if sources.is_empty() || sources.split(',').count() != usize::from(bounds.count) {
+                    continue;
+                }
+                for (tile, source) in (bounds.start..).zip(sources.split(',')) {
+                    if let Ok(native) = source.parse::<u16>()
+                        && native < bounds.start
+                        && let Some(shape) = palette.templates.get(&(native, 0))
+                        && palette.templates.get(&(tile, 0)) == Some(shape)
+                    {
+                        palette.sketch_cliffs.insert(tile, native);
+                    }
                 }
             }
         }

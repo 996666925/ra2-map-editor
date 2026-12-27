@@ -122,27 +122,12 @@ impl Overview {
         }
     }
 
-    pub fn draw(&self, painter: &egui::Painter, rect: Rect, camera: &MapCamera) {
+    pub fn draw_base(&self, painter: &egui::Painter, rect: Rect, camera: &MapCamera) {
+        draw_texture(painter, rect, camera, &self.texture, Color32::WHITE);
+    }
+    pub fn draw_grid(&self, painter: &egui::Painter, rect: Rect, camera: &MapCamera) {
         let world = camera.world_rect(rect);
         let project = |p: Pos2| rect.min + (p - world.min) * camera.zoom;
-        let [w, h] = self.texture.resolution().map(|size| size as u16);
-        let mut mesh = egui::Mesh::with_texture(self.texture.id());
-        // The origin is the top tip of cell (0,0), half a texel before
-        // its centre along each of the two axes.
-        for ([x, y], uv) in [
-            ([0, 0], [0., 0.]),
-            ([w, 0], [1., 0.]),
-            ([0, h], [0., 1.]),
-            ([w, h], [1., 1.]),
-        ] {
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos: project(position([x, y]) - egui::vec2(0., 15.)),
-                uv: uv.into(),
-                color: Color32::WHITE,
-            });
-        }
-        mesh.indices.extend([0, 1, 2, 2, 1, 3]);
-        painter.add(egui::Shape::mesh(mesh));
         let margin = world.expand(2. / camera.zoom);
         if camera.zoom >= GRID_ZOOM {
             painter.extend(
@@ -152,6 +137,13 @@ impl Overview {
                     .map(|line| egui::Shape::line_segment(line.map(project), GRID_STROKE)),
             );
         }
+    }
+    pub fn draw(&self, painter: &egui::Painter, rect: Rect, camera: &MapCamera) {
+        let world = camera.world_rect(rect);
+        let project = |p: Pos2| rect.min + (p - world.min) * camera.zoom;
+        self.draw_base(painter, rect, camera);
+        self.draw_grid(painter, rect, camera);
+        let margin = world.expand(2. / camera.zoom);
         painter.extend(
             self.edges
                 .iter()
@@ -171,6 +163,35 @@ impl Overview {
                 }),
         );
     }
+}
+
+pub(crate) fn draw_texture(
+    painter: &egui::Painter,
+    rect: Rect,
+    camera: &MapCamera,
+    texture: &egui::TextureHandle,
+    color: Color32,
+) {
+    let world = camera.world_rect(rect);
+    let project = |p: Pos2| rect.min + (p - world.min) * camera.zoom;
+    let [w, h] = texture.resolution().map(|size| size as u16);
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    // The origin is the top tip of cell (0,0), half a texel before
+    // its centre along each of the two axes.
+    for ([x, y], uv) in [
+        ([0, 0], [0., 0.]),
+        ([w, 0], [1., 0.]),
+        ([0, h], [0., 1.]),
+        ([w, h], [1., 1.]),
+    ] {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: project(position([x, y]) - egui::vec2(0., 15.)),
+            uv: uv.into(),
+            color,
+        });
+    }
+    mesh.indices.extend([0, 1, 2, 2, 1, 3]);
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 #[cfg(test)]

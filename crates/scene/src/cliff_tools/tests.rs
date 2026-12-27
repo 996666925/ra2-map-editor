@@ -310,6 +310,40 @@ fn cliff_variant_pairs_keep_their_style_when_the_start_of_a_straight_run_changes
 }
 
 #[test]
+fn split_sketch_cliff_uses_a_stable_narrow_variant_from_its_own_set() {
+    let (_, mut scene) = setup();
+    let palette = Arc::get_mut(&mut scene.palette).unwrap();
+    let base = palette.tile_ids.unwrap().cliffs.cliff_set.unwrap();
+    let wide = base + 4;
+    let narrow = base + 7;
+    for (tile, native, set) in [
+        (60000, narrow, 900),
+        (60001, wide, 901),
+        (60003, narrow, 901),
+        (60002, narrow, 901),
+    ] {
+        let mut group = palette.groups[&native].clone();
+        group.id = set;
+        palette.groups.insert(tile, group);
+        palette.sketch_cliffs.insert(tile, native);
+        let shape = &palette.templates[&(native, 0)];
+        let copy = ra2_map_assets::catalog::TerrainTemplate {
+            width: shape.width,
+            height: shape.height,
+            cells: shape.cells.clone(),
+        };
+        palette.templates.insert((tile, 0), copy);
+    }
+    let stamp = CliffStamp {
+        tile: 60001,
+        origin: [35, 35],
+        base: 4,
+    };
+    let halves = crate::cliff_variants::narrow_halves(&scene, &stamp).unwrap();
+    assert_eq!(halves.map(|s| s.tile), [60002, 60002]);
+}
+
+#[test]
 fn cliff_variants_skip_an_equal_shape_in_another_tileset() {
     let (doc, mut scene) = setup();
     let region = rectangle([29, 29], [49, 49]);

@@ -99,10 +99,31 @@ pub(crate) fn narrow_halves(scene: &MapScene, stamp: &CliffStamp) -> Option<[Cli
     if water && !coastal_cliffs::supports(scene, narrow - 1) {
         return None;
     }
-    let tile = (stamp.tile - index).checked_add(narrow - 1)?;
-    if !coastal_cliffs::same_tileset(scene, stamp.tile, tile) {
+    let parent = scene
+        .palette
+        .sketch_cliffs
+        .get(&stamp.tile)
+        .copied()
+        .unwrap_or(stamp.tile);
+    let native = (parent - index).checked_add(narrow - 1)?;
+    if !coastal_cliffs::same_tileset(scene, parent, native) {
         return None;
     }
+    let tile = if parent == stamp.tile {
+        native
+    } else {
+        scene
+            .palette
+            .sketch_cliffs
+            .iter()
+            .filter(|&(&id, &source)| {
+                source == native && coastal_cliffs::same_tileset(scene, stamp.tile, id)
+            })
+            // Several foot textures can use one orientation. Keep the choice
+            // stable across palette reloads regardless of hash iteration order.
+            .min_by_key(|&(&id, _)| id)
+            .map_or(native, |(&id, _)| id)
+    };
     let second = offset(stamp.origin, *step)?;
     let wide = scene.palette.templates.get(&(stamp.tile, 0))?;
     let source = scene.palette.templates.get(&(tile, 0))?;
@@ -166,7 +187,9 @@ pub(crate) fn apply(doc: &MapDocument, scene: &MapScene, plan: &mut PlateauPlan)
             continue;
         }
         let mut tile = stamp.tile;
-        if let Some((index, water)) = coastal_cliffs::piece(scene, stamp.tile) {
+        if !scene.palette.sketch_cliffs.contains_key(&stamp.tile)
+            && let Some((index, water)) = coastal_cliffs::piece(scene, stamp.tile)
+        {
             let piece = index + 1;
             let set = stamp.tile - index;
             let mut next = None;

@@ -4812,6 +4812,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "egui_system_font_provider",
+ "image",
  "ra2-map-assets",
  "ra2-map-document",
  "ra2-map-io",

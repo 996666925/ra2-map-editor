@@ -11,6 +11,7 @@ use vera20k_core::{map::cell_index::MAX_CELL_SIDE, rules::overlay_types::NO_OVER
 
 mod heights;
 mod overview;
+pub(crate) use overview::draw_texture;
 
 /// Below this scale neighbouring diamonds no longer fit individual numbers.
 pub const CELL_LABEL_ZOOM: f32 = 0.65;
@@ -96,7 +97,7 @@ pub fn points(at: Cell, rect: Rect, camera: &MapCamera) -> [Pos2; 4] {
     diamond(center, camera.zoom)
 }
 
-fn diamond(center: Pos2, zoom: f32) -> [Pos2; 4] {
+pub(crate) fn diamond(center: Pos2, zoom: f32) -> [Pos2; 4] {
     [[0., -15.], [30., 0.], [0., 15.], [-30., 0.]].map(|[x, y]| center + egui::vec2(x, y) * zoom)
 }
 
@@ -216,6 +217,62 @@ impl FlatView {
     }
     pub fn cell_index(&self, at: Cell) -> Option<usize> {
         self.cells.get(&at).copied()
+    }
+
+    pub fn draw_sketch(
+        &mut self,
+        painter: &egui::Painter,
+        scene: &MapScene,
+        editor: &mut crate::editing::Editor,
+        rect: Rect,
+        camera: &MapCamera,
+        at: Option<Cell>,
+    ) {
+        let Some(doc) = editor.document() else {
+            return;
+        };
+        let key = overview::Key {
+            document: doc.id,
+            edits: doc.edit_revision(),
+            scene: editor.visual_revision(),
+            templates: false,
+        };
+        if self.overview.as_ref().is_none_or(|o| o.key != key) {
+            self.overview = Some(overview::Overview::new(painter.ctx(), scene, doc, key));
+        }
+        let overview = self.overview.as_ref().unwrap();
+        if editor.sketch.terrain {
+            overview.draw_base(painter, rect, camera);
+        } else {
+            painter.rect_filled(
+                egui::Rect::from_min_size(
+                    rect.min + (self.bounds.min - camera.world_rect(rect).min) * camera.zoom,
+                    self.bounds.size() * camera.zoom,
+                ),
+                0.,
+                Color32::from_rgb(42, 59, 70),
+            );
+        }
+        if editor.sketch.heights {
+            let key = (doc.id, doc.edit_revision(), editor.visual_revision());
+            if self
+                .height_labels
+                .as_ref()
+                .is_none_or(|labels| labels.key != key)
+            {
+                self.height_labels = Some(heights::Labels::new(scene, doc, key));
+            }
+        }
+        editor.draw_sketch(painter, rect, camera, self.bounds, at);
+        if editor.sketch.grid {
+            overview.draw_grid(painter, rect, camera);
+        }
+        editor.draw_sketch_slopes(painter, scene, rect, camera);
+        if editor.sketch.heights
+            && let Some(labels) = &self.height_labels
+        {
+            labels.draw_with_sketch(painter, rect, camera, Some(&editor.sketch));
+        }
     }
 
     pub fn draw(

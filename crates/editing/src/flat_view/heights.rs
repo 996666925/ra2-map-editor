@@ -136,6 +136,15 @@ impl Labels {
     }
 
     pub fn draw(&self, painter: &egui::Painter, rect: Rect, camera: &MapCamera) {
+        self.draw_with_sketch(painter, rect, camera, None);
+    }
+    pub(super) fn draw_with_sketch(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        camera: &MapCamera,
+        sketch: Option<&crate::editing::SketchState>,
+    ) {
         let world = camera.world_rect(rect);
         for anchor in &self.anchors {
             if camera.zoom <= anchor.min_zoom {
@@ -151,6 +160,23 @@ impl Labels {
             } else {
                 ((camera.zoom / anchor.min_zoom - 1.) * 6.).min(1.)
             };
+            if let Some(target) = sketch.and_then(|s| s.target_height(anchor.at, anchor.level)) {
+                let valid = (0..=127).contains(&target);
+                badge_text(
+                    painter,
+                    rect,
+                    center,
+                    target.to_string(),
+                    opacity,
+                    if valid {
+                        Color32::LIGHT_GREEN
+                    } else {
+                        Color32::LIGHT_RED
+                    }
+                    .gamma_multiply(opacity),
+                );
+                continue;
+            }
             badge(
                 painter,
                 rect,
@@ -171,11 +197,24 @@ pub(super) fn badge(
     background: f32,
     color: Color32,
 ) {
-    let text = painter.layout_no_wrap(
+    badge_text(
+        painter,
+        rect,
+        center,
         (level as i8).to_string(),
-        egui::FontId::monospace(12.),
-        Color32::PLACEHOLDER,
+        background,
+        color,
     );
+}
+fn badge_text(
+    painter: &egui::Painter,
+    rect: Rect,
+    center: Pos2,
+    label: String,
+    background: f32,
+    color: Color32,
+) {
+    let text = painter.layout_no_wrap(label, egui::FontId::monospace(12.), Color32::PLACEHOLDER);
     let bounds = Rect::from_center_size(center, text.size() + egui::vec2(8., 2.));
     if rect.contains_rect(bounds) {
         painter.rect_filled(

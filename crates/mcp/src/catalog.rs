@@ -71,6 +71,10 @@ pub fn tools() -> Vec<Value> {
     let mut terrain_props =
         edit_common_props("expand", &crate::help::list_ops("terrain").join(", "));
     terrain_props["scope"] = scope_schema();
+    let sketch = crate::tools::sketch_apply_schema();
+    for key in ["sketch_id", "materials"] {
+        terrain_props[key] = sketch["properties"][key].clone();
+    }
 
     let mut object_props =
         edit_common_props("strict", &crate::help::list_ops("objects").join(", "));
@@ -121,13 +125,13 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "query_map",
-            "Read map data or a preview_id. For terrain, start with terrain_catalog to discover current-resource capabilities and material_ref/template_ref, inspect terrain_details, and request terrain_atlas for a numbered PNG. Call help(topic='query', op='<kind>') for kind-specific fields.",
+            "Read map data or a preview_id. For AI terrain art use kind=sketch for the live color mask PNG, region legend with land/water surface, cliffs.region_ids requiring separate vertical wall PNGs, bridge spans and brief. For terrain, start with terrain_catalog to discover current-resource capabilities and material_ref/template_ref, inspect terrain_details, and request terrain_atlas for a numbered PNG. Call help(topic='query', op='<kind>') for kind-specific fields.",
             obj(
                 json!({
                     "kind": {
                         "type": "string",
                         "enum": [
-                            "cells", "terrain_materials", "terrain_templates", "terrain_catalog", "terrain_details", "terrain_atlas", "overlay_types",
+                            "sketch", "cells", "terrain_materials", "terrain_templates", "terrain_catalog", "terrain_details", "terrain_atlas", "overlay_types",
                             "object_types", "object_properties", "objects",
                             "map_settings", "room_options", "production", "base_nodes", "information_fields",
                             "ini_sections", "ini_fields", "ini_entries",
@@ -140,6 +144,8 @@ pub fn tools() -> Vec<Value> {
                         ],
                         "description": "What to query. Use 'cells' to inspect objects and terrain inside `scope`."
                     },
+                    "region_id":{"type":"string","description":"Sketch only. Isolate a returned legend region."},
+                    "sketch_id":{"type":"string","description":"Sketch only. Require the same draft as the previous read."},
                     "scope": scope_schema(),
                     "preview_id": {"type": "string", "description": "Optional preview_id to inspect instead of the live map. Read scope may cover any valid map cells; it defaults to whole_map and is independent of the edit scope."},
                     "offset": {"type": "integer", "minimum": 0, "default": 0},
@@ -169,7 +175,7 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "edit_terrain",
-            "Edit terrain, cliffs, plateaus, ramps, bridges, roads, water, ice, overlays, resources, tunnels, or erase. New enclosed high ground: use `plateau` (scope=interior) or ONE closed `cliff_polyline` (repeat first vertex, high_left=false for CW) — both build edges AND fill interior to base+4. Default mode='apply', scope_policy='expand'. Call help(topic='terrain', op=...) for exact op fields.",
+            "Use apply_sketch alone to place generated materials with blended edges, shorelines, elevations, four-level cliffs with new cliff_source art, ramps and native bridges while retaining waypoint records. Edit terrain, cliffs, plateaus, ramps, bridges, roads, water, ice, overlays, resources, tunnels, or erase. New enclosed high ground: use `plateau` (scope=interior) or ONE closed `cliff_polyline` (repeat first vertex, high_left=false for CW) — both build edges AND fill interior to base+4. Default mode='apply', scope_policy='expand'. Call help(topic='terrain', op=...) for exact op fields.",
             obj(terrain_props, &[]),
             false,
         ),

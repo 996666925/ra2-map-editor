@@ -530,6 +530,24 @@ fn update_sidecar(map: &Path, before: Option<&[u8]>, after: Option<&[u8]>) -> Re
         MapResources::remove(map)
     }
 }
+/// Publish a standalone editor file only if its on-disk contents still match.
+pub fn write_checked_file(path: &Path, bytes: &[u8], expected: Expected) -> Result<Stamp> {
+    let expected = match expected {
+        Expected::Exact(stamp) => stamp,
+        Expected::Capture => Stamp::file(path)?,
+    };
+    let staged = StagedFile::write(path, bytes)?;
+    ensure!(
+        Stamp::file(path)? == expected,
+        tr!(
+            files.file_modified_externally_reload_use_save,
+            path = path.display()
+        )
+    );
+    staged.publish(expected.is_some())?;
+    Ok(Stamp::bytes(bytes))
+}
+
 pub fn replace_map(path: &Path, bytes: &[u8], expected: Option<Stamp>) -> Result<Stamp> {
     ensure!(
         Stamp::file(path)? == expected,

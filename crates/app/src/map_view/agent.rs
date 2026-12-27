@@ -18,6 +18,7 @@ mod mission_library;
 mod playtest;
 mod playtest_runs;
 mod random;
+mod sketch;
 mod terrain_atlas;
 #[cfg(test)]
 mod terrain_path_tests;
@@ -32,6 +33,7 @@ pub(crate) struct AgentUi {
     state: Agent,
     jobs: jobs::Registry,
     worker: Option<(mpsc::SyncSender<Render>, mpsc::Receiver<Rendered>)>,
+    sketch_job: Option<sketch::Job>,
     atlas_worker: Option<terrain_atlas::Worker>,
     error: String,
     last_client: String,
@@ -274,6 +276,7 @@ impl AgentUi {
 impl AgentUi {
     pub(crate) fn poll(&mut self, view: &mut MapView, ctx: &egui::Context) {
         self.start(ctx);
+        self.poll_sketch(view, ctx);
         self.playtest_runs.poll(ctx);
         self.batches.poll(ctx);
         for (call, result) in view.agent_extension_poll(ctx) {
@@ -612,6 +615,35 @@ impl AgentUi {
             let _ = reply.send(result);
             return;
         }
+        if call.tool == "editor_apply_sketch" {
+            let result = self
+                .apply_sketch(&call, view, ctx)
+                .unwrap_or_else(|e| failure("sketch_rejected", format!("{e:#}")));
+            self.record_result(&call, result.clone());
+            let _ = reply.send(result);
+            return;
+        }
+        if call.tool == "editor_sketch" {
+            let result = (|| -> Result<Value> {
+                ra2_map_mcp::tools::validate(&call.tool, &call.arguments)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                ensure!(
+                    !view.loading
+                        && view.pending.is_none()
+                        && !view.editor.structural_refresh_pending(),
+                    "Wait for the current map to finish loading"
+                );
+                let scene = view.scene.as_ref().context("Open an editable map first")?;
+                view.editor.sketch_snapshot(
+                    scene,
+                    call.arguments["region_id"].as_str(),
+                    call.arguments["sketch_id"].as_str(),
+                )
+            })()
+            .unwrap_or_else(|e| failure("sketch_unavailable", format!("{e:#}")));
+            let _ = reply.send(result);
+            return;
+        }
         if call.tool == "editor_get_state" {
             let mut result = json!({
                 "status":if view.loading {"loading"} else if view.scene.is_some() {"ready"} else {"no_document"},
@@ -621,6 +653,9 @@ impl AgentUi {
                 "document":view.editor.document().map(|document|json!({"document_id":document.id.to_string(),"revision":document.edit_revision().to_string(),"dirty":view.editor.dirty(),"target":view.editor.target(),"undo_token":document.history_token(false),"redo_token":document.history_token(true)})),
                 "selection":{"cells":view.editor.agent_selection()},
                 "busy":{"loading":view.loading,"assets":view.sprite_library_pending,"gesture":view.editor.gesture_active(),"refresh":view.editor.refresh||view.editor.structural_refresh_pending(),"dialog":view.editing_blocked(),"saving":view.editor.saving},
+                "sketch":view.scene.as_ref().and_then(|scene|view.editor.sketch_revision(scene)).map(|id|json!({"active":view.editor.sketch.active,
+                    "dirty":view.editor.sketch.dirty(),"has_visible_marks":view.editor.sketch.has_visible_marks(),"sketch_id":id,
+                    "read":{"tool":"query_map","kind":"sketch"}})),
                 "last_error":view.error,
                 "help_tool":"help"
             });
@@ -1241,34 +1276,33 @@ mod tests {
         assert!(!found.is_file());
     }
 
+    struct Rpc<'a> {
+        agent: &'a mut AgentUi,
+        view: &'a mut MapView,
+    }
+    impl ra2_map_mcp::session::RpcClient for Rpc<'_> {
+        fn call(&mut self, tool: &str, arguments: Value) -> Value {
+            let endpoint = self.agent.server.as_ref().unwrap().endpoint.clone();
+            let call = Call {
+                client: "atlas-transport".into(),
+                tool: tool.into(),
+                arguments,
+            };
+            let pending = std::thread::spawn(move || transport::request(&endpoint, call).unwrap());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !pending.is_finished() && Instant::now() < deadline {
+                self.agent.poll(self.view, &egui::Context::default());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(pending.is_finished(), "Terrain RPC timed out: {tool}");
+            pending.join().unwrap()
+        }
+        fn list_sessions(&mut self) -> Value {
+            json!([])
+        }
+    }
     #[test]
-    fn public_terrain_discovery_delivers_atlas_png_through_transport_and_ui_worker() {
-        struct Rpc<'a> {
-            agent: &'a mut AgentUi,
-            view: &'a mut MapView,
-        }
-        impl ra2_map_mcp::session::RpcClient for Rpc<'_> {
-            fn call(&mut self, tool: &str, arguments: Value) -> Value {
-                let endpoint = self.agent.server.as_ref().unwrap().endpoint.clone();
-                let call = Call {
-                    client: "atlas-transport".into(),
-                    tool: tool.into(),
-                    arguments,
-                };
-                let pending =
-                    std::thread::spawn(move || transport::request(&endpoint, call).unwrap());
-                let deadline = Instant::now() + Duration::from_secs(10);
-                while !pending.is_finished() && Instant::now() < deadline {
-                    self.agent.poll(self.view, &egui::Context::default());
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                assert!(pending.is_finished(), "Terrain RPC timed out: {tool}");
-                pending.join().unwrap()
-            }
-            fn list_sessions(&mut self) -> Value {
-                json!([])
-            }
-        }
+    fn public_terrain_discovery_delivers_sketch_and_atlas_png_through_transport_and_ui_worker() {
         let fixture = ra2_map_assets::test_support::Fixture::with_startup_archives();
         let mut install = fixture.install();
         install.catalog =
@@ -1304,6 +1338,37 @@ mod tests {
             agent: &mut agent,
             view: &mut view,
         };
+        rpc.view.editor.sketch.active = true;
+        rpc.view
+            .editor
+            .sketch_pointer(Some([20, 20]), true, true, false);
+        rpc.view
+            .editor
+            .sketch_pointer(Some([23, 20]), false, false, true);
+        let state = ra2_map_mcp::session::call(&session, &mut rpc, "get_editor_state", json!({}));
+        assert_eq!(state["sketch"]["has_visible_marks"], true, "{state}");
+        let sketch = ra2_map_mcp::session::call(
+            &session,
+            &mut rpc,
+            "query_map",
+            json!({"kind":"sketch","sketch_id":state["sketch"]["sketch_id"]}),
+        );
+        assert_eq!(sketch["legend"][0]["layer"], "Ground", "{sketch}");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(sketch["image"]["data"].as_str().unwrap())
+            .unwrap();
+        assert!(image::load_from_memory(&bytes).is_ok());
+        assert!(
+            ra2_map_mcp::session::call(
+                &session,
+                &mut rpc,
+                "query_map",
+                json!({"kind":"sketch","preview_id":"unsupported"})
+            )
+            .get("error")
+            .is_some()
+        );
+        rpc.view.editor.sketch.active = false;
         let catalog = ra2_map_mcp::session::call(
             &session,
             &mut rpc,
@@ -1347,6 +1412,482 @@ mod tests {
             history
         );
         assert_eq!(view.editor.dirty(), dirty);
+    }
+    #[test]
+    fn sketch_apply_through_transport_registers_real_tiles_slopes_and_history() {
+        use ra2_map_assets::{assets::Install, map_resources::MapResources, test_support::Fixture};
+        use ra2_map_scene::{
+            flatten_tools::source_slope, map::load_scene_bytes, terrain_tools::value,
+        };
+        let fixture = Fixture::with_startup_archives();
+        let slopes = Fixture::with_authoring();
+        for entry in std::fs::read_dir(&slopes.0).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_file() {
+                std::fs::copy(&p, fixture.0.join(p.file_name().unwrap())).unwrap();
+            }
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let map = temp.path().join("apply.map");
+        let original = crate::new_map::NewMapOptions {
+            width: 40,
+            height: 40,
+            level: 4,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap();
+        std::fs::write(&map, &original).unwrap();
+        let mut install = Install::open_with_resources(&fixture.0, None, &|| false).unwrap();
+        let scene = load_scene_bytes(
+            &mut install,
+            "apply.map",
+            "test".into(),
+            original.clone(),
+            Instant::now(),
+        )
+        .unwrap();
+        let (mut view, _root) = super::super::test_support::view();
+        view.directory = fixture.0.clone();
+        view.editor.attach(&scene);
+        view.editor.set_target_for_test(Some(map.clone()));
+        view.editor
+            .edit_document(&scene, "waypoints", |doc| {
+                doc.waypoint(0, [35, 35])?;
+                doc.waypoint(9, [34, 35])?;
+                doc.waypoint(7, [45, 42])
+            })
+            .unwrap();
+        view.editor.refresh = false;
+        view.scene = Some(scene);
+        view.editor.sketch.active = true;
+        let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
+        let draft = json!({"version":2,"size":[40,40],"roads":[],"cells":[[[35,35],"Land"],[[36,35],"Plateau"],[[34,35],{"Custom":1}]],
+            "palette":{"custom":{"1":{"name":"lake","color":[34,119,230],"surface":"water","elevation":{"mode":"fixed","value":5}}},"land":{"elevation":{"mode":"relative","value":1}},"plateau":{"elevation":{"mode":"fixed","value":6}}}});
+        view.editor
+            .load_sketch_bytes(&serde_json::to_vec(&draft).unwrap())
+            .unwrap();
+        let discovery = tempfile::tempdir().unwrap();
+        let mut agent = AgentUi {
+            enabled: true,
+            server: Some(Server::start(discovery.path(), || {}).unwrap()),
+            ..Default::default()
+        };
+        let session = std::sync::Mutex::new(ra2_map_mcp::session::Session::default());
+        let mut rpc = Rpc {
+            agent: &mut agent,
+            view: &mut view,
+        };
+        let sketch =
+            ra2_map_mcp::session::call(&session, &mut rpc, "query_map", json!({"kind":"sketch"}));
+        assert_eq!(
+            sketch["legend"][0]["target_levels"],
+            json!([5, 5]),
+            "{sketch}"
+        );
+        let source = temp.path().join("surface.png");
+        let lake = temp.path().join("lake.png");
+        image::RgbImage::from_pixel(96, 96, image::Rgb([18, 87, 223]))
+            .save(&lake)
+            .unwrap();
+        let args = json!({"op":"apply_sketch","sketch_id":sketch["sketch_id"],"materials":[
+            {"region_id":"custom-1","source":lake},
+            {"region_id":"g2","source":source,"land_type":"rough"},
+            {"region_id":"g3","source":source,"land_type":"clear"}]});
+        let failed = ra2_map_mcp::session::call(&session, &mut rpc, "edit_terrain", args.clone());
+        assert!(failed["error"].is_object(), "{failed}");
+        assert!(!MapResources::sidecar(&map).exists());
+        assert_eq!(
+            rpc.view
+                .editor
+                .document()
+                .unwrap()
+                .snapshot()
+                .bytes()
+                .unwrap(),
+            before
+        );
+        image::RgbImage::from_fn(96, 96, |x, y| image::Rgb([x as u8, 125, y as u8]))
+            .save(&source)
+            .unwrap();
+        let applied = ra2_map_mcp::session::call(&session, &mut rpc, "edit_terrain", args.clone());
+        assert_eq!(applied["status"], "applied", "{applied}");
+        assert_eq!(applied["waypoint_count"], 2);
+        assert_eq!(applied["waypoints_on_water"], 1);
+        assert_eq!(applied["new_tiles"], 3);
+        assert_eq!(applied["blend_cells"], 3);
+        assert!(applied["shore_cells"].as_u64().unwrap() >= 2);
+        assert!(applied["transition_cells"].as_u64().unwrap() > 0);
+        assert!(applied["slope_cells"].as_u64().unwrap() > 0);
+        assert!(!view.editor.sketch.active && view.editor.dirty());
+        assert_eq!(std::fs::read(&map).unwrap(), original);
+        let doc = view.editor.document().unwrap();
+        let snapshot = doc.snapshot().bytes().unwrap();
+        let land = doc.terrain([35, 35]).unwrap();
+        assert_eq!(land.level, 5);
+        assert_eq!(doc.terrain([36, 35]).unwrap().level, 6);
+        let mut reload =
+            Install::open_with_resources(&fixture.0, MapResources::read(&map).unwrap(), &|| false)
+                .unwrap();
+        let reopened = load_scene_bytes(
+            &mut reload,
+            "apply.map",
+            "test".into(),
+            snapshot.clone(),
+            Instant::now(),
+        )
+        .unwrap();
+        assert_eq!(source_slope(&reopened, land), Some(1));
+        let lake_id = reopened.palette.raw_ids[&doc.terrain([34, 35]).unwrap().tile];
+        assert_eq!(
+            reopened.palette.templates[&(lake_id, 0)].cells[0]
+                .unwrap()
+                .terrain,
+            9
+        );
+        let land_id = reopened.palette.raw_ids[&land.tile];
+        assert_eq!(
+            reopened.palette.templates[&(land_id, 0)].cells[0]
+                .unwrap()
+                .terrain,
+            14
+        );
+        let land_pixels = &reopened.palette.images[&vera20k_core::map::theater::TileKey {
+            tile_id: land_id,
+            sub_tile: 0,
+            variant: 0,
+        }]
+            .rgba;
+        assert!(
+            land_pixels.chunks_exact(4).any(|p| p[3] > 0 && p[2] > 120),
+            "The baked slope must include lake colors"
+        );
+        let (mut other, _root2) = super::super::test_support::view();
+        other.editor.attach(&reopened);
+        for (number, cell) in [("0", [35, 35]), ("9", [34, 35])] {
+            assert!(
+                other
+                    .editor
+                    .document()
+                    .unwrap()
+                    .record_iter()
+                    .any(|(_, r)| r.section == "Waypoints"
+                        && r.key == number
+                        && r.cell() == Some(cell))
+            );
+        }
+        assert_eq!(
+            value(other.editor.document().unwrap(), &reopened, [35, 35]),
+            land
+        );
+        view.editor.history(false, &reopened);
+        assert_eq!(
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
+            before
+        );
+        view.editor.history(true, &reopened);
+        assert_eq!(
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
+            snapshot
+        );
+        // Reopening and adding another material must keep the first set addressable.
+        std::fs::write(&map, &snapshot).unwrap();
+        other.directory = fixture.0.clone();
+        other.editor.set_target_for_test(Some(map.clone()));
+        other.scene = Some(reopened);
+        other.editor.sketch.active = true;
+        other
+            .editor
+            .sketch_pointer(Some([45, 42]), true, true, false);
+        other
+            .editor
+            .sketch_pointer(Some([45, 42]), false, false, true);
+        let cells: Vec<_> = (43..=47)
+            .flat_map(|x| (40..=44).map(move |y| json!([[x, y], "Water"])))
+            .collect();
+        let crossing = json!({"version":2,"size":[40,40],"cells":cells,
+            "roads":[{"start":[43,42],"end":[47,42],"kind":{"Bridge":"low_concrete"}}]});
+        other
+            .editor
+            .load_sketch_bytes(&serde_json::to_vec(&crossing).unwrap())
+            .unwrap();
+        let mut rpc = Rpc {
+            agent: &mut agent,
+            view: &mut other,
+        };
+        let stale = ra2_map_mcp::session::call(&session, &mut rpc, "edit_terrain", args);
+        assert!(stale.get("error").is_some());
+        let second =
+            ra2_map_mcp::session::call(&session, &mut rpc, "query_map", json!({"kind":"sketch"}));
+        assert_eq!(second["legend"][0]["surface"], "water");
+        assert_eq!(second["bridges"][0]["kind"], "low_concrete");
+        assert_eq!(second["bridges"][0]["end"], json!([47, 42]));
+        let conflict = ra2_map_mcp::session::call(
+            &session,
+            &mut rpc,
+            "edit_terrain",
+            json!({"op":"apply_sketch","sketch_id":second["sketch_id"],
+            "materials":[{"region_id":"g1","source":source,"land_type":"beach"}]}),
+        );
+        assert!(conflict["error"].is_object(), "{conflict}");
+        let result = ra2_map_mcp::session::call(
+            &session,
+            &mut rpc,
+            "edit_terrain",
+            json!({"op":"apply_sketch","sketch_id":second["sketch_id"],
+            "materials":[{"region_id":"g1","source":source,"repeat":1}]}),
+        );
+        assert_eq!(result["status"], "applied", "{result}");
+        assert_eq!(result["bridges"], 1);
+        assert_eq!(result["bridge_overlay_cells"], 15);
+        assert_eq!(result["waypoint_count"], 1);
+        assert_eq!(result["waypoints_on_water"], 0);
+        assert_eq!(result["preserved_waypoints"][0]["index"], "7");
+        assert_eq!(result["preserved_waypoints"][0]["bridge_area"], true);
+        let resources = MapResources::read(&map).unwrap().unwrap();
+        assert_eq!(resources.high_priority.len(), 2);
+        let mut again =
+            Install::open_with_resources(&fixture.0, Some(resources), &|| false).unwrap();
+        let updated = other.editor.document().unwrap().snapshot().bytes().unwrap();
+        let latest = load_scene_bytes(
+            &mut again,
+            "apply.map",
+            "test".into(),
+            updated,
+            Instant::now(),
+        )
+        .unwrap();
+        assert_eq!(source_slope(&latest, land), Some(1));
+        let reloaded = ra2_map_document::document::MapDocument::new(
+            latest.source.edit_base.as_ref().unwrap().clone(),
+        );
+        assert_eq!(reloaded.overlay([45, 42]), (206, 1));
+        other.editor.history(false, &latest);
+        assert_eq!(
+            other.editor.document().unwrap().snapshot().bytes().unwrap(),
+            snapshot
+        );
+        other.editor.history(true, &latest);
+        assert_eq!(other.editor.document().unwrap().overlay([45, 42]), (206, 1));
+        let water = other.editor.document().unwrap().terrain([45, 42]).unwrap();
+        let id = latest.palette.raw_ids[&water.tile];
+        assert_eq!(
+            latest.palette.templates[&(id, 0)].cells[0].unwrap().terrain,
+            9
+        );
+        assert_eq!(source_slope(&latest, water), Some(0));
+        let repeated = other
+            .editor
+            .sketch_ground(&latest, &other.editor.sketch_revision(&latest).unwrap())
+            .unwrap();
+        assert_eq!(
+            repeated
+                .solve(other.editor.document().unwrap(), &latest)
+                .unwrap()
+                .len(),
+            25
+        );
+        assert_eq!(other.editor.document().unwrap().overlay([45, 42]), (206, 1));
+        let bank = json!({"version":2,"size":[40,40],"roads":[],"cells":[[[35,35],"Land"]],
+            "palette":{"land":{"elevation":{"mode":"fixed","value":6}}}});
+        other
+            .editor
+            .load_sketch_bytes(&serde_json::to_vec(&bank).unwrap())
+            .unwrap();
+        let ground = other
+            .editor
+            .sketch_ground(&latest, &other.editor.sketch_revision(&latest).unwrap())
+            .unwrap();
+        assert!(
+            ground
+                .solve(other.editor.document().unwrap(), &latest)
+                .is_err(),
+            "An automatic exterior ramp must not replace the lake at [34,35]"
+        );
+    }
+    #[test]
+    fn sketch_cliffs_water_and_high_bridge_apply_in_one_transaction() {
+        use ra2_map_assets::{assets::Install, map_resources::MapResources, test_support::Fixture};
+        use ra2_map_scene::{cliff_tools::rectangle, map::load_scene_bytes};
+        let fixture = Fixture::with_startup_archives();
+        let cliffs = Fixture::with_joining();
+        for entry in std::fs::read_dir(&cliffs.0).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_file() {
+                std::fs::copy(&p, fixture.0.join(p.file_name().unwrap())).unwrap();
+            }
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let map = temp.path().join("banks.map");
+        let original = crate::new_map::NewMapOptions {
+            width: 80,
+            height: 80,
+            level: 4,
+            ..Default::default()
+        }
+        .bytes()
+        .unwrap();
+        std::fs::write(&map, &original).unwrap();
+        let mut install = Install::open_with_resources(&fixture.0, None, &|| false).unwrap();
+        let scene = load_scene_bytes(
+            &mut install,
+            "banks.map",
+            "test".into(),
+            original.clone(),
+            Instant::now(),
+        )
+        .unwrap();
+        let (mut view, root) = super::super::test_support::view();
+        view.directory = fixture.0.clone();
+        view.editor.attach(&scene);
+        view.editor.set_target_for_test(Some(map.clone()));
+        view.scene = Some(scene);
+        let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
+        let mut cells: Vec<_> = rectangle([60, 60], [79, 74])
+            .into_iter()
+            .chain(rectangle([94, 60], [108, 74]))
+            .map(|at| json!([at, "Plateau"]))
+            .collect();
+        cells.extend(
+            rectangle([80, 60], [93, 74])
+                .into_iter()
+                .map(|at| json!([at, "Water"])),
+        );
+        let draft = json!({"version":2,"size":[80,80],"cells":cells,
+            "roads":[{"start":[80,67],"end":[94,67],"kind":{"Bridge":"high_concrete"}}],
+            "palette":{"plateau":{"elevation":{"mode":"relative","value":4}}}});
+        view.editor
+            .load_sketch_bytes(&serde_json::to_vec(&draft).unwrap())
+            .unwrap();
+        let source = temp.path().join("banks.png");
+        image::RgbImage::from_pixel(48, 48, image::Rgb([120, 95, 65]))
+            .save(&source)
+            .unwrap();
+        let discovery = tempfile::tempdir().unwrap();
+        let mut agent = AgentUi {
+            enabled: true,
+            server: Some(Server::start(discovery.path(), || {}).unwrap()),
+            ..Default::default()
+        };
+        let session = std::sync::Mutex::new(ra2_map_mcp::session::Session::default());
+        let mut rpc = Rpc {
+            agent: &mut agent,
+            view: &mut view,
+        };
+        let sketch =
+            ra2_map_mcp::session::call(&session, &mut rpc, "query_map", json!({"kind":"sketch"}));
+        assert_eq!(sketch["cliffs"]["rise"], 4);
+        assert_eq!(
+            sketch["cliffs"]["region_ids"],
+            json!(["g3"]),
+            "{}",
+            sketch["cliffs"]
+        );
+        let wall = temp.path().join("wall.png");
+        let mut args = json!({"op":"apply_sketch","sketch_id":sketch["sketch_id"],
+                "materials":[{"region_id":"g3","source":source},{"region_id":"g1","source":source}]});
+        for path in [None, Some(&source), Some(&wall)] {
+            if let Some(path) = path {
+                args["materials"][0]["cliff_source"] = json!(path);
+            }
+            let rejected =
+                ra2_map_mcp::session::call(&session, &mut rpc, "edit_terrain", args.clone());
+            assert!(
+                rejected["error"].to_string().contains("cliff_source"),
+                "{rejected}"
+            );
+            assert!(!MapResources::sidecar(&map).exists());
+            assert_eq!(
+                rpc.view
+                    .editor
+                    .document()
+                    .unwrap()
+                    .snapshot()
+                    .bytes()
+                    .unwrap(),
+                before
+            );
+        }
+        image::RgbImage::from_pixel(48, 48, image::Rgb([22, 42, 219]))
+            .save(&wall)
+            .unwrap();
+        let applied = ra2_map_mcp::session::call(&session, &mut rpc, "edit_terrain", args);
+        assert_eq!(applied["status"], "applied", "{applied}");
+        assert!(applied["cliff_cells"].as_u64().unwrap() > 0);
+        assert_eq!(applied["slope_cells"], 0);
+        assert_eq!(applied["bridges"], 1);
+        let after = view.editor.document().unwrap().snapshot().bytes().unwrap();
+        let mut reload =
+            Install::open_with_resources(&fixture.0, MapResources::read(&map).unwrap(), &|| false)
+                .unwrap();
+        let loaded = load_scene_bytes(
+            &mut reload,
+            "banks.map",
+            "test".into(),
+            after.clone(),
+            Instant::now(),
+        )
+        .unwrap();
+        let doc = ra2_map_document::document::MapDocument::new(
+            loaded.source.edit_base.as_ref().unwrap().clone(),
+        );
+        let ids = loaded.palette.tile_ids.unwrap().cliffs;
+        let cliff = ids.cliff_set.unwrap();
+        let coastal = ids.water_cliffs.unwrap();
+        let tiles: Vec<_> = rectangle([57, 57], [110, 77])
+            .into_iter()
+            .filter_map(|at| doc.terrain(at))
+            .map(|v| loaded.palette.raw_ids[&v.tile])
+            .collect();
+        let sources = &loaded.palette.sketch_cliffs;
+        assert_eq!(applied["new_cliff_tiles"], sources.len());
+        let painted: Vec<_> = tiles.iter().filter_map(|id| sources.get(id)).collect();
+        assert!(painted.iter().any(|&t| (cliff..cliff + 40).contains(t)));
+        assert!(painted.iter().any(|&t| (coastal..coastal + 22).contains(t)));
+        assert_eq!(
+            painted.len(),
+            applied["cliff_cells"].as_u64().unwrap() as usize
+        );
+        for (&id, &native) in sources {
+            assert_ne!(id, native);
+            assert_eq!(
+                ra2_map_scene::coastal_cliffs::piece(&loaded, id),
+                ra2_map_scene::coastal_cliffs::piece(&loaded, native)
+            );
+            assert!(loaded.palette.templates[&(id, 0)] == loaded.palette.templates[&(native, 0)]);
+            assert!(
+                loaded
+                    .palette
+                    .images
+                    .iter()
+                    .any(|(key, img)| key.tile_id == id
+                        && img.indices.is_empty()
+                        && img.rgba.chunks_exact(4).any(|p| p[2] > 150 && p[3] == 255))
+            );
+        }
+        assert_eq!(doc.terrain([70, 67]).unwrap().level, 8);
+        let under = doc.terrain([87, 67]).unwrap();
+        assert_eq!(under.level, 4);
+        assert_eq!(
+            loaded.palette.templates[&(loaded.palette.raw_ids[&under.tile], 0)].cells[0]
+                .unwrap()
+                .terrain,
+            9
+        );
+        assert_eq!(doc.overlay([87, 67]), (24, 0));
+        view.editor.history(false, &loaded);
+        assert_eq!(
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
+            before
+        );
+        view.editor.history(true, &loaded);
+        assert_eq!(
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
+            after
+        );
+        assert_eq!(std::fs::read(&map).unwrap(), original);
+        drop(view);
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn read_only_source_exports_use_application_context_and_reject_changed_sources() {

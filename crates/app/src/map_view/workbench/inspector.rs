@@ -33,6 +33,20 @@ impl MapView {
             return;
         }
 
+        if self.editor.sketch.active {
+            if ui.available_height() > 380. {
+                self.navigator_section(ui);
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("sketch-inspector")
+                .show(ui, |ui| {
+                    self.editor.sketch.inspector(ui);
+                    if let Some(scene) = &self.scene {
+                        self.editor.sketch_slope_preview(ui, scene);
+                    }
+                });
+            return;
+        }
         // Painting updates the last cell too. Leave the user's layer controls in
         // place unless they actually select a cell or a different object.
         let state = &mut self.workbench.inspector;
@@ -333,6 +347,9 @@ impl MapView {
             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
             egui::Color32::WHITE,
         );
+        if self.editor.sketch.active {
+            self.editor.sketch.draw_navigator(&p, rect, bounds);
+        }
         let project = |pos: egui::Pos2| {
             rect.min
                 + egui::vec2(

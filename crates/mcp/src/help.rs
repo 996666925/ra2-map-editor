@@ -7,6 +7,7 @@ pub fn instructions() -> String {
     concat!(
         "RA2 Map Editor MCP Server (15 tools). ",
         "Workflow: 1) Call `get_editor_state` first to see the open map and its diamond geometry. ",
+        "For terrain image generation, query_map(kind='sketch') reads the live semantic mask, descriptions and art direction. Use region_id with sketch_id for isolated masks. For direct placement, generate original seamless top-down textures per legend.surface without baked borders and call edit_terrain(op=apply_sketch) with the sketch_id and all visible Ground materials. For each cliffs.region_ids entry generate a separate seamless front-facing rock wall PNG as cliff_source. Keep walls out of ground source. Four-level steps use new wall tiles automatically. Visible bridges are applied automatically (materials=[] for bridges alone). Never remove waypoints to place terrain. ",
         "2) Use `query_map(kind='terrain_catalog')` for current terrain capabilities and references; terrain_details explains usage and terrain_atlas shows numbered template images. Inspect cells, object types, or settings before editing. ",
         "3) Call `edit_terrain`, `edit_objects`, `edit_region`, `edit_map_settings`, `edit_mission`, or `edit_ui` directly — ",
         "contexts, request IDs, and async polling are handled automatically. ",
@@ -267,7 +268,11 @@ fn enum_variants<T: JsonSchema>() -> Vec<(String, Value)> {
 
 fn topic_variants(topic: &str) -> Vec<(String, Value)> {
     match topic {
-        "terrain" => enum_variants::<spatial::TerrainOperation>(),
+        "terrain" => {
+            let mut v = enum_variants::<spatial::TerrainOperation>();
+            v.push(("apply_sketch".into(), crate::tools::sketch_apply_schema()));
+            v
+        }
         "objects" => enum_variants::<spatial::ObjectOperation>(),
         "region" => enum_variants::<spatial::RegionOperation>(),
         "settings" => enum_variants::<domains::SettingsOperation>(),
@@ -283,7 +288,11 @@ fn topic_variants(topic: &str) -> Vec<(String, Value)> {
         "playtest" => enum_variants::<contracts::PlaytestControl>(),
         "extension" => enum_variants::<contracts::ExtensionOperation>(),
         "files" => enum_variants::<contracts::FileOperation>(),
-        "query" => enum_variants::<domains::Query>(),
+        "query" => {
+            let mut queries = enum_variants::<domains::Query>();
+            queries.push(("sketch".into(), crate::tools::sketch_query_schema()));
+            queries
+        }
         _ => Vec::new(),
     }
 }
@@ -461,6 +470,9 @@ pub fn find_op_schema(topic: &str, op_name: &str) -> Option<Value> {
 
 fn op_example(topic: &str, op_name: &str) -> Value {
     match (topic, op_name) {
+        ("terrain", "apply_sketch") => {
+            json!({"op":"apply_sketch","sketch_id":"<from query_map>","materials":[{"region_id":"g2","source":"D:/art/sand.png","cliff_source":"D:/art/sandstone-wall.png","land_type":"clear","repeat":4}]})
+        }
         ("terrain", "plateau") => {
             json!({"op": "plateau", "scope": {"rectangle": [[40, 40], [64, 64]]}, "base": 4, "cut": false})
         }
@@ -486,6 +498,7 @@ fn op_example(topic: &str, op_name: &str) -> Value {
 /// Validate wrapper operations without expanding the catalog sent to every model turn.
 pub(crate) fn call_schema(tool: &str, op: &str) -> Option<Value> {
     let topic = match tool {
+        "edit_terrain" if op == "apply_sketch" => "terrain",
         "manage_document" | "wasm_extension" | "validate_and_playtest" => tool_to_topic(tool),
         "edit_mission"
             if matches!(

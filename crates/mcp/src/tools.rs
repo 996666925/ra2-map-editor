@@ -128,6 +128,41 @@ fn terrain_edit_schema() -> Value {
     input
 }
 
+pub(crate) fn sketch_query_schema() -> Value {
+    object(
+        json!({
+            "kind":{"const":"sketch"},
+            "region_id":{"type":"string","minLength":1,"maxLength":64,"description":"Return this legend entry and its full footprint including covered cells."},
+            "sketch_id":{"type":"string","minLength":1,"maxLength":128,"description":"Require the same sketch as the previous read."}
+        }),
+        &["kind"],
+    )
+}
+
+pub(crate) fn sketch_apply_schema() -> Value {
+    let mut v = object(
+        json!({
+            "op":{"const":"apply_sketch"},
+            "mode":{"const":"apply"},
+            "sketch_id":{"type":"string","minLength":1,"maxLength":128},
+            "materials":{"type":"array","minItems":0,"maxItems":195,"description":"Ground only. Use [] for bridges alone. Never supply bridge PNGs.",
+                "items": object(json!({
+                    "region_id":{"type":"string","minLength":1,"maxLength":64},
+                    "source":{"type":"string","minLength":1,"maxLength":4096,"description":"Absolute path on the editor machine to an opaque seamless top-down PNG, no baked slopes. X and Y correspond to logical map axes."},
+                    "cliff_source":{"type":"string","minLength":1,"maxLength":4096,"description":"Required for each cliffs.region_ids entry. Absolute path to a separate original opaque, seamless front-facing vertical cliff texture PNG (16..4096 px per side). Match the region brief. No skyline, ground, silhouettes, borders or perspective."},
+                    "land_type":{"description":"Optional. Inherit legend.surface by default (water or clear). Only land regions permit clear, rock, beach, road or rough. Water regions require water.","enum":["clear","rock","water","beach","road","rough"]},
+                    "repeat":{"type":"integer","minimum":1,"maximum":8,"default":2,"description":"Texture period along each logical axis in cells."}
+                }), &["region_id","source"])
+            }
+        }),
+        &["op", "sketch_id", "materials"],
+    );
+    v["description"] = json!(
+        "Direct apply only. Read query_map(kind=sketch) first. Supply one generated texture for each visible Ground region in one call. Blends adjacent textures and shorelines automatically. Every four-level step uses native geometry with new map-local cliff art. For each cliffs.region_ids entry generate a separate vertical wall PNG as cliff_source. Keep walls out of ground source. Do not issue separate cliff commands. Check new_cliff_tiles and cliff_cells. Places visible native bridge spans on the resulting terrain. Waypoint coordinates and IDs are preserved, including when resurfacing beneath them. Never move or delete waypoints. CellTags and tagged objects remain protected. For bridges alone use materials=[] and no new resources are created. Ground materials produce map-local TMP and PNG tiles plus resource sidecar and ramps including nearby transition cells. Edits the open saved map in one undo step. Check waypoints_on_water and preserved_waypoints for affected positions. Does not save the map. At most 512 distinct tile variants."
+    );
+    v
+}
+
 fn all_tools() -> Vec<Value> {
     let definitions = [
         (
@@ -137,6 +172,27 @@ fn all_tools() -> Vec<Value> {
                 json!({"instance_id":text(),"capture_context":{"type":"boolean"},"scope":scope()}),
                 &[],
             ),
+            true,
+        ),
+        (
+            "editor_apply_sketch",
+            "Apply visible sketch regions, elevations, slopes and bridges while preserving waypoint records.",
+            {
+                let mut s = sketch_apply_schema();
+                s["properties"]["request_id"] =
+                    json!({"type":"string","minLength":1,"maxLength":256});
+                s["required"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("request_id"));
+                s
+            },
+            false,
+        ),
+        (
+            "editor_sketch",
+            "Read visible sketch layers, art direction, legend and a PNG mask for agent image generation. No map edits.",
+            sketch_query_schema(),
             true,
         ),
         (
@@ -446,7 +502,7 @@ mod tests {
             .map(|t| t["name"].as_str().unwrap())
             .collect();
         assert_eq!(names.len(), catalog.len());
-        assert_eq!(names.len(), 47);
+        assert_eq!(names.len(), 49);
         for tool in &catalog {
             jsonschema::validator_for(&tool["inputSchema"]).unwrap();
             if let Some(schema) = crate::output::schema(tool["name"].as_str().unwrap()) {
@@ -907,6 +963,18 @@ mod tests {
             assert!(validate("editor_mission_graph_edit",&json!({"context_id":"c","request_id":"r","operation":{"op":"select","node":node}})).is_err());
         }
         assert!(validate("editor_mission_graph_edit",&json!({"context_id":"c","request_id":"r","operation":{"op":"camera_set","zoom":3,"pan_points":[0,0]}})).is_err());
+    }
+
+    #[test]
+    fn sketch_bridge_only_accepts_empty_materials_without_mission_override() {
+        let mut request =
+            json!({"op":"apply_sketch","request_id":"r","sketch_id":"s","materials":[]});
+        assert!(validate("editor_apply_sketch", &request).is_ok());
+        request["allow_mission"] = json!(true);
+        assert!(validate("editor_apply_sketch", &request).is_err());
+        request.as_object_mut().unwrap().remove("allow_mission");
+        request.as_object_mut().unwrap().remove("materials");
+        assert!(validate("editor_apply_sketch", &request).is_err());
     }
 
     #[test]

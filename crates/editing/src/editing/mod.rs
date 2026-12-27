@@ -82,6 +82,7 @@ mod document_session;
 pub(crate) mod erase_edit;
 mod gesture;
 mod persistence;
+mod sketch;
 use symmetry::SymmetryOffsets;
 pub mod interaction;
 mod playtest_ui;
@@ -89,6 +90,7 @@ mod tool_state;
 pub use cliff_edit::TerrainPathDraft;
 pub(crate) use cliff_edit::{PreparedTerrainPath, TerrainPathCompletion};
 pub use playtest_ui::SPEEDS;
+pub use sketch::{SketchGround, SketchKind, SketchState};
 pub use tunnel_edit::{TunnelEdit, TunnelMarkers};
 
 pub struct Editor {
@@ -120,6 +122,7 @@ pub struct Editor {
     pub infantry_subcell: u8,
     property_draft: object_edit::Draft,
     pub terrain_mode: TerrainMode,
+    pub sketch: SketchState,
     pub auto_lat: bool,
     ice_fill_growth: bool,
     ice_soften_shore: bool,
@@ -297,6 +300,7 @@ impl Editor {
             save_requested: None,
             property_error: String::new(),
             terrain_mode: TerrainMode::Template,
+            sketch: SketchState::default(),
             auto_lat: true,
             ice_fill_growth: true,
             ice_soften_shore: true,
@@ -363,6 +367,7 @@ impl Editor {
         self.ui_state.terrain_choices = Default::default();
         self.ui_state.terrain_group = None;
         self.template_level = None;
+        self.sketch = SketchState::default();
         self.cliff_repair_base = 0;
         self.plateau_cut_method = Default::default();
         self.cliff_cut = Default::default();
@@ -494,6 +499,7 @@ impl Editor {
         path: PathBuf,
     ) {
         self.gesture.reset_document();
+        self.sketch = SketchState::default();
         self.session.name = meta.name.clone();
         self.session.loaded_source = Some((meta.name.clone(), base.raw.bytes.clone()));
         let mut doc = MapDocument::new(base);
@@ -710,6 +716,7 @@ impl Editor {
     /// Reset document identity and derived selections before an asynchronous map load.
     pub fn prepare_document_load(&mut self, directory: PathBuf) {
         self.gesture.reset_document();
+        self.sketch = SketchState::default();
         self.session.begin_load(directory);
         self.selected = None;
         self.records.clear();
@@ -1509,6 +1516,10 @@ impl Editor {
                 i.key_pressed(egui::Key::Delete),
             )
         });
+        if self.sketch.active {
+            self.sketch.shortcuts(ctx, undo, redo, cancel);
+            return;
+        }
         if cancel {
             self.cancel_operation(scene);
             return;

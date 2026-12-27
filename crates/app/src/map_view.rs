@@ -219,7 +219,7 @@ impl MapView {
         {
             self.editor.pointer(scene, None, false, false, true, None);
         }
-        if self.editor.dirty() || self.editor.saving {
+        if self.has_unsaved_work() {
             self.pending = Some(Leave::Open(directory, input));
             self.leave_after_save = false;
             return;
@@ -307,7 +307,7 @@ impl MapView {
         {
             self.editor.pointer(scene, None, false, false, true, None);
         }
-        if self.editor.dirty() || self.editor.saving {
+        if self.has_unsaved_work() {
             self.pending = Some(Leave::New(directory, Box::new(options), save_path));
             self.leave_after_save = false;
             return;
@@ -456,7 +456,7 @@ impl MapView {
         if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_close
             && mission_can_leave
-            && (self.editor.dirty() || self.editor.saving)
+            && self.has_unsaved_work()
         {
             if self.editor.gesture_active()
                 && let Some(scene) = &self.scene
@@ -474,7 +474,7 @@ impl MapView {
             if let Some(path) = self.editor.target() {
                 self.name = path.display().to_string();
             }
-            if self.leave_after_save && !self.editor.dirty() {
+            if self.leave_after_save && !self.editor.dirty() && !self.editor.sketch.dirty() {
                 self.leave_after_save = false;
                 if let Some(action) = self.pending.take() {
                     self.leave(action, ctx);
@@ -797,11 +797,14 @@ impl MapView {
         ) && !self.workbench.management.open
             && !self.workbench.mission.open
             && !self.workbench.mission.picking();
-        if self.editor.flat_view && !flat_supported {
+        if self.editor.flat_view && !flat_supported && !self.editor.sketch.active {
             crate::flat_view::set_enabled(&mut self.editor, scene, &mut self.center, false);
         }
-        let mut flat = self.editor.flat_view;
-        let mut framework = self.editor.framework;
+        let mut sketch = self.editor.sketch.active
+            && !self.workbench.management.open
+            && !self.workbench.mission.open;
+        let mut flat = self.editor.flat_view && !sketch;
+        let mut framework = self.editor.framework && !sketch;
         let mut start_management = false;
         let mut start_layout_editor = false;
         let loading_stage = self.loading.then(|| self.stage_label());
@@ -811,6 +814,10 @@ impl MapView {
             .show(ui, |ui| {
                 theme::toolbar_style(ui);
                 let toolbar_width = ui.available_width();
+                // Keep the horizontal scrollbar below the mode buttons when
+                // docking leaves only a narrow strip for the canvas.
+                ui.spacing_mut().scroll.floating = false;
+                ui.spacing_mut().scroll.bar_width = 6.;
                 egui::ScrollArea::horizontal()
                     .id_salt("map-canvas-header-scroll")
                     .auto_shrink([false, true])
@@ -822,7 +829,10 @@ impl MapView {
                             } else {
                                 start_management = ui
                                     .add_enabled(
-                                        editing && !self.loading && !self.editor.gesture_active(),
+                                        editing
+                                            && !self.loading
+                                            && !self.editor.gesture_active()
+                                            && !sketch,
                                         egui::Button::new(tr!(common.multiple_maps)),
                                     )
                                     .clicked();
@@ -837,6 +847,7 @@ impl MapView {
                                         && framework
                                     {
                                         flat = false;
+                                        sketch = false;
                                     }
                                     if ui
                                         .toggle_value(&mut flat, tr!(workspace.value_2d_terrain))
@@ -847,10 +858,26 @@ impl MapView {
                                         && flat
                                     {
                                         framework = false;
+                                        sketch = false;
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            self.editor.document().is_some()
+                                                && !self.editor.object_properties_dirty()
+                                                && !self.loading,
+                                            egui::Button::new(tr!(terrain.sketch_mode))
+                                                .selected(sketch),
+                                        )
+                                        .on_hover_text(tr!(terrain.sketch_hint))
+                                        .clicked()
+                                    {
+                                        sketch = !sketch;
+                                        flat = false;
+                                        framework = false;
                                     }
                                     start_layout_editor = ui
                                         .add_enabled(
-                                            !self.loading,
+                                            !self.loading && !sketch,
                                             egui::Button::new(tr!(workspace.map_interface)),
                                         )
                                         .on_hover_text(tr!(
@@ -950,6 +977,7 @@ impl MapView {
             && !self.editor.gesture_active()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
         {
+            sketch = false;
             framework = !framework;
             if framework {
                 flat = false;
@@ -960,6 +988,7 @@ impl MapView {
             && !self.editor.gesture_active()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2))
         {
+            sketch = false;
             flat = !flat;
             if flat {
                 framework = false;
@@ -971,7 +1000,19 @@ impl MapView {
         if flat && !flat_supported {
             self.editor.activate_tool(crate::editing::Tool::Terrain);
         }
-        presentation::set_mode(&mut self.editor, scene, &mut self.center, flat, framework);
+        if sketch != self.editor.sketch.active {
+            self.editor.sketch.active = sketch;
+            self.editor.sketch.cancel();
+            ui.ctx().request_repaint();
+        }
+        // Sketch input, drawing and the agent mask all share the flat projection.
+        presentation::set_mode(
+            &mut self.editor,
+            scene,
+            &mut self.center,
+            flat || sketch,
+            framework,
+        );
         let map_bounds = if self.workbench.management.presenting_layers() {
             self.workbench
                 .management
@@ -1037,16 +1078,17 @@ impl MapView {
                 .canvas_drag
                 .cancel_requested(&response, self.workbench.pan_motion)
             && (self.editor.gesture_active()
-                || matches!(
-                    self.editor.tool,
-                    crate::editing::Tool::Paste
-                        | crate::editing::Tool::RegionMove
-                        | crate::editing::Tool::Clone
-                        | crate::editing::Tool::Move
-                        | crate::editing::Tool::Place
-                        | crate::editing::Tool::Pick
-                        | crate::editing::Tool::Tunnel
-                ));
+                || !sketch
+                    && matches!(
+                        self.editor.tool,
+                        crate::editing::Tool::Paste
+                            | crate::editing::Tool::RegionMove
+                            | crate::editing::Tool::Clone
+                            | crate::editing::Tool::Move
+                            | crate::editing::Tool::Place
+                            | crate::editing::Tool::Pick
+                            | crate::editing::Tool::Tunnel
+                    ));
         if cancel {
             self.editor.cancel_operation(scene);
         }
@@ -1115,6 +1157,49 @@ impl MapView {
                 }
                 return;
             }
+        }
+        if sketch {
+            let painter = ui.painter().with_clip_rect(rect);
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(if panning {
+                    egui::CursorIcon::Grabbing
+                } else if space {
+                    egui::CursorIcon::Grab
+                } else {
+                    egui::CursorIcon::Crosshair
+                });
+            }
+            self.hover = response
+                .hover_pos()
+                .filter(|_| !panning)
+                .and_then(|pos| self.workbench.flat_view.pick(camera.world_point(rect, pos)));
+            let at = self.hover.map(|i| [scene.cells[i].rx, scene.cells[i].ry]);
+            if !editing || panning || !ui.input(|i| i.focused) {
+                if self.editor.sketch.drawing() {
+                    self.editor.sketch.cancel();
+                }
+            } else {
+                self.editor.sketch_pointer(
+                    at,
+                    primary_press && response.contains_pointer() && !space,
+                    primary_down,
+                    primary_release,
+                );
+            }
+            self.workbench.flat_view.draw_sketch(
+                &painter,
+                scene,
+                &mut self.editor,
+                rect,
+                &camera,
+                at,
+            );
+            if self.editor.sketch.boundaries {
+                self.workbench
+                    .size_guide
+                    .draw(&painter, scene, true, rect, &camera);
+            }
+            return;
         }
         let mut terrain_slot = None;
         if self.editor.flat_view {
@@ -1482,6 +1567,10 @@ impl MapView {
             }
         }
     }
+    fn has_unsaved_work(&self) -> bool {
+        self.editor.dirty() || self.editor.saving || self.editor.sketch.dirty()
+    }
+
     pub fn dialogs(&mut self, ctx: &egui::Context) {
         if self.pending.is_none() {
             return;
@@ -1489,6 +1578,20 @@ impl MapView {
         use crate::ui_theme as theme;
 
         let mut choice = 0;
+        let sketch_dirty = self.editor.sketch.dirty();
+        let (title, explanation) = if !sketch_dirty {
+            (
+                tr!(workspace.unsaved_map_changes),
+                tr!(workspace.discarding_lose_edits_since_last_save),
+            )
+        } else if self.editor.dirty() || self.editor.saving {
+            (
+                tr!(terrain.sketch_both_dirty),
+                tr!(terrain.sketch_both_hint),
+            )
+        } else {
+            (tr!(terrain.sketch_dirty), tr!(terrain.sketch_unsaved_hint))
+        };
         let modal = theme::modal(ctx, "unsaved-map", |ui| {
             egui::Frame::new().inner_margin(8).show(ui, |ui| {
                 ui.set_width((ctx.content_rect().width() - 64.).clamp(1., 416.));
@@ -1507,25 +1610,18 @@ impl MapView {
                     ui.add_space(4.);
                     ui.vertical(|ui| {
                         ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(tr!(workspace.unsaved_map_changes))
-                                    .size(19.)
-                                    .strong(),
-                            )
-                            .wrap(),
+                            egui::Label::new(egui::RichText::new(title).size(19.).strong()).wrap(),
                         );
                         ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(tr!(
-                                    workspace.discarding_lose_edits_since_last_save
-                                ))
-                                .color(theme::MUTED),
-                            )
-                            .wrap(),
+                            egui::Label::new(egui::RichText::new(explanation).color(theme::MUTED))
+                                .wrap(),
                         );
                     });
                 });
-                if self.editor.saving || !self.editor.status.is_empty() {
+                if sketch_dirty && let Some(message) = self.editor.sketch.error_message() {
+                    ui.colored_label(egui::Color32::LIGHT_RED, message);
+                }
+                if self.editor.saving || (!sketch_dirty && !self.editor.status.is_empty()) {
                     ui.add_space(8.);
                     egui::Frame::new()
                         .fill(theme::BACKGROUND)
@@ -1581,8 +1677,19 @@ impl MapView {
         }
         match choice {
             1 => {
-                self.editor.save(false);
-                self.leave_after_save = self.editor.saving;
+                if sketch_dirty {
+                    self.editor.save_sketch(false);
+                    // A cancelled picker or failed write must keep both documents open.
+                    if self.editor.sketch.dirty() {
+                        return;
+                    }
+                }
+                if self.editor.dirty() {
+                    self.editor.save(false);
+                    self.leave_after_save = self.editor.saving;
+                } else if let Some(action) = self.pending.take() {
+                    self.leave(action, ctx);
+                }
             }
             2 => {
                 self.editor.discard_recovery();
