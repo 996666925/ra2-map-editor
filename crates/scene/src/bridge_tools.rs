@@ -413,6 +413,54 @@ fn head_tile(scene: &MapScene, family: u16, relative: i32) -> Result<u16> {
         .with_context(|| tr!(landscape.theater_lacks_bridgehead_orientation))
 }
 
+/// Check only the low cells covered by this pier. A river farther along the
+/// span says nothing about whether the landing itself is wet.
+fn head_over_water(
+    doc: &MapDocument,
+    scene: &MapScene,
+    head: &CliffStamp,
+    axis: usize,
+    direction: i32,
+    water_tile: u16,
+) -> bool {
+    let t = &scene.palette.templates[&(head.tile, 0)];
+    let width = usize::from(t.width);
+    t.cells.iter().enumerate().any(|(sub, meta)| {
+        if !meta.is_some_and(|m| m.height == 0) {
+            return false;
+        }
+        let Ok(at) = cell(head.origin, (sub % width) as i32, (sub / width) as i32) else {
+            return false;
+        };
+        if !doc.contains_cell(at) {
+            return false;
+        }
+        let v = value(doc, scene, at);
+        if v.level != head.base {
+            return false;
+        }
+        if crate::shore_tools::wet(scene, v) {
+            return true;
+        }
+        let Some(id) = crate::shore_tools::id(scene, v) else {
+            return false;
+        };
+        if id == water_tile || crate::coastal_cliffs::piece(scene, id).is_some_and(|(_, wet)| wet) {
+            return true;
+        }
+        // Rebuilding a saved head hides the original ground. As when erasing
+        // it, use the water immediately beside the span-facing edge.
+        bridge_head(scene, id)
+            && step(at, axis, direction).is_ok_and(|next| {
+                if !doc.contains_cell(next) {
+                    return false;
+                }
+                let adjacent = value(doc, scene, next);
+                adjacent.level == head.base && crate::shore_tools::flat_water(scene, adjacent)
+            })
+    })
+}
+
 /// Recover the same bank profile when later cliff edits encounter a saved head.
 pub(crate) fn head_profile(scene: &MapScene, tile: u16) -> Option<(usize, i32, bool)> {
     let base = scene.palette.tile_ids?.cliffs.bridge_set?;
@@ -1093,12 +1141,12 @@ fn plan_with_footprint(
             .bridge_rim
             .with_context(|| tr!(landscape.missing_bridgehead_orientation_settings))?;
         let (first, last) = if along_x {
-            (rim.top_left[0], rim.bottom_right[0])
+            (rim.top_left, rim.bottom_right)
         } else {
-            (rim.top_right[0], rim.bottom_left[0])
+            (rim.top_right, rim.bottom_left)
         };
         ensure!(
-            first > 0 && last > 0,
+            first[0] > 0 && last[0] > 0,
             tr!(landscape.theater_lacks_bridgehead_orientation)
         );
         let o1 = if along_x {
@@ -1111,16 +1159,30 @@ fn plan_with_footprint(
         } else {
             cell(b, -2, -1)?
         };
-        for (n, origin) in [(first, o1), (last, o2)] {
-            let tile = head_tile(scene, family, n)?;
-            for (at, v) in stamp(doc, scene, tile, origin, base)? {
+        for ([dry, wet], origin, direction) in [(first, o1, 1), (last, o2, -1)] {
+            let mut head = CliffStamp {
+                tile: head_tile(scene, family, dry)?,
+                origin,
+                base,
+            };
+            if wet > 0
+                && wet != dry
+                && let Ok(tile) = head_tile(scene, family, wet)
+                && tile != head.tile
+                && same_head_geometry(scene, head.tile, tile)
+                && crate::cliff_variants::available(scene, tile)
+                && head_over_water(doc, scene, &head, axis, direction, tile)
+            {
+                head.tile = tile;
+            }
+            for (at, v) in stamp(doc, scene, head.tile, origin, base)? {
                 ensure!(
                     p.edits.insert(at, v).is_none(),
                     tr!(landscape.bridgeheads_overlap_increase_span)
                 );
                 footprint.insert(at);
             }
-            p.cliffs.push(CliffStamp { tile, origin, base });
+            p.cliffs.push(head);
         }
         complete_replacement(doc, scene, &mut p)?;
         footprint.extend(p.edits.keys().copied());

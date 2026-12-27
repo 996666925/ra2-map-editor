@@ -613,6 +613,102 @@ fn repair_joins_raw_water_and_water_strokes_update_adjacent_cliff_templates() {
 }
 
 #[test]
+fn raised_bridge_art_depends_on_the_pier_not_the_middle_of_the_span() {
+    use crate::bridge_tools::{BridgeKind, plan};
+
+    let (doc, mut scene) = setup();
+    let ids = scene.palette.tile_ids.unwrap();
+    let water = scene.catalog.raw_tiles[&((ids.water_base + 8) as u16)];
+    for axis in 0..2 {
+        let rotate = |[x, y]: [u16; 2]| if axis == 0 { [x, y] } else { [y, x] };
+        let mut d = doc.fork();
+        for (lo, hi) in [([60, 60], [79, 74]), ([94, 60], [108, 74])] {
+            cliff_tools::plan(
+                &d,
+                &scene,
+                cliff_tools::rectangle(rotate(lo), rotate(hi)),
+                4,
+            )
+            .unwrap()
+            .apply(&mut d)
+            .unwrap();
+            d.commit("bank");
+        }
+        let (a, b) = (rotate([77, 67]), rotate([98, 67]));
+        for (kind, family) in [
+            (BridgeKind::HighWood, ids.cliffs.wood_bridge_set.unwrap()),
+            (BridgeKind::HighConcrete, ids.cliffs.bridge_set.unwrap()),
+        ] {
+            let mut d = d.fork();
+            let dry = family + if axis == 0 { 0 } else { 3 };
+            let initial = plan(&d, &scene, a, b, kind).unwrap();
+            assert_eq!(initial.cliffs[0].tile, dry);
+            let foot = rotate([initial.cliffs[0].origin[axis] + 2, 67]);
+            let mut legacy = d.fork();
+            initial.apply(&mut legacy).unwrap();
+            legacy.commit("old dry bridgehead");
+            let mut adjacent = foot;
+            adjacent[axis] += 1;
+            legacy
+                .set(
+                    Target::Terrain(adjacent),
+                    Some(Value::Terrain(TerrainValue {
+                        tile: water,
+                        sub: 0,
+                        ..value(&legacy, &scene, adjacent)
+                    })),
+                )
+                .unwrap();
+            legacy.commit("water beside old pier");
+            assert_eq!(
+                plan(&legacy, &scene, a, b, kind).unwrap().cliffs[0].tile,
+                dry + 1
+            );
+
+            for (at, expected) in [(rotate([87, 67]), dry), (foot, dry + 1)] {
+                let old = value(&d, &scene, at);
+                assert!(shore_tools::ground(&scene, old));
+                d.set(
+                    Target::Terrain(at),
+                    Some(Value::Terrain(TerrainValue {
+                        tile: water,
+                        sub: 0,
+                        ..old
+                    })),
+                )
+                .unwrap();
+                d.commit("water");
+                let p = plan(&d, &scene, b, a, kind).unwrap();
+                assert_eq!(p.cliffs[0].tile, expected, "{kind:?} axis {axis}");
+                assert_eq!(p.cliffs[1].tile, dry + 2);
+            }
+            let mut saved = d.fork();
+            plan(&d, &scene, a, b, kind)
+                .unwrap()
+                .apply(&mut saved)
+                .unwrap();
+            saved.commit("bridge");
+            assert_eq!(
+                plan(&saved, &scene, a, b, kind).unwrap().cliffs[0].tile,
+                dry + 1
+            );
+
+            // A theater without the matching water art must remain usable.
+            let missing = Arc::get_mut(&mut scene.palette)
+                .unwrap()
+                .templates
+                .remove(&(dry + 1, 0))
+                .unwrap();
+            assert_eq!(plan(&d, &scene, a, b, kind).unwrap().cliffs[0].tile, dry);
+            Arc::get_mut(&mut scene.palette)
+                .unwrap()
+                .templates
+                .insert((dry + 1, 0), missing);
+        }
+    }
+}
+
+#[test]
 fn raised_bridges_replace_complete_water_cliffs_at_coastal_landings() {
     let (mut d, s) = setup();
     let ids = s.palette.tile_ids.unwrap();
@@ -656,6 +752,7 @@ fn raised_bridges_replace_complete_water_cliffs_at_coastal_landings() {
         crate::bridge_tools::BridgeKind::HighConcrete,
     )
     .unwrap();
+    assert_eq!(p.cliffs[0].tile, ids.cliffs.bridge_set.unwrap() + 1);
     undoable(&mut d, &p);
     complete(&d, &s, &p);
 }
