@@ -394,7 +394,8 @@ impl VisualScene {
                 (cell, id, state, None)
             });
             let mut elevated = Vec::new();
-            if let Ok(layers) = ra2_map_document::bridge_layers::Layers::read(&doc) {
+            use ra2_map_document::bridge_layers::{Condition, Layers};
+            if let Ok(layers) = Layers::read(&doc) {
                 let levels = Arc::make_mut(&mut out.deck_levels);
                 for (at, id, state, z) in layers.art() {
                     let Some(&cell) = cell_map.get(&at) else {
@@ -405,7 +406,7 @@ impl VisualScene {
                 }
                 for (&id, span) in &layers.spans {
                     for row in 0..=span.last() {
-                        if span.frame(layers.condition(id, row)).is_some() {
+                        if layers.condition(id, row) != Condition::Missing {
                             for at in span.cells(row) {
                                 let level = levels.entry(at).or_default();
                                 *level = (*level).max(i16::from(span.level));

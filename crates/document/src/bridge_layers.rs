@@ -54,14 +54,6 @@ impl Span {
     pub fn overlay(self) -> u16 {
         (if self.wood { 237 } else { 24 }) + self.axis() as u16
     }
-    pub fn frame(self, condition: Condition) -> Option<u8> {
-        let base = self.axis() as u8 * 9;
-        match condition {
-            Condition::Intact => Some(base),
-            Condition::Damaged => Some(base + 6),
-            Condition::Missing => None,
-        }
-    }
     fn encode(self) -> Vec<u8> {
         let material = if self.wood { "Wood" } else { "Concrete" };
         let axis = if self.axis() == 0 { "X" } else { "Y" };
@@ -186,13 +178,36 @@ impl Layers {
             .map(|v| v.1)
             .unwrap_or_default()
     }
+    // Match the engine's BridgeSpans::frame. Only this span's own rows
+    // determine the two edges, even where another deck shares the anchor.
+    fn frame(&self, id: u32, span: Span, row: u16) -> Option<u8> {
+        use Condition::{Damaged, Intact, Missing};
+        let current = self.condition(id, row);
+        if current == Missing {
+            return None;
+        }
+        let pick = |x, y| if span.axis() == 0 { x } else { y };
+        let before = row.checked_sub(1).map_or(Intact, |r| self.condition(id, r));
+        let after = row.checked_add(1).map_or(Intact, |r| self.condition(id, r));
+        Some(match (before, after) {
+            (Missing, Missing) => pick(6, 15),
+            (Missing, _) => pick(7, 17),
+            (_, Missing) => pick(8, 16),
+            _ if current == Damaged => pick(6, 15),
+            (Damaged, Damaged) => pick(6, 15),
+            (Damaged, _) => pick(4, 14),
+            (_, Damaged) => pick(5, 13),
+            _ => pick(0, 9),
+        })
+    }
+
     pub fn art(&self) -> impl Iterator<Item = (Cell, u16, u8, u8)> + '_ {
         self.spans.iter().flat_map(move |(&id, &span)| {
             (0..=span.last()).filter_map(move |row| {
                 Some((
                     span.anchor(row),
                     span.overlay(),
-                    span.frame(self.condition(id, row))?,
+                    self.frame(id, span, row)?,
                     span.level,
                 ))
             })
@@ -364,4 +379,46 @@ pub(crate) fn record_change(
         None
     };
     doc.set(binding.target.clone(), value.map(Value::Ini))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_art_tracks_the_gap_on_its_own_span() {
+        let mut layers = Layers::default();
+        for (id, end, level) in [(1, [6, 3], 4), (2, [3, 6], 8)] {
+            layers.spans.insert(
+                id,
+                Span {
+                    wood: id == 2,
+                    start: if id == 1 { [0, 3] } else { [3, 0] },
+                    end,
+                    level,
+                },
+            );
+        }
+        let frames = |level, layers: &Layers| {
+            layers
+                .art()
+                .filter(|a| a.3 == level)
+                .map(|a| a.2)
+                .collect::<Vec<_>>()
+        };
+        layers
+            .changes
+            .insert((1, 3), ("1.3".into(), Condition::Missing));
+        layers
+            .changes
+            .insert((2, 3), ("2.3".into(), Condition::Damaged));
+        assert_eq!(frames(4, &layers), [0, 0, 8, 7, 0, 0]);
+        assert_eq!(frames(8, &layers), [9, 9, 13, 15, 14, 9, 9]);
+        layers.changes.remove(&(1, 3));
+        layers
+            .changes
+            .insert((2, 3), ("2.3".into(), Condition::Missing));
+        assert_eq!(frames(4, &layers), [0; 7]);
+        assert_eq!(frames(8, &layers), [9, 9, 16, 17, 9, 9]);
+    }
 }
