@@ -1205,7 +1205,7 @@ impl MapView {
             .min_size(egui::vec2(640., 320.).min(
                 (ctx.content_rect().size() - egui::vec2(50., 78.)).max(egui::vec2(240., 160.)),
             ))
-            .max_height((ctx.content_rect().height() - 64.).min(460.).max(320.))
+            .max_height((ctx.content_rect().height() - 64.).clamp(320., 460.))
             .show(ctx, |ui| {
                 let body_height = (ui.available_height() - 54.).max(140.);
                 egui::ScrollArea::vertical()
