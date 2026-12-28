@@ -62,20 +62,18 @@ pub(super) fn file_button(
     let fill = if selected {
         ui.visuals().selection.bg_fill
     } else if highlighted {
-        theme::SURFACE
-    } else if compact {
-        Color32::TRANSPARENT
+        theme::HOVER
     } else {
-        theme::TAB_BAR
+        Color32::TRANSPARENT
     };
-    painter.rect_filled(tile, 3, fill);
+    painter.rect_filled(tile, if compact { 0 } else { 2 }, fill);
     let mut slot = tile.shrink(3.);
     if compact {
         slot.set_width(52.);
     } else {
         slot.max.y -= 18.;
     }
-    painter.rect_filled(slot, 2, theme::BACKGROUND);
+    painter.rect_filled(slot, 2, theme::TAB_BAR);
     let texture = image.and_then(Option::as_ref);
     if let Some(texture) = texture {
         paint_image(ui, slot.shrink(2.), texture);
@@ -117,7 +115,9 @@ pub(super) fn file_button(
         };
         painter.galley(pos2(x, y - galley.size().y / 2.), galley, color);
     };
-    let title = if selected || keyboard {
+    let title = if selected {
+        Color32::WHITE
+    } else if keyboard {
         theme::ACCENT
     } else {
         theme::TEXT

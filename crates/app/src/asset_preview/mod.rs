@@ -940,11 +940,7 @@ impl Browser {
             self.submit(request.action, request.refresh, true);
         }
         egui::Panel::top("asset-browser-toolbar")
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::PANEL)
-                    .inner_margin(egui::Margin::symmetric(8, 4)),
-            )
+            .frame(theme::action_frame())
             .show(ui, |ui| {
                 self.toolbar(ui, directory, map_source.as_ref());
             });
@@ -980,7 +976,7 @@ impl Browser {
                 }
             });
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().inner_margin(8).fill(theme::BACKGROUND))
+            .frame(egui::Frame::new().inner_margin(4).fill(theme::BACKGROUND))
             .show(ui, |ui| {
                 self.preview(ui);
             });

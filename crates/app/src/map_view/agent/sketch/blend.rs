@@ -58,7 +58,7 @@ pub(super) fn surrounding(scene: &MapScene, v: TerrainValue) -> Option<Cover> {
     })?;
     let mut sum = [0u64; 3];
     let mut count = 0;
-    for (i, p) in image.rgba.chunks_exact(4).enumerate() {
+    for (i, p) in image.rgba.as_chunks::<4>().0.iter().enumerate() {
         if p[3] == 0 || image.indices.get(i) == Some(&0) {
             continue;
         }

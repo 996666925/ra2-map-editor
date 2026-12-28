@@ -66,7 +66,7 @@ fn sketch_cliff_base_matches_lower_texture_phase_and_preserves_the_face() {
             lower
                 .pixels
                 .iter()
-                .zip(images.frames[1].chunks_exact(4))
+                .zip(images.frames[1].as_chunks::<4>().0)
                 .all(|(&v, p)| (v != 0) == (p[3] != 0))
         );
         (images.frames, lower.pixels.clone())

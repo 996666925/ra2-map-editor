@@ -99,7 +99,8 @@ impl Browser {
         let before = self.image_settings();
         ui.horizontal_wrapped(|ui| match kind {
             AssetKind::Pcx => {
-                ui.checkbox(
+                crate::ui_theme::check(
+                    ui,
                     &mut self.options.pcx_color_key,
                     tr!(preview.preview_color_key_exact_rgb_magenta),
                 );
@@ -117,8 +118,12 @@ impl Browser {
                 }
             }
             AssetKind::Tmp => {
-                ui.checkbox(&mut self.options.tmp_template, tr!(preview.whole_template));
-                ui.checkbox(&mut self.options.tmp_depth, tr!(preview.depth_data));
+                crate::ui_theme::check(
+                    ui,
+                    &mut self.options.tmp_template,
+                    tr!(preview.whole_template),
+                );
+                crate::ui_theme::check(ui, &mut self.options.tmp_depth, tr!(preview.depth_data));
             }
             _ => {}
         });
@@ -152,7 +157,7 @@ impl Browser {
                 .fill(theme::SURFACE)
                 .inner_margin(10)
                 .show(ui, |ui| {
-                    ui.colored_label(egui::Color32::LIGHT_RED, tr!(preview.cannot_preview_asset));
+                    ui.colored_label(crate::ui_theme::ERROR, tr!(preview.cannot_preview_asset));
                     egui::ScrollArea::vertical()
                         .id_salt("preview-error")
                         .max_height(90.)
@@ -275,7 +280,11 @@ impl Browser {
                         );
                     });
                     if metadata.kind == AssetKind::Picture {
-                        ui.checkbox(&mut native_timing, tr!(preview.file_timing_10_ms_minimum));
+                        crate::ui_theme::check(
+                            ui,
+                            &mut native_timing,
+                            tr!(preview.file_timing_10_ms_minimum),
+                        );
                     }
                 }
             });

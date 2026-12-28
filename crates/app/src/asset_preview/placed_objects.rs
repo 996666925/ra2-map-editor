@@ -482,10 +482,12 @@ impl Browser {
             return;
         };
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        ui.heading(tr!(object_preview.map_objects));
-        let label = ui.label(tr!(object_preview.search_types_records));
-        ui.add(egui::TextEdit::singleline(&mut view.query).desired_width(ui.available_width()))
-            .labelled_by(label.id);
+        theme::section(ui, tr!(object_preview.map_objects), "");
+        ui.add(
+            theme::search(&mut view.query, tr!(object_preview.search_types_records))
+                .desired_width(ui.available_width()),
+        )
+        .accessible_name(tr!(object_preview.search_types_records));
         let label = ui.label(tr!(object_preview.object_category));
         egui::ComboBox::from_id_salt("placed-object-section")
             .width(ui.available_width())
@@ -830,12 +832,12 @@ impl Browser {
                             })
                         })
                     }) {
-                        changed |= ui
-                            .checkbox(
-                                &mut view.house_blackout,
-                                tr!(object_preview.simulate_house_blackout_rules_art),
-                            )
-                            .changed();
+                        changed |= crate::ui_theme::check(
+                            ui,
+                            &mut view.house_blackout,
+                            tr!(object_preview.simulate_house_blackout_rules_art),
+                        )
+                        .changed();
                     }
                     if view.selected.is_some_and(|index| {
                         scene.is_some_and(|scene| {
@@ -896,12 +898,18 @@ impl Browser {
                         tr!(object_preview.terrain_neighboring_objects_isolated_shadows),
                     );
                     ui.horizontal_wrapped(|ui| {
-                        changed |= ui
-                            .checkbox(&mut view.lighting, tr!(object_preview.map_lighting))
-                            .changed();
-                        changed |= ui
-                            .checkbox(&mut view.remap, tr!(object_preview.house_colors))
-                            .changed();
+                        changed |= crate::ui_theme::check(
+                            ui,
+                            &mut view.lighting,
+                            tr!(object_preview.map_lighting),
+                        )
+                        .changed();
+                        changed |= crate::ui_theme::check(
+                            ui,
+                            &mut view.remap,
+                            tr!(object_preview.house_colors),
+                        )
+                        .changed();
                     });
                     let status = self.error.as_deref().unwrap_or_else(|| {
                         if view.request.is_some() {
@@ -912,7 +920,7 @@ impl Browser {
                     });
                     ui.scope(|ui| {
                         if self.error.is_some() {
-                            ui.visuals_mut().override_text_color = Some(egui::Color32::LIGHT_RED);
+                            ui.visuals_mut().override_text_color = Some(crate::ui_theme::ERROR);
                         }
                         layout::status_line(ui, status);
                     });

@@ -113,10 +113,12 @@ impl Browser {
             return;
         };
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        ui.heading(tr!(object_preview.vehicle_models));
-        let label = ui.label(tr!(object_preview.search_rules_type_image));
-        ui.add(egui::TextEdit::singleline(&mut view.query).desired_width(ui.available_width()))
-            .labelled_by(label.id);
+        theme::section(ui, tr!(object_preview.vehicle_models), "");
+        ui.add(
+            theme::search(&mut view.query, tr!(object_preview.search_rules_type_image))
+                .desired_width(ui.available_width()),
+        )
+        .accessible_name(tr!(object_preview.search_rules_type_image));
         let query = view.query.trim().to_ascii_uppercase();
         if view.filter_key.as_ref() != Some(&query) {
             view.filtered = catalog
@@ -131,7 +133,9 @@ impl Browser {
                 .collect();
             view.filter_key = Some(query);
         }
-        let row = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().button_padding.y * 2.;
+        let row = (ui.text_style_height(&egui::TextStyle::Button)
+            + ui.spacing().button_padding.y * 2.)
+            .max(ui.spacing().interact_size.y);
         let selected_binding = catalog.vehicle_appearance(&view.id);
         // Reserve compact metadata, the record heading and at least two record
         // rows. Neither a long Rules ID nor a huge map can grow the side panel.

@@ -42,9 +42,9 @@ fn paint_preview(
                 cell,
                 0.,
                 if (x + y) % 2 == 0 {
-                    egui::Color32::from_rgb(35, 41, 49)
+                    crate::ui_theme::PANEL
                 } else {
-                    egui::Color32::from_rgb(29, 35, 42)
+                    crate::ui_theme::TAB_BAR
                 },
             );
         }
@@ -357,104 +357,93 @@ pub(super) fn show(
             .memory(|memory| memory.area_rect(modal_id))
             .map(|rect| rect.size());
         let mut close = false;
-        let modal = egui::Modal::new(modal_id)
-            .frame(egui::Frame::popup(ui.style()).inner_margin(16))
-            .show(&ctx, |ui| {
-                ui.set_width(width);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(tr!(layout.select_image))
-                            .strong()
-                            .size(17.),
-                    );
-                    crate::ui_theme::right_to_left(ui, |ui| {
-                        if ui
-                            .add_sized([32., 32.], egui::Button::new("×"))
-                            .accessible_name(tr!(layout.close_asset_browser))
-                            .clicked()
-                        {
-                            close = true;
-                        }
-                    });
-                });
-                let search_id = id.with("search");
-                let mut query = ctx
-                    .data(|data| data.get_temp::<String>(search_id))
-                    .unwrap_or_default();
-                let search = ui
-                    .add_sized(
-                        [ui.available_width(), 32.],
-                        egui::TextEdit::singleline(&mut query)
-                            .hint_text(tr!(layout.search_file_name_source))
-                            .align(egui::Align2::LEFT_CENTER),
-                    )
-                    .accessible_name(tr!(layout.search_image_assets));
-                if response.clicked() {
-                    search.request_focus();
-                }
-                ctx.data_mut(|data| data.insert_temp(search_id, query.clone()));
-                let query = query.trim().to_lowercase();
-                let builtin = (DEFAULT_ART.to_owned(), tr!(layout.default_image).to_owned());
-                let matches: Vec<_> = std::iter::once(&builtin)
-                    .chain(
-                        choices
-                            .iter()
-                            .filter(|(name, _)| !name.eq_ignore_ascii_case(DEFAULT_ART)),
-                    )
-                    .filter(|(name, source)| {
-                        query.is_empty()
-                            || name.to_lowercase().contains(&query)
-                            || source.to_lowercase().contains(&query)
-                    })
-                    .collect();
-                art_preview::palette_switch(ui);
-                let images = Images::new(&ctx, resources);
-                ui.add_space(6.);
-                let columns = ((width + 10.) / 150.).floor().max(1.) as usize;
-                let tile_width = (width - 10. * (columns - 1) as f32 - 12.) / columns as f32;
-                let mut scroll = egui::ScrollArea::vertical()
-                    .id_salt(id.with("grid"))
-                    .max_height((height - 154.).max(100.))
-                    .auto_shrink([false, false]);
-                if search.changed() {
-                    scroll = scroll.vertical_scroll_offset(0.);
-                }
-                ui.spacing_mut().item_spacing.y = 10.;
-                scroll.show_rows(
-                    ui,
-                    TILE_HEIGHT,
-                    matches.len().div_ceil(columns),
-                    |ui, rows| {
-                        ui.spacing_mut().item_spacing = egui::vec2(10., 10.);
-                        for row in rows {
-                            ui.horizontal(|ui| {
-                                for &(name, source) in
-                                    matches.iter().skip(row * columns).take(columns)
+        let modal = crate::ui_theme::dialog(&ctx, modal_id).show(&ctx, |ui| {
+            ui.set_width(width);
+            close = crate::ui_theme::modal_header(
+                ui,
+                crate::ui_theme::Glyph::Assets,
+                tr!(layout.select_image),
+                tr!(layout.close_asset_browser),
+            );
+            let search_id = id.with("search");
+            let mut query = ctx
+                .data(|data| data.get_temp::<String>(search_id))
+                .unwrap_or_default();
+            let search = ui
+                .add_sized(
+                    [ui.available_width(), 32.],
+                    egui::TextEdit::singleline(&mut query)
+                        .hint_text(tr!(layout.search_file_name_source))
+                        .align(egui::Align2::LEFT_CENTER),
+                )
+                .accessible_name(tr!(layout.search_image_assets));
+            if response.clicked() {
+                search.request_focus();
+            }
+            ctx.data_mut(|data| data.insert_temp(search_id, query.clone()));
+            let query = query.trim().to_lowercase();
+            let builtin = (DEFAULT_ART.to_owned(), tr!(layout.default_image).to_owned());
+            let matches: Vec<_> = std::iter::once(&builtin)
+                .chain(
+                    choices
+                        .iter()
+                        .filter(|(name, _)| !name.eq_ignore_ascii_case(DEFAULT_ART)),
+                )
+                .filter(|(name, source)| {
+                    query.is_empty()
+                        || name.to_lowercase().contains(&query)
+                        || source.to_lowercase().contains(&query)
+                })
+                .collect();
+            art_preview::palette_switch(ui);
+            let images = Images::new(&ctx, resources);
+            ui.add_space(6.);
+            let columns = ((width + 10.) / 150.).floor().max(1.) as usize;
+            let tile_width = (width - 10. * (columns - 1) as f32 - 12.) / columns as f32;
+            let mut scroll = egui::ScrollArea::vertical()
+                .id_salt(id.with("grid"))
+                .max_height((height - 154.).max(100.))
+                // Let a short result set keep the picker compact. The max
+                // height still protects the footer when the catalog is large.
+                .auto_shrink([false, true]);
+            if search.changed() {
+                scroll = scroll.vertical_scroll_offset(0.);
+            }
+            ui.spacing_mut().item_spacing.y = 10.;
+            scroll.show_rows(
+                ui,
+                TILE_HEIGHT,
+                matches.len().div_ceil(columns),
+                |ui, rows| {
+                    ui.spacing_mut().item_spacing = egui::vec2(10., 10.);
+                    for row in rows {
+                        ui.horizontal(|ui| {
+                            for &(name, source) in matches.iter().skip(row * columns).take(columns)
+                            {
+                                if ui
+                                    .push_id(name, |ui| {
+                                        tile(
+                                            ui,
+                                            name,
+                                            source,
+                                            current.eq_ignore_ascii_case(name),
+                                            tile_width,
+                                            images,
+                                        )
+                                    })
+                                    .inner
                                 {
-                                    if ui
-                                        .push_id(name, |ui| {
-                                            tile(
-                                                ui,
-                                                name,
-                                                source,
-                                                current.eq_ignore_ascii_case(name),
-                                                tile_width,
-                                                images,
-                                            )
-                                        })
-                                        .inner
-                                    {
-                                        picked = Some(Some(name.clone()));
-                                    }
+                                    picked = Some(Some(name.clone()));
                                 }
-                            });
-                        }
-                        if matches.is_empty() {
-                            ui.label(tr!(layout.no_matching_image_assets));
-                        }
-                    },
-                );
-                ui.separator();
+                            }
+                        });
+                    }
+                    if matches.is_empty() {
+                        ui.label(tr!(layout.no_matching_image_assets));
+                    }
+                },
+            );
+            crate::ui_theme::dialog_footer(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if art_import::button(ui, part) {
                         close = true;
@@ -480,6 +469,7 @@ pub(super) fn show(
                     }
                 });
             });
+        });
         if previous != Some(modal.response.rect.size()) {
             ctx.request_repaint();
         }

@@ -86,7 +86,7 @@ impl SketchState {
                         if (0..=127).contains(&target) {
                             ui.monospace(text);
                         } else {
-                            ui.colored_label(Color32::LIGHT_RED, text);
+                            ui.colored_label(theme::ERROR, text);
                         }
                         if let Some(s) = slope.filter(|&s| s != 0) {
                             let [n, e, b, w] = ra2_map_scene::flatten_tools::RAMPS[usize::from(s)]
@@ -104,7 +104,7 @@ impl SketchState {
                 (
                     self.message.as_str(),
                     if self.error {
-                        Color32::LIGHT_RED
+                        theme::ERROR
                     } else {
                         theme::GREEN
                     },
@@ -124,13 +124,8 @@ impl SketchState {
     fn palette(&mut self, ui: &mut egui::Ui) {
         for layer in Layer::ALL {
             ui.add_space(4.);
-            let heading = egui::RichText::new(layer.label())
-                .size(12.)
-                .strong()
-                .color(theme::MUTED);
-            if layer == Layer::Ground {
-                ui.horizontal(|ui| {
-                    ui.label(heading);
+            theme::section_with(ui, layer.label(), |ui| {
+                if layer == Layer::Ground {
                     theme::right_to_left(ui, |ui| {
                         if ui
                             .add(
@@ -147,15 +142,12 @@ impl SketchState {
                             self.palette_editor = Some(PaletteEditor::new(&self.draft, self.level));
                         }
                     });
-                });
-            } else {
-                ui.label(heading);
-            }
+                }
+            });
             let kinds: Vec<_> = self
                 .draft
                 .palette
                 .choices(self.level)
-                .into_iter()
                 .filter(|k| k.layer() == layer && !matches!(k,Kind::Bridge(b) if *b != self.bridge))
                 .collect();
             let columns = if layer == Layer::Roads { 3 } else { 2 };
@@ -300,24 +292,19 @@ impl SketchState {
                 if layer == Layer::Notes {
                     ui.separator();
                 }
-                ui.horizontal(|ui| {
-                    let label =
-                        egui::RichText::new(layer.label()).color(if self.kind.layer() == layer {
-                            theme::ACCENT
-                        } else {
-                            theme::TEXT
-                        });
-                    if ui
-                        .checkbox(&mut self.visible[i], label)
-                        .on_hover_text(tr!(terrain.sketch_visible_hint))
-                        .changed()
-                    {
-                        self.message.clear();
-                    }
-                    theme::right_to_left(ui, |ui| {
-                        ui.weak(self.count(layer));
-                    });
-                });
+                let count = self.count(layer);
+                if theme::layer_visibility_row(
+                    ui,
+                    &mut self.visible[i],
+                    layer.label(),
+                    self.kind.layer() == layer,
+                    &count,
+                )
+                .on_hover_text(tr!(terrain.sketch_visible_hint))
+                .changed()
+                {
+                    self.message.clear();
+                }
             }
             ui.add_space(8.);
             ui.separator();
@@ -363,7 +350,7 @@ impl SketchState {
             ui.weak(tr!(terrain.sketch_reference_hint));
             return;
         };
-        ui.checkbox(&mut reference.show, tr!(terrain.sketch_reference));
+        crate::ui_theme::check(ui, &mut reference.show, tr!(terrain.sketch_reference));
         opacity(
             ui,
             tr!(terrain.sketch_ref_opacity),
@@ -393,7 +380,6 @@ impl SketchState {
                             .draft
                             .palette
                             .choices(self.level)
-                            .into_iter()
                             .filter(|k| k.layer() != Layer::Roads)
                         {
                             ui.selectable_value(kind, Some(k), self.draft.palette.description(k));

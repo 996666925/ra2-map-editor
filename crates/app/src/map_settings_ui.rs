@@ -382,35 +382,89 @@ impl MapSettingsUi {
         let mut changed = false;
         let mut undo = false;
         let mut redo = false;
+        // Keep the dense crate and room forms reachable without a second
+        // scroll just to reach their apply/reset controls, while still
+        // trimming the oversized remembered 690px window on desktop.
+        let preferred_height = match self.tab {
+            0 => 460.,
+            1 | 2 => 540.,
+            3 => 540.,
+            4 | 5 | 6 | loadout::TAB => 600.,
+            _ => 520.,
+        };
+        let settings_height = (ctx.content_rect().height() - 64.)
+            .min(preferred_height)
+            .max(420.);
         let window = crate::ui_theme::window(
             ctx,
             tr!(settings.map_settings),
             "map-properties",
-            egui::vec2(750., 690.),
+            egui::vec2(920., settings_height),
         )
-        .max_height(690.)
+        .max_height(settings_height)
         .open(&mut open)
         .show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.add_enabled_ui(!self.dirty() && finish_close.is_none(), |ui| {
-                    for (tab, label) in [
-                        (3, tr!(common.map_information)),
-                        (loadout::TAB, tr!(settings.loadout_tab)),
-                        (0, tr!(settings.size_playable_area)),
-                        (1, tr!(settings.lighting)),
-                        (2, tr!(settings.crate_settings)),
-                        (4, tr!(settings.production_restrictions)),
-                        (5, tr!(settings.room_defaults)),
-                        (6, tr!(settings.locked_room_options)),
-                    ] {
+            let pages = [
+                (3, tr!(common.map_information)),
+                (loadout::TAB, tr!(settings.loadout_tab)),
+                (0, tr!(settings.size_playable_area)),
+                (1, tr!(settings.lighting)),
+                (2, tr!(settings.crate_settings)),
+                (4, tr!(settings.production_restrictions)),
+                (5, tr!(settings.room_defaults)),
+                (6, tr!(settings.locked_room_options)),
+            ];
+            let enabled = !self.dirty() && finish_close.is_none();
+            if ui.available_width() >= 810. && ui.available_height() > 300. {
+                egui::Panel::left("map-settings-categories")
+                    .exact_size(158.)
+                    .resizable(false)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(crate::ui_theme::TAB_BAR)
+                            .outer_margin(egui::Margin {
+                                right: 8,
+                                ..Default::default()
+                            }),
+                    )
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.;
+                        ui.spacing_mut().button_padding.x = 10.;
+                        ui.add_enabled_ui(enabled, |ui| {
+                            for (tab, label) in pages {
+                                let mut button =
+                                    crate::ui_theme::catalog_row(label, requested_tab == tab);
+                                if requested_tab == tab {
+                                    button = button.fill(crate::ui_theme::NAV_SELECTED);
+                                }
+                                if ui
+                                    .add_sized([ui.available_width(), 26.], button)
+                                    .on_hover_text(label)
+                                    .clicked()
+                                {
+                                    requested_tab = tab;
+                                }
+                            }
+                        });
+                    });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    for (tab, label) in pages {
                         if ui
-                            .add(crate::ui_theme::tab(label, requested_tab == tab))
+                            .add_enabled(
+                                enabled,
+                                crate::ui_theme::workspace_tab(label, requested_tab == tab),
+                            )
                             .clicked()
                         {
                             requested_tab = tab;
                         }
                     }
                 });
+            }
+            // Always allocate the same child ID before drawing fields. Showing
+            // the dirty notice must not change the ID of the focused TextEdit.
+            ui.scope(|ui| {
                 if self.dirty() {
                     crate::ui_theme::badge(
                         ui,
@@ -422,11 +476,11 @@ impl MapSettingsUi {
                             5 | 6 => tr!(settings.unapplied_room_option_changes),
                             _ => tr!(settings.unapplied_size_changes),
                         },
-                        egui::Color32::YELLOW,
+                        crate::ui_theme::WARNING,
                     );
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(2.0);
             // Finish the focused field while its page is still visible.
             if requested_tab != self.tab
                 && ctx.text_edit_focused()
@@ -615,12 +669,12 @@ impl MapSettingsUi {
                                         changed = true;
                                     }
                                 });
-                                changed |= ui
-                                    .checkbox(
-                                        &mut options.delete_outside,
-                                        tr!(settings.delete_removable_out_bounds_content_applying),
-                                    )
-                                    .changed();
+                                changed |= crate::ui_theme::check(
+                                    ui,
+                                    &mut options.delete_outside,
+                                    tr!(settings.delete_removable_out_bounds_content_applying),
+                                )
+                                .changed();
                             });
                             ui.add_space(8.0);
                             ui.add(
@@ -635,7 +689,7 @@ impl MapSettingsUi {
                             );
                             if let Err(error) = options.validate() {
                                 ui.add_space(6.0);
-                                ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+                                ui.colored_label(crate::ui_theme::ERROR, error.to_string());
                             }
                         });
                         if !changed && !self.blocked.is_empty() {
@@ -654,9 +708,12 @@ impl MapSettingsUi {
                                 ));
                                 for affected in self.blocked.iter().take(100) {
                                     let (color, hint) = if affected.blocking {
-                                        (egui::Color32::LIGHT_RED, tr!(settings.adjust_first))
+                                        (crate::ui_theme::ERROR, tr!(settings.adjust_first))
                                     } else {
-                                        (egui::Color32::YELLOW, tr!(settings.enable_deletion_apply))
+                                        (
+                                            crate::ui_theme::WARNING,
+                                            tr!(settings.enable_deletion_apply),
+                                        )
                                     };
                                     ui.colored_label(
                                         color,
@@ -688,9 +745,12 @@ impl MapSettingsUi {
                                         changed = true;
                                     }
                                 }
-                                changed |= ui
-                                    .checkbox(&mut self.preview, tr!(settings.live_preview_canvas))
-                                    .changed();
+                                changed |= crate::ui_theme::check(
+                                    ui,
+                                    &mut self.preview,
+                                    tr!(settings.live_preview_canvas),
+                                )
+                                .changed();
                             });
                         });
                         ui.add_space(10.0);
@@ -768,7 +828,7 @@ impl MapSettingsUi {
                                 );
                             }
                             if let Err(e) = light.validate() {
-                                ui.colored_label(egui::Color32::LIGHT_RED, e.to_string());
+                                ui.colored_label(crate::ui_theme::ERROR, e.to_string());
                             }
                             ui.add_space(8.0);
                             crate::ui_theme::right_to_left(ui, |ui| {
@@ -826,56 +886,61 @@ impl MapSettingsUi {
                         crate_fields(ui, self.crates.as_mut().unwrap());
                     }
                 });
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                undo = ui
-                    .add_enabled(!self.dirty(), egui::Button::new(tr!(common.undo)))
-                    .clicked();
-                redo = ui
-                    .add_enabled(!self.dirty(), egui::Button::new(tr!(settings.redo)))
-                    .clicked();
-                if matches!(self.tab, 0 | 4 | 5 | 6) {
-                    crate::ui_theme::right_to_left(ui, |ui| match self.tab {
-                        0 => {
-                            apply_map = ui
-                                .add_enabled(
-                                    self.worker.is_none(),
-                                    crate::ui_theme::primary(tr!(settings.apply_map_settings)),
-                                )
-                                .clicked();
-                            if self.worker.is_some() {
-                                ui.spinner();
+            crate::ui_theme::dialog_footer(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    undo = ui
+                        .add_enabled(!self.dirty(), egui::Button::new(tr!(common.undo)))
+                        .clicked();
+                    redo = ui
+                        .add_enabled(!self.dirty(), egui::Button::new(tr!(settings.redo)))
+                        .clicked();
+                    if matches!(self.tab, 0 | 4 | 5 | 6) {
+                        crate::ui_theme::right_to_left(ui, |ui| match self.tab {
+                            0 => {
+                                apply_map = ui
+                                    .add_enabled(
+                                        self.worker.is_none(),
+                                        crate::ui_theme::primary(tr!(settings.apply_map_settings)),
+                                    )
+                                    .clicked();
+                                if self.worker.is_some() {
+                                    ui.spinner();
+                                }
                             }
-                        }
-                        4 => {
-                            let inventory = scene.catalog.production_inventory.as_deref();
-                            let available = inventory.is_some_and(|types| !types.is_empty());
-                            let blocked = editor.gesture_active() || scene_pending;
-                            let outdated = !blocked
-                                && self.production == self.original_production
-                                && inventory.is_some_and(|types| {
-                                    production_settings::needs_apply(doc, &self.production, types)
-                                });
-                            let enabled = !blocked
-                                && (self.production != self.original_production || outdated)
-                                && (available || self.production.is_empty());
-                            let button = if enabled {
-                                crate::ui_theme::primary(
-                                    tr!(settings.apply_production_restrictions),
-                                )
-                            } else {
-                                egui::Button::new(tr!(settings.apply_production_restrictions))
-                                    .min_size(egui::vec2(90.0, 30.0))
-                            };
-                            apply_production = ui.add_enabled(enabled, button).clicked();
-                        }
-                        _ => {
-                            apply_room_options = ui
-                                .add(crate::ui_theme::primary(tr!(settings.apply_room_options)))
-                                .clicked();
-                        }
-                    });
-                }
+                            4 => {
+                                let inventory = scene.catalog.production_inventory.as_deref();
+                                let available = inventory.is_some_and(|types| !types.is_empty());
+                                let blocked = editor.gesture_active() || scene_pending;
+                                let outdated = !blocked
+                                    && self.production == self.original_production
+                                    && inventory.is_some_and(|types| {
+                                        production_settings::needs_apply(
+                                            doc,
+                                            &self.production,
+                                            types,
+                                        )
+                                    });
+                                let enabled = !blocked
+                                    && (self.production != self.original_production || outdated)
+                                    && (available || self.production.is_empty());
+                                let button = if enabled {
+                                    crate::ui_theme::primary(tr!(
+                                        settings.apply_production_restrictions
+                                    ))
+                                } else {
+                                    egui::Button::new(tr!(settings.apply_production_restrictions))
+                                        .min_size(egui::vec2(90.0, 30.0))
+                                };
+                                apply_production = ui.add_enabled(enabled, button).clicked();
+                            }
+                            _ => {
+                                apply_room_options = ui
+                                    .add(crate::ui_theme::primary(tr!(settings.apply_room_options)))
+                                    .clicked();
+                            }
+                        });
+                    }
+                });
             });
             ui.label(&self.message);
         });
@@ -1654,7 +1719,7 @@ fn crate_fields(ui: &mut egui::Ui, draft: &mut ra2_map_document::crate_settings:
         );
         if let Err(error) = draft.validate() {
             ui.add_space(6.);
-            ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+            ui.colored_label(crate::ui_theme::ERROR, error.to_string());
         }
         ui.add_space(8.);
         crate::ui_theme::right_to_left(ui, |ui| {
@@ -1739,7 +1804,7 @@ fn production_fields(
                 .is_some_and(|types| production_settings::needs_apply(doc, selected, types));
         if outdated {
             ui.colored_label(
-                egui::Color32::YELLOW,
+                crate::ui_theme::WARNING,
                 tr!(settings.map_rules_differ_current_production_list),
             );
         }

@@ -49,9 +49,7 @@ pub(super) fn show(
                 ui.menu_button("⋯", |ui| {
                     let id = egui::Id::unique(DETAILS);
                     let mut details = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-                    if ui
-                        .checkbox(&mut details, tr!(layout.layer_details))
-                        .changed()
+                    if crate::ui_theme::check(ui, &mut details, tr!(layout.layer_details)).changed()
                     {
                         ui.ctx().data_mut(|d| d.insert_temp(id, details));
                     }
@@ -113,21 +111,17 @@ pub(super) fn show(
     let show_clear = !filter.is_empty();
     ui.horizontal(|ui| {
         let reserve = if show_clear {
-            24.0 + ui.spacing().item_spacing.x
+            30.0 + ui.spacing().item_spacing.x
         } else {
             0.0
         };
         ui.add_sized(
             [(ui.available_width() - reserve).max(0.0), 26.0],
-            egui::TextEdit::singleline(&mut filter)
-                .desired_width(0.0)
-                .hint_text(tr!(layout.search_name_type)),
+            crate::ui_theme::search(&mut filter, tr!(layout.search_name_type)),
         )
         .accessible_name(tr!(layout.search_components));
         if show_clear
-            && ui
-                .add_sized([24.0, 26.0], egui::Button::new("×"))
-                .accessible_name(tr!(layout.clear_component_search))
+            && crate::ui_theme::close_button(ui, tr!(layout.clear_component_search))
                 .on_hover_text(tr!(common.clear_search))
                 .clicked()
         {
@@ -396,7 +390,7 @@ fn branch(
         .ctx()
         .data(|d| d.get_temp::<bool>(egui::Id::unique(DETAILS)))
         .unwrap_or(false);
-    let height = if details { 40. } else { 28. };
+    let height = if details { 38. } else { 23. };
     visible_rows.push(index);
     ui.push_id(identity(part), |ui| {
         ui.horizontal(|ui| {
@@ -406,7 +400,7 @@ fn branch(
                 if ui
                     .add_sized(
                         [19.0, height],
-                        egui::Button::new(if expanded { "⌄" } else { "›" }).frame(false),
+                        egui::Button::new(if expanded { "▾" } else { "▸" }).frame(false),
                     )
                     .accessible_name(format!(
                         "{} {}",
@@ -431,7 +425,7 @@ fn branch(
             let response = ui
                 .add_sized(
                     [ui.available_width().max(0.0), height],
-                    egui::Button::selectable(active, "").sense(egui::Sense::click_and_drag()),
+                    crate::ui_theme::catalog_row("", active).sense(egui::Sense::click_and_drag()),
                 )
                 .accessible_name(format!("{} {}", tr!(layout.select_component), part.name))
                 .on_hover_text(format!(

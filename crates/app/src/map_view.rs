@@ -18,6 +18,7 @@ use std::{
 };
 pub(crate) mod agent;
 mod canvas;
+mod home;
 #[cfg(test)]
 mod layout_tests;
 mod map_management;
@@ -335,6 +336,7 @@ impl MapView {
         input: Option<MapInput>,
     ) {
         self.workbench.management = Default::default();
+        self.workbench.reset_scene_panels();
         self.workbench.flat_view.invalidate();
         self.workbench.size_guide.invalidate();
         self.workbench.canvas_drag = Default::default();
@@ -471,6 +473,11 @@ impl MapView {
         }
         if self.editor.saved {
             self.editor.saved = false;
+            if let Some(path) = self.editor.target() {
+                self.workbench
+                    .home
+                    .remember(MapInput::Disk { path: path.clone() });
+            }
             if let Some(path) = self.editor.target() {
                 self.name = path.display().to_string();
             }
@@ -665,6 +672,11 @@ impl MapView {
                 }
                 if message.preview.is_none() {
                     self.editor.attach(&scene);
+                    if !message.created
+                        && let Some(input) = &scene.source.input
+                    {
+                        self.workbench.home.remember(input.clone());
+                    }
                     let recipe =
                         ra2_map_document::random_map::RandomMapOptions::from_source(&scene.source);
                     if message.created {
@@ -721,59 +733,6 @@ impl MapView {
         state: Option<&egui_wgpu::RenderState>,
     ) {
         self.canvas_inner(ui, state);
-    }
-
-    pub(crate) fn start_screen(&mut self, ui: &mut egui::Ui, directory: &str) {
-        use crate::ui_theme as theme;
-        if self.loading {
-            self.loading_ui_frames += 1;
-        }
-        let rect = ui.available_rect_before_wrap();
-        let width = rect.width().min(300.);
-        let height = if self.loading { 76. } else { 184. };
-        egui::ScrollArea::vertical()
-            .id_salt("empty-map")
-            .show(ui, |ui| {
-                ui.add_space(((rect.height() - height) * 0.5).max(0.));
-                ui.vertical_centered(|ui| {
-                    if self.loading {
-                        ui.spinner();
-                        ui.strong(tr!(workspace.preparing_map));
-                        ui.label(egui::RichText::new(self.stage_label()).color(theme::MUTED));
-                        return;
-                    }
-                    if let Some(error) = &self.error {
-                        ui.colored_label(ui.visuals().error_fg_color, tr!(common.loading_failed))
-                            .on_hover_text(error);
-                    }
-                    let mut action = |title: &str, shortcut: &str| {
-                        ui.add_sized(
-                            [width, 32.],
-                            egui::Button::new(title).shortcut_text(shortcut),
-                        )
-                        .accessible_name(title)
-                        .clicked()
-                    };
-                    if action(tr!(workspace.new_map), "Ctrl+N") {
-                        self.show_new_map();
-                    }
-                    if action(tr!(workspace.open_map), "Ctrl+O") {
-                        self.pick_map(directory);
-                    }
-                    if action(tr!(common.new_random_map), "") {
-                        self.show_random_map();
-                    }
-                    if action(tr!(workspace.choose_assets_map), "") {
-                        self.show_project_settings();
-                    }
-                    ui.add_space(4.);
-                    ui.label(
-                        egui::RichText::new(tr!(workspace.also_drop_map_yrm_file_into))
-                            .size(12.)
-                            .color(theme::MUTED),
-                    );
-                });
-            });
     }
 
     fn canvas_inner(&mut self, ui: &mut egui::Ui, state: Option<&egui_wgpu::RenderState>) {
@@ -833,7 +792,7 @@ impl MapView {
                                             && !self.loading
                                             && !self.editor.gesture_active()
                                             && !sketch,
-                                        egui::Button::new(tr!(common.multiple_maps)),
+                                        theme::tab(tr!(common.multiple_maps), false),
                                     )
                                     .clicked();
                                 ui.separator();
@@ -865,8 +824,7 @@ impl MapView {
                                             self.editor.document().is_some()
                                                 && !self.editor.object_properties_dirty()
                                                 && !self.loading,
-                                            egui::Button::new(tr!(terrain.sketch_mode))
-                                                .selected(sketch),
+                                            theme::tab(tr!(terrain.sketch_mode), sketch),
                                         )
                                         .on_hover_text(tr!(terrain.sketch_hint))
                                         .clicked()
@@ -878,7 +836,7 @@ impl MapView {
                                     start_layout_editor = ui
                                         .add_enabled(
                                             !self.loading && !sketch,
-                                            egui::Button::new(tr!(workspace.map_interface)),
+                                            theme::tab(tr!(workspace.map_interface), false),
                                         )
                                         .on_hover_text(tr!(
                                             workspace.edit_map_game_interface_components
@@ -921,8 +879,8 @@ impl MapView {
                                             self.zoom * ui.ctx().pixels_per_point() * 100.
                                         ))
                                         .monospace()
-                                        .size(11.)
-                                        .color(theme::MUTED),
+                                        .size(12.)
+                                        .color(theme::ACCENT),
                                     );
                                     if let Some(stage) = loading_stage
                                         && !self.workbench.management.open
@@ -1619,7 +1577,7 @@ impl MapView {
                     });
                 });
                 if sketch_dirty && let Some(message) = self.editor.sketch.error_message() {
-                    ui.colored_label(egui::Color32::LIGHT_RED, message);
+                    ui.colored_label(crate::ui_theme::ERROR, message);
                 }
                 if self.editor.saving || (!sketch_dirty && !self.editor.status.is_empty()) {
                     ui.add_space(8.);

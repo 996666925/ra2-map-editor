@@ -150,9 +150,8 @@ pub(super) fn show(
                 .data(|data| data.get_temp::<String>(filter_id))
                 .unwrap_or_default();
             ui.add(
-                egui::TextEdit::singleline(&mut filter)
-                    .align(egui::Align2::LEFT_CENTER)
-                    .hint_text(tr!(layout.search_commands)),
+                crate::ui_theme::search(&mut filter, tr!(layout.search_commands))
+                    .desired_width(f32::INFINITY),
             )
             .accessible_name(tr!(layout.search_commands));
             if ui

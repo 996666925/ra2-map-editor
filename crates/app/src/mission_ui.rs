@@ -18,10 +18,10 @@ mod trigger_workspace;
 
 // Mission controls share a comfortably clickable height, including secondary
 // actions and icon-only buttons. Keep this local rather than enlarging map UI.
-const CONTROL_HEIGHT: f32 = 32.;
+const CONTROL_HEIGHT: f32 = 25.;
 fn control_spacing(ui: &mut egui::Ui) {
     ui.spacing_mut().interact_size = egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT);
-    ui.spacing_mut().button_padding = egui::vec2(10., 7.);
+    ui.spacing_mut().button_padding = egui::vec2(6., 3.);
 }
 
 // Popups get a separate egui style: reapply comfortable hit targets and constrain
@@ -494,6 +494,7 @@ impl MissionUi {
                 ui.disable();
             }
             let compact_navigation = ui.available_width() < 700.;
+            ui.spacing_mut().item_spacing.x = 3.;
             let mut requested_kind = None;
             if compact_navigation {
                 ui.horizontal_wrapped(|ui| {
@@ -503,8 +504,10 @@ impl MissionUi {
                             if ui
                                 .add_enabled(
                                     !self.dirty(),
-                                    egui::Button::new(crate::i18n::text(kind.label()))
-                                        .selected(self.kind == kind),
+                                    crate::ui_theme::workspace_tab(
+                                        crate::i18n::text(kind.label()),
+                                        self.kind == kind,
+                                    ),
                                 )
                                 .clicked()
                             {
@@ -532,8 +535,10 @@ impl MissionUi {
                         if ui
                             .add_enabled(
                                 !self.dirty(),
-                                egui::Button::new(crate::i18n::text(kind.label()))
-                                    .selected(self.kind == kind),
+                                crate::ui_theme::workspace_tab(
+                                    crate::i18n::text(kind.label()),
+                                    self.kind == kind,
+                                ),
                             )
                             .clicked()
                         {
@@ -683,9 +688,9 @@ impl MissionUi {
                             for diagnostic in &report.diagnostics {
                                 let issue = &diagnostic.issue;
                                 let color = match diagnostic.severity {
-                                    mission::Severity::Error => egui::Color32::LIGHT_RED,
-                                    mission::Severity::Warning => egui::Color32::YELLOW,
-                                    mission::Severity::Capability => egui::Color32::LIGHT_BLUE,
+                                    mission::Severity::Error => crate::ui_theme::ERROR,
+                                    mission::Severity::Warning => crate::ui_theme::WARNING,
+                                    mission::Severity::Capability => crate::ui_theme::BLUE,
                                 };
                                 if ui
                                     .add_enabled(
@@ -760,10 +765,10 @@ impl MissionUi {
         };
         crate::ui_theme::section(ui, tr!(mission.records), "");
         ui.add(
-            egui::TextEdit::singleline(&mut self.filter)
-                .desired_width(f32::INFINITY)
-                .hint_text(tr!(mission.find_id)),
-        );
+            crate::ui_theme::search(&mut self.filter, tr!(mission.find_id))
+                .desired_width(f32::INFINITY),
+        )
+        .accessible_name(tr!(mission.find_id));
         for id in &ids {
             if !id.to_lowercase().contains(&self.filter.to_lowercase()) {
                 continue;
@@ -918,13 +923,13 @@ impl MissionUi {
         let stale = editor.document().unwrap().state_id != self.state;
         if stale {
             ui.colored_label(
-                egui::Color32::YELLOW,
+                crate::ui_theme::WARNING,
                 tr!(mission.document_changed_cancel_input_edit_again),
             );
         }
         ui.small(tr!(mission.changes_apply_automatically_enter_moving));
         if !self.edit_error.is_empty() {
-            ui.colored_label(egui::Color32::YELLOW, &self.edit_error);
+            ui.colored_label(crate::ui_theme::WARNING, &self.edit_error);
         }
         ui.horizontal_wrapped(|ui| {
             let cancel = ui.button(if self.dirty() {
@@ -975,7 +980,8 @@ impl MissionUi {
             ui.horizontal_wrapped(|ui| {
                 ui.label(tr!(common.target_id));
                 ui.text_edit_singleline(&mut self.rename_id);
-                ui.checkbox(
+                crate::ui_theme::check(
+                    ui,
                     &mut self.clone_dependencies,
                     tr!(mission.copy_map_dependencies),
                 );
@@ -1064,7 +1070,7 @@ impl MissionUi {
             let field = ui.push_id(&key, |ui| {
                 if locate {
                     ui.colored_label(
-                        egui::Color32::YELLOW,
+                        crate::ui_theme::WARNING,
                         tr!(mission.diagnostic_field_key, key = key),
                     );
                 }
@@ -1427,11 +1433,7 @@ fn list_editor(
                             {
                                 copy = Some(i);
                             }
-                            if ui
-                                .add(
-                                    egui::Button::new("×")
-                                        .min_size(egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT)),
-                                )
+                            if crate::ui_theme::close_button(ui, tr!(common.remove_item))
                                 .on_hover_text(tr!(common.remove_item))
                                 .clicked()
                             {
@@ -1457,7 +1459,7 @@ fn list_editor(
                                 }
                             } else {
                                 ui.colored_label(
-                                    egui::Color32::YELLOW,
+                                    crate::ui_theme::WARNING,
                                     tr!(mission.parameter_type_differs_verified_schema),
                                 );
                                 if ui.button(tr!(common.reset_standard_parameters)).clicked() {
@@ -1516,7 +1518,7 @@ fn list_editor(
         }
     } else {
         ui.colored_label(
-            egui::Color32::YELLOW,
+            crate::ui_theme::WARNING,
             tr!(mission.extended_unrecognized_fields_found_raw_text),
         );
     }

@@ -530,7 +530,11 @@ impl Editor {
                 });
             }
             ui.small(tr!(editing.hold_shift_add_alt_subtract_release));
-            ui.checkbox(&mut custom, tr!(editing.custom_selection_paint_dragging));
+            crate::ui_theme::check(
+                ui,
+                &mut custom,
+                tr!(editing.custom_selection_paint_dragging),
+            );
             egui::ComboBox::from_id_salt("selection-op")
                 .selected_text(match op {
                     SelectionOp::Replace => tr!(editing.replace_selection),
@@ -552,7 +556,7 @@ impl Editor {
             .default_open(true)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut layers.terrain, tr!(editing.terrain_height));
+                    crate::ui_theme::check(ui, &mut layers.terrain, tr!(editing.terrain_height));
                     ui.add_enabled(
                         self.layers[0],
                         egui::Checkbox::new(&mut layers.overlays, tr!(editing.overlays_resources)),
@@ -586,7 +590,8 @@ impl Editor {
                 );
             });
         ui.small(tr!(editing.hidden_layers_excluded_object_anchors));
-        ui.checkbox(
+        crate::ui_theme::check(
+            ui,
             &mut self.allow_overlap,
             tr!(editing.allow_overlapping_objects),
         );
@@ -604,7 +609,7 @@ impl Editor {
             .as_ref()
             .and_then(|p| p.error.as_ref())
         {
-            ui.colored_label(Color32::LIGHT_RED, error);
+            ui.colored_label(crate::ui_theme::ERROR, error);
         }
         if matches!(self.tool, Tool::Paste | Tool::RegionMove) {
             ui.small(tr!(editing.pointer_aligns_selection_minimum));

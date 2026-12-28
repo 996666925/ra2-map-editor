@@ -241,6 +241,8 @@ impl Browser {
     pub(super) fn choose_source(&mut self, ui: &mut egui::Ui, directory: &mut String) {
         ui.add_space((ui.available_height() * 0.45 - 65.).max(0.));
         ui.vertical_centered(|ui| {
+            theme::mark(ui, 48.);
+            ui.add_space(8.);
             ui.heading(tr!(preview.choose_source));
             ui.add_space(4.);
             ui.weak(tr!(preview.choose_source_hint));
@@ -284,7 +286,8 @@ impl Browser {
             .show(ui, |ui| self.manual_open(ui));
 
         ui.horizontal(|ui| {
-            ui.heading(tr!(common.resource_files));
+            theme::toolbar_style(ui);
+            theme::panel_title(ui, theme::Glyph::Assets, tr!(common.resource_files));
             theme::right_to_left(ui, |ui| self.open_mix_button(ui));
         });
         ui.add_space(4.);
@@ -298,10 +301,8 @@ impl Browser {
             })
         });
         ui.add_sized(
-            [ui.available_width(), 28.],
-            egui::TextEdit::singleline(&mut self.filters.search)
-                .id(search_id)
-                .hint_text(tr!(preview.search_filenames)),
+            [ui.available_width(), 22.],
+            theme::search(&mut self.filters.search, tr!(preview.search_filenames)).id(search_id),
         )
         .accessible_name(tr!(preview.search_filenames))
         .on_hover_text(tr!(preview.use_up_down_search_field_select));
@@ -389,7 +390,10 @@ impl Browser {
 
     fn manual_open(&mut self, ui: &mut egui::Ui) {
         let title = ui
-            .strong(tr!(preview.open_by_name))
+            .horizontal(|ui| {
+                theme::panel_title(ui, theme::Glyph::Folder, tr!(preview.open_by_name))
+            })
+            .inner
             .on_hover_text(tr!(preview.open_name_including_unlisted_mix_files));
         let input = ui
             .add(

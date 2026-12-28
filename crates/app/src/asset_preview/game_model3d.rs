@@ -402,7 +402,7 @@ impl View3d {
         // the whole group its own vertical layout, not just each slider's
         // internal horizontal row.
         ui.vertical(|ui| {
-            ui.checkbox(&mut state.ground_enabled, tr!(model.ground_unit_pose))
+            crate::ui_theme::check(ui, &mut state.ground_enabled, tr!(model.ground_unit_pose))
                 .on_hover_text(tr!(model.mounts_art_parts_using_engine_s));
             if state.ground_enabled {
                 let pose = &mut state.ground_pose;
@@ -468,7 +468,8 @@ impl View3d {
                                 .text(tr!(model.turret_facing)),
                         );
                         if game.turret_offset[1..] != [0, 0] {
-                            ui.checkbox(
+                            crate::ui_theme::check(
+                                ui,
                                 &mut pose.three_axis_offset,
                                 tr!(model.use_three_axis_turret_offset),
                             );
@@ -549,7 +550,8 @@ impl View3d {
                         .name
                         .as_deref()
                         .unwrap_or_else(|| tr!(model.unnamed_node));
-                    ui.checkbox(
+                    crate::ui_theme::check(
+                        ui,
                         &mut state.visible[index],
                         tr!(
                             model.name_node_primitive_vertices_vertices,

@@ -158,7 +158,7 @@ pub(super) fn show(
         0.,
         egui::Color32::from_black_alpha(90),
     );
-    painter.rect_filled(screen, 0., egui::Color32::from_rgb(31, 38, 46));
+    painter.rect_filled(screen, 0., crate::ui_theme::TAB_BAR);
     let grid_step_px = view.grid_step as f32;
     if view.grid && !preview_only {
         paint_grid(&painter, screen, area, scale, grid_step_px);

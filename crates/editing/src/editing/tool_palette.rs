@@ -205,62 +205,45 @@ impl Editor {
                     (Tool::Tunnel, Icon::Tunnel, tr!(common.tunnel)),
                     (Tool::Erase, Icon::Erase, tr!(common.erase)),
                 ];
-                // Measure the translated tools and their trailing menu.
+                // Keep the tool palette stable as the document and language change.
                 let menu = tr!(terrain.terrain_tools);
-                let spacing = ui.spacing().item_spacing.x;
-                let labels: f32 = tools
-                    .iter()
-                    .map(|(_, _, label)| theme::icon_button_width(ui, label, 61.) + spacing)
-                    .sum();
-                let menu_width = ui
-                    .painter()
-                    .layout_no_wrap(
-                        menu.into(),
-                        egui::TextStyle::Button.resolve(ui.style()),
-                        theme::TEXT,
-                    )
-                    .size()
-                    .x
-                    + 2. * ui.spacing().button_padding.x;
-                const SEPARATOR_WIDTH: f32 = 5.;
-                let separators = 5. * (SEPARATOR_WIDTH + spacing);
-                // Leave a gap before the right-aligned actions, including room for
-                // pixel rounding across the row of individually sized controls.
-                let actions_gap = 12.;
-                let tool_space = ui.available_width() - menu_width - separators - actions_gap;
-                let compact = tool_space < labels;
-                // Keep the publication label and play button visible on narrow windows.
-                let icon_width = (tool_space / tools.len() as f32 - spacing)
-                    .floor()
-                    .clamp(26., 32.);
-                for (tool, icon, label) in tools {
-                    if matches!(
+                let icon_width = if ui.available_width() < 520. {
+                    26.
+                } else {
+                    28.
+                };
+                const GROUP_GAP: f32 = 6.;
+                for group in tools.chunk_by(|_, (tool, _, _)| {
+                    !matches!(
                         tool,
                         Tool::Terrain | Tool::Place | Tool::Waypoint | Tool::Erase
-                    ) {
-                        ui.add(egui::Separator::default().spacing(SEPARATOR_WIDTH));
-                    }
-                    if theme::button_with_height(
-                        ui,
-                        icon,
-                        if compact { "" } else { label },
-                        if compact { icon_width } else { 61. },
-                        button_height,
-                        self.tool == tool,
                     )
-                    .accessible_name(label)
-                    .on_hover_text(format!(
-                        "{}  {}\n{}",
-                        tool.name(),
-                        tool.shortcut(),
-                        tool.hint()
-                    ))
-                    .clicked()
-                    {
-                        self.activate_tool(tool);
-                    }
+                }) {
+                    theme::tool_group(ui, |ui| {
+                        for &(tool, icon, label) in group {
+                            if theme::button_with_height(
+                                ui,
+                                icon,
+                                "",
+                                icon_width,
+                                button_height,
+                                self.tool == tool,
+                            )
+                            .accessible_name(label)
+                            .on_hover_text(format!(
+                                "{}  {}\n{}",
+                                tool.name(),
+                                tool.shortcut(),
+                                tool.hint()
+                            ))
+                            .clicked()
+                            {
+                                self.activate_tool(tool);
+                            }
+                        }
+                    });
+                    ui.add_space(GROUP_GAP);
                 }
-                ui.add(egui::Separator::default().spacing(SEPARATOR_WIDTH));
                 ui.menu_button(menu, |ui| {
                     for (mode, label) in [
                         (TerrainMode::Subtile, tr!(terrain.brush)),
@@ -294,16 +277,25 @@ impl Editor {
     }
 
     pub(super) fn terrain_tools(&mut self, ui: &mut egui::Ui, ice_available: bool) {
-        ui.horizontal_wrapped(|ui| {
-            for (page, label) in [
-                (TerrainPage::Ground, tr!(terrain.ground)),
-                (TerrainPage::Cliffs, tr!(terrain.cliffs)),
-                (TerrainPage::Water, tr!(terrain.water)),
-                (TerrainPage::Roads, tr!(terrain.roads_bridges)),
-            ] {
-                ui.selectable_value(&mut self.ui_state.terrain_page, page, label);
-            }
-        });
+        egui::Frame::new()
+            .fill(theme::TAB_BAR)
+            .inner_margin(2)
+            .corner_radius(4)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().button_padding.x = 5.;
+                    ui.spacing_mut().item_spacing.x = 2.;
+                    for (page, label) in [
+                        (TerrainPage::Ground, tr!(terrain.ground)),
+                        (TerrainPage::Cliffs, tr!(terrain.cliffs)),
+                        (TerrainPage::Water, tr!(terrain.water)),
+                        (TerrainPage::Roads, tr!(terrain.roads_bridges)),
+                    ] {
+                        ui.selectable_value(&mut self.ui_state.terrain_page, page, label);
+                    }
+                });
+            });
         self.terrain_mode_buttons(ui, ice_available);
     }
 

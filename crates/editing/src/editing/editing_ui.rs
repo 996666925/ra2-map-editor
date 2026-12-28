@@ -325,13 +325,14 @@ impl Editor {
                 } else {
                     ui.available_width()
                 };
-                ui.add(
-                    egui::TextEdit::singleline(
+                ui.add_sized(
+                    [search_width, ui.spacing().interact_size.y],
+                    theme::search(
                         &mut self.ui_state.filters[self.ui_state.tab as usize],
-                    )
-                    .hint_text(tr!(common.filter_name_id))
-                    .desired_width(search_width),
-                );
+                        tr!(common.filter_name_id),
+                    ),
+                )
+                .accessible_name(tr!(common.filter_name_id));
                 if self.ui_state.tab == 1 {
                     egui::ComboBox::from_id_salt("palette-object-category")
                         .width(120_f32.min(ui.available_width()))
@@ -638,9 +639,12 @@ impl Editor {
     pub(super) fn height_pick_options(&mut self, ui: &mut egui::Ui) {
         let flatten = self.terrain_mode == TerrainMode::Flatten;
         if flatten {
-            if ui
-                .checkbox(&mut self.flatten_fixed, tr!(editing.fixed_target_height))
-                .changed()
+            if crate::ui_theme::check(
+                ui,
+                &mut self.flatten_fixed,
+                tr!(editing.fixed_target_height),
+            )
+            .changed()
                 && !self.flatten_fixed
             {
                 self.gesture.picking_height = false;
@@ -737,9 +741,14 @@ impl Editor {
                 if self.terrain_mode == TerrainMode::IceFill {
                     if scene.palette.bundled_ice_sets.is_some() {
                         self.fill_controls(ui);
-                        ui.checkbox(&mut self.ice_soften_shore, tr!(editing.broken_ice_shores))
-                            .on_hover_text(tr!(editing.leave_one_cell_broken_ice_water));
-                        ui.checkbox(
+                        crate::ui_theme::check(
+                            ui,
+                            &mut self.ice_soften_shore,
+                            tr!(editing.broken_ice_shores),
+                        )
+                        .on_hover_text(tr!(editing.leave_one_cell_broken_ice_water));
+                        crate::ui_theme::check(
+                            ui,
                             &mut self.ice_fill_growth,
                             tr!(editing.mark_painted_ice_regrowth),
                         );
@@ -763,7 +772,8 @@ impl Editor {
                 }
                 ui.add_space(6.);
                 if !self.terrain_mode.planned() {
-                    ui.checkbox(
+                    crate::ui_theme::check(
+                        ui,
                         &mut self.auto_lat,
                         tr!(editing.automatic_terrain_transitions_lat),
                     );
@@ -783,7 +793,8 @@ impl Editor {
                                 );
                             }
                         });
-                    ui.checkbox(
+                    crate::ui_theme::check(
+                        ui,
                         &mut configuration.bridge_repair_huts,
                         tr!(editing.add_bridge_repair_huts),
                     )
@@ -799,12 +810,17 @@ impl Editor {
                 } else if self.terrain_mode.planned() {
                     self.plateau_options(ui, scene);
                 } else if self.terrain_mode.edits_height() {
-                    ui.checkbox(
+                    crate::ui_theme::check(
+                        ui,
                         &mut self.smooth_heights,
                         tr!(editing.generate_continuous_slopes_automatically),
                     );
                     if self.smooth_heights {
-                        ui.checkbox(&mut self.height_vertices, tr!(editing.vertex_mode));
+                        crate::ui_theme::check(
+                            ui,
+                            &mut self.height_vertices,
+                            tr!(editing.vertex_mode),
+                        );
                         ui.small(tr!(editing.shift_steep_slopes_ctrl_shift_force));
                     }
                     if self.terrain_mode == TerrainMode::Flatten {
@@ -831,9 +847,12 @@ impl Editor {
                 } else {
                     if self.terrain_mode == TerrainMode::Subtile {
                         let mut fixed = self.template_level.is_some();
-                        if ui
-                            .checkbox(&mut fixed, tr!(common.set_template_base_height))
-                            .changed()
+                        if crate::ui_theme::check(
+                            ui,
+                            &mut fixed,
+                            tr!(common.set_template_base_height),
+                        )
+                        .changed()
                         {
                             self.template_level = fixed.then_some(0);
                         }
@@ -876,7 +895,8 @@ impl Editor {
                 ui.label(tr!(editing.frame_connection_stage));
                 ui.add(egui::Slider::new(&mut self.overlay_frame, 0..=frame_max))
                     .accessible_name(tr!(editing.frame_connection_stage));
-                ui.checkbox(
+                crate::ui_theme::check(
+                    ui,
                     &mut self.auto_walls,
                     tr!(editing.automatically_connect_matching_walls),
                 );
@@ -886,7 +906,8 @@ impl Editor {
                 self.region_options(ui, scene);
             }
             Tool::Clone => {
-                ui.checkbox(
+                crate::ui_theme::check(
+                    ui,
                     &mut self.allow_overlap,
                     tr!(editing.allow_overlapping_objects),
                 );
@@ -911,7 +932,8 @@ impl Editor {
                             .accessible_name(tr!(editing.infantry_subcell));
                     });
                 }
-                ui.checkbox(
+                crate::ui_theme::check(
+                    ui,
                     &mut self.allow_overlap,
                     tr!(editing.allow_overlapping_objects),
                 );
@@ -926,7 +948,8 @@ impl Editor {
             }
             Tool::Tunnel => self.tunnel_options(ui, scene),
             Tool::Move => {
-                ui.checkbox(
+                crate::ui_theme::check(
+                    ui,
                     &mut self.allow_overlap,
                     tr!(editing.allow_overlapping_objects),
                 );
@@ -941,17 +964,18 @@ impl Editor {
             Tool::Erase => {
                 ui.add_enabled_ui(!self.gesture_active(), |ui| {
                     let layers = &mut self.erase_layers;
-                    ui.checkbox(&mut layers.overlays, tr!(editing.erase_overlays))
+                    crate::ui_theme::check(ui, &mut layers.overlays, tr!(editing.erase_overlays))
                         .on_hover_text(tr!(editing.drag_erase_ore_overlays_high_bridgeheads));
-                    ui.checkbox(&mut layers.terrain, tr!(editing.erase_terrain))
+                    crate::ui_theme::check(ui, &mut layers.terrain, tr!(editing.erase_terrain))
                         .on_hover_text(tr!(editing.restore_brushed_cells_theater_base));
-                    ui.checkbox(&mut layers.height, tr!(editing.erase_height))
+                    crate::ui_theme::check(ui, &mut layers.height, tr!(editing.erase_height))
                         .on_hover_text(tr!(editing.set_elevation_brushed_cells_zero));
-                    ui.checkbox(&mut layers.objects, tr!(editing.erase_objects))
+                    crate::ui_theme::check(ui, &mut layers.objects, tr!(editing.erase_objects))
                         .on_hover_text(tr!(editing.remove_buildings_units_trees_smudges_touched));
                 });
                 if self.erase_layers.overlays || self.erase_layers.objects {
-                    ui.checkbox(
+                    crate::ui_theme::check(
+                        ui,
                         &mut self.auto_walls,
                         tr!(editing.reconnect_remaining_walls_automatically),
                     );

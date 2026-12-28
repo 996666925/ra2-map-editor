@@ -252,7 +252,7 @@ impl Row {
                     .hint_text(hex(rgb(kind)))
                     .desired_width(88.);
                 if invalid {
-                    text = text.text_color(Color32::LIGHT_RED);
+                    text = text.text_color(crate::ui_theme::ERROR);
                 }
                 ui.add_sized([88., 26.], text)
                     .accessible_name(format!("{label} HEX"));
@@ -436,10 +436,16 @@ impl SketchState {
         };
         let mut applied = None;
         let mut cancel = false;
+        let mut close = false;
         let dialog = theme::modal(ctx, "sketch-ground-palette", |ui| {
             let width = (ctx.content_rect().width() - 64.).clamp(540., 980.);
             ui.set_width(width);
-            ui.heading(tr!(terrain.sketch_customize));
+            close = theme::modal_header(
+                ui,
+                theme::Glyph::Settings,
+                tr!(terrain.sketch_customize),
+                tr!(common.close),
+            );
             ui.add_space(5.);
             ui.weak(tr!(terrain.sketch_style_hint));
             ui.add_space(8.);
@@ -511,36 +517,37 @@ impl SketchState {
                     )
                     .accessible_name(tr!(terrain.sketch_brief));
                 });
-            ui.separator();
             let value = editor.value();
-            ui.horizontal(|ui| {
-                if let Some(p) = &value {
-                    let mut colors = BTreeSet::new();
-                    if p.choices(self.level)
-                        .any(|k| !colors.insert(p.color(k).to_array()))
-                    {
-                        ui.colored_label(theme::WARNING, tr!(terrain.sketch_duplicate));
+            theme::dialog_footer(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(p) = &value {
+                        let mut colors = BTreeSet::new();
+                        if p.choices(self.level)
+                            .any(|k| !colors.insert(p.color(k).to_array()))
+                        {
+                            ui.colored_label(theme::WARNING, tr!(terrain.sketch_duplicate));
+                        } else {
+                            ui.weak(tr!(terrain.sketch_style_height));
+                        }
                     } else {
-                        ui.weak(tr!(terrain.sketch_style_height));
+                        ui.colored_label(crate::ui_theme::ERROR, tr!(terrain.sketch_style_invalid));
                     }
-                } else {
-                    ui.colored_label(Color32::LIGHT_RED, tr!(terrain.sketch_style_invalid));
-                }
-                theme::right_to_left(ui, |ui| {
-                    if ui
-                        .add_enabled(
-                            value.is_some(),
-                            theme::primary(tr!(terrain.sketch_style_apply)),
-                        )
-                        .clicked()
-                    {
-                        applied = value;
-                    }
-                    cancel = ui.button(tr!(common.cancel)).clicked();
+                    theme::right_to_left(ui, |ui| {
+                        if ui
+                            .add_enabled(
+                                value.is_some(),
+                                theme::primary(tr!(terrain.sketch_style_apply)),
+                            )
+                            .clicked()
+                        {
+                            applied = value;
+                        }
+                        cancel = ui.button(tr!(common.cancel)).clicked();
+                    });
                 });
             });
         });
-        if cancel || dialog.should_close() {
+        if close || cancel || dialog.should_close() {
             self.palette_editor = None;
         } else if let Some(palette) = applied {
             let added = palette

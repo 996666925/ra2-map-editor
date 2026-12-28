@@ -8,7 +8,13 @@ pub(super) fn symbol(mode: TerrainMode, selected: bool) -> egui::Atom<'static> {
         let color = if selected {
             egui::Color32::WHITE
         } else {
-            theme::BLUE
+            match mode {
+                Water | WaterOutline | WaterPolyline | IceFill | LandFill | ShoreRepair
+                | CoastalCliff => theme::BLUE,
+                Road | RoadPolyline | RoadCut | Bridge => theme::WARNING,
+                Subtile | Fill | Template => theme::MINT,
+                _ => theme::ACCENT,
+            }
         };
         let at = |x: i8, y: i8| args.rect.min + egui::vec2(x.into(), y.into());
         let path = |points: &[(i8, i8)]| {

@@ -2,51 +2,75 @@ use crate::i18n::tr;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Stroke, Vec2};
 use egui::class::HasClasses as _;
 use egui::theme::{DefaultStyle, StyleProvider};
-use egui::widget_style::{ButtonStyle, CheckboxStyle, StyleArgs, WidgetState};
+use egui::widget_style::{ButtonStyle, CheckboxStyle, StyleArgs, TextEditStyle, WidgetState};
 
-// Keep chrome neutral so the map and its overlays carry the strongest colors.
-pub const BACKGROUND: Color32 = Color32::from_rgb(21, 24, 28);
-pub const PANEL: Color32 = Color32::from_rgb(38, 42, 47);
-pub const SURFACE: Color32 = Color32::from_rgb(51, 56, 63);
-pub const BORDER: Color32 = Color32::from_rgb(65, 71, 80);
-pub const TEXT: Color32 = Color32::from_rgb(221, 226, 232);
-pub const MUTED: Color32 = Color32::from_rgb(165, 175, 187);
-pub const ACCENT: Color32 = Color32::from_rgb(115, 187, 245);
-pub const GREEN: Color32 = Color32::from_rgb(132, 204, 151);
-pub const BLUE: Color32 = Color32::from_rgb(151, 199, 246);
-pub const WARNING: Color32 = Color32::from_rgb(247, 190, 103);
-pub const TAB_BAR: Color32 = Color32::from_rgb(28, 31, 36);
-const SELECTED: Color32 = Color32::from_rgb(42, 77, 109);
+mod chrome;
+pub use chrome::*;
+
+// Ordered by elevation. Keep the frame and panes neutral so the colors of
+// materials, map overlays and mission markers remain easy to distinguish.
+pub const BACKGROUND: Color32 = Color32::from_gray(22);
+pub const CHROME: Color32 = Color32::from_gray(31);
+pub const TAB_BAR: Color32 = Color32::from_gray(38);
+pub const INPUT: Color32 = Color32::from_gray(43);
+pub const PANEL: Color32 = Color32::from_gray(48);
+pub const SURFACE: Color32 = Color32::from_gray(57);
+pub const HOVER: Color32 = Color32::from_gray(69);
+pub const BORDER: Color32 = Color32::from_gray(78);
+pub const TEXT: Color32 = Color32::from_gray(195);
+pub const MUTED: Color32 = Color32::from_gray(151);
+pub const ACCENT: Color32 = Color32::from_rgb(158, 173, 244);
+pub const NAV_SELECTED: Color32 = Color32::from_rgb(52, 56, 72);
+pub const SELECTED: Color32 = Color32::from_rgb(70, 80, 110);
+pub const ACTIVE: Color32 = Color32::from_rgb(92, 109, 169);
+pub const PRIMARY: Color32 = Color32::from_rgb(77, 116, 190);
+pub const ICON: Color32 = Color32::from_rgb(189, 193, 220);
+pub const PINK: Color32 = Color32::from_rgb(251, 160, 179);
+pub const GREEN: Color32 = Color32::from_rgb(147, 217, 166);
+pub const BLUE: Color32 = Color32::from_rgb(148, 202, 242);
+pub const MINT: Color32 = Color32::from_rgb(138, 215, 200);
+pub const WARNING: Color32 = Color32::from_rgb(240, 193, 118);
+pub const ERROR: Color32 = Color32::from_rgb(250, 142, 142);
 
 pub fn install(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     let mut style = (*ctx.global_style()).clone();
     style
         .text_styles
-        .insert(egui::TextStyle::Body, FontId::proportional(13.));
+        .insert(egui::TextStyle::Body, FontId::proportional(12.));
     style
         .text_styles
-        .insert(egui::TextStyle::Button, FontId::proportional(13.));
+        .insert(egui::TextStyle::Button, FontId::proportional(12.));
     style
         .text_styles
         .insert(egui::TextStyle::Small, FontId::proportional(11.));
     style
         .text_styles
-        .insert(egui::TextStyle::Heading, FontId::proportional(15.));
+        .insert(egui::TextStyle::Heading, FontId::proportional(13.));
     style
         .text_styles
         .insert(egui::TextStyle::Monospace, FontId::monospace(12.));
-    style.spacing.item_spacing = egui::vec2(6., 4.);
-    style.spacing.button_padding = egui::vec2(8., 4.);
-    style.spacing.interact_size = egui::vec2(26., 24.);
+    style.spacing.item_spacing = egui::vec2(5., 4.);
+    style.spacing.button_padding = egui::vec2(6., 2.);
+    style.spacing.interact_size = egui::vec2(23., 21.);
     style.spacing.text_edit_width = 180.;
     style.spacing.combo_width = 180.;
     style.spacing.slider_width = 115.;
     style.spacing.window_margin = egui::Margin::same(12);
+    style.spacing.menu_margin = egui::Margin::same(5);
+    style.spacing.scroll.bar_width = 7.;
+    style.spacing.scroll.floating_width = 6.;
+    style.spacing.scroll.dormant_handle_opacity = 0.22;
+    style.spacing.scroll.active_handle_opacity = 0.32;
+    style.spacing.scroll.interact_handle_opacity = 0.60;
+    style.spacing.icon_width = 13.;
+    style.spacing.icon_width_inner = 9.;
+    style.spacing.indent = 16.;
     let mut v = egui::Visuals::dark();
     v.panel_fill = PANEL;
     v.window_fill = PANEL;
     v.extreme_bg_color = BACKGROUND;
+    v.text_edit_bg_color = Some(INPUT);
     v.faint_bg_color = SURFACE;
     v.code.bg_color = SURFACE;
     v.weak_text_color = Some(MUTED);
@@ -54,10 +78,17 @@ pub fn install(ctx: &egui::Context) {
     v.selection.stroke = Stroke::new(1., ACCENT);
     v.hyperlink_color = BLUE;
     v.warn_fg_color = WARNING;
-    v.error_fg_color = Color32::from_rgb(235, 119, 119);
-    v.window_stroke = Stroke::new(1., BORDER);
-    v.window_corner_radius = 3.into();
-    v.menu_corner_radius = 2.into();
+    v.error_fg_color = ERROR;
+    v.window_stroke = Stroke::new(1., Color32::from_gray(25));
+    v.window_corner_radius = 4.into();
+    v.menu_corner_radius = 3.into();
+    v.window_shadow = egui::epaint::Shadow {
+        offset: [0, 7],
+        blur: 24,
+        spread: 2,
+        color: Color32::from_black_alpha(105),
+    };
+    v.collapsing_header_frame = true;
     for widget in [
         &mut v.widgets.noninteractive,
         &mut v.widgets.inactive,
@@ -65,33 +96,73 @@ pub fn install(ctx: &egui::Context) {
         &mut v.widgets.active,
         &mut v.widgets.open,
     ] {
-        widget.corner_radius = 2.into();
+        widget.corner_radius = 3.into();
         widget.expansion = 0.;
-        widget.bg_stroke = Stroke::new(1., BORDER);
+        widget.bg_stroke = Stroke::new(1., Color32::from_gray(34));
         widget.fg_stroke = Stroke::new(1.3, TEXT);
     }
     v.widgets.noninteractive.bg_fill = PANEL;
     v.widgets.noninteractive.weak_bg_fill = PANEL;
-    v.widgets.inactive.bg_fill = SURFACE;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1., TAB_BAR);
+    v.widgets.inactive.bg_fill = Color32::from_gray(95);
     v.widgets.inactive.weak_bg_fill = SURFACE;
-    v.widgets.hovered.bg_fill = Color32::from_rgb(66, 75, 86);
-    v.widgets.hovered.weak_bg_fill = v.widgets.hovered.bg_fill;
-    v.widgets.hovered.bg_stroke = Stroke::new(1., MUTED);
-    v.widgets.active.bg_fill = SELECTED;
-    v.widgets.active.weak_bg_fill = v.widgets.active.bg_fill;
+    v.widgets.hovered.bg_fill = Color32::from_gray(115);
+    v.widgets.hovered.weak_bg_fill = Color32::from_gray(77);
+    v.widgets.hovered.bg_stroke = Stroke::new(1., Color32::from_gray(100));
+    v.widgets.hovered.fg_stroke = Stroke::new(1.3, Color32::WHITE);
+    v.widgets.active.bg_fill = ACTIVE;
+    v.widgets.active.weak_bg_fill = SELECTED;
+    v.widgets.active.bg_stroke = Stroke::new(1., ACCENT);
     v.widgets.active.fg_stroke = Stroke::new(1.3, Color32::WHITE);
     v.widgets.open = v.widgets.hovered;
+    v.widgets.open.weak_bg_fill = TAB_BAR;
+    v.widgets.open.bg_stroke = Stroke::NONE;
+    v.window_highlight_topmost = true;
     style.visuals = v;
     ctx.set_global_style(style);
     ctx.add_widget_theme::<ButtonStyle>(EditorButtons);
-    ctx.add_widget_theme::<CheckboxStyle>(LayerVisibility);
+    ctx.add_widget_theme::<TextEditStyle>(EditorInputs);
+    ctx.add_widget_theme::<CheckboxStyle>(EditorCheckboxes);
+}
+
+struct EditorInputs;
+impl StyleProvider<TextEditStyle> for EditorInputs {
+    fn style(&mut self, args: &StyleArgs<'_>) -> TextEditStyle {
+        let mut style: TextEditStyle = DefaultStyle.style(args);
+        style.hint_text_color = MUTED;
+        style.prefix_suffix_color = TEXT;
+        let frame = &mut style.atom_layout.frame;
+        frame.fill = if args.has_class("editor-search") {
+            TAB_BAR
+        } else {
+            INPUT
+        };
+        frame.corner_radius = 4.into();
+        frame.stroke = Stroke::new(
+            1.,
+            match args.state {
+                WidgetState::Active => ACCENT,
+                WidgetState::Hovered => BORDER,
+                _ if args.has_class("editor-search") => Color32::from_gray(65),
+                _ => Color32::from_gray(30),
+            },
+        );
+        style
+    }
 }
 
 // Retain the native checkbox's hit testing, keyboard and accessibility semantics.
-struct LayerVisibility;
-impl StyleProvider<CheckboxStyle> for LayerVisibility {
+struct EditorCheckboxes;
+impl StyleProvider<CheckboxStyle> for EditorCheckboxes {
     fn style(&mut self, args: &StyleArgs<'_>) -> CheckboxStyle {
         let mut style: CheckboxStyle = DefaultStyle.style(args);
+        style.check_stroke = Stroke::new(1.9, Color32::WHITE);
+        style.checkbox_frame.corner_radius = 3.into();
+        style.checkbox_size = 13.;
+        style.checkbox_frame.stroke = Stroke::new(1., CHROME);
+        if args.has_class("checked") {
+            style.checkbox_frame.fill = ACTIVE;
+        }
         if args.has_class("layer-visibility") {
             style.checkbox_size = 20.;
             style.checkbox_frame = egui::Frame::NONE;
@@ -106,14 +177,43 @@ impl StyleProvider<CheckboxStyle> for LayerVisibility {
 }
 
 pub fn layer_visibility(ui: &mut egui::Ui, visible: &mut bool, label: &str) -> egui::Response {
-    let text = RichText::new(label).color(if *visible { TEXT } else { MUTED });
-    let response = ui.add_sized(
-        [ui.available_width(), ui.spacing().interact_size.y],
-        egui::Checkbox::new(visible, (text, egui::Atom::grow())).with_class("layer-visibility"),
-    );
+    layer_visibility_row(ui, visible, label, false, "")
+}
+
+pub fn layer_visibility_row(
+    ui: &mut egui::Ui,
+    visible: &mut bool,
+    label: &str,
+    active: bool,
+    detail: &str,
+) -> egui::Response {
+    let text = RichText::new(label).color(if active {
+        ACCENT
+    } else if *visible {
+        TEXT
+    } else {
+        MUTED
+    });
+    let label_row = (text, egui::Atom::grow());
+    let checkbox = if detail.is_empty() {
+        egui::Checkbox::new(visible, label_row)
+    } else {
+        egui::Checkbox::new(
+            visible,
+            (label_row, RichText::new(detail).size(11.).color(MUTED)),
+        )
+    };
+    let response = ui
+        .add_sized(
+            [ui.available_width(), ui.spacing().interact_size.y],
+            checkbox.with_class("layer-visibility"),
+        )
+        .accessible_name(label);
     let p = ui.painter().with_clip_rect(response.rect);
     let center = response.rect.left_center() + egui::vec2(10., 0.);
     let color = if response.hovered() || response.has_focus() {
+        Color32::WHITE
+    } else if *visible {
         ACCENT
     } else {
         MUTED
@@ -145,14 +245,87 @@ struct EditorButtons;
 impl StyleProvider<ButtonStyle> for EditorButtons {
     fn style(&mut self, args: &StyleArgs<'_>) -> ButtonStyle {
         let mut style: ButtonStyle = DefaultStyle.style(args);
-        if args.has_class("editor-primary") {
-            style.atom_layout.frame.fill = match args.state {
-                WidgetState::Hovered => ACCENT.gamma_multiply(1.1),
-                WidgetState::Active => ACCENT.gamma_multiply(0.85),
-                _ => ACCENT,
+        let frame = &mut style.atom_layout.frame;
+        let selected = args.classes.has_class(&egui::Button::CLASS_SELECTED);
+        if args.has_class("editor-close") {
+            frame.corner_radius = 3.into();
+            frame.stroke = Stroke::NONE;
+            frame.fill = match args.state {
+                WidgetState::Hovered | WidgetState::Active => HOVER,
+                _ => Color32::TRANSPARENT,
             };
-            style.atom_layout.frame.stroke = Stroke::NONE;
-            style.atom_layout.text_style.color = BACKGROUND;
+            style.atom_layout.text_style.color = match args.state {
+                WidgetState::Hovered | WidgetState::Active => Color32::WHITE,
+                _ => MUTED,
+            };
+        }
+        if args.has_class("editor-danger") {
+            frame.corner_radius = 4.into();
+            frame.stroke = Stroke::NONE;
+            frame.fill = match args.state {
+                WidgetState::Hovered => ERROR.gamma_multiply(0.82),
+                WidgetState::Active => ERROR.gamma_multiply(0.64),
+                _ => ERROR.gamma_multiply(0.70),
+            };
+            style.atom_layout.text_style.color = Color32::WHITE;
+        }
+        if selected {
+            style.atom_layout.text_style.color = Color32::WHITE;
+            frame.fill = if args.state == WidgetState::Hovered {
+                ACTIVE
+            } else {
+                SELECTED
+            };
+        }
+        // Combo boxes and DragValue use ButtonStyle outside text-entry mode.
+        if args.classes.has_class(&egui::ComboBox::CLASS)
+            || args.classes.has_class(&egui::DragValue::CLASS)
+        {
+            frame.fill = INPUT;
+            frame.stroke = Stroke::new(
+                1.,
+                match args.state {
+                    WidgetState::Active => ACCENT,
+                    WidgetState::Hovered => BORDER,
+                    _ => CHROME,
+                },
+            );
+            frame.corner_radius = 4.into();
+        }
+        if args.has_class("editor-row") {
+            frame.corner_radius = 0.into();
+            frame.stroke = Stroke::NONE;
+        }
+        if args.has_class("editor-tab") {
+            frame.corner_radius = 3.into();
+            frame.fill = match (selected, args.state) {
+                (true, _) => SELECTED,
+                (false, WidgetState::Hovered | WidgetState::Active) => HOVER,
+                _ => Color32::TRANSPARENT,
+            };
+            frame.stroke = Stroke::NONE;
+        }
+        if args.has_class("editor-page") {
+            frame.corner_radius = egui::CornerRadius {
+                nw: 4,
+                ne: 4,
+                ..Default::default()
+            };
+            frame.stroke = Stroke::NONE;
+            frame.fill = match (selected, args.state) {
+                (true, _) => PANEL,
+                (false, WidgetState::Hovered | WidgetState::Active) => SURFACE,
+                _ => CHROME,
+            };
+        }
+        if args.has_class("editor-primary") {
+            frame.fill = match args.state {
+                WidgetState::Hovered => Color32::from_rgb(92, 133, 215),
+                WidgetState::Active => Color32::from_rgb(61, 97, 163),
+                _ => PRIMARY,
+            };
+            frame.stroke = Stroke::NONE;
+            style.atom_layout.text_style.color = Color32::WHITE;
         }
         style
     }
@@ -167,35 +340,20 @@ pub fn toolbar_style(ui: &mut egui::Ui) {
     widgets.hovered.bg_stroke = Stroke::NONE;
 }
 
-/// Page navigation and library categories use a baseline, distinct from tools.
+/// In-pane navigation uses the same raised edge as dock tabs.
 pub fn navigation_tab(
     ui: &mut egui::Ui,
     text: &str,
     active: bool,
     enabled: bool,
 ) -> egui::Response {
-    let response = ui.add_enabled(
-        enabled,
-        egui::Button::selectable(
-            active,
-            RichText::new(text).color(if active { Color32::WHITE } else { MUTED }),
-        )
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE),
-    );
-    if active || response.hovered() {
-        let rect = response.rect;
-        ui.painter().hline(
-            rect.x_range(),
-            rect.bottom() - 1.,
-            Stroke::new(2., if active { ACCENT } else { MUTED }),
-        );
-    }
-    response
+    ui.add_enabled(enabled, workspace_tab(text, active))
 }
 
 pub fn panel_frame() -> egui::Frame {
-    egui::Frame::new().fill(PANEL).inner_margin(8)
+    egui::Frame::new()
+        .fill(PANEL)
+        .inner_margin(egui::Margin::symmetric(6, 5))
 }
 
 /// Keep dialogs usable after a resize, including with remembered window sizes.
@@ -205,12 +363,24 @@ pub fn window<'a>(ctx: &egui::Context, title: &str, id: &str, size: Vec2) -> egu
     let size = size.min(max);
     egui::Window::new(title)
         .id(egui::Id::unique(id))
+        .frame(window_frame(ctx))
         .collapsible(false)
         .default_size(size)
         .min_size(egui::vec2(320., 180.).min(size))
         .max_size(max)
         .default_pos(bounds.center() - (size + egui::vec2(24., 48.)) * 0.5)
         .constrain_to(bounds)
+}
+
+/// Keep every floating editor window on the same surface with a slightly
+/// stronger edge than the docked panes. This also gives remembered windows a
+/// predictable inset when their content size changes between releases.
+pub fn window_frame(ctx: &egui::Context) -> egui::Frame {
+    egui::Frame::window(&ctx.global_style())
+        .fill(PANEL)
+        .stroke(Stroke::new(1., Color32::from_gray(58)))
+        .corner_radius(6)
+        .inner_margin(egui::Margin::symmetric(14, 12))
 }
 
 /// An anchored Area positions itself using the previous frame's size. Repaint
@@ -222,28 +392,90 @@ pub fn modal<R>(
 ) -> egui::ModalResponse<R> {
     let id = egui::Id::unique(id);
     let previous_size = ctx.memory(|m| m.area_rect(id)).map(|r| r.size());
-    let response = egui::Modal::new(id).show(ctx, content);
+    let response = dialog(ctx, id).show(ctx, content);
     if previous_size != Some(response.response.rect.size()) {
         ctx.request_repaint();
     }
     response
 }
 
+pub fn dialog(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
+    egui::Modal::new(id)
+        .frame(window_frame(ctx))
+        .backdrop_color(Color32::from_black_alpha(145))
+}
+
 pub fn primary(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).color(BACKGROUND).strong())
+    egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
         .with_class("editor-primary")
         .min_size(egui::vec2(86., 27.))
 }
 
+/// A destructive action should remain visually distinct from ordinary
+/// secondary actions, especially in confirmation dialogs.
+pub fn danger(text: &str) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(text).color(Color32::WHITE).strong())
+        .with_class("editor-danger")
+        .min_size(egui::vec2(86., 27.))
+}
+
+/// Shared title row for custom modals. Native `Window`s already provide their
+/// own title bar, while `Modal`s need the same close affordance explicitly.
+pub fn modal_header(
+    ui: &mut egui::Ui,
+    glyph: Glyph,
+    title: &str,
+    close_label: impl Into<String>,
+) -> bool {
+    let mut close = false;
+    egui::Frame::new()
+        .fill(CHROME)
+        .stroke(Stroke::new(1., TAB_BAR))
+        .inner_margin(egui::Margin::symmetric(10, 5))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                panel_title(ui, glyph, title);
+                right_to_left(ui, |ui| {
+                    if close_button(ui, close_label).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        });
+    close
+}
+
+/// Footer surface used by custom dialogs and settings windows. Keeping the
+/// footer on its own surface makes the primary action easier to find and keeps
+/// it separated from a scrollable form.
+pub fn dialog_footer<R>(
+    ui: &mut egui::Ui,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    egui::Frame::new()
+        .fill(TAB_BAR)
+        .stroke(Stroke::new(1., BORDER.gamma_multiply(0.58)))
+        .inner_margin(egui::Margin::symmetric(10, 4))
+        .show(ui, add_contents)
+}
+
+/// Use the same compact close affordance in custom modal headers and inline
+/// editors as the native window close button.
+pub fn close_button(ui: &mut egui::Ui, label: impl Into<String>) -> egui::Response {
+    ui.add_sized(
+        [30., 30.],
+        egui::Button::new(RichText::new("×").size(18.))
+            .with_class("editor-close")
+            .min_size(egui::vec2(30., 30.)),
+    )
+    .accessible_name(label)
+}
+
 pub fn tab(text: &str, selected: bool) -> egui::Button<'_> {
-    let text = if selected {
-        RichText::new(text).strong()
-    } else {
-        RichText::new(text)
-    };
-    egui::Button::new(text)
-        .selected(selected)
-        .min_size(egui::vec2(0., 26.))
+    egui::Button::selectable(selected, text)
+        .with_class("editor-tab")
+        .min_size(egui::vec2(0., 23.))
 }
 
 pub fn page_header(
@@ -252,22 +484,20 @@ pub fn page_header(
     description: &str,
     badge: Option<(&str, Color32)>,
 ) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(title).size(15.).strong());
+    section_with(ui, title, |ui| {
         if let Some((text, color)) = badge {
-            self::badge(ui, text, color);
+            right_to_left(ui, |ui| self::badge(ui, text, color));
         }
     });
     if !description.is_empty() {
         ui.add(egui::Label::new(RichText::new(description).color(MUTED)).wrap());
     }
-    ui.separator();
 }
 
 pub fn section_frame() -> egui::Frame {
     egui::Frame::new()
-        .stroke(Stroke::new(1., BORDER))
-        .inner_margin(8)
+        .fill(PANEL)
+        .inner_margin(egui::Margin::symmetric(4, 2))
 }
 
 /// Right-align a single row without consuming the parent's remaining height.
@@ -286,12 +516,12 @@ pub fn path_entry(ui: &mut egui::Ui, value: &mut String, hint: &str, browse: &st
     ui.horizontal(|ui| {
         let width = (ui.available_width() - 76.).max(100.);
         ui.add_sized(
-            [width, 28.],
+            [width, 24.],
             egui::TextEdit::singleline(value).hint_text(hint),
         )
         .accessible_name(hint)
         .on_hover_text(value.as_str());
-        ui.add_sized([68., 28.], egui::Button::new(browse))
+        ui.add_sized([68., 24.], egui::Button::new(browse))
             .clicked()
     })
     .inner
@@ -299,7 +529,9 @@ pub fn path_entry(ui: &mut egui::Ui, value: &mut String, hint: &str, browse: &st
 
 /// Use the full row as the hit target while keeping names aligned on the left.
 pub fn catalog_row<'a>(label: impl egui::IntoAtoms<'a>, selected: bool) -> egui::Button<'a> {
-    egui::Button::selectable(selected, (label, egui::Atom::grow())).truncate()
+    egui::Button::selectable(selected, (label, egui::Atom::grow()))
+        .with_class("editor-row")
+        .truncate()
 }
 
 /// A fixed thumbnail slot keeps rows aligned even for missing or tiny images.
@@ -310,7 +542,7 @@ pub fn thumbnail(
 ) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(44., 40.), egui::Sense::hover());
     let p = ui.painter().with_clip_rect(rect);
-    p.rect_filled(rect, 0, BACKGROUND);
+    p.rect_filled(rect, 3, TAB_BAR);
     if let Some(texture) = texture {
         let size = texture.resolution_vec2();
         let scale = (40. / size.x.max(1.)).min(36. / size.y.max(1.)).min(1.);
@@ -334,15 +566,28 @@ pub fn thumbnail(
     });
 }
 pub fn section(ui: &mut egui::Ui, title: &str, detail: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(title).strong().size(12.).color(TEXT));
+    section_with(ui, title, |ui| {
         if !detail.is_empty() {
             right_to_left(ui, |ui| {
-                ui.label(RichText::new(detail).size(10.).color(MUTED));
+                ui.add(egui::Label::new(RichText::new(detail).size(11.).color(MUTED)).truncate())
+                    .on_hover_text(detail);
             });
         }
     });
-    ui.add_space(2.);
+}
+
+pub fn section_with(ui: &mut egui::Ui, title: &str, trailing: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(SURFACE)
+        .inner_margin(egui::Margin::symmetric(7, 0))
+        .corner_radius(0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(title).size(12.).strong());
+                trailing(ui);
+            });
+        });
 }
 pub fn field(ui: &mut egui::Ui, name: &str, value: impl ToString) {
     let value = value.to_string();
@@ -368,6 +613,10 @@ pub enum Icon {
     Gem,
     Erase,
     Building,
+    Infantry,
+    Vehicle,
+    Aircraft,
+    Tree,
     Move,
     Flag,
     Pick,
@@ -389,6 +638,44 @@ pub fn icon(p: &egui::Painter, rect: Rect, kind: Icon, color: Color32) {
         ));
     };
     match kind {
+        Icon::Infantry => {
+            p.circle_filled(at(8., 4.), 3., color);
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    at(2., 14.),
+                    at(3., 10.),
+                    at(6., 8.),
+                    at(10., 8.),
+                    at(13., 10.),
+                    at(14., 14.),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Vehicle => {
+            p.rect_filled(Rect::from_min_max(at(4., 3.), at(10., 7.)), 1., color);
+            line(&[[9., 5.], [15., 5.]]);
+            p.rect_filled(Rect::from_min_max(at(1., 8.), at(15., 14.)), 3., color);
+            for x in [4., 8., 12.] {
+                p.circle_filled(at(x, 11.), 1.4, TAB_BAR);
+            }
+        }
+        Icon::Aircraft => {
+            line(&[[8., 1.], [8., 14.]]);
+            line(&[[1., 10.], [8., 5.], [15., 10.]]);
+            line(&[[5., 15.], [8., 12.], [11., 15.]]);
+        }
+        Icon::Tree => {
+            line(&[[8., 9.], [8., 15.]]);
+            for y in [1., 5.] {
+                p.add(egui::Shape::convex_polygon(
+                    vec![at(8., y), at(14., y + 7.), at(2., y + 7.)],
+                    color,
+                    Stroke::NONE,
+                ));
+            }
+        }
         Icon::Select => {
             line(&[
                 [3., 1.],
@@ -592,6 +879,10 @@ pub fn button_with_height(
             Icon::Gem => tr!(common.gems),
             Icon::Erase => tr!(common.erase),
             Icon::Building => tr!(common.buildings),
+            Icon::Infantry => tr!(editing.infantry),
+            Icon::Vehicle => tr!(editing.vehicles),
+            Icon::Aircraft => tr!(editing.aircraft),
+            Icon::Tree => tr!(editing.trees_terrain_objects),
             Icon::Flag => tr!(common.waypoints),
             Icon::Move => tr!(common.move_label),
             Icon::Pick => tr!(common.picker),
@@ -612,7 +903,7 @@ pub fn button_with_height(
         MUTED
     } else if matches!(kind, Icon::Play) {
         GREEN
-    } else if selected {
+    } else if selected || response.hovered() {
         Color32::WHITE
     } else {
         TEXT
@@ -660,18 +951,18 @@ mod tests {
         harness.run();
         let image = harness.render().unwrap();
         let inside = rect.get().shrink(8.);
-        let dark_pixels = image
+        let light_pixels = image
             .enumerate_pixels()
             .filter(|(x, y, pixel)| {
                 inside.contains(eframe::egui::pos2(*x as f32, *y as f32))
-                    && pixel[0] < 80
-                    && pixel[1] < 80
-                    && pixel[2] < 80
+                    && pixel[0] > 205
+                    && pixel[1] > 205
+                    && pixel[2] > 205
             })
             .count();
         assert!(
-            dark_pixels > 20,
-            "primary button text disappeared: {dark_pixels} dark pixels"
+            light_pixels > 20,
+            "primary button text disappeared: {light_pixels} light pixels"
         );
     }
 }

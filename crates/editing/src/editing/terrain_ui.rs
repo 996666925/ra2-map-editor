@@ -357,7 +357,7 @@ impl TerrainCard {
             rect.min + egui::vec2(4., 4.),
             rect.max - egui::vec2(4., 22.),
         );
-        p.rect_filled(image_rect, 0, theme::BACKGROUND);
+        p.rect_filled(image_rect, 4, theme::CHROME);
         if let Some(texture) = texture {
             let size = texture.resolution_vec2();
             let factor = (image_rect.width() / size.x)
@@ -374,15 +374,15 @@ impl TerrainCard {
         if selected {
             p.rect_stroke(
                 image_rect,
-                0,
-                egui::Stroke::new(1., theme::ACCENT),
+                4,
+                egui::Stroke::new(1.5, theme::ACCENT),
                 egui::StrokeKind::Inside,
             );
         }
         let caption_color = if selected {
-            theme::ACCENT
+            Color32::WHITE
         } else {
-            theme::MUTED
+            theme::TEXT
         };
         let mut caption = egui::text::LayoutJob::simple(
             self.caption.clone(),
@@ -644,9 +644,7 @@ impl Editor {
             (ui.available_width() - filter_width - ui.spacing().item_spacing.x * 2. - 4.)
                 .clamp(24., 240.);
         let can_clear_inline = search_width >= 90.;
-        let mut input = egui::TextEdit::singleline(&mut self.ui_state.filters[0])
-            .align(egui::Align2::LEFT_CENTER)
-            .hint_text(tr!(common.filter_name_id))
+        let mut input = theme::search(&mut self.ui_state.filters[0], tr!(common.filter_name_id))
             .desired_width(search_width)
             .min_size(egui::vec2(0., ui.spacing().interact_size.y));
         if can_clear_inline {
@@ -658,7 +656,7 @@ impl Editor {
             });
         }
         let search = ui
-            .add(input)
+            .add_sized([search_width, ui.spacing().interact_size.y], input)
             .accessible_name(tr!(terrain.search_terrain_tiles))
             .on_hover_text(tr!(common.filter_name_id));
         if can_clear_inline && !self.ui_state.filters[0].is_empty() {
@@ -797,7 +795,11 @@ impl Editor {
                     true,
                     tr!(common.subtile),
                 );
-                ui.checkbox(&mut self.ui_state.terrain_variants, tr!(terrain.variants));
+                crate::ui_theme::check(
+                    ui,
+                    &mut self.ui_state.terrain_variants,
+                    tr!(terrain.variants),
+                );
             });
         });
     }
@@ -946,10 +948,7 @@ impl Editor {
         );
         let mut fixed = self.template_level.is_some();
         ui.small(tr!(editing.page_up_page_down_adjusts_placement));
-        if ui
-            .checkbox(&mut fixed, tr!(common.set_template_base_height))
-            .changed()
-        {
+        if crate::ui_theme::check(ui, &mut fixed, tr!(common.set_template_base_height)).changed() {
             self.template_level = fixed.then_some(0);
         }
         if let Some(level) = &mut self.template_level {

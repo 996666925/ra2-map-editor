@@ -275,7 +275,8 @@ impl Browser {
             }
         });
         ui.separator();
-        ui.checkbox(
+        crate::ui_theme::check(
+            ui,
             &mut self.preferences.checkerboard,
             tr!(preview.transparency_grid),
         );

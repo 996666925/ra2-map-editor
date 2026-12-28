@@ -759,7 +759,7 @@ impl Browser {
                             .max_height((ui.available_height() * 0.2).clamp(24., 80.))
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
-                                video_message(ui, error, egui::Color32::LIGHT_RED);
+                                video_message(ui, error, crate::ui_theme::ERROR);
                             });
                         ui.button(tr!(common.retry_selected_asset)).clicked()
                     } else {
@@ -957,7 +957,7 @@ impl Browser {
                                 media.audio_device_error_video_continues_muted,
                                 error = error
                             ),
-                            egui::Color32::YELLOW,
+                            crate::ui_theme::WARNING,
                         );
                         if ui.button(tr!(media.retry_audio_device)).clicked()
                             && let Err(error) = view.command(&VideoOp::RetryAudio, true)

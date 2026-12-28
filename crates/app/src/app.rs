@@ -52,7 +52,7 @@ fn show_workbench_menu(
     egui::Panel::top("workbench-menu")
         .frame(
             egui::Frame::new()
-                .fill(theme::TAB_BAR)
+                .fill(theme::CHROME)
                 .inner_margin(egui::Margin::symmetric(8, 3)),
         )
         .show(ui, |ui| {
@@ -62,11 +62,16 @@ fn show_workbench_menu(
                 ui.spacing_mut().button_padding.x = 4.;
             }
             ui.horizontal(|ui| {
-                for (map, title) in [
-                    (true, tr!(workspace.map_editor)),
-                    (false, tr!(workspace.asset_preview)),
+                let wide = ui.available_width() >= 1040.;
+                if wide {
+                    theme::mark(ui, 21.);
+                    ui.add_space(5.);
+                }
+                for (map, title, glyph) in [
+                    (true, tr!(workspace.map_editor), theme::Glyph::Map),
+                    (false, tr!(workspace.asset_preview), theme::Glyph::Assets),
                 ] {
-                    if theme::navigation_tab(ui, title, *show_map == map, true).clicked() {
+                    if theme::page_tab(ui, glyph, title, *show_map == map).clicked() {
                         agent::set_page(show_map, map);
                     }
                 }
@@ -75,7 +80,15 @@ fn show_workbench_menu(
                     view.toolbar(ui, directory);
                 }
                 theme::right_to_left(ui, |ui| {
-                    if ui.button(tr!(workspace.agent)).clicked() {
+                    let agent = if wide {
+                        egui::Button::new((
+                            theme::Glyph::Agent.atom(theme::MINT),
+                            tr!(workspace.agent),
+                        ))
+                    } else {
+                        egui::Button::new(tr!(workspace.agent))
+                    };
+                    if ui.add(agent).clicked() {
                         *agent_open = true;
                     }
                     if *show_map {
@@ -297,6 +310,7 @@ impl EditorApp {
             "Independent video smoke modes cannot be combined; do not combine smoke modes"
         );
         if !smoke_mode && let Some(storage) = cc.storage {
+            app.map.restore_recent(storage);
             app.map.editor.restore_playtest_settings(storage);
         }
         if let Some(exe) = options.playtest_exe {
@@ -621,11 +635,7 @@ impl eframe::App for EditorApp {
         if self.show_map {
             if self.map.scene.is_some() {
                 egui::Panel::top("document-actions")
-                    .frame(
-                        egui::Frame::new()
-                            .fill(theme::PANEL)
-                            .inner_margin(egui::Margin::symmetric(8, 4)),
-                    )
+                    .frame(theme::action_frame())
                     .show(ui, |ui| {
                         if self.map.layout_workspace_active() {
                             self.map.layout_toolbar(ui);
@@ -637,7 +647,7 @@ impl eframe::App for EditorApp {
             egui::Panel::bottom("workbench-status")
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::TAB_BAR)
+                        .fill(theme::CHROME)
                         .inner_margin(egui::Margin::symmetric(10, 2)),
                 )
                 .show(ui, |ui| self.map.status_bar(ui));
@@ -722,6 +732,7 @@ impl eframe::App for EditorApp {
         if should_persist {
             self.selection.directory = PathBuf::from(self.directory_text.trim());
             eframe::set_value(storage, "asset-selection", &self.selection);
+            self.map.save_recent(storage);
             self.map.editor.save_playtest_settings(storage);
             self.workspace.save(storage);
             self.browser.save(storage);

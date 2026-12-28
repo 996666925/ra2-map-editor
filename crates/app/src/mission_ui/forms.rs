@@ -79,8 +79,7 @@ pub(super) fn parameter(
                     let id = ui.scope_id().with("filter");
                     let mut filter = ui.data_mut(|d| d.get_temp::<String>(id).unwrap_or_default());
                     ui.add(
-                        egui::TextEdit::singleline(&mut filter)
-                            .hint_text(tr!(common.search_name_id))
+                        crate::ui_theme::search(&mut filter, tr!(common.search_name_id))
                             .desired_width(f32::INFINITY),
                     )
                     .accessible_name(tr!(common.search_field, arg0 = crate::i18n::text(p.label)));
@@ -108,13 +107,13 @@ pub(super) fn parameter(
         });
         if !valid {
             ui.colored_label(
-                egui::Color32::YELLOW,
+                crate::ui_theme::WARNING,
                 tr!(mission.type_not_found_current_rules_raw),
             );
         }
     }
     if let Some(error) = schema::parameter_error(doc, p.kind, value) {
-        ui.colored_label(egui::Color32::LIGHT_RED, error);
+        ui.colored_label(crate::ui_theme::ERROR, error);
     }
     pick
 }

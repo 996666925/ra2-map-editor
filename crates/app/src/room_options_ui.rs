@@ -84,8 +84,7 @@ fn field_card(
                     field_label(ui, label, (width - action_width).max(80.0)).on_hover_text(key);
                     if forced {
                         let mut locked = slot.is_some();
-                        if ui
-                            .checkbox(&mut locked, tr!(settings.lock))
+                        if crate::ui_theme::check(ui, &mut locked, tr!(settings.lock))
                             .accessible_name(format!("{label} · {}", tr!(settings.lock)))
                             .changed()
                         {

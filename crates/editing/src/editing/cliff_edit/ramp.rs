@@ -83,7 +83,7 @@ impl Editor {
                 );
                 let end = other_level(ramp.start_level.unwrap_or(base));
                 endpoint(ui, tr!(terrain.ramp_fix_end), &mut ramp.end_level, end);
-                ui.checkbox(&mut ramp.steep, tr!(terrain.ramp_steep));
+                crate::ui_theme::check(ui, &mut ramp.steep, tr!(terrain.ramp_steep));
             }
         });
         if ramp.method == RampMethod::Cliff {
@@ -98,7 +98,7 @@ impl Editor {
 fn endpoint(ui: &mut egui::Ui, label: &str, level: &mut Option<u8>, initial: u8) {
     ui.horizontal_wrapped(|ui| {
         let mut fixed = level.is_some();
-        if ui.checkbox(&mut fixed, label).changed() {
+        if crate::ui_theme::check(ui, &mut fixed, label).changed() {
             *level = fixed.then_some(initial);
         }
         if let Some(level) = level {

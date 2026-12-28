@@ -16,19 +16,30 @@ pub(super) fn preview_panes(
         data.get_persisted::<bool>(id)
             .unwrap_or(ui.available_width() >= 560.)
     });
-    theme::right_to_left(ui, |ui| {
-        if ui
-            .add(egui::Button::selectable(open, tr!(common.preview_settings)))
-            .clicked()
-        {
-            open = !open;
-        }
-        let title = selection.map_or(tr!(common.preview), |s| s.name.as_str());
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.add(egui::Label::new(egui::RichText::new(title).strong().size(15.)).truncate())
-                .on_hover_text(title);
+    egui::Frame::new()
+        .fill(theme::TAB_BAR)
+        .inner_margin(egui::Margin::symmetric(4, 1))
+        .show(ui, |ui| {
+            theme::toolbar_style(ui);
+            theme::right_to_left(ui, |ui| {
+                if ui
+                    .add(theme::workspace_tab(
+                        (
+                            theme::Glyph::Settings.atom(theme::ICON),
+                            tr!(common.preview_settings),
+                        ),
+                        open,
+                    ))
+                    .clicked()
+                {
+                    open = !open;
+                }
+                let title = selection.map_or(tr!(common.preview), |s| s.name.as_str());
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    theme::panel_title(ui, theme::Glyph::Canvas, title).on_hover_text(title);
+                });
+            });
         });
-    });
     ui.ctx().data_mut(|data| data.insert_persisted(id, open));
     let area = ui.available_rect_before_wrap();
     ui.allocate_rect(area, egui::Sense::hover());
@@ -55,7 +66,12 @@ pub(super) fn preview_panes(
             .data_mut(|data| data.insert_persisted(width_id, width));
         let rect = egui::Rect::from_min_max(egui::pos2(area.right() - width, area.top()), area.max);
         canvas_rect.max.x = rect.left() - 8.;
-        ui.painter().rect_filled(rect, 3., theme::PANEL);
+        ui.painter().rect_filled(rect, 0., theme::PANEL);
+        ui.painter().vline(
+            rect.left() - 4.,
+            area.y_range(),
+            egui::Stroke::new(1., theme::BORDER.gamma_multiply(0.72)),
+        );
         if resizing {
             ui.painter().vline(
                 rect.left() - 4.,
@@ -63,7 +79,7 @@ pub(super) fn preview_panes(
                 egui::Stroke::new(1., theme::ACCENT),
             );
         }
-        let rect = rect.shrink(8.);
+        let rect = rect.shrink(6.);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt(id.with("settings"))

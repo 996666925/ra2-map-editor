@@ -151,11 +151,13 @@ struct Stroke {
 }
 
 // Deltas keep small brush edits cheap even after a full-map import.
+type PaintDelta = ((Layer, Cell), Option<Kind>, Option<Kind>);
+
 struct Change {
     before_id: u64,
     after_id: u64,
     palette: Option<Box<(GroundPalette, GroundPalette)>>,
-    paint: Vec<((Layer, Cell), Option<Kind>, Option<Kind>)>,
+    paint: Vec<PaintDelta>,
     roads: Option<(Vec<Road>, Vec<Road>)>,
 }
 impl Change {

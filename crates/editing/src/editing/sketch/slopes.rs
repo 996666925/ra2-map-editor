@@ -94,7 +94,7 @@ impl Editor {
             p.pending = None;
         }
         if let Some(error) = &p.error {
-            ui.colored_label(Color32::LIGHT_RED, error);
+            ui.colored_label(crate::ui_theme::ERROR, error);
         } else {
             ui.weak(tr!(
                 terrain.sketch_slope_summary,

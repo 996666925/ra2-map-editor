@@ -185,7 +185,7 @@ impl RandomDialog {
         }
         egui::Grid::new(("random-map-fields", self.tab))
             .num_columns(2)
-            .spacing([16., 8.])
+            .spacing([16., 5.])
             .show(ui, |ui| match self.tab {
                 Tab::Map => {
                     let mut recommend = false;
@@ -305,7 +305,7 @@ impl RandomDialog {
                         tr!(map.applies_inland_lakes_mountains_lower_values),
                     );
                     ui.label(tr!(map.ore_fields));
-                    ui.checkbox(&mut options.ore, tr!(map.generate_ore_resources));
+                    crate::ui_theme::check(ui, &mut options.ore, tr!(map.generate_ore_resources));
                     ui.end_row();
                     ui.label(tr!(map.resource_abundance));
                     ui.add_enabled(options.ore, egui::Slider::new(&mut t.tiberium, 1..=100))
@@ -330,7 +330,11 @@ impl RandomDialog {
                 Tab::Towns => {
                     let t = &mut options.terrain;
                     ui.label(tr!(map.towns));
-                    ui.checkbox(&mut t.urban_enabled, tr!(map.generate_neutral_towns));
+                    crate::ui_theme::check(
+                        ui,
+                        &mut t.urban_enabled,
+                        tr!(map.generate_neutral_towns),
+                    );
                     ui.end_row();
                     percentage(
                         ui,
@@ -341,7 +345,7 @@ impl RandomDialog {
                     );
 
                     ui.label("");
-                    ui.checkbox(&mut t.urban_areas, tr!(map.rmg_urban_areas));
+                    crate::ui_theme::check(ui, &mut t.urban_areas, tr!(map.rmg_urban_areas));
                     ui.end_row();
                     extra(
                         ui,
@@ -364,7 +368,8 @@ impl RandomDialog {
                 Tab::Neutral => {
                     let t = &mut options.terrain;
                     ui.label(tr!(map.neutral_tech_buildings));
-                    ui.checkbox(
+                    crate::ui_theme::check(
+                        ui,
                         &mut options.tech_buildings,
                         tr!(map.place_randomly_using_game_rules_place),
                     )
@@ -424,7 +429,8 @@ impl RandomDialog {
                 Tab::Extras => {
                     let t = &mut options.terrain;
                     ui.label(tr!(map.fair_starts));
-                    ui.checkbox(
+                    crate::ui_theme::check(
+                        ui,
                         &mut t.fair_starts,
                         tr!(map.balance_starting_room_nearby_ore),
                     );
@@ -575,12 +581,18 @@ impl MapView {
         }
         let mut create = false;
         let mut cancel = false;
+        let mut close = false;
         let modal = theme::modal(ctx, "random-map", |ui| {
             ui.set_width(490.0_f32.min((ctx.content_rect().width() - 64.).max(240.)));
             // Area remembers its previous size; bound it again after a native resize.
             ui.set_max_height((ctx.content_rect().height() - 64.).max(120.));
-            ui.heading(tr!(map.new_random_map));
-            ui.label(tr!(map.generate_skirmish_map_natural_terrain_player));
+            close = theme::modal_header(
+                ui,
+                theme::Glyph::Random,
+                tr!(map.new_random_map),
+                tr!(common.close),
+            );
+            ui.weak(tr!(map.generate_skirmish_map_natural_terrain_player));
             ui.separator();
             let mut valid = false;
             egui::ScrollArea::vertical()
@@ -618,18 +630,22 @@ impl MapView {
                     let validation = options.validate();
                     valid = validation.is_ok() && !directory.trim().is_empty();
                     if let Err(error) = validation {
-                        ui.colored_label(theme::ACCENT, error.to_string());
+                        ui.colored_label(theme::ERROR, error.to_string());
                     }
                     if directory.trim().is_empty() {
-                        ui.colored_label(theme::ACCENT, tr!(map.choose_game_asset_directory_first));
+                        ui.colored_label(
+                            theme::WARNING,
+                            tr!(map.choose_game_asset_directory_first),
+                        );
                     }
                 });
-            ui.separator();
-            theme::right_to_left(ui, |ui| {
-                create = ui
-                    .add_enabled(valid, theme::primary(tr!(map.generate_map)))
-                    .clicked();
-                cancel = ui.button(tr!(common.cancel)).clicked();
+            theme::dialog_footer(ui, |ui| {
+                theme::right_to_left(ui, |ui| {
+                    create = ui
+                        .add_enabled(valid, theme::primary(tr!(map.generate_map)))
+                        .clicked();
+                    cancel = ui.button(tr!(common.cancel)).clicked();
+                });
             });
         });
         if create {
@@ -646,7 +662,7 @@ impl MapView {
                     Some(path),
                 );
             }
-        } else if cancel || modal.should_close() {
+        } else if close || cancel || modal.should_close() {
             self.workbench.random_map = false;
         }
     }

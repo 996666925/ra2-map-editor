@@ -24,7 +24,7 @@ pub(crate) fn show(
     scene: &MapScene,
     mut identity: IdentityFields<'_>,
 ) {
-    let label_width = (ui.available_width() * 0.28).clamp(140., 210.);
+    let label_width = (ui.available_width() * 0.35).clamp(140., 210.);
     for group in Group::ALL {
         let help = match group {
             Group::Loadout | Group::LoadoutOverrides => continue,
@@ -43,14 +43,14 @@ pub(crate) fn show(
             let section = egui::CollapsingHeader::new(
                 egui::RichText::new(crate::i18n::text(group.label()))
                     .strong()
-                    .size(13.),
+                    .size(12.),
             )
             .id_salt(("map-information-section-v2", group as u8))
             .default_open(group == Group::Listing)
             .show(ui, |ui| {
                 egui::Grid::new(("map-information-fields", group as u8))
                     .num_columns(2)
-                    .spacing([16., 8.])
+                    .spacing([12., 5.])
                     .show(ui, |ui| {
                         if group == Group::Listing {
                             identity_fields(ui, &mut identity, label_width);
@@ -67,7 +67,7 @@ pub(crate) fn show(
             });
             section.header_response.on_hover_text(help);
         });
-        ui.add_space(8.);
+        ui.add_space(1.);
     }
     let starts = ra2_map_document::player_starts::from_document(doc);
     let mut reused: Vec<_> = doc
@@ -85,7 +85,7 @@ pub(crate) fn show(
     reused.dedup();
     if !reused.is_empty() {
         ui.colored_label(
-            egui::Color32::YELLOW,
+            crate::ui_theme::WARNING,
             tr!(
                 settings.waypoints_ids_become_player_starts_still,
                 ids = reused
@@ -97,7 +97,7 @@ pub(crate) fn show(
         );
     }
     if let Err(error) = draft.validate(original) {
-        ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+        ui.colored_label(crate::ui_theme::ERROR, error.to_string());
     }
 }
 
@@ -112,7 +112,7 @@ fn field_row(
     let label = crate::i18n::text(field.label);
     field_label(ui, label, label_width).on_hover_text(format!("[{}] {}", field.section, field.key));
     let value = draft.values.get_mut(&(field.section, field.key)).unwrap();
-    let width = ui.available_width().clamp(100., 235.);
+    let width = ui.available_width().clamp(100., 360.);
     match field.kind {
         Kind::Boolean => {
             let parsed = vera20k_core::rules::ini_parser::IniFile::from_str(&format!(
@@ -237,7 +237,10 @@ fn field_label(ui: &mut egui::Ui, label: &str, width: f32) -> egui::Response {
     ui.allocate_ui_with_layout(
         egui::vec2(width, ui.spacing().interact_size.y),
         egui::Layout::left_to_right(egui::Align::Center),
-        |ui| ui.add(egui::Label::new(label).wrap()),
+        |ui| {
+            ui.set_width(width);
+            ui.add(egui::Label::new(label).wrap())
+        },
     )
     .inner
 }
@@ -252,7 +255,7 @@ fn identity_fields(ui: &mut egui::Ui, identity: &mut IdentityFields<'_>, label_w
         )
         .accessible_name(tr!(common.map_name));
         if let Err(error) = ra2_map_document::new_map::validate_title(identity.name) {
-            ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+            ui.colored_label(crate::ui_theme::ERROR, error.to_string());
         }
     });
     ui.end_row();
@@ -264,7 +267,7 @@ fn identity_fields(ui: &mut egui::Ui, identity: &mut IdentityFields<'_>, label_w
         )
         .accessible_name(tr!(common.author));
         if let Err(error) = ra2_map_document::new_map::validate_author(identity.author) {
-            ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+            ui.colored_label(crate::ui_theme::ERROR, error.to_string());
         }
     });
     ui.end_row();
@@ -311,8 +314,7 @@ fn map_file(ui: &mut egui::Ui, value: &mut String, label: &str) -> bool {
 
 fn default_toggle(ui: &mut egui::Ui, value: &mut String, initial: &str, label: &str) -> bool {
     let mut inherit = value.trim().is_empty();
-    if ui
-        .checkbox(&mut inherit, tr!(common.use_default))
+    if crate::ui_theme::check(ui, &mut inherit, tr!(common.use_default))
         .accessible_name(tr!(settings.use_default_field, field = label))
         .changed()
     {
@@ -351,9 +353,7 @@ fn integer(ui: &mut egui::Ui, key: &str, value: &mut String, label: &str, min: i
             ui.add_enabled_ui(!inherit, |ui| {
                 if key == "CarryOverCap" {
                     let mut unlimited = number == -1;
-                    if ui
-                        .checkbox(&mut unlimited, tr!(settings.unlimited))
-                        .changed()
+                    if crate::ui_theme::check(ui, &mut unlimited, tr!(settings.unlimited)).changed()
                     {
                         number = if unlimited { -1 } else { 0 };
                         *value = number.to_string();
@@ -500,9 +500,7 @@ fn modes(ui: &mut egui::Ui, value: &mut String, scene: &MapScene, label: &str) {
                 }
                 for (id, name) in choices {
                     let mut checked = selected.iter().any(|v| v.eq_ignore_ascii_case(id));
-                    if ui
-                        .checkbox(&mut checked, format!("{name} · {id}"))
-                        .changed()
+                    if crate::ui_theme::check(ui, &mut checked, format!("{name} · {id}")).changed()
                     {
                         selected.retain(|v| !v.eq_ignore_ascii_case(id));
                         if checked {

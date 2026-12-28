@@ -81,7 +81,7 @@ impl WasmMissionUi {
             ctx,
             tr!(common.extension_system),
             "wasm-mission",
-            egui::vec2(480., 320.),
+            egui::vec2(540., 390.),
         );
         if self.creating_project {
             let available_height = (ctx.content_rect().shrink(12.).height() - 54.).max(160.);
@@ -117,7 +117,11 @@ impl WasmMissionUi {
                 {
                     ui.push_id(kind.as_str(), |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            ui.monospace(kind.file_name());
+                            ui.label(
+                                egui::RichText::new(kind.file_name())
+                                    .monospace()
+                                    .color(crate::ui_theme::ICON),
+                            );
                             match embedded {
                                 Ok(Some(module)) => {
                                     ui.label(tr!(scripting.bytes, arg0 = module.len()));
@@ -203,7 +207,12 @@ impl WasmMissionUi {
         let mut dismiss = false;
         let modal = crate::ui_theme::modal(ctx, "wasm-source-changed", |ui| {
             ui.set_max_width((ctx.content_rect().width() - 48.).clamp(120., 440.));
-            ui.heading(tr!(scripting.extension_file_changed));
+            dismiss = crate::ui_theme::modal_header(
+                ui,
+                crate::ui_theme::Glyph::Agent,
+                tr!(scripting.extension_file_changed),
+                tr!(common.close),
+            );
             ui.label(tr!(
                 scripting.changed_reimport,
                 arg0 = source.kind.file_name()
@@ -212,9 +221,13 @@ impl WasmMissionUi {
             if !self.reload_error.is_empty() {
                 ui.label(&self.reload_error);
             }
-            ui.horizontal(|ui| {
-                reload = ui.button(tr!(scripting.reimport)).clicked();
-                dismiss = ui.button(tr!(scripting.not)).clicked();
+            crate::ui_theme::dialog_footer(ui, |ui| {
+                crate::ui_theme::right_to_left(ui, |ui| {
+                    reload = ui
+                        .add(crate::ui_theme::primary(tr!(scripting.reimport)))
+                        .clicked();
+                    dismiss |= ui.button(tr!(scripting.not)).clicked();
+                });
             });
         });
         if reload {

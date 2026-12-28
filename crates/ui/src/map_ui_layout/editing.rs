@@ -121,7 +121,7 @@ pub(super) fn message(ui: &mut egui::Ui) {
         .data(|data| data.get_temp::<String>(egui::Id::unique(MESSAGE)))
     {
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(egui::Color32::LIGHT_RED, message);
+            ui.colored_label(crate::ui_theme::ERROR, message);
             if ui.small_button("×").clicked() {
                 ui.ctx()
                     .data_mut(|data| data.remove::<String>(egui::Id::unique(MESSAGE)));
@@ -335,15 +335,17 @@ pub(super) fn confirm_delete(ctx: &egui::Context, draft: &mut Draft) {
             .join(", ");
         ui.add(egui::Label::new(format!("{} {}", tr!(layout.delete_subtree), targets)).truncate())
             .on_hover_text(targets);
-        ui.horizontal(|ui| {
-            confirm = ui
-                .button(tr!(layout.confirm_deletion))
-                .accessible_name(tr!(layout.confirm_subtree_deletion))
-                .clicked();
-            cancel = ui
-                .button(tr!(common.cancel))
-                .accessible_name(tr!(layout.cancel_component_deletion))
-                .clicked();
+        crate::ui_theme::dialog_footer(ui, |ui| {
+            crate::ui_theme::right_to_left(ui, |ui| {
+                confirm = ui
+                    .add(crate::ui_theme::danger(tr!(layout.confirm_deletion)))
+                    .accessible_name(tr!(layout.confirm_subtree_deletion))
+                    .clicked();
+                cancel = ui
+                    .button(tr!(common.cancel))
+                    .accessible_name(tr!(layout.cancel_component_deletion))
+                    .clicked();
+            });
         });
     });
     if confirm {

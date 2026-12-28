@@ -9,17 +9,30 @@ pub(super) fn tab_ui(
     tile_id: TileId,
     state: &egui_tiles::TabState,
 ) -> egui::Response {
-    let title = behavior.tab_title_for_tile(tiles, tile_id);
+    let pane = tiles.get_pane(&tile_id).copied();
+    let tight =
+        ui.ctx().content_rect().width() < COMPACT_WIDTH && !pane.is_some_and(Pane::is_canvas);
+    let title = if tight && pane == Some(Pane::Tools) {
+        tr!(workspace.tools_short).into()
+    } else {
+        behavior.tab_title_for_tile(tiles, tile_id)
+    };
     let galley = title.into_galley(
         ui,
         Some(egui::TextWrapMode::Extend),
         f32::INFINITY,
         egui::FontId::proportional(12.),
     );
-    let margin = 10.;
+    let margin = if tight { 5. } else { 7. };
+    let icon_space = if tight || pane.is_none() { 0. } else { 19. };
     let close_size = 20.; // Keep a generous hit area around the smaller glyph.
-    let close_space = if state.closable { close_size + 4. } else { 0. };
-    let width = galley.size().x + 2. * margin + close_space;
+    let close_space = if state.closable {
+        close_size + if tight { 0. } else { 4. }
+    } else {
+        0.
+    };
+    let width = galley.size().x + 2. * margin + close_space + icon_space;
+    ui.add_space(2.);
     let (_, rect) = ui.allocate_space(egui::vec2(width, ui.available_height()));
     let draggable = behavior.is_tile_draggable(tiles, tile_id);
     let response = ui.interact(
@@ -42,24 +55,29 @@ pub(super) fn tab_ui(
             egui::Role::Button,
             ui.is_enabled(),
             state.active,
-            galley.text(),
+            pane.map_or(galley.text(), |pane| pane.title()),
         )
     });
     if !ui.is_rect_visible(rect) || state.is_being_dragged {
         return response;
     }
-    let hovered = response.hovered() || response.contains_pointer();
-    if state.active || hovered {
-        ui.painter().rect_filled(
-            rect,
-            0.,
-            if state.active {
-                theme::PANEL
-            } else {
-                theme::SURFACE
-            },
-        );
-    }
+    let hovered = response.hovered() || response.contains_pointer() || response.has_focus();
+    ui.painter().rect_filled(
+        rect,
+        egui::CornerRadius {
+            nw: 5,
+            ne: 5,
+            sw: 0,
+            se: 0,
+        },
+        if state.active {
+            theme::PANEL
+        } else if hovered {
+            theme::SURFACE
+        } else {
+            theme::CHROME
+        },
+    );
     let text_color = if state.active {
         egui::Color32::WHITE
     } else if hovered {
@@ -67,8 +85,25 @@ pub(super) fn tab_ui(
     } else {
         theme::MUTED
     };
+    if icon_space > 0.
+        && let Some(pane) = pane
+    {
+        let color = if state.active {
+            theme::ICON
+        } else {
+            theme::MUTED
+        };
+        pane.glyph().paint(
+            ui.painter(),
+            rect.left_center() + egui::vec2(margin + 8., 0.),
+            color,
+        );
+    }
     ui.painter().galley(
-        egui::pos2(rect.left() + margin, rect.center().y - galley.size().y / 2.),
+        egui::pos2(
+            rect.left() + margin + icon_space,
+            rect.center().y - galley.size().y / 2.,
+        ),
         galley,
         text_color,
     );
@@ -87,12 +122,12 @@ pub(super) fn tab_ui(
             ui.painter()
                 .rect_filled(close_rect.shrink(1.), 2., theme::BORDER);
         }
-        let color = if close.hovered() {
+        let color = if close.hovered() || close.has_focus() {
             theme::TEXT
-        } else if state.active || hovered {
+        } else if hovered {
             theme::MUTED
         } else {
-            theme::MUTED.gamma_multiply(0.55)
+            egui::Color32::TRANSPARENT
         };
         let glyph = close_rect.shrink(6.);
         let stroke = egui::Stroke::new(1.2, color);

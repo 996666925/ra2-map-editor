@@ -16,6 +16,12 @@ pub(super) struct Inspector {
     cell: Option<usize>,
 }
 
+impl Inspector {
+    pub(super) fn show_selection(&mut self) {
+        self.page = Page::Selection;
+    }
+}
+
 impl MapView {
     pub fn inspector(&mut self, ui: &mut egui::Ui) {
         if self.workbench.management.open {
@@ -67,27 +73,44 @@ impl MapView {
         }
         let page = &mut self.workbench.inspector.page;
         let pending = self.editor.object_properties_dirty();
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.;
-            ui.spacing_mut().button_padding.x = ((ui.available_width() - 130.) / 6.).clamp(4., 16.);
-            for (target, label) in [
-                (Page::Selection, tr!(map.selection)),
-                (Page::Layers, tr!(layout.layers)),
-                (Page::Map, tr!(common.map)),
-            ] {
-                if theme::navigation_tab(
-                    ui,
-                    label,
-                    *page == target,
-                    !pending || target == Page::Selection,
-                )
-                .on_disabled_hover_text(tr!(editing.finish_cancel_property_input_first))
-                .clicked()
-                {
-                    *page = target;
-                }
-            }
-        });
+        egui::Frame::new()
+            .fill(theme::TAB_BAR)
+            .corner_radius(0)
+            .inner_margin(1)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.;
+                    let tabs = [
+                        (Page::Selection, tr!(map.selection)),
+                        (Page::Layers, tr!(layout.layers)),
+                        (Page::Map, tr!(common.map)),
+                    ];
+                    let font = egui::TextStyle::Button.resolve(ui.style());
+                    let text_width: f32 = tabs
+                        .iter()
+                        .map(|(_, label)| {
+                            ui.painter()
+                                .layout_no_wrap((*label).to_owned(), font.clone(), theme::TEXT)
+                                .size()
+                                .x
+                        })
+                        .sum();
+                    ui.spacing_mut().button_padding.x =
+                        ((ui.available_width() - text_width - 5.) / 6.).max(2.);
+                    for (target, label) in tabs {
+                        if ui
+                            .add_enabled(
+                                !pending || target == Page::Selection,
+                                theme::workspace_tab(label, *page == target),
+                            )
+                            .on_disabled_hover_text(tr!(editing.finish_cancel_property_input_first))
+                            .clicked()
+                        {
+                            *page = target;
+                        }
+                    }
+                });
+            });
         let page = *page;
         ui.add_space(4.);
         let mut scroll = egui::ScrollArea::vertical()
@@ -169,7 +192,7 @@ impl MapView {
         theme::section(ui, tr!(map.visible_layers), "");
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 1.;
-            ui.spacing_mut().interact_size.y = 23.;
+            ui.spacing_mut().interact_size.y = 21.;
             theme::layer_visibility(ui, &mut self.editor.map_boundaries, tr!(map.map_boundaries))
                 .on_hover_text(tr!(map.red_full_map_bounds_size_blue));
             if self.editor.framework {
@@ -208,10 +231,9 @@ impl MapView {
             }
             theme::layer_visibility(ui, &mut self.editor.tunnels_visible, tr!(map.tunnel_paths));
             if !self.editor.flat_view {
-                ui.separator();
                 theme::section(ui, tr!(preview.display_settings), "");
-                ui.checkbox(&mut self.editor.remap, tr!(map.house_colors));
-                ui.checkbox(&mut self.editor.lighting, tr!(map.base_map_lighting));
+                theme::check(ui, &mut self.editor.remap, tr!(map.house_colors));
+                theme::check(ui, &mut self.editor.lighting, tr!(map.base_map_lighting));
             }
         });
     }
@@ -314,7 +336,7 @@ impl MapView {
                 (width * 112. / 192.).min(if ui.ctx().content_rect().height() < 700. {
                     105.
                 } else {
-                    145.
+                    130.
                 }),
             ),
             egui::Sense::hover(),
@@ -328,7 +350,7 @@ impl MapView {
             ui.scope_id().with("map-navigator"),
             egui::Sense::click_and_drag(),
         );
-        ui.painter().rect_filled(frame, 0, theme::BACKGROUND);
+        ui.painter().rect_filled(frame, 4, theme::CHROME);
         if (response.clicked() || response.dragged())
             && let Some(pointer) = response.interact_pointer_pos()
         {

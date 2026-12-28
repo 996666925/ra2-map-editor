@@ -204,13 +204,13 @@ impl CampaignUi {
         )
         .open(&mut open)
         .show(ctx, |ui| {
-            ui.label(tr!(campaign.campaign_catalog_assets_saved_separate));
+            ui.weak(tr!(campaign.campaign_catalog_assets_saved_separate));
             ui.add_enabled_ui(self.worker.is_none(), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(
                             !self.dirty(),
-                            egui::Button::new(tr!(campaign.create_project_current_map)),
+                            crate::ui_theme::primary(tr!(campaign.create_project_current_map)),
                         )
                         .clicked()
                     {
@@ -418,7 +418,7 @@ impl CampaignUi {
                             self.project.assets.remove(i);
                         }
                         if let Err(e) = self.project.validate() {
-                            ui.colored_label(egui::Color32::YELLOW, e.to_string());
+                            ui.colored_label(crate::ui_theme::WARNING, e.to_string());
                         }
                         if let Some(report) = &self.report {
                             ui.separator();
@@ -429,14 +429,14 @@ impl CampaignUi {
                             ));
                             for d in &report.dependencies {
                                 let color = if d.resolved {
-                                    egui::Color32::LIGHT_GREEN
+                                    crate::ui_theme::GREEN
                                 } else {
-                                    egui::Color32::LIGHT_RED
+                                    crate::ui_theme::ERROR
                                 };
                                 ui.colored_label(color, dependency_label(d));
                             }
                             for warning in &report.warnings {
-                                ui.colored_label(egui::Color32::YELLOW, warning.message());
+                                ui.colored_label(crate::ui_theme::WARNING, warning.message());
                             }
                         }
                     });

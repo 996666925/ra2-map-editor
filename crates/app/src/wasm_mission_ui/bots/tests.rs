@@ -128,8 +128,8 @@ fn ai_shares_the_module_list_and_removal_preserves_embedded_modules() {
             }
             let before = editor.document().unwrap().snapshot().bytes().unwrap();
             let mut harness = egui_kittest::Harness::<(WasmMissionUi, Editor)>::builder()
-                .with_context_setup(crate::ui_theme::install)
                 .with_context_setup(|ctx| {
+                    crate::ui_theme::install(ctx);
                     ctx.add_font_provider(Arc::new(
                         egui_system_font_provider::SystemFontProvider::new(),
                     ));

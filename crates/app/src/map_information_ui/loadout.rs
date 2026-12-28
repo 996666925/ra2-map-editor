@@ -51,7 +51,7 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             ui.heading(tr!(settings.loadout));
             if let Err(error) = draft.validate(original) {
-                ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+                ui.colored_label(crate::ui_theme::ERROR, error.to_string());
                 if ui.button(tr!(settings.loadout_restore)).clicked() {
                     draft.clone_from(original);
                 }

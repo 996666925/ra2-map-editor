@@ -1068,75 +1068,95 @@ impl AgentUi {
 
     pub(crate) fn windows(&mut self, _view: &mut MapView, ctx: &egui::Context) {
         let mut open = self.open;
-        egui::Window::new(tr!(workspace.agent_connection_settings))
-            .open(&mut open)
-            .default_width(520.)
-            .show(ctx, |ui| {
-                ui.label(tr!(workspace.enable_connections_view_edit_maps_mcp));
-                let mut enabled = self.enabled;
-                if ui
-                    .checkbox(&mut enabled, tr!(workspace.allow_agent_connections_editor))
-                    .changed()
-                {
-                    match self.save_enabled(enabled) {
-                        Ok(()) => {
-                            self.enabled = enabled;
-                            self.error.clear();
-                        }
-                        Err(error) => {
-                            self.error = tr!(
-                                workspace.could_not_save_agent_connection_settings,
-                                error = format!("{error:#}")
-                            );
-                        }
+        crate::ui_theme::window(
+            ctx,
+            tr!(workspace.agent_connection_settings),
+            "agent-connection-settings",
+            egui::vec2(540., 410.),
+        )
+        .open(&mut open)
+        .vscroll(true)
+        .show(ctx, |ui| {
+            crate::ui_theme::section(ui, tr!(workspace.agent), "MCP");
+            ui.weak(tr!(workspace.enable_connections_view_edit_maps_mcp));
+            let mut enabled = self.enabled;
+            if crate::ui_theme::check(
+                ui,
+                &mut enabled,
+                tr!(workspace.allow_agent_connections_editor),
+            )
+            .changed()
+            {
+                match self.save_enabled(enabled) {
+                    Ok(()) => {
+                        self.enabled = enabled;
+                        self.error.clear();
+                    }
+                    Err(error) => {
+                        self.error = tr!(
+                            workspace.could_not_save_agent_connection_settings,
+                            error = format!("{error:#}")
+                        );
                     }
                 }
+            }
+            ui.horizontal(|ui| {
+                crate::ui_theme::status_dot(
+                    ui,
+                    if self.server.is_some() {
+                        crate::ui_theme::GREEN
+                    } else {
+                        crate::ui_theme::MUTED
+                    },
+                );
                 ui.label(if self.server.is_some() {
                     tr!(workspace.mcp_service_running)
                 } else {
                     tr!(workspace.local_connections_disabled)
                 });
-                if !self.last_client.is_empty() {
-                    ui.label(tr!(workspace.last_client_name, name = &self.last_client));
-                }
-                let exe = mcp_executable(&std::env::current_exe().unwrap_or_default());
-                if !exe.is_file() {
-                    ui.colored_label(
-                        egui::Color32::YELLOW,
-                        tr!(workspace.mcp_executable_not_found_install_full),
-                    );
-                }
-                ui.label(tr!(workspace.add_configuration_below_mcp_client_edit));
-                let configuration = connection_configuration(&exe, "user-agent");
-                if ui.button(tr!(workspace.copy_mcp_configuration)).clicked() {
-                    ui.ctx()
-                        .copy_text(serde_json::to_string_pretty(&configuration["stdio"]).unwrap());
-                }
-                if ui.button(tr!(workspace.copy_codex_add_command)).clicked() {
-                    ui.ctx().copy_text(
-                        connection_configuration(&exe, "codex")["codex_powershell"]
-                            .as_str()
-                            .unwrap()
-                            .into(),
-                    );
-                }
-                if ui
-                    .button(tr!(workspace.copy_deep_seek_harness_config))
-                    .clicked()
-                {
-                    ui.ctx().copy_text(
-                        connection_configuration(&exe, "deepseek-harness")["deepseek_harness"]
-                            .as_str()
-                            .unwrap()
-                            .into(),
-                    );
-                }
-                ui.separator();
-                ui.label(tr!(workspace.use_ctrl_z_undo_map_edits));
-                if !self.error.is_empty() {
-                    ui.colored_label(egui::Color32::RED, &self.error);
-                }
             });
+            if !self.last_client.is_empty() {
+                ui.label(tr!(workspace.last_client_name, name = &self.last_client));
+            }
+            let exe = mcp_executable(&std::env::current_exe().unwrap_or_default());
+            if !exe.is_file() {
+                ui.colored_label(
+                    crate::ui_theme::WARNING,
+                    tr!(workspace.mcp_executable_not_found_install_full),
+                );
+            }
+            ui.separator();
+            ui.weak(tr!(workspace.add_configuration_below_mcp_client_edit));
+            let configuration = connection_configuration(&exe, "user-agent");
+            if ui.button(tr!(workspace.copy_mcp_configuration)).clicked() {
+                ui.ctx()
+                    .copy_text(serde_json::to_string_pretty(&configuration["stdio"]).unwrap());
+            }
+            if ui.button(tr!(workspace.copy_codex_add_command)).clicked() {
+                ui.ctx().copy_text(
+                    connection_configuration(&exe, "codex")["codex_powershell"]
+                        .as_str()
+                        .unwrap()
+                        .into(),
+                );
+            }
+            if ui
+                .button(tr!(workspace.copy_deep_seek_harness_config))
+                .clicked()
+            {
+                ui.ctx().copy_text(
+                    connection_configuration(&exe, "deepseek-harness")["deepseek_harness"]
+                        .as_str()
+                        .unwrap()
+                        .into(),
+                );
+            }
+            ui.separator();
+            ui.label(tr!(workspace.use_ctrl_z_undo_map_edits));
+            if !self.error.is_empty() {
+                ui.colored_label(crate::ui_theme::ERROR, &self.error);
+            }
+        });
         self.open = open;
     }
 }
@@ -1559,7 +1579,11 @@ mod tests {
         }]
             .rgba;
         assert!(
-            land_pixels.chunks_exact(4).any(|p| p[3] > 0 && p[2] > 120),
+            land_pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] > 0 && p[2] > 120),
             "The baked slope must include lake colors"
         );
         let (mut other, _root2) = super::super::test_support::view();
@@ -1855,15 +1879,16 @@ mod tests {
                 ra2_map_scene::coastal_cliffs::piece(&loaded, native)
             );
             assert!(loaded.palette.templates[&(id, 0)] == loaded.palette.templates[&(native, 0)]);
-            assert!(
-                loaded
-                    .palette
-                    .images
-                    .iter()
-                    .any(|(key, img)| key.tile_id == id
-                        && img.indices.is_empty()
-                        && img.rgba.chunks_exact(4).any(|p| p[2] > 150 && p[3] == 255))
-            );
+            assert!(loaded.palette.images.iter().any(|(key, img)| {
+                key.tile_id == id
+                    && img.indices.is_empty()
+                    && img
+                        .rgba
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|p| p[2] > 150 && p[3] == 255)
+            }));
         }
         assert_eq!(doc.terrain([70, 67]).unwrap().level, 8);
         let under = doc.terrain([87, 67]).unwrap();

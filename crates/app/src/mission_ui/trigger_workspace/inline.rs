@@ -82,7 +82,7 @@ pub(super) fn show(
         ui.small(tr!(triggers.assigns_new_definition_original_parameter));
         if !current {
             ui.colored_label(
-                egui::Color32::YELLOW,
+                crate::ui_theme::WARNING,
                 tr!(triggers.map_changed_cancel_reopen_dialog),
             );
         }
@@ -168,11 +168,12 @@ pub(super) fn show(
                     ui.small(tr!(triggers.creates_empty_trigger_without_adding_victory));
                 }
                 if !state.error.is_empty() {
-                    ui.colored_label(egui::Color32::LIGHT_RED, &state.error);
+                    ui.colored_label(crate::ui_theme::ERROR, &state.error);
                 }
             });
         ui.separator();
-        ui.checkbox(
+        crate::ui_theme::check(
+            ui,
             &mut state.edit_after,
             tr!(triggers.open_detailed_editor_after_creation),
         );
@@ -220,7 +221,7 @@ fn optional_reference(
             triggers.also_create_kind,
             kind = crate::i18n::text(kind.label())
         );
-        if ui.checkbox(&mut create, label).changed() {
+        if crate::ui_theme::check(ui, &mut create, label).changed() {
             *value = if create { None } else { Some(String::new()) };
         }
         if let Some(value) = value {

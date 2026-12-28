@@ -174,7 +174,7 @@ pub(super) fn skirmish(ui: &mut egui::Ui, o: &mut PlayOptions, starts: &[u8], ba
         ui.horizontal(|ui| {
             ui.strong(tr!(playtest.players_ai));
             theme::right_to_left(ui, |ui| {
-                ui.checkbox(&mut o.observer, tr!(playtest.observe_ai_battle))
+                crate::ui_theme::check(ui, &mut o.observer, tr!(playtest.observe_ai_battle))
                     .on_hover_text(tr!(playtest.observer_takes_no_map_start_least));
             });
         });
@@ -255,8 +255,8 @@ fn rules(ui: &mut egui::Ui, o: &mut PlayOptions, bases: bool) {
         }
     });
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut o.superweapons, tr!(playtest.superweapons));
-        ui.checkbox(&mut o.crates, tr!(common.random_crates));
+        crate::ui_theme::check(ui, &mut o.superweapons, tr!(playtest.superweapons));
+        crate::ui_theme::check(ui, &mut o.crates, tr!(common.random_crates));
         // A no-bases map temporarily overrides the saved preference.
         let mut short_game = bases && o.short_game;
         if ui
@@ -276,7 +276,7 @@ pub(super) fn display(ui: &mut egui::Ui, o: &mut PlayOptions, displays: &[PlayDi
         ui.horizontal(|ui| {
             ui.strong(tr!(playtest.display_speed));
             theme::right_to_left(ui, |ui| {
-                ui.checkbox(&mut o.full_screen, tr!(playtest.fullscreen));
+                crate::ui_theme::check(ui, &mut o.full_screen, tr!(playtest.fullscreen));
             });
         });
         if displays.len() > 1 {

@@ -119,7 +119,7 @@ pub(super) fn form(
                 (17, tr!(common.hard)),
             ] {
                 let mut flag = f[i].parse::<i32>().is_ok_and(|n| n != 0);
-                if ui.checkbox(&mut flag, label).changed() {
+                if crate::ui_theme::check(ui, &mut flag, label).changed() {
                     f[i] = u8::from(flag).to_string();
                 }
             }
@@ -127,7 +127,7 @@ pub(super) fn form(
         ui.small(tr!(mission.tech_requirements_follow_primary_secondary));
         for (i, error) in ai_triggers::errors(&f) {
             ui.colored_label(
-                egui::Color32::YELLOW,
+                crate::ui_theme::WARNING,
                 tr!(mission.field_i_error, i = i, error = error),
             );
         }

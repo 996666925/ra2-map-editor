@@ -176,7 +176,7 @@ pub(super) fn show(
         ui.separator();
         let plan = build_result(doc, state);
         if let Err(message) = &plan {
-            ui.colored_label(egui::Color32::YELLOW, *message);
+            ui.colored_label(crate::ui_theme::WARNING, *message);
         }
         ui.horizontal(|ui| {
             if ui
@@ -212,12 +212,12 @@ fn new_team_form(
     state: &mut Wizard,
 ) {
     ui.label(tr!(common.starting_waypoint));
-    if ui
-        .checkbox(
-            &mut state.create_waypoint,
-            tr!(triggers.create_entry_waypoint_selected_cell),
-        )
-        .changed()
+    if crate::ui_theme::check(
+        ui,
+        &mut state.create_waypoint,
+        tr!(triggers.create_entry_waypoint_selected_cell),
+    )
+    .changed()
         && state.create_waypoint
     {
         state.waypoint_cell = cell;

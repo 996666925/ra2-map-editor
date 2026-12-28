@@ -209,8 +209,7 @@ fn show_browser_row(
             BrowserRow::Trigger(entry, _) => {
                 if state.multiple {
                     let mut checked = state.selected.contains(&entry.id);
-                    if ui
-                        .checkbox(&mut checked, "")
+                    if crate::ui_theme::check(ui, &mut checked, "")
                         .accessible_name(tr!(
                             triggers.select_trigger_id_batch_editing,
                             id = entry.id
@@ -313,7 +312,7 @@ pub(super) fn choose(
             })
             .response
             .on_hover_text(tr!(triggers.sort));
-        ui.checkbox(&mut state.multiple, tr!(triggers.multi_select));
+        crate::ui_theme::check(ui, &mut state.multiple, tr!(triggers.multi_select));
         ui.menu_button(tr!(common.group), |ui| {
             crate::mission_ui::picker_spacing(ui);
             if ui
@@ -487,7 +486,7 @@ pub(super) fn batch(
                         } else {
                             all_exist = false;
                             ui.colored_label(
-                                egui::Color32::YELLOW,
+                                crate::ui_theme::WARNING,
                                 tr!(triggers.trigger_not_found_id, id = id),
                             );
                         }
@@ -496,10 +495,7 @@ pub(super) fn batch(
             ui.small(tr!(triggers.checked_fields_change_other_fields_keep));
             let patch = &mut state.patch;
             let mut owner = patch.owner.is_some();
-            if ui
-                .checkbox(&mut owner, tr!(triggers.change_owner))
-                .changed()
-            {
+            if crate::ui_theme::check(ui, &mut owner, tr!(triggers.change_owner)).changed() {
                 patch.owner = owner.then(|| "Neutral".into());
             }
             if let Some(owner) = &mut patch.owner {
@@ -515,8 +511,7 @@ pub(super) fn batch(
                     });
             }
             let mut enabled = patch.enabled.is_some();
-            if ui
-                .checkbox(&mut enabled, tr!(triggers.change_enabled_state))
+            if crate::ui_theme::check(ui, &mut enabled, tr!(triggers.change_enabled_state))
                 .changed()
             {
                 patch.enabled = enabled.then_some(true);
@@ -528,8 +523,7 @@ pub(super) fn batch(
                 });
             }
             let mut difficulties = patch.difficulties.is_some();
-            if ui
-                .checkbox(&mut difficulties, tr!(triggers.change_difficulties))
+            if crate::ui_theme::check(ui, &mut difficulties, tr!(triggers.change_difficulties))
                 .changed()
             {
                 patch.difficulties = difficulties.then_some([true; 3]);
@@ -541,15 +535,12 @@ pub(super) fn batch(
                         tr!(common.normal),
                         tr!(common.hard),
                     ]) {
-                        ui.checkbox(flag, label);
+                        crate::ui_theme::check(ui, flag, label);
                     }
                 });
             }
             let mut group = patch.group.is_some();
-            if ui
-                .checkbox(&mut group, tr!(triggers.change_group))
-                .changed()
-            {
+            if crate::ui_theme::check(ui, &mut group, tr!(triggers.change_group)).changed() {
                 patch.group = group.then(String::new);
             }
             if let Some(group) = &mut patch.group {

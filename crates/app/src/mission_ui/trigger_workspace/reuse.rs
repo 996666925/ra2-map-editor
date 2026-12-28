@@ -111,7 +111,7 @@ pub(super) fn show(
     });
     if state.invalid > 0 {
         ui.colored_label(
-            egui::Color32::YELLOW,
+            crate::ui_theme::WARNING,
             tr!(
                 triggers.skipped_count_damaged_unsupported_template,
                 count = state.invalid
@@ -216,7 +216,7 @@ pub(super) fn show(
                     .is_ok_and(|p| p.unresolved.is_empty() && p.issues.is_empty());
                 if let Ok(checked) = &checked {
                     for issue in &checked.issues {
-                        ui.colored_label(egui::Color32::YELLOW, &issue.message);
+                        ui.colored_label(crate::ui_theme::WARNING, &issue.message);
                     }
                 }
                 if !ready {
@@ -233,7 +233,7 @@ pub(super) fn show(
                 }
             }
             Err(error) => {
-                ui.colored_label(egui::Color32::LIGHT_RED, format!("{error:#}"));
+                ui.colored_label(crate::ui_theme::ERROR, format!("{error:#}"));
             }
         }
     }

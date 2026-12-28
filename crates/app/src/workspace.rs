@@ -10,7 +10,7 @@ use crate::{i18n::tr, map_view::MapView, ui_theme as theme};
 mod tabs;
 
 const STORAGE_KEY: &str = "editor-workspaces";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const COMPACT_WIDTH: f32 = 1050.;
 const GAP: f32 = 4.;
 const TAB_HEIGHT: f32 = 26.;
@@ -24,6 +24,7 @@ enum Pane {
     Components,
     Interface,
     Properties,
+    Hierarchy,
 }
 
 impl Pane {
@@ -36,6 +37,7 @@ impl Pane {
             Self::Components => tr!(layout.layers),
             Self::Interface => tr!(workspace.interface_canvas),
             Self::Properties => tr!(workspace.interface_properties),
+            Self::Hierarchy => tr!(workspace.scene_hierarchy),
         }
     }
 
@@ -43,9 +45,22 @@ impl Pane {
         matches!(self, Self::Map | Self::Interface)
     }
 
+    fn glyph(self) -> theme::Glyph {
+        use theme::Glyph;
+        match self {
+            Self::Hierarchy | Self::Components => Glyph::Hierarchy,
+            Self::Map => Glyph::Map,
+            Self::Interface => Glyph::Canvas,
+            Self::Tools => Glyph::Settings,
+            Self::Inspector | Self::Properties => Glyph::Inspector,
+            Self::Materials => Glyph::Assets,
+        }
+    }
+
     fn minimum(self) -> egui::Vec2 {
         match self {
             Self::Tools => egui::vec2(248., 80.),
+            Self::Hierarchy => egui::vec2(190., 115.),
             Self::Inspector => egui::vec2(218., 80.),
             Self::Components => egui::vec2(210., 80.),
             Self::Properties => egui::vec2(220., 80.),
@@ -81,7 +96,13 @@ impl Kind {
         if self.interface {
             &[Pane::Components, Pane::Interface, Pane::Properties]
         } else {
-            &[Pane::Tools, Pane::Map, Pane::Inspector, Pane::Materials]
+            &[
+                Pane::Tools,
+                Pane::Map,
+                Pane::Inspector,
+                Pane::Materials,
+                Pane::Hierarchy,
+            ]
         }
     }
 }
@@ -102,16 +123,25 @@ fn split(tiles: &mut Tiles<Pane>, dir: LinearDir, children: Vec<(TileId, f32)>) 
 
 impl Layout {
     fn new(kind: Kind) -> Self {
+        let mut layout = Self::base(kind);
+        layout.add_hierarchy(kind);
+        layout
+    }
+
+    // Start with the original docking groups so a fresh workspace and an
+    // upgraded workspace use exactly the same placement rules.
+    fn base(kind: Kind) -> Self {
         let mut tiles = Tiles::default();
-        let panes: Vec<_> = kind
-            .panes()
-            .iter()
-            .map(|pane| tiles.insert_pane(*pane))
-            .collect();
-        let left = tiles.insert_tab_tile(vec![panes[0]]);
-        let canvas = tiles.insert_tab_tile(vec![panes[1]]);
-        let right = panes[2];
-        let materials = (!kind.interface).then(|| tiles.insert_tab_tile(vec![panes[3]]));
+        let [left, canvas, right] = if kind.interface {
+            [Pane::Components, Pane::Interface, Pane::Properties]
+        } else {
+            [Pane::Tools, Pane::Map, Pane::Inspector]
+        }
+        .map(|pane| tiles.insert_pane(pane));
+        let materials = (!kind.interface).then(|| tiles.insert_pane(Pane::Materials));
+        let left = tiles.insert_tab_tile(vec![left]);
+        let canvas = tiles.insert_tab_tile(vec![canvas]);
+        let materials = materials.map(|id| tiles.insert_tab_tile(vec![id]));
         let root = if kind.compact {
             if let Some(Tile::Container(Container::Tabs(tabs))) = tiles.get_mut(left) {
                 tabs.children.push(right);
@@ -153,6 +183,40 @@ impl Layout {
         Self {
             tree: Tree::new(kind.id(), root, tiles),
             hidden: BTreeSet::new(),
+        }
+    }
+
+    /// Preserve the existing split's ID and shares when upgrading a saved
+    /// layout. Never separate tabs the user deliberately docked together.
+    fn add_hierarchy(&mut self, kind: Kind) {
+        if kind.interface {
+            return;
+        }
+        let Some(tools) = self.pane_id(Pane::Tools) else {
+            return;
+        };
+        let tiles = &mut self.tree.tiles;
+        let Some(parent) = tiles.parent_of(tools) else {
+            return;
+        };
+        let hierarchy = tiles.insert_pane(Pane::Hierarchy);
+        if let Some(Tile::Container(Container::Tabs(tabs))) = tiles.get_mut(parent) {
+            if kind.compact || tabs.children.len() > 1 || self.hidden.contains(&Pane::Tools) {
+                tabs.children.push(hierarchy);
+                return;
+            }
+            let upper = tiles.insert_tab_tile(vec![hierarchy]);
+            let lower = tiles.insert_tab_tile(vec![tools]);
+            let mut column = Linear::new(LinearDir::Vertical, vec![upper, lower]);
+            column.shares[upper] = 41.;
+            column.shares[lower] = 59.;
+            *tiles.get_mut(parent).unwrap() = Tile::Container(Container::Linear(column));
+        } else {
+            // A legacy pane without a tabs container can occur mid-drag.
+            let tabs = tiles.insert_tab_tile(vec![tools, hierarchy]);
+            if let Some(Tile::Container(container)) = tiles.get_mut(parent) {
+                let _ = container.replace_child(tools, tabs);
+            }
         }
     }
 
@@ -204,6 +268,10 @@ impl Layout {
 
     /// Reject malformed graphs before any recursive egui_tiles operation.
     fn valid(&self, kind: Kind) -> bool {
+        self.valid_for(kind.panes())
+    }
+
+    fn valid_for(&self, expected: &[Pane]) -> bool {
         fn visit(
             layout: &Layout,
             id: TileId,
@@ -249,7 +317,7 @@ impl Layout {
             || self
                 .hidden
                 .iter()
-                .any(|p| p.is_canvas() || !kind.panes().contains(p))
+                .any(|p| p.is_canvas() || !expected.contains(p))
         {
             return false;
         }
@@ -259,7 +327,7 @@ impl Layout {
             .root
             .is_some_and(|root| visit(self, root, &mut seen, &mut panes))
             && seen.len() == count
-            && panes == kind.panes().iter().copied().collect()
+            && panes == expected.iter().copied().collect()
     }
 
     fn normalize(&mut self, kind: Kind) {
@@ -435,7 +503,7 @@ impl Workspace {
         let Some(saved) = storage.and_then(|s| eframe::get_value::<Saved>(s, STORAGE_KEY)) else {
             return Self::default();
         };
-        if saved.version != VERSION {
+        if !matches!(saved.version, 1 | VERSION) {
             return Self::default();
         }
         let mut workspace = Self {
@@ -443,6 +511,13 @@ impl Workspace {
         };
         for (i, layout) in workspace.layouts.iter_mut().enumerate() {
             let kind = Kind::at(i);
+            if saved.version == 1 && !kind.interface {
+                let legacy = [Pane::Tools, Pane::Map, Pane::Inspector, Pane::Materials];
+                if layout.valid_for(&legacy) {
+                    layout.tree.tiles.recompute_next_tile_id();
+                    layout.add_hierarchy(kind);
+                }
+            }
             if layout.valid(kind) {
                 layout.normalize(kind);
             } else {
@@ -490,7 +565,7 @@ impl Workspace {
                         }
                     } else {
                         let mut visible = !layout.hidden.contains(&pane);
-                        if ui.checkbox(&mut visible, pane.title()).changed() {
+                        if crate::ui_theme::check(ui, &mut visible, pane.title()).changed() {
                             layout.set_visibility(pane, visible);
                         }
                     }
@@ -576,6 +651,7 @@ impl Workspace {
             gpu,
             dragging: layout.tree.dragged_id(ui.ctx()).is_some(),
             locked: false,
+            located: false,
             hidden: &mut layout.hidden,
         };
         behavior.locked = behavior.view.workspace_locked();
@@ -583,6 +659,16 @@ impl Workspace {
             layout.tree.ui(&mut behavior, ui)
         });
         behavior.view.finish_workspace_frame();
+        if behavior.located {
+            // In a compact layout the inspector shares the hierarchy's tab strip.
+            // Respect explicitly hidden panels and keep the map visible if the
+            // user has docked the inspector together with it.
+            if !layout.hidden.contains(&Pane::Inspector) {
+                layout.reveal(Pane::Inspector);
+            }
+            layout.reveal(Pane::Map);
+            ui.ctx().request_repaint();
+        }
     }
 }
 
@@ -591,6 +677,7 @@ struct WorkspaceBehavior<'a> {
     gpu: Option<&'a egui_wgpu::RenderState>,
     dragging: bool,
     locked: bool,
+    located: bool,
     hidden: &'a mut BTreeSet<Pane>,
 }
 
@@ -625,6 +712,7 @@ impl Behavior<Pane> for WorkspaceBehavior<'_> {
                 ui.set_min_size(ui.available_size());
                 match pane {
                     Pane::Tools => self.view.toolbox(ui),
+                    Pane::Hierarchy => self.located = self.view.hierarchy(ui),
                     Pane::Inspector => self.view.inspector(ui),
                     Pane::Materials => self.view.terrain_materials(ui),
                     Pane::Components => self.view.layout_components(ui),
@@ -653,6 +741,14 @@ impl Behavior<Pane> for WorkspaceBehavior<'_> {
     }
     fn tab_bar_color(&self, _visuals: &egui::Visuals) -> egui::Color32 {
         theme::TAB_BAR
+    }
+    fn resize_stroke(
+        &self,
+        ui: &egui::Ui,
+        id: egui::Id,
+        state: egui::HighlightState,
+    ) -> egui::Stroke {
+        ui.resize_line_stroke(id, state, egui::Stroke::new(GAP, theme::BACKGROUND))
     }
     fn tab_bar_hline_stroke(&self, _visuals: &egui::Visuals) -> egui::Stroke {
         egui::Stroke::NONE

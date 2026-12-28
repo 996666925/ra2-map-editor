@@ -573,9 +573,11 @@ impl MissionUi {
         ui.horizontal(|ui| {
             let width = (ui.available_width() - 70.0).max(80.0);
             ui.add(
-                egui::TextEdit::singleline(&mut self.trigger.search)
-                    .hint_text(tr!(triggers.search_name_id_event_action))
-                    .desired_width(width),
+                crate::ui_theme::search(
+                    &mut self.trigger.search,
+                    tr!(triggers.search_name_id_event_action),
+                )
+                .desired_width(width),
             )
             .accessible_name(tr!(triggers.search_triggers));
             let filter_label = if self.trigger.owner.is_empty() && !self.trigger.issues_only {
@@ -605,7 +607,11 @@ impl MissionUi {
                         }
                         ui.selectable_value(&mut self.trigger.owner, "Neutral".into(), "Neutral");
                     });
-                ui.checkbox(&mut self.trigger.issues_only, tr!(triggers.errors_warnings));
+                crate::ui_theme::check(
+                    ui,
+                    &mut self.trigger.issues_only,
+                    tr!(triggers.errors_warnings),
+                );
                 if ui.button(tr!(triggers.clear_filter)).clicked() {
                     self.trigger.search.clear();
                     self.trigger.owner.clear();
@@ -789,7 +795,7 @@ impl MissionUi {
         }
         let mut cancel_compact = false;
         if !self.edit_error.is_empty() {
-            ui.colored_label(egui::Color32::LIGHT_RED, &self.edit_error);
+            ui.colored_label(crate::ui_theme::ERROR, &self.edit_error);
         }
         if !compact {
             ui.horizontal_wrapped(|ui| {
@@ -879,13 +885,13 @@ impl MissionUi {
                 }
                 if self.trigger.invalid_name.is_some() {
                     ui.colored_label(
-                        egui::Color32::LIGHT_RED,
+                        crate::ui_theme::ERROR,
                         tr!(triggers.name_required_cannot_contain_commas),
                     );
                 }
             } else {
                 ui.colored_label(
-                    egui::Color32::YELLOW,
+                    crate::ui_theme::WARNING,
                     tr!(triggers.incomplete_trigger_header_edit_raw_data),
                 );
                 if compact {
@@ -1203,7 +1209,7 @@ impl MissionUi {
                 }
                 if self.trigger.deleting {
                     ui.colored_label(
-                        egui::Color32::YELLOW,
+                        crate::ui_theme::WARNING,
                         tr!(triggers.delete_trigger_unused_tags_existing_map),
                     );
                     ui.horizontal(|ui| {
@@ -1293,7 +1299,8 @@ impl MissionUi {
                 }
             }
         });
-        ui.checkbox(
+        crate::ui_theme::check(
+            ui,
             &mut self.trigger.replace,
             tr!(triggers.replace_existing_bindings),
         );
@@ -1492,7 +1499,7 @@ impl MissionUi {
         .show(ui, |ui| {
             for diagnostic in diagnostics {
                 let color = match diagnostic.severity {
-                    mission::Severity::Error => egui::Color32::LIGHT_RED,
+                    mission::Severity::Error => crate::ui_theme::ERROR,
                     mission::Severity::Warning => crate::ui_theme::ACCENT,
                     mission::Severity::Capability => crate::ui_theme::BLUE,
                 };
@@ -1570,7 +1577,8 @@ impl MissionUi {
                 });
                 ui.small(format!("{} → {}", pick.tag, self.selected));
             }
-            ui.checkbox(
+            crate::ui_theme::check(
+                ui,
                 &mut self.trigger.continuous,
                 tr!(triggers.bind_multiple_targets_esc_finish),
             );
@@ -1646,7 +1654,7 @@ impl MissionUi {
 
 fn binary_flag(ui: &mut egui::Ui, token: &mut String, label: &str, invert: bool) {
     let mut checked = (token != "0") != invert;
-    if ui.checkbox(&mut checked, label).changed() {
+    if crate::ui_theme::check(ui, &mut checked, label).changed() {
         *token = if checked != invert { "1" } else { "0" }.into();
     }
 }
@@ -1685,10 +1693,12 @@ pub(super) fn opcode_picker(
             let mut filter =
                 ui.data_mut(|data| data.get_temp::<String>(filter_id).unwrap_or_default());
             ui.add(
-                egui::TextEdit::singleline(&mut filter)
-                    .id(input_id)
-                    .hint_text(tr!(triggers.search_name_id_parameter_description))
-                    .desired_width(f32::INFINITY),
+                crate::ui_theme::search(
+                    &mut filter,
+                    tr!(triggers.search_name_id_parameter_description),
+                )
+                .id(input_id)
+                .desired_width(f32::INFINITY),
             )
             .accessible_name(if event {
                 tr!(triggers.search_events)

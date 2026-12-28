@@ -287,7 +287,7 @@ impl Browser {
                             .show(ui, |ui| {
                                 ui.add(
                                     egui::Label::new(
-                                        egui::RichText::new(error).color(egui::Color32::LIGHT_RED),
+                                        egui::RichText::new(error).color(crate::ui_theme::ERROR),
                                     )
                                     .wrap(),
                                 );
@@ -356,7 +356,7 @@ impl Browser {
                         ));
                     }
                     if let Some(error) = status.as_ref().and_then(|status| status.error.as_ref()) {
-                        ui.colored_label(egui::Color32::LIGHT_RED, error);
+                        ui.colored_label(crate::ui_theme::ERROR, error);
                     }
 
                     if let Some(directory) = &view.resource.directory {

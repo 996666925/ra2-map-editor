@@ -553,7 +553,8 @@ impl Browser {
                         .id_salt("model-dependencies")
                         .show(ui, |ui| {
                             if is_model {
-                                ui.checkbox(
+                                crate::ui_theme::check(
+                                    ui,
                                     &mut self.options3d.model_sidecars,
                                     tr!(model.load_matching_model_textures),
                                 );
@@ -638,12 +639,12 @@ impl Browser {
                             if self.aircraft_view.is_some() {
                                 ui.small(tr!(model.vxl_hva_use_actual_rules_bindings));
                             } else {
-                                reload |= ui
-                                    .checkbox(
-                                        &mut self.options3d.companions,
-                                        tr!(model.attach_same_name_turret_barrel),
-                                    )
-                                    .changed();
+                                reload |= crate::ui_theme::check(
+                                    ui,
+                                    &mut self.options3d.companions,
+                                    tr!(model.attach_same_name_turret_barrel),
+                                )
+                                .changed();
                                 ui.small(tr!(model.same_name_parts_share_their_origins));
                                 ui.horizontal(|ui| {
                                     ui.label("HVA");
@@ -671,7 +672,7 @@ impl Browser {
                             reload |= ui.button(tr!(model.reload_model)).clicked();
                         });
                     if let Some(error) = &self.error {
-                        ui.colored_label(egui::Color32::LIGHT_RED, error);
+                        ui.colored_label(crate::ui_theme::ERROR, error);
                     }
                     let Some(view) = &mut self.view3d else {
                         ui.label(if self.request_id.is_some() {
@@ -692,8 +693,12 @@ impl Browser {
                             // the always-visible camera row: English compact layouts
                             // otherwise spend another whole row on these two toggles.
                             ui.horizontal_wrapped(|ui| {
-                                ui.checkbox(&mut inspection.grid, tr!(model.ground_grid));
-                                ui.checkbox(&mut inspection.axes, tr!(model.axes));
+                                crate::ui_theme::check(
+                                    ui,
+                                    &mut inspection.grid,
+                                    tr!(model.ground_grid),
+                                );
+                                crate::ui_theme::check(ui, &mut inspection.axes, tr!(model.axes));
                             });
                             ui.horizontal_wrapped(|ui| {
                                 for (preset, label) in [
@@ -759,7 +764,11 @@ impl Browser {
                             let mut remap_enabled = view.remap_enabled;
                             let mut hsv = view.remap;
                             ui.horizontal_wrapped(|ui| {
-                                ui.checkbox(&mut remap_enabled, tr!(model.team_color_inspection));
+                                crate::ui_theme::check(
+                                    ui,
+                                    &mut remap_enabled,
+                                    tr!(model.team_color_inspection),
+                                );
                             });
                             ui.add_enabled_ui(remap_enabled, |ui| {
                                 ui.horizontal_wrapped(|ui| {
@@ -816,8 +825,7 @@ impl Browser {
                                     )
                                 };
                                 let mut visible = view.visible[index];
-                                if ui
-                                    .checkbox(&mut visible, &part.name)
+                                if crate::ui_theme::check(ui, &mut visible, &part.name)
                                     .on_hover_text(details)
                                     .changed()
                                 {
@@ -982,7 +990,7 @@ impl Browser {
                 egui::Align2::CENTER_CENTER,
                 error,
                 egui::FontId::proportional(14.),
-                egui::Color32::LIGHT_RED,
+                crate::ui_theme::ERROR,
             );
             return;
         }
@@ -1175,7 +1183,7 @@ impl Browser {
                 egui::Align2::CENTER_TOP,
                 error,
                 egui::FontId::proportional(14.),
-                egui::Color32::LIGHT_RED,
+                crate::ui_theme::ERROR,
             );
         }
     }

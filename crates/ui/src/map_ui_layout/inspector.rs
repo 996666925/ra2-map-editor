@@ -15,10 +15,8 @@ fn is_leaf_kind(kind: &str) -> bool {
     )
 }
 fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(6.0);
-    ui.separator();
-    ui.add_space(2.0);
-    panel::heading(ui, title);
+    ui.add_space(4.);
+    crate::ui_theme::section(ui, title, "");
 }
 
 fn batch(
@@ -235,7 +233,7 @@ fn batch(
     });
     editing::message(ui);
     if let Err(error) = draft.validate() {
-        ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+        ui.colored_label(crate::ui_theme::ERROR, error.to_string());
     }
     *draft != original
 }
@@ -646,11 +644,8 @@ pub(super) fn show(
     if let Err(error) = draft.validate() {
         ui.add_space(8.);
         ui.add(
-            egui::Label::new(
-                egui::RichText::new(error.to_string())
-                    .color(egui::Color32::from_rgb(235, 119, 119)),
-            )
-            .wrap(),
+            egui::Label::new(egui::RichText::new(error.to_string()).color(crate::ui_theme::ERROR))
+                .wrap(),
         );
     }
     changed
@@ -989,15 +984,12 @@ fn advanced(ui: &mut egui::Ui, part: &mut Part, kind: &str, index: usize) -> boo
                                 field_index + 1
                             )),
                         );
-                        if ui
-                            .add_sized([26.0, 25.0], egui::Button::new("×"))
-                            .accessible_name(format!(
-                                "{} {}",
-                                tr!(layout.delete_ini_field),
-                                field_index + 1
-                            ))
-                            .on_hover_text(tr!(layout.delete_this_ini_field))
-                            .clicked()
+                        if crate::ui_theme::close_button(
+                            ui,
+                            format!("{} {}", tr!(layout.delete_ini_field), field_index + 1),
+                        )
+                        .on_hover_text(tr!(layout.delete_this_ini_field))
+                        .clicked()
                         {
                             remove = Some(field_index);
                         }
@@ -1027,7 +1019,7 @@ fn advanced(ui: &mut egui::Ui, part: &mut Part, kind: &str, index: usize) -> boo
                                     layout.field_name_invalid_duplicated_managed_form
                                 ))
                                 .small()
-                                .color(egui::Color32::from_rgb(235, 119, 119)),
+                                .color(crate::ui_theme::ERROR),
                             )
                             .wrap(),
                         );

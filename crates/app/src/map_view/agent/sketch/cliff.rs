@@ -301,7 +301,7 @@ fn sketch_cliff_projects_separate_art_over_sparse_z_buffered_faces() {
     assert_eq!(new.depth, old.depth);
     assert_eq!((new.offset_x, new.offset_y, new.terrain_type), (-4, -60, 7));
     assert_ne!(new.radar_left, old.radar_left);
-    for (i, p) in pictures.frames[2].chunks_exact(4).enumerate() {
+    for (i, p) in pictures.frames[2].as_chunks::<4>().0.iter().enumerate() {
         assert_eq!(p[3] != 0, new.pixels[i] != 0);
         assert_eq!(p[3] != 0, old.pixels[i] != 0 || old.depth[i] != 0);
     }

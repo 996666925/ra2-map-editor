@@ -158,7 +158,11 @@ impl Browser {
         let restore_raw = ui
             .horizontal(|ui| {
                 let back = ui
-                    .add(egui::Button::new("←").min_size(egui::vec2(28., 28.)))
+                    .add(
+                        egui::Button::new("←")
+                            .frame(false)
+                            .min_size(egui::vec2(28., 28.)),
+                    )
                     .accessible_name(tr!(common.resource_files));
                 ui.heading(tr!(object_preview.aircraft_models));
                 back.clicked()
@@ -175,9 +179,8 @@ impl Browser {
                 return;
             };
             ui.add(
-                egui::TextEdit::singleline(&mut view.query)
-                    .desired_width(ui.available_width())
-                    .hint_text(tr!(object_preview.find_aircraft_type)),
+                theme::search(&mut view.query, tr!(object_preview.find_aircraft_type))
+                    .desired_width(ui.available_width()),
             )
             .accessible_name(tr!(object_preview.find_aircraft_type));
             let language = crate::i18n::selected_language();
@@ -690,7 +693,11 @@ impl Browser {
         let restore_raw = ui
             .horizontal(|ui| {
                 let back = ui
-                    .add(egui::Button::new("←").min_size(egui::vec2(28., 28.)))
+                    .add(
+                        egui::Button::new("←")
+                            .frame(false)
+                            .min_size(egui::vec2(28., 28.)),
+                    )
                     .accessible_name(tr!(common.resource_files))
                     .on_hover_text(tr!(common.resource_files));
                 ui.heading(tr!(object_preview.infantry_actions));
@@ -706,9 +713,8 @@ impl Browser {
         };
         ui.spacing_mut().slider_width = (ui.available_width() * 0.45).clamp(48., 100.);
         ui.add(
-            egui::TextEdit::singleline(&mut view.query)
-                .desired_width(ui.available_width())
-                .hint_text(tr!(object_preview.find_infantry_type)),
+            theme::search(&mut view.query, tr!(object_preview.find_infantry_type))
+                .desired_width(ui.available_width()),
         )
         .accessible_name(tr!(object_preview.find_infantry_type));
         let mut changed = false;

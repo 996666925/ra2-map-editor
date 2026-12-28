@@ -5,10 +5,13 @@ use crate::new_map::{MAX_MAP_DIMENSION, MAX_MAP_SPAN, MAX_PLAYERS, MIN_MAP_DIMEN
 use crate::ui_theme::{self as theme, Icon};
 use egui::RichText;
 use ra2_map_document::document::{Snapshot, Target, Value};
+mod hierarchy;
 mod inspector;
 
 #[derive(Default)]
 pub(super) struct Workbench {
+    pub(super) home: home::Home,
+    hierarchy: hierarchy::Hierarchy,
     inspector: inspector::Inspector,
     pub(super) management: map_management::MapManagement,
     pub(super) flat_view: crate::flat_view::FlatView,
@@ -44,6 +47,11 @@ pub(super) struct Workbench {
 }
 
 impl Workbench {
+    pub(super) fn reset_scene_panels(&mut self) {
+        self.hierarchy = Default::default();
+        self.inspector = Default::default();
+    }
+
     pub(super) fn overview_scene_changed(&mut self, previous: Option<&MapScene>, next: &MapScene) {
         if previous.is_none_or(|previous| !ra2_map_scene::radar::shares_terrain(previous, next)) {
             self.overview = None;
@@ -490,38 +498,48 @@ impl MapView {
             ui.add_enabled_ui(!self.editing_blocked(), |ui| self.editor.sketch_actions(ui));
             return;
         }
-        let toolbar_button_height = 26.;
+        let toolbar_center = ui.available_rect_before_wrap().center().x;
+        let toolbar_button_height = 24.;
         ui.spacing_mut().interact_size.y = toolbar_button_height;
         ui.horizontal(|ui| {
-            if theme::button_with_height(ui, Icon::Folder, "", 28., toolbar_button_height, false)
+            theme::tool_group(ui, |ui| {
+                if theme::button_with_height(
+                    ui,
+                    Icon::Folder,
+                    "",
+                    28.,
+                    toolbar_button_height,
+                    false,
+                )
                 .on_hover_text(tr!(map.open_map_file_ctrl_o))
                 .clicked()
-            {
-                self.pick_map(directory);
-            }
-            if let Some(scene) = &self.scene {
-                ui.add_enabled_ui(
-                    !self.workbench.mission.has_draft() && !self.workbench.map_settings.open,
-                    |ui| {
-                        self.editor
-                            .document_actions(ui, scene, toolbar_button_height)
-                    },
-                )
-                .response
-                .on_disabled_hover_text(tr!(map.finish_cancel_mission_input_first));
-            } else {
-                ui.add_enabled_ui(false, |ui| {
-                    theme::button_with_height(
-                        ui,
-                        Icon::Save,
-                        "",
-                        28.,
-                        toolbar_button_height,
-                        false,
-                    );
-                });
-            }
-            ui.separator();
+                {
+                    self.pick_map(directory);
+                }
+                if let Some(scene) = &self.scene {
+                    ui.add_enabled_ui(
+                        !self.workbench.mission.has_draft() && !self.workbench.map_settings.open,
+                        |ui| {
+                            self.editor
+                                .document_actions(ui, scene, toolbar_button_height)
+                        },
+                    )
+                    .response
+                    .on_disabled_hover_text(tr!(map.finish_cancel_mission_input_first));
+                } else {
+                    ui.add_enabled_ui(false, |ui| {
+                        theme::button_with_height(
+                            ui,
+                            Icon::Save,
+                            "",
+                            28.,
+                            toolbar_button_height,
+                            false,
+                        );
+                    });
+                }
+            });
+            ui.add_space(5.);
             let play_width = theme::icon_button_width(ui, tr!(common.playtest), 62.);
             let publish_width = theme::icon_button_width(ui, tr!(common.publish_map), 88.);
             let actions_width = play_width + publish_width + ui.spacing().item_spacing.x;
@@ -529,45 +547,54 @@ impl MapView {
                 ui.set_max_width((ui.available_width() - actions_width).max(0.));
                 self.editor.quick_tools(ui, toolbar_button_height)
             });
+            // Center the run controls on wide monitors. When tools need the
+            // space, keep the complete group against the right edge.
+            if ui.next_widget_position().x + 12. < toolbar_center - actions_width * 0.5 {
+                ui.set_max_width(
+                    toolbar_center + actions_width * 0.5 - ui.next_widget_position().x,
+                );
+            }
             theme::right_to_left(ui, |ui| {
-                if ui
-                    .add_enabled_ui(self.can_publish_map(), |ui| {
-                        theme::button_with_height(
-                            ui,
-                            Icon::Publish,
-                            tr!(common.publish_map),
-                            publish_width,
-                            toolbar_button_height,
-                            false,
-                        )
-                    })
-                    .inner
-                    .on_hover_text(Self::publish_hint())
-                    .clicked()
-                {
-                    self.editor.publish_map();
-                }
-                if ui
-                    .add_enabled_ui(
-                        self.editor.document().is_some() && !self.editor.gesture_active(),
-                        |ui| {
+                theme::tool_group(ui, |ui| {
+                    if ui
+                        .add_enabled_ui(self.can_publish_map(), |ui| {
                             theme::button_with_height(
                                 ui,
-                                Icon::Play,
-                                tr!(common.playtest),
-                                play_width,
+                                Icon::Publish,
+                                tr!(common.publish_map),
+                                publish_width,
                                 toolbar_button_height,
                                 false,
                             )
-                        },
-                    )
-                    .inner
-                    .on_hover_text(tr!(map.configure_ai_game_speed_launch_current))
-                    .on_disabled_hover_text(tr!(map.open_map_finish_current_stroke_first))
-                    .clicked()
-                {
-                    self.workbench.playtest = true;
-                }
+                        })
+                        .inner
+                        .on_hover_text(Self::publish_hint())
+                        .clicked()
+                    {
+                        self.editor.publish_map();
+                    }
+                    if ui
+                        .add_enabled_ui(
+                            self.editor.document().is_some() && !self.editor.gesture_active(),
+                            |ui| {
+                                theme::button_with_height(
+                                    ui,
+                                    Icon::Play,
+                                    tr!(common.playtest),
+                                    play_width,
+                                    toolbar_button_height,
+                                    false,
+                                )
+                            },
+                        )
+                        .inner
+                        .on_hover_text(tr!(map.configure_ai_game_speed_launch_current))
+                        .on_disabled_hover_text(tr!(map.open_map_finish_current_stroke_first))
+                        .clicked()
+                    {
+                        self.workbench.playtest = true;
+                    }
+                });
             });
         });
     }
@@ -587,8 +614,19 @@ impl MapView {
         } else {
             filename.into_owned()
         };
-        ui.add(egui::Label::new(RichText::new(caption).size(12.).color(theme::MUTED)).truncate())
-            .on_hover_text(name);
+        ui.add(
+            egui::Label::new(
+                RichText::new(caption)
+                    .size(12.)
+                    .color(if self.editor.dirty() {
+                        theme::WARNING
+                    } else {
+                        theme::MUTED
+                    }),
+            )
+            .truncate(),
+        )
+        .on_hover_text(name);
     }
 
     pub fn toolbox(&mut self, ui: &mut egui::Ui) {
@@ -748,7 +786,7 @@ impl MapView {
             } else if self.editor.saving {
                 (theme::ACCENT, tr!(map.saving))
             } else if self.error.is_some() {
-                (egui::Color32::LIGHT_RED, tr!(common.loading_failed))
+                (theme::ERROR, tr!(common.loading_failed))
             } else if self.workbench.mission.has_draft() {
                 (theme::WARNING, tr!(map.finish_mission_input))
             } else if self.workbench.map_settings.dirty() {
@@ -763,7 +801,15 @@ impl MapView {
                 (theme::MUTED, tr!(map.ready))
             };
 
-            ui.label(RichText::new(text).size(11.).color(color));
+            theme::status_dot(
+                ui,
+                if color == theme::MUTED {
+                    theme::GREEN
+                } else {
+                    color
+                },
+            );
+            ui.label(RichText::new(text).size(12.).color(color));
             if let Some(cell) = self.hover.and_then(|i| self.scene.as_ref()?.cells.get(i)) {
                 ui.separator();
                 ui.monospace(format!(
@@ -779,8 +825,8 @@ impl MapView {
                         self.editor.tool.name(),
                         self.editor.tool.shortcut()
                     ))
-                    .size(11.)
-                    .color(theme::BLUE),
+                    .size(12.)
+                    .color(theme::ACCENT),
                 )
                 .on_hover_text(self.editor.tool.hint());
             }
@@ -808,7 +854,7 @@ impl MapView {
                 status
             };
             ui.add(
-                egui::Label::new(RichText::new(message).size(11.).color(theme::MUTED)).truncate(),
+                egui::Label::new(RichText::new(message).size(12.).color(theme::MUTED)).truncate(),
             )
             .on_hover_text(message);
         });
@@ -992,10 +1038,12 @@ impl MapView {
         if self.workbench.new_map {
             let mut create = false;
             let mut cancel = false;
+            let mut close = false;
             let modal = theme::modal(ctx, "new-map", |ui| {
                 ui.set_width(440.0_f32.min(ctx.content_rect().width() - 64.));
                 ui.set_max_height((ctx.content_rect().height() - 64.).max(120.));
-                ui.heading(tr!(map.new_map));
+                close =
+                    theme::modal_header(ui, theme::Glyph::New, tr!(map.new_map), tr!(common.close));
                 ui.separator();
                 let mut valid = false;
                 egui::ScrollArea::vertical()
@@ -1025,9 +1073,11 @@ impl MapView {
                                 .desired_width(f32::INFINITY),
                         )
                         .accessible_name(tr!(common.author));
+                        ui.add_space(3.);
+                        theme::section(ui, tr!(workspace.map_dimensions_playable_area), "");
                         egui::Grid::new("new-map-fields")
                             .num_columns(2)
-                            .spacing([20., 8.])
+                            .spacing([20., 5.])
                             .show(ui, |ui| {
                                 ui.label(tr!(map.theater));
                                 egui::ComboBox::from_id_salt("new-map-theater")
@@ -1117,12 +1167,15 @@ impl MapView {
                             );
                         }
                     });
-                ui.separator();
-                theme::right_to_left(ui, |ui| {
-                    create = ui
-                        .add_enabled(valid, theme::primary(tr!(map.create_map)))
-                        .clicked();
-                    cancel = ui.button(tr!(common.cancel)).clicked();
+                theme::dialog_footer(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        theme::right_to_left(ui, |ui| {
+                            create = ui
+                                .add_enabled(valid, theme::primary(tr!(map.create_map)))
+                                .clicked();
+                            cancel = ui.button(tr!(common.cancel)).clicked();
+                        });
+                    });
                 });
             });
             if create {
@@ -1135,119 +1188,134 @@ impl MapView {
                     self.workbench.new_map = false;
                     self.create_at(PathBuf::from(directory.trim()), options, path);
                 }
-            } else if cancel || modal.should_close() {
+            } else if close || cancel || modal.should_close() {
                 self.workbench.new_map = false;
             }
         }
         if self.workbench.settings {
             let mut open = true;
+            let mut apply_reload = false;
             theme::window(
                 ctx,
                 tr!(map.assets_map_source),
                 "project-settings",
-                egui::vec2(820., 660.),
+                egui::vec2(820., 400.),
             )
             .open(&mut open)
-            .min_size(egui::vec2(640., 420.).min(
+            .min_size(egui::vec2(640., 320.).min(
                 (ctx.content_rect().size() - egui::vec2(50., 78.)).max(egui::vec2(240., 160.)),
             ))
-            .vscroll(true)
+            .max_height((ctx.content_rect().height() - 64.).min(460.).max(320.))
             .show(ctx, |ui| {
-                ui.label(tr!(map.game_asset_directory));
-                if theme::path_entry(
-                    ui,
-                    directory,
-                    tr!(map.directory_containing_ra2_mix_ra2md_mix),
-                    tr!(common.browse),
-                ) && let Some(path) = rfd::FileDialog::new().pick_folder()
-                {
-                    *directory = path.display().to_string();
-                }
-                if ui
-                    .add_enabled(
-                        !self.name.trim().is_empty() && !directory.trim().is_empty(),
-                        egui::Button::new(tr!(map.apply_reload)),
-                    )
-                    .clicked()
-                {
-                    self.open(PathBuf::from(directory.trim()), self.name.clone());
-                }
-                egui::CollapsingHeader::new(tr!(map.game_resource_maintenance))
-                    .id_salt("game-resource-maintenance")
+                let body_height = (ui.available_height() - 54.).max(140.);
+                egui::ScrollArea::vertical()
+                    .id_salt("project-settings-content")
+                    .max_height(body_height)
                     .show(ui, |ui| {
-                        if let Some(scene) = &self.scene {
-                            ui.label(tr!(map.data_schema_version, arg0 = scene.revision.schema));
-                            ui.label(tr!(
-                                map.asset_version_files,
-                                arg0 = scene.revision.resources,
-                                arg1 = scene.revision.files
-                            ));
+                        theme::section(ui, tr!(map.game_asset_directory), "");
+                        if theme::path_entry(
+                            ui,
+                            directory,
+                            tr!(map.directory_containing_ra2_mix_ra2md_mix),
+                            tr!(common.browse),
+                        ) && let Some(path) = rfd::FileDialog::new().pick_folder()
+                        {
+                            *directory = path.display().to_string();
                         }
-                        ui.horizontal_wrapped(|ui| {
-                            if ui
-                                .add_enabled(
-                                    !self.loading && self.editor.document().is_some(),
-                                    egui::Button::new(tr!(map.refresh_assets_keep_map)),
-                                )
-                                .clicked()
-                            {
-                                self.refresh_resources(PathBuf::from(directory.trim()));
-                            }
-                            if ui.button(tr!(map.load_mod_profile)).clicked()
-                                && let Some(path) = rfd::FileDialog::new()
-                                    .add_filter(tr!(map.mod_profile), &["json"])
-                                    .pick_file()
-                            {
-                                match ra2_map_assets::profile::Profile::read(&path) {
-                                    Ok(p) => {
-                                        *directory = p.game_dir.display().to_string();
-                                        self.apply_profile_preferences(&p);
-                                        self.refresh_resources(p.game_dir);
+                        egui::CollapsingHeader::new(tr!(map.game_resource_maintenance))
+                            .id_salt("game-resource-maintenance")
+                            .show(ui, |ui| {
+                                if let Some(scene) = &self.scene {
+                                    ui.label(tr!(
+                                        map.data_schema_version,
+                                        arg0 = scene.revision.schema
+                                    ));
+                                    ui.label(tr!(
+                                        map.asset_version_files,
+                                        arg0 = scene.revision.resources,
+                                        arg1 = scene.revision.files
+                                    ));
+                                }
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui
+                                        .add_enabled(
+                                            !self.loading && self.editor.document().is_some(),
+                                            egui::Button::new(tr!(map.refresh_assets_keep_map)),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.refresh_resources(PathBuf::from(directory.trim()));
                                     }
-                                    Err(e) => self.status = format!("{e:#}"),
+                                    if ui.button(tr!(map.load_mod_profile)).clicked()
+                                        && let Some(path) = rfd::FileDialog::new()
+                                            .add_filter(tr!(map.mod_profile), &["json"])
+                                            .pick_file()
+                                    {
+                                        match ra2_map_assets::profile::Profile::read(&path) {
+                                            Ok(p) => {
+                                                *directory = p.game_dir.display().to_string();
+                                                self.apply_profile_preferences(&p);
+                                                self.refresh_resources(p.game_dir);
+                                            }
+                                            Err(e) => self.status = format!("{e:#}"),
+                                        }
+                                    }
+                                });
+                                ui.small(tr!(map.refresh_rereads_archives_types_mission));
+                            });
+                        ui.separator();
+                        theme::section(ui, tr!(map.map_path_archive_entry), "");
+                        self.map_resource_settings(ui, directory);
+                        if !self.editor.recoveries.is_empty() {
+                            ui.separator();
+                            theme::section(ui, tr!(map.recover_unsaved_map), "");
+                            let mut restore = None;
+                            let mut discard = None;
+                            for (index, entry) in self.editor.recoveries.iter().enumerate() {
+                                ui.add(egui::Label::new(&entry.meta.name).truncate())
+                                    .on_hover_text(&entry.meta.name);
+                                ui.horizontal(|ui| {
+                                    if ui.button(tr!(common.reset)).clicked() {
+                                        restore = Some(entry.path.clone());
+                                    }
+                                    if ui.button(tr!(map.discard_snapshot)).clicked() {
+                                        discard = Some((index, entry.path.clone()));
+                                    }
+                                });
+                            }
+                            if let Some(path) = restore.filter(|_| {
+                                self.workbench.map_settings.allow_leave()
+                                    && self.workbench.mission.allow_leave()
+                                    && self.editor.check_property_draft()
+                            }) {
+                                if self.has_unsaved_work() {
+                                    self.pending = Some(Leave::Restore(path));
+                                    self.leave_after_save = false;
+                                } else {
+                                    let _ =
+                                        self.editor.io.send(crate::editor_io::Job::Restore(path));
                                 }
                             }
-                        });
-                        ui.small(tr!(map.refresh_rereads_archives_types_mission));
-                    });
-                ui.separator();
-                theme::section(ui, tr!(map.map_path_archive_entry), "");
-                self.map_resource_settings(ui, directory);
-                if !self.editor.recoveries.is_empty() {
-                    ui.separator();
-                    theme::section(ui, tr!(map.recover_unsaved_map), "");
-                    let mut restore = None;
-                    let mut discard = None;
-                    for (index, entry) in self.editor.recoveries.iter().enumerate() {
-                        ui.add(egui::Label::new(&entry.meta.name).truncate())
-                            .on_hover_text(&entry.meta.name);
-                        ui.horizontal(|ui| {
-                            if ui.button(tr!(common.reset)).clicked() {
-                                restore = Some(entry.path.clone());
+                            if let Some((index, path)) = discard {
+                                let _ = self.editor.io.send(crate::editor_io::Job::Discard(path));
+                                self.editor.recoveries.remove(index);
                             }
-                            if ui.button(tr!(map.discard_snapshot)).clicked() {
-                                discard = Some((index, entry.path.clone()));
-                            }
-                        });
-                    }
-                    if let Some(path) = restore.filter(|_| {
-                        self.workbench.map_settings.allow_leave()
-                            && self.workbench.mission.allow_leave()
-                            && self.editor.check_property_draft()
-                    }) {
-                        if self.has_unsaved_work() {
-                            self.pending = Some(Leave::Restore(path));
-                            self.leave_after_save = false;
-                        } else {
-                            let _ = self.editor.io.send(crate::editor_io::Job::Restore(path));
                         }
-                    }
-                    if let Some((index, path)) = discard {
-                        let _ = self.editor.io.send(crate::editor_io::Job::Discard(path));
-                        self.editor.recoveries.remove(index);
-                    }
-                }
+                    });
+                theme::dialog_footer(ui, |ui| {
+                    theme::right_to_left(ui, |ui| {
+                        apply_reload = ui
+                            .add_enabled(
+                                !self.name.trim().is_empty() && !directory.trim().is_empty(),
+                                theme::primary(tr!(map.apply_reload)),
+                            )
+                            .clicked();
+                    });
+                });
             });
+            if apply_reload {
+                self.open(PathBuf::from(directory.trim()), self.name.clone());
+            }
             self.workbench.settings = open;
         }
         if self.workbench.playtest {

@@ -238,16 +238,22 @@ impl Browser {
                             .labelled_by(label.id)
                             .changed();
                         if !view.aircraft {
-                            update |= ui
-                                .checkbox(&mut view.buffered, tr!(model.engine_buffered_path))
-                                .changed();
+                            update |= crate::ui_theme::check(
+                                ui,
+                                &mut view.buffered,
+                                tr!(model.engine_buffered_path),
+                            )
+                            .changed();
                         }
                         update |= ui.button(tr!(model.update_comparison)).clicked();
                     });
                     ui.horizontal_wrapped(|ui| {
-                        update |= ui
-                            .checkbox(&mut view.remap_enabled, tr!(model.house_remap))
-                            .changed();
+                        update |= crate::ui_theme::check(
+                            ui,
+                            &mut view.remap_enabled,
+                            tr!(model.house_remap),
+                        )
+                        .changed();
                     });
                     // Keep one stable row for HSV, including when remapping is off.
                     // Adding/removing it makes all following controls jump in narrow inspectors.
@@ -261,7 +267,7 @@ impl Browser {
                         });
                     });
                     if let Some(error) = &self.error {
-                        ui.colored_label(egui::Color32::LIGHT_RED, error);
+                        ui.colored_label(crate::ui_theme::ERROR, error);
                     }
                     // Preserve only the last committed diagnostics during a parameter
                     // request. Pixels are still revoked immediately by request_native3d.
@@ -286,7 +292,8 @@ impl Browser {
                         if ui.button("1:1").clicked() {
                             self.camera.one_to_one(ui.ctx().pixels_per_point());
                         }
-                        ui.checkbox(
+                        crate::ui_theme::check(
+                            ui,
                             &mut self.preferences.checkerboard,
                             tr!(model.checkerboard_background),
                         );

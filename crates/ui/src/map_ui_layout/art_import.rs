@@ -187,22 +187,42 @@ pub fn error(ctx: &egui::Context, message: String) {
 
 pub fn feedback(ctx: &egui::Context, busy: bool) {
     if busy {
-        egui::Modal::new(egui::Id::unique("map-interface-image-import-progress")).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(tr!(common.importing_image));
-            });
-        });
+        crate::ui_theme::dialog(ctx, egui::Id::unique("map-interface-image-import-progress")).show(
+            ctx,
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(tr!(common.importing_image));
+                });
+            },
+        );
     } else if let Some(message) = ctx.data(|data| data.get_temp::<String>(egui::Id::unique(ERROR)))
     {
-        let modal = egui::Modal::new(egui::Id::unique("map-interface-image-import-error-dialog"))
-            .show(ctx, |ui| {
-                ui.set_max_width(420.);
-                ui.strong(tr!(layout.image_import_failed));
-                ui.add(egui::Label::new(message).wrap());
-                ui.button(tr!(common.close)).clicked()
+        let mut close = false;
+        let modal = crate::ui_theme::dialog(
+            ctx,
+            egui::Id::unique("map-interface-image-import-error-dialog"),
+        )
+        .show(ctx, |ui| {
+            ui.set_max_width(420.);
+            close = crate::ui_theme::modal_header(
+                ui,
+                crate::ui_theme::Glyph::Assets,
+                tr!(layout.image_import_failed),
+                format!(
+                    "{} · {}",
+                    tr!(common.close),
+                    tr!(layout.image_import_failed)
+                ),
+            );
+            ui.add(egui::Label::new(message).wrap());
+            crate::ui_theme::dialog_footer(ui, |ui| {
+                crate::ui_theme::right_to_left(ui, |ui| {
+                    close |= ui.button(tr!(common.close)).clicked();
+                });
             });
-        if modal.inner || modal.should_close() {
+        });
+        if close || modal.should_close() {
             ctx.data_mut(|data| data.remove::<String>(egui::Id::unique(ERROR)));
         }
     }

@@ -97,7 +97,8 @@ pub(super) fn show(
                         .parse::<u32>()
                         .is_ok_and(|id| !names.contains_key(&id))
                     {
-                        ui.checkbox(
+                        crate::ui_theme::check(
+                            ui,
                             &mut row.declared,
                             tr!(triggers.i_verified_purpose_destination_slot_mission),
                         );
@@ -214,7 +215,7 @@ pub(super) fn show(
                             match blocker {
                                 Blocker::SharedReference(change) => {
                                     ui.colored_label(
-                                        egui::Color32::YELLOW,
+                                        crate::ui_theme::WARNING,
                                         tr!(
                                             triggers.shared_dependency_id_needs_changes_select,
                                             id = change.location.definition.id
@@ -223,7 +224,7 @@ pub(super) fn show(
                                 }
                                 Blocker::UnresolvedDependency(def) => {
                                     ui.colored_label(
-                                        egui::Color32::YELLOW,
+                                        crate::ui_theme::WARNING,
                                         tr!(
                                             triggers.dependency_id_cannot_inspected_safe,
                                             id = def.id
@@ -234,7 +235,7 @@ pub(super) fn show(
                         }
                         for opaque in preview.opaque_instructions() {
                             ui.colored_label(
-                                egui::Color32::YELLOW,
+                                crate::ui_theme::WARNING,
                                 format!(
                                     "{} / {}: {}",
                                     opaque.definition.id,
@@ -250,7 +251,8 @@ pub(super) fn show(
                 if !preview.unused_mappings().is_empty() {
                     ui.small(tr!(triggers.mappings_match_no_known_references_check));
                 }
-                ui.checkbox(
+                crate::ui_theme::check(
+                    ui,
                     &mut state.confirmed,
                     tr!(triggers.i_reviewed_these_changes_apply_new),
                 );
@@ -265,7 +267,7 @@ pub(super) fn show(
                 }
             }
             if !state.error.is_empty() {
-                ui.colored_label(egui::Color32::LIGHT_RED, &state.error);
+                ui.colored_label(crate::ui_theme::ERROR, &state.error);
             }
         });
     apply

@@ -78,7 +78,7 @@ pub(super) fn show(
         Ok(rows) => rows,
         Err(_) if value.trim().is_empty() => Vec::new(),
         Err(error) => {
-            ui.colored_label(egui::Color32::YELLOW, error.to_string());
+            ui.colored_label(crate::ui_theme::WARNING, error.to_string());
             ui.label(tr!(mission.extended_unrecognized_fields_found_raw_text));
             ui.text_edit_multiline(value)
                 .accessible_name(tr!(common.raw_text_including_count));
@@ -462,8 +462,7 @@ fn list(
                     ui.push_id(i, |ui| {
                         ui.horizontal(|ui| {
                             let mut marked = checked.contains(&i);
-                            let checkbox = ui
-                                .checkbox(&mut marked, "")
+                            let checkbox = crate::ui_theme::check(ui, &mut marked, "")
                                 .accessible_name(tr!(triggers.select_item_index, index = i + 1));
                             row_ids.push(checkbox.id);
                             if checkbox.changed() {
@@ -630,7 +629,7 @@ fn inspector(
                 }
             } else {
                 ui.colored_label(
-                    egui::Color32::YELLOW,
+                    crate::ui_theme::WARNING,
                     tr!(mission.parameter_type_differs_verified_schema),
                 );
                 if ui.button(tr!(common.reset_standard_parameters)).clicked() {

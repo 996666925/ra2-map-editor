@@ -630,7 +630,7 @@ fn information_rows_do_not_consume_the_panel_height() {
 }
 
 #[test]
-fn start_screen_keeps_map_actions_centered_and_opens_creation_forms() {
+fn start_screen_keeps_map_actions_visible_and_opens_creation_forms() {
     use crate::i18n::{self, Language, tr};
     for language in [Language::Chinese, Language::English] {
         let _language = i18n::enter(language);
@@ -648,11 +648,22 @@ fn start_screen_keeps_map_actions_centered_and_opens_creation_forms() {
             );
         harness.run();
         harness.get_by_label("F1");
+        #[cfg(feature = "ui-test-video")]
+        {
+            let output = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-layout-audit");
+            std::fs::create_dir_all(&output).unwrap();
+            harness
+                .render()
+                .unwrap()
+                .save(output.join(format!("start-{language:?}.png")))
+                .unwrap();
+        }
         assert!(
             harness
                 .query_by_label(harness.state().editor.tool.hint())
                 .is_none()
         );
+        let mut actions = Vec::new();
         for label in [
             tr!(workspace.new_map),
             tr!(workspace.open_map),
@@ -660,7 +671,18 @@ fn start_screen_keeps_map_actions_centered_and_opens_creation_forms() {
             tr!(workspace.choose_assets_map),
         ] {
             let rect = harness.get_by_label(label).rect();
-            assert!((rect.center().x - 450.).abs() < 1., "{label} {rect:?}");
+            assert!(
+                rect.left() >= 0.
+                    && rect.right() <= 900.
+                    && rect.top() >= 0.
+                    && rect.bottom() <= 560.,
+                "{label} {rect:?}"
+            );
+            assert!(
+                actions.iter().all(|other| !rect.intersects(*other)),
+                "{label} {rect:?}"
+            );
+            actions.push(rect);
         }
         harness.get_by_label(tr!(common.new_random_map)).click();
         harness.run();
@@ -672,6 +694,50 @@ fn start_screen_keeps_map_actions_centered_and_opens_creation_forms() {
         drop(harness);
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[test]
+fn start_screen_filters_recent_maps_and_opens_an_explicit_source() {
+    use crate::i18n::{self, Language, tr};
+    let _language = i18n::enter(Language::Chinese);
+    let (mut view, root) = view();
+    for name in ["XMP03T4.MAP", "OTHER.MAP", "XMP03T4.MAP"] {
+        view.workbench
+            .home
+            .remember(MapInput::Archive { name: name.into() });
+    }
+    view.workbench.home.remember(MapInput::Disk {
+        path: root.join("OTHER.MAP"),
+    });
+    let mut h = egui_kittest::Harness::<MapView>::builder()
+        .with_context_setup(setup)
+        .with_accessibility_check(false)
+        .with_size([980., 600.])
+        .build_ui_state(|ui, view| view.start_screen(ui, "D:/YR"), view);
+    h.run();
+    let first = h.get_by_label("XMP03T4.MAP").rect();
+    assert!(first.bottom() <= h.get_by_label("OTHER.MAP").rect().top());
+    #[cfg(feature = "ui-test-video")]
+    {
+        let output = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-layout-audit");
+        std::fs::create_dir_all(&output).unwrap();
+        h.render()
+            .unwrap()
+            .save(output.join("recent-Chinese.png"))
+            .unwrap();
+    }
+    h.get_by_label(tr!(workspace.search_maps)).click();
+    h.run();
+    h.get_by_label(tr!(workspace.search_maps)).type_text("xmp");
+    h.run();
+    assert!(h.query_by_label("OTHER.MAP").is_none());
+    h.get_by_label("XMP03T4.MAP").click();
+    // The loading spinner requests a continuous repaint until the worker completes.
+    h.run_steps(3);
+    assert!(h.state().loading);
+    assert_eq!(h.state().name, "XMP03T4.MAP");
+    drop(h);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -688,14 +754,18 @@ fn action_bar_keeps_tools_on_one_row_and_terrain_menu_activates_brush() {
             .with_accessibility_check(false)
             .with_size([1280., 600.])
             .build_ui_state(|ui, view| view.action_bar(ui, "D:/YR"), view);
-        for width in [1280., 1230., 980., 900., 800.] {
+        for width in [1600., 1280., 1230., 980., 900., 800.] {
             harness.set_size(egui::vec2(width, 600.));
             harness.run();
             let play = harness.get_by_label(tr!(common.playtest)).rect();
             let publish = harness.get_by_label(tr!(common.publish_map)).rect();
+            let centered = (play.union(publish).center().x - width * 0.5).abs() < 1.5;
+            if width >= 1600. {
+                assert!(centered, "{language:?} {play:?} {publish:?}");
+            }
             assert!(
                 (0.0..=8.0).contains(&(publish.left() - play.right()))
-                    && (0.0..=12.0).contains(&(width - publish.right()))
+                    && (centered || (0.0..=12.0).contains(&(width - publish.right())))
                     && (publish.center().y - play.center().y).abs() < 1.,
                 "{language:?} {width} {play:?} {publish:?}"
             );

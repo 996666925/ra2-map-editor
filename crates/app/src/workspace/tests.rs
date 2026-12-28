@@ -35,6 +35,49 @@ fn docking_default_layouts_and_minimum_partition() {
 }
 
 #[test]
+fn docking_v1_upgrade_preserves_split_sizes_and_hidden_panels() {
+    let mut storage = Storage::default();
+    let mut saved = Saved {
+        version: 1,
+        layouts: std::array::from_fn(|index| Layout::base(Kind::at(index))),
+    };
+    for layout in &mut saved.layouts[..2] {
+        layout.set_visibility(Pane::Materials, false);
+        let root = layout.tree.root.unwrap();
+        let Some(Tile::Container(Container::Linear(split))) = layout.tree.tiles.get_mut(root)
+        else {
+            panic!("expected a horizontal split");
+        };
+        split.shares[split.children[0]] = 312.;
+    }
+    eframe::set_value(&mut storage, STORAGE_KEY, &saved);
+    let restored = Workspace::restore(Some(&storage));
+    for (index, layout) in restored.layouts.iter().enumerate() {
+        let kind = Kind::at(index);
+        assert!(layout.valid(kind));
+        if !kind.interface {
+            let root = layout.tree.root.unwrap();
+            let Some(Tile::Container(Container::Linear(split))) = layout.tree.tiles.get(root)
+            else {
+                panic!("expected a horizontal split");
+            };
+            assert_eq!(split.shares[split.children[0]], 312.);
+            assert!(layout.hidden.contains(&Pane::Materials));
+            assert_eq!(
+                tab_parent(layout, Pane::Tools) == tab_parent(layout, Pane::Hierarchy),
+                kind.compact
+            );
+        }
+    }
+    restored.save(&mut storage);
+    let reopened = Workspace::restore(Some(&storage));
+    assert_eq!(
+        serde_json::to_value(&restored.layouts).unwrap(),
+        serde_json::to_value(&reopened.layouts).unwrap()
+    );
+}
+
+#[test]
 fn docking_storage_roundtrip_and_corrupt_layout_fallback() {
     let mut workspace = Workspace::default();
     workspace.layouts[0].hidden.insert(Pane::Inspector);
@@ -588,6 +631,68 @@ fn docking_map_and_interface_layouts_are_independent_without_document_edits() {
 }
 
 #[test]
+fn hierarchy_search_locates_objects_in_both_layouts_without_editing_the_map() {
+    use crate::editing::Tool;
+    let (mut harness, root) = harness();
+    let view = &mut harness.state_mut().view;
+    let id = view
+        .editor
+        .document_mut_for_test()
+        .unwrap()
+        .add_record("Units", [20, 20], "Neutral", "HTNK")
+        .unwrap();
+    view.editor
+        .commit(view.scene.as_ref().unwrap(), "place unit");
+    let marker = view
+        .editor
+        .marker_geometry()
+        .iter()
+        .find(|m| m.id == id)
+        .unwrap();
+    let label = format!("{} · 20,20", marker.label);
+    let before = document(harness.state());
+    for compact in [false, true] {
+        let editor = &mut harness.state_mut().view.editor;
+        editor.select(None);
+        editor.activate_tool(Tool::Terrain);
+        assert_eq!(editor.tool, Tool::Terrain);
+        harness.run();
+        if compact {
+            harness.set_size([900., 600.].into());
+            harness.run();
+            harness.get_by_label(tr!(workspace.scene_hierarchy)).click();
+            harness.run();
+            harness.get_by_label(tr!(common.clear_search)).click();
+            harness.run();
+        }
+        harness.get_by_label(tr!(workspace.search_scene)).click();
+        harness.run();
+        let query = if compact { "20,20" } else { "htnk" };
+        harness
+            .get_by_label(tr!(workspace.search_scene))
+            .type_text(query);
+        harness.run();
+        assert_eq!(
+            harness
+                .get_by_label(tr!(workspace.search_scene))
+                .value()
+                .as_deref(),
+            Some(query)
+        );
+        assert!(harness.query_by_label("WP 0 · 13,20").is_none());
+        harness.get_by_label(&label).click();
+        harness.run();
+        let state = harness.state();
+        assert_eq!(state.view.editor.selected, Some(id));
+        assert_eq!(state.view.editor.tool, Tool::Select);
+        assert!(harness.query_by_label(tr!(map.selection)).is_some());
+        assert_eq!(document(state), before);
+    }
+    drop(harness);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn docking_active_tab_uses_the_panel_fill_across_its_full_width() {
     let (mut harness, root) = harness();
     harness.run();
@@ -606,7 +711,8 @@ fn docking_active_tab_uses_the_panel_fill_across_its_full_width() {
     assert!(
         !shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::LineSegment { points, stroke }
-            if stroke.color == theme::ACCENT && points.iter().all(|p| rect.contains(*p)))
+            if stroke.color == theme::ACCENT && points[0].y == points[1].y
+                && points.iter().all(|p| rect.contains(*p) && p.y >= rect.bottom() - 3.))
         }),
         "reserve accent underlines for page navigation"
     );

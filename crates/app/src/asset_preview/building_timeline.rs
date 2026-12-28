@@ -43,12 +43,12 @@ impl Timeline {
         let mut fps = self.fps;
 
         ui.push_id("building-activity-timeline", |ui| {
-            if ui
-                .checkbox(
-                    &mut self.enabled,
-                    tr!(object_preview.enable_building_animation),
-                )
-                .changed()
+            if crate::ui_theme::check(
+                ui,
+                &mut self.enabled,
+                tr!(object_preview.enable_building_animation),
+            )
+            .changed()
             {
                 self.stop();
                 request = true;

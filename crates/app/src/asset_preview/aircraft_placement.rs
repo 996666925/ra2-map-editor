@@ -291,14 +291,14 @@ impl Browser {
                                 .and_then(|v| v.placement.as_mut())
                                 && placement.on_bridge
                             {
-                                changed |= ui
-                                    .checkbox(
-                                        &mut placement.on_bridge,
-                                        tr!(object_preview.bridge_test_input),
-                                    )
-                                    .changed();
+                                changed |= crate::ui_theme::check(
+                                    ui,
+                                    &mut placement.on_bridge,
+                                    tr!(object_preview.bridge_test_input),
+                                )
+                                .changed();
                             }
-                            ui.colored_label(egui::Color32::LIGHT_RED, format!("{error:#}"));
+                            ui.colored_label(crate::ui_theme::ERROR, format!("{error:#}"));
                         }
                     }
                 }

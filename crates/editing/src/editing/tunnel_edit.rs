@@ -1724,7 +1724,8 @@ impl TunnelEdit {
         if art_families.is_empty() {
             ui.small(tr!(terrain.theater_no_complete_tunnel_entrance_terrain));
         } else {
-            ui.checkbox(
+            crate::ui_theme::check(
+                ui,
                 &mut configuration.auto_art,
                 tr!(terrain.place_tunnel_entrance_terrain_both_ends),
             );

@@ -129,7 +129,7 @@ impl BaseNodesUi {
             let nodes = match base_nodes::read(doc, &self.house) {
                 Ok(nodes) => nodes,
                 Err(e) => {
-                    ui.colored_label(Color32::YELLOW, format!("{e:#}"));
+                    ui.colored_label(crate::ui_theme::WARNING, format!("{e:#}"));
                     if ui.button(tr!(workspace.return_mission_panel)).clicked() {
                         self.stop();
                     }
@@ -226,7 +226,7 @@ impl BaseNodesUi {
                                 )
                             {
                                 ui.colored_label(
-                                    Color32::LIGHT_RED,
+                                    crate::ui_theme::ERROR,
                                     tr!(workspace.building_type_not_registered_current_rules),
                                 );
                             }
@@ -274,12 +274,13 @@ impl BaseNodesUi {
                             .fields()
                             .get(8)
                             .is_some_and(|v| v == "1");
-                        if ui
-                            .checkbox(&mut rebuild, tr!(workspace.matching_building_ai_rebuilding))
-                            .on_hover_text(
-                                tr!(workspace.saves_building_record_flag_rebuilding_also),
-                            )
-                            .changed()
+                        if crate::ui_theme::check(
+                            ui,
+                            &mut rebuild,
+                            tr!(workspace.matching_building_ai_rebuilding),
+                        )
+                        .on_hover_text(tr!(workspace.saves_building_record_flag_rebuilding_also))
+                        .changed()
                         {
                             let result = editor.edit_document(
                                 scene,

@@ -65,10 +65,10 @@ pub(crate) fn sections() -> Vec<Section> {
 }
 pub(crate) fn show(ui: &mut eframe::egui::Ui) {
     for section in sections() {
-        ui.heading(section.title);
+        crate::ui_theme::section(ui, &section.title, "");
         for line in section.lines {
             ui.label(line);
         }
-        ui.separator();
+        ui.add_space(4.);
     }
 }

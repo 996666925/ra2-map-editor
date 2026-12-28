@@ -1858,10 +1858,7 @@ impl Editor {
                 CutHeight::Fixed { level } => Some(level),
             };
             let mut manual = target.is_some();
-            if ui
-                .checkbox(&mut manual, tr!(terrain.set_cut_height))
-                .changed()
-            {
+            if crate::ui_theme::check(ui, &mut manual, tr!(terrain.set_cut_height)).changed() {
                 target = manual.then_some(base.unwrap_or(0));
             }
             if let Some(height) = &mut target {
@@ -2049,16 +2046,16 @@ impl Editor {
         }
         let mut fixed = self.template_level.is_some();
         let polyline = self.terrain_mode == TerrainMode::CliffPolyline;
-        if ui
-            .checkbox(
-                &mut fixed,
-                if polyline {
-                    tr!(terrain.specify_reference_ground_height)
-                } else {
-                    tr!(terrain.set_low_ground_base_height)
-                },
-            )
-            .changed()
+        if crate::ui_theme::check(
+            ui,
+            &mut fixed,
+            if polyline {
+                tr!(terrain.specify_reference_ground_height)
+            } else {
+                tr!(terrain.set_low_ground_base_height)
+            },
+        )
+        .changed()
         {
             self.template_level = fixed.then_some(0);
         }

@@ -82,7 +82,8 @@ impl Editor {
                 if record.section == "Structures" && self.property_draft.type_id == record.type_id()
                 {
                     self.garrison_properties(ui, scene, &record);
-                    ui.checkbox(
+                    crate::ui_theme::check(
+                        ui,
                         &mut self.property_draft.derelict,
                         tr!(editing.vera_derelict_building),
                     )
@@ -110,7 +111,8 @@ impl Editor {
         )
         .on_hover_text(tr!(editing.changes_apply_enter_focus_loss_text));
         if !waypoint {
-            ui.checkbox(
+            crate::ui_theme::check(
+                ui,
                 &mut self.allow_overlap,
                 tr!(editing.allow_overlapping_objects),
             );
@@ -260,7 +262,7 @@ impl Editor {
             ui.push_id(field.index, |ui| match field.kind {
                 Kind::Flag => {
                     let mut enabled = value.parse::<i32>().is_ok_and(|n| n != 0);
-                    if ui.checkbox(&mut enabled, name).changed() {
+                    if crate::ui_theme::check(ui, &mut enabled, name).changed() {
                         *value = if enabled { "1" } else { "0" }.into();
                     }
                 }
