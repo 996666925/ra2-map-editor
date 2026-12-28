@@ -6,6 +6,7 @@ use crate::{
     terrain_tools::value,
 };
 use anyhow::{Context, Result, ensure};
+use ra2_map_document::bridge_layers::{Layers, Span};
 use ra2_map_document::document::{Cell, MapDocument, Record, TerrainValue};
 use ra2_map_i18n::{source, tr};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,6 +41,9 @@ pub(crate) fn authored_deck_level(
     level_at: impl Fn(Cell) -> u8,
     overlay_at: impl Fn(Cell) -> u16,
 ) -> Option<i16> {
+    if let Some(&level) = scene.visual.deck_levels.get(&at) {
+        return Some(level);
+    }
     let anchor_deck = |anchor: Cell| {
         let id = overlay_at(anchor);
         // Pending terrain edits do not move an already resolved span.
@@ -64,6 +68,9 @@ pub(crate) fn prospective_deck_level(
     terrain_at: impl Fn(Cell) -> Option<TerrainValue>,
     overlay_at: impl Fn(Cell) -> u16,
 ) -> Option<i16> {
+    if let Some(&level) = scene.visual.deck_levels.get(&at) {
+        return Some(level);
+    }
     let stamp_at = |at| {
         let id = overlay_at(at);
         let stamp = high_bridge_stamp_for_overlay(id)?;
@@ -624,6 +631,12 @@ pub fn erase_head(doc: &MapDocument, scene: &MapScene, at: Cell) -> Result<Optio
             result.overlays.insert(p, (NO_OVERLAY_ID, 0));
         }
     }
+    for span in Layers::read(doc)?.spans.values() {
+        ensure!(
+            !selection.contains(&span.bank(false)) && !selection.contains(&span.bank(true)),
+            tr!(landscape.layer_protect_head)
+        );
+    }
     let restored = crate::cliff_authoring::repair(&scratch, scene, &selection)?;
     result.edits.extend(restored.edits);
     result.cliffs.extend(restored.cliffs);
@@ -836,6 +849,18 @@ pub fn repair_hut_records(
     kind: BridgeKind,
 ) -> Result<Vec<Record>> {
     let plan = plan(doc, scene, a, b, kind)?;
+    choose_huts(doc, scene, a, b, kind, &plan, false)
+}
+
+fn choose_huts(
+    doc: &MapDocument,
+    scene: &MapScene,
+    a: Cell,
+    b: Cell,
+    kind: BridgeKind,
+    plan: &PlateauPlan,
+    layered: bool,
+) -> Result<Vec<Record>> {
     let (a, _, along_x) = endpoints(a, b);
     let axis = usize::from(!along_x);
     let transverse = 1 - axis;
@@ -883,6 +908,9 @@ pub fn repair_hut_records(
     } else {
         plan.base
     };
+    // An explicitly bound location is reserved, even on a map whose
+    // structure was removed outside this editor.
+    let reserved = Layers::read(doc)?.huts;
     let mut huts = Vec::with_capacity(2);
     for (approach, outward, lateral_side) in
         [(approach_start, -1i32, -1i32), (approach_end, 1i32, 1i32)]
@@ -918,7 +946,7 @@ pub fn repair_hut_records(
             } else {
                 [cross, along]
             };
-            if doc.check_cell(at).is_err() {
+            if doc.check_cell(at).is_err() || reserved.contains_key(&at) {
                 continue;
             }
 
@@ -959,6 +987,11 @@ pub fn repair_hut_records(
                     && existing.type_id().eq_ignore_ascii_case("CABHUT")
                     && existing.cell() == Some(at)
             }) {
+                // Existing huts can serve a nearby retail bridge even when they have
+                // no VERA binding. Only an explicit user choice can reassign them.
+                if layered {
+                    continue;
+                }
                 placed = true;
                 break;
             }
@@ -1078,6 +1111,24 @@ pub fn plan_with_footprint(
     a: Cell,
     b: Cell,
     kind: BridgeKind,
+) -> Result<(PlateauPlan, BTreeSet<Cell>)> {
+    let (plan, footprint) = fit_bridge(doc, scene, a, b, kind, false)?;
+    let layers = Layers::read(doc)?;
+    if !layers.spans.is_empty() {
+        let mut scratch = doc.fork();
+        plan.apply(&mut scratch)?;
+        layers.validate(&scratch)?;
+    }
+    Ok((plan, footprint))
+}
+
+fn fit_bridge(
+    doc: &MapDocument,
+    scene: &MapScene,
+    a: Cell,
+    b: Cell,
+    kind: BridgeKind,
+    layered: bool,
 ) -> Result<(PlateauPlan, BTreeSet<Cell>)> {
     ensure!(a != b, tr!(landscape.drag_set_bridge_span));
     let (mut a, mut b, along_x) = endpoints(a, b);
@@ -1295,7 +1346,7 @@ pub fn plan_with_footprint(
         doc.check_cell(at)?;
         let id = doc.overlay(at).0;
         ensure!(
-            id == NO_OVERLAY_ID || standard_overlay(scene, id),
+            id == NO_OVERLAY_ID || standard_overlay(scene, id) || layered && deck.contains(&at),
             tr!(
                 landscape.overlay_x_y_prevented_bridge_placement,
                 x = at[0],
@@ -1387,6 +1438,10 @@ pub fn plan_with_footprint(
         }
     }
     for at in crossings {
+        ensure!(
+            !layered,
+            tr!(landscape.layer_native_conflict, x = at[0], y = at[1])
+        );
         p.edits.insert(at, clear_crossing(doc, scene, at)?);
         // A new high anchor already replaces the low overlay in this slot.
         if !kind.high() {
@@ -1394,6 +1449,140 @@ pub fn plan_with_footprint(
         }
     }
     Ok((p, footprint))
+}
+
+/// Use the same bridgehead fitter and preview sprites as a retail bridge,
+/// but publish only terrain and VERA rows. Never stamp the preview overlays.
+#[derive(Clone)]
+pub struct LayerPlan {
+    spans: Vec<(Span, Vec<Cell>)>,
+    pub huts: Vec<Record>,
+}
+
+impl LayerPlan {
+    pub fn apply(&self, doc: &mut MapDocument, preview: &PlateauPlan) -> Result<Vec<Cell>> {
+        doc.atomic(|doc| {
+            let mut cells = Vec::new();
+            for (&at, &v) in &preview.edits {
+                doc.set(
+                    ra2_map_document::document::Target::Terrain(at),
+                    Some(ra2_map_document::document::Value::Terrain(v)),
+                )?;
+                cells.push(at);
+            }
+            for (span, huts) in &self.spans {
+                let id = Layers::add(doc, *span)?;
+                for (end, &at) in huts.iter().enumerate() {
+                    Layers::read(doc)?.bind(doc, at, id, end == 1)?;
+                }
+                for far in [false, true] {
+                    ensure!(
+                        value_at_bank(doc, span.bank(far)) == span.level,
+                        tr!(landscape.both_landings_same_height)
+                    );
+                }
+                cells.extend((0..=span.last()).map(|row| span.anchor(row)));
+            }
+            doc.insert_records(self.huts.clone())?;
+            Layers::read(doc)?.validate(doc)?;
+            Ok(cells)
+        })
+    }
+}
+
+fn value_at_bank(doc: &MapDocument, at: Cell) -> u8 {
+    doc.terrain(at)
+        .map_or(doc.base.header.level as u8, |v| v.level)
+}
+
+pub fn plan_layers(
+    doc: &MapDocument,
+    scene: &MapScene,
+    a: Cell,
+    b: Cell,
+    kind: BridgeKind,
+    add_huts: bool,
+    mirror: Option<&dyn Fn(Cell) -> Result<Cell>>,
+) -> Result<(MirroredBridge, LayerPlan)> {
+    ensure!(kind.high(), tr!(landscape.invalid_bridge_layers));
+    let (a, b, _) = endpoints(a, b);
+    let mut pairs = vec![(a, b)];
+    if let Some(mirror) = mirror {
+        let (ma, mb) = (mirror(a)?, mirror(b)?);
+        validate_mirrored_span(a, b, ma, mb)?;
+        let (ma, mb, _) = endpoints(ma, mb);
+        if (ma, mb) != (a, b) {
+            pairs.push((ma, mb));
+        }
+    }
+    let mut transaction = LayerPlan {
+        spans: vec![],
+        huts: vec![],
+    };
+    let mut preview: Option<MirroredBridge> = None;
+    let mut occupied = BTreeSet::new();
+    for (start, end) in pairs {
+        let (plan, footprint) = fit_bridge(doc, scene, start, end, kind, true)?;
+        ensure!(
+            occupied.is_disjoint(&footprint),
+            tr!(landscape.mirrored_bridgeheads_landings_decks_overlap)
+        );
+        occupied.extend(footprint);
+        let mut bindings = Vec::new();
+        if add_huts {
+            let huts = choose_huts(doc, scene, start, end, kind, &plan, true)?;
+            for hut in &huts {
+                bindings.push(
+                    hut.cell()
+                        .with_context(|| tr!(landscape.layer_hut_conflict))?,
+                );
+            }
+            transaction.huts.extend(huts);
+        }
+        let first = *plan
+            .overlays
+            .keys()
+            .next()
+            .with_context(|| tr!(landscape.missing_bridge_deck_endpoint))?;
+        let last = *plan.overlays.keys().next_back().unwrap();
+        let span = Span {
+            wood: kind == BridgeKind::HighWood,
+            start: first,
+            end: last,
+            level: plan.base + 4,
+        };
+        ensure!(
+            first != last,
+            tr!(landscape.span_too_short_bridgeheads_deck)
+        );
+        transaction.spans.push((span, bindings));
+        if let Some(merged) = preview.as_mut() {
+            merged
+                .reflected_levels
+                .extend(plan.overlays.keys().map(|&at| (at, plan.base)));
+            merged.plan.edits.extend(plan.edits);
+            merged.plan.overlays.extend(plan.overlays);
+            merged.plan.cliffs.extend(plan.cliffs);
+        } else {
+            preview = Some(MirroredBridge {
+                plan,
+                reflected_levels: Default::default(),
+            });
+        }
+    }
+    let preview = preview.unwrap();
+    if !transaction.huts.is_empty() {
+        crate::placement::validate(
+            doc,
+            scene,
+            &transaction.huts,
+            &BTreeSet::new(),
+            false,
+            &preview.plan.edits,
+        )?;
+    }
+    transaction.apply(&mut doc.fork(), &preview.plan)?;
+    Ok((preview, transaction))
 }
 
 #[cfg(test)]

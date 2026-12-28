@@ -503,9 +503,23 @@ pub(super) fn apply_explicit(
             end,
             kind,
             repair_huts,
+            multilevel,
             ..
         } => {
             let kind = bridge_kind(*kind);
+            if *multilevel {
+                let (preview, transaction) = bridge_tools::plan_layers(
+                    doc,
+                    scene,
+                    *start,
+                    *end,
+                    kind,
+                    *repair_huts,
+                    Some(&mirror),
+                )?;
+                transaction.apply(doc, &preview.plan)?;
+                return Ok(true);
+            }
             let plan = bridge_tools::plan_mirrored(doc, scene, *start, *end, kind, mirror)?.plan;
             if *repair_huts {
                 huts = bridge_tools::repair_hut_records(doc, scene, *start, *end, kind)?;

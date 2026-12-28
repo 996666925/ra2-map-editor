@@ -7,6 +7,7 @@ use ra2_map_document::{mission::schema::MAX_WAYPOINT_INDEX, region::OBJECT_SECTI
 #[derive(Default)]
 pub(super) struct EditorUi {
     pub framework: bool,
+    pub(super) layer_selection: super::bridge_layers::Selection,
     pub framework_textures: crate::framework_view::Textures,
     pub(super) tab: u8,
     pub(super) terrain_page: tool_palette::TerrainPage,
@@ -801,6 +802,11 @@ impl Editor {
                     .on_hover_text(tr!(editing.places_one_neutral_repair_hut_each));
                     self.publish_terrain_configuration(&configuration);
                     if self.bridge_kind.high() {
+                        self.bridge_layer_options(ui, scene);
+                        if self.bridge_layers {
+                            ui.small(tr!(landscape.layer_help));
+                            return;
+                        }
                         ui.small(tr!(editing.drag_between_plateaus_cliffs_snap_their));
                     } else {
                         ui.small(tr!(editing.left_drag_between_banks_extend_bridge));

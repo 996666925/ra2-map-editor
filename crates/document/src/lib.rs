@@ -1,6 +1,7 @@
 //! Authoritative map documents, raw INI, new-map generation and source parsing.
 pub mod ai_triggers;
 pub mod base_nodes;
+pub mod bridge_layers;
 pub mod campaign;
 mod cell_text;
 pub mod crate_settings;

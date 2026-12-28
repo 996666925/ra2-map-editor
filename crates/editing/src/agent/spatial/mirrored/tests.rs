@@ -265,6 +265,14 @@ fn high_bridge_uses_both_directional_heads_and_rejects_a_blocked_reflected_deck(
             Ok(())
         })
         .unwrap();
+    let mut layered = editor.document().unwrap().fork();
+    let op = operation(
+        json!({"op":"bridge","start":[78,55],"end":[97,55],"kind":"concrete","multilevel":true,"repair_huts":true}),
+    );
+    assert!(apply_explicit(&mut layered, &scene, &op, &BTreeSet::from([[78, 55]])).unwrap());
+    let result = ra2_map_document::bridge_layers::Layers::read(&layered).unwrap();
+    assert_eq!(result.spans.len(), 2);
+    assert_eq!(result.huts.len(), 4);
     let mut expected = editor.document().unwrap().fork();
     let plan = bridge_tools::plan_mirrored(
         &expected,

@@ -160,6 +160,7 @@ struct Gesture {
     high_left: bool,
     bridge: ra2_map_scene::bridge_tools::BridgeKind,
     bridge_repair_huts: bool,
+    bridge_layers: bool,
     road: RoadStyle,
     shift: bool,
     road_leg_pressed: bool,
@@ -239,6 +240,7 @@ struct Key {
     high_left: bool,
     bridge: ra2_map_scene::bridge_tools::BridgeKind,
     bridge_repair_huts: bool,
+    bridge_layers: bool,
     road: RoadStyle,
     road_axis_lock: bool,
     cut: Option<(CutOptions, [i32; 2])>,
@@ -250,6 +252,7 @@ struct Preview {
     bridge_draft: Option<Arc<PlateauPlan>>,
     bridge_levels: BTreeMap<Cell, u8>,
     bridge_repair_huts: Vec<Record>,
+    layer_plan: Option<bridge_tools::LayerPlan>,
 }
 #[derive(Default)]
 struct PreviewDrawOrder {
@@ -431,6 +434,7 @@ impl PlateauEdit {
             high_left: g.high_left,
             bridge: g.bridge,
             bridge_repair_huts: g.bridge_repair_huts,
+            bridge_layers: g.bridge_layers,
             road: g.road,
             road_axis_lock: matches!(g.mode, TerrainMode::Road | TerrainMode::RoadCut) && g.shift,
             cut: cut_key,
@@ -439,6 +443,7 @@ impl PlateauEdit {
             let expand_shore =
                 |cells| Gesture::expand_shore_selection((symmetry, offset), doc, scene, cells);
             let mut bridge_levels = BTreeMap::new();
+            let mut layer_plan = None;
             let mut result = (|| -> Result<Arc<PlateauPlan>> {
                 if let (Some(selection), Some((options, _))) = (selection, key.cut) {
                     return Ok(Arc::new(selection.plan_line(
@@ -532,7 +537,20 @@ impl PlateauEdit {
                 }
                 if key.mode == TerrainMode::Bridge {
                     doc.check_cell(at)?;
-                    let plan = if let Some(mirror) = mirror {
+                    let plan = if key.bridge_layers {
+                        let (preview, transaction) = bridge_tools::plan_layers(
+                            doc,
+                            scene,
+                            g.start,
+                            at,
+                            key.bridge,
+                            key.bridge_repair_huts,
+                            mirror,
+                        )?;
+                        bridge_levels = preview.reflected_levels;
+                        layer_plan = Some(transaction);
+                        preview.plan
+                    } else if let Some(mirror) = mirror {
                         let mirrored = bridge_tools::plan_mirrored(
                             doc, scene, g.start, at, key.bridge, mirror,
                         )?;
@@ -593,7 +611,12 @@ impl PlateauEdit {
                     .context(tr!(terrain.mirrored_cliffs_could_not_fully_closed))
             })
             .map_err(|e| format!("{e:#}"));
-            let huts_result = if key.mode == TerrainMode::Bridge && key.bridge_repair_huts {
+            let huts_result = if let Some(transaction) = &layer_plan {
+                Some(Ok(transaction.huts.clone()))
+            } else if key.mode == TerrainMode::Bridge
+                && key.bridge_repair_huts
+                && !key.bridge_layers
+            {
                 result.as_ref().ok().map(|plan| {
                     (|| -> Result<Vec<Record>> {
                         let mut huts =
@@ -652,6 +675,7 @@ impl PlateauEdit {
                 bridge_draft,
                 bridge_levels,
                 bridge_repair_huts,
+                layer_plan,
             });
         }
         self.preview.as_ref().unwrap().result.clone()
@@ -723,6 +747,12 @@ impl Editor {
             last,
             self.cliff_cut,
         );
+        let layer_plan = self
+            .gesture
+            .plateau
+            .preview
+            .as_ref()
+            .and_then(|p| p.layer_plan.clone());
         let bridge_repair_huts = if mode == TerrainMode::Bridge {
             self.gesture
                 .plateau
@@ -765,6 +795,9 @@ impl Editor {
                 let hut_count = bridge_repair_huts.len();
                 let doc = self.session.document.as_mut().unwrap();
                 let applied = doc.atomic(|doc| {
+                    if let Some(transaction) = layer_plan {
+                        return transaction.apply(doc, &plan);
+                    }
                     let cells = plan.apply(doc)?;
                     if !bridge_repair_huts.is_empty() {
                         doc.insert_records(bridge_repair_huts)?;
@@ -981,6 +1014,7 @@ impl Editor {
                 high_left: self.cliff_high_left,
                 bridge: self.bridge_kind,
                 bridge_repair_huts: self.bridge_repair_huts,
+                bridge_layers: self.bridge_layers && self.bridge_kind.high(),
                 road: self.road_style,
                 shift: self.gesture.brush_shift,
                 repair_brush: matches!(
