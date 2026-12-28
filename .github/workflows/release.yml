@@ -73,6 +73,14 @@ jobs:
             echo "version=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Prepare release notes
+        if: runner.os == 'Linux'
+        env:
+          RA2_RELEASE_LABEL: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          just release-notes "$RA2_RELEASE_LABEL" > dist/release-notes.md
+
       - name: Build and package
         env:
           RA2_RELEASE_LABEL: ${{ steps.version.outputs.version }}
@@ -152,6 +160,7 @@ jobs:
             ${{ steps.macos-dmg.outputs.path || 'dist/ra2-map-editor-*' }}
             ${{ steps.macos-dmg.outputs.archive }}
             dist/ra2-map-mcp-*
+            ${{ runner.os == 'Linux' && 'dist/release-notes.md' || '' }}
             ${{ runner.os == 'Windows' && github.ref_type == 'tag' && 'dist/manifest.json' || '' }}
           if-no-files-found: error
 
@@ -180,17 +189,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.version }}
-          name: ${{ steps.version.outputs.version }}
+          name: YR Map Editor ${{ steps.version.outputs.version }}
           prerelease: ${{ github.ref_type != 'tag' }}
           fail_on_unmatched_files: true
-          generate_release_notes: true
+          body_path: dist/linux-x86_64/release-notes.md
+          generate_release_notes: ${{ github.ref_type != 'tag' }}
           files: |
             dist/*/ra2-map-editor-*
             dist/*/ra2-map-mcp-*
             ${{ github.ref_type == 'tag' && 'dist/*/manifest.json' || '' }}
-          body: |
-            - Windows/Linux 下载 ZIP 后解压运行。macOS 下载对应芯片的 DMG，将应用拖到「应用程序」后启动。
-            - ZIP 和 macOS 应用都带有 MCP，连接方法见包内 AGENT.md。各平台也提供单独的 ra2-map-mcp 下载。
-            - 自动更新会同时安装编辑器和 MCP。更新后重启编辑器，并重新加载客户端的 MCP 服务。
-            - 游戏资源需自行准备，首次启动时选择目录。试玩另需 vera20k.exe。
-            - 编译 TS 扩展需 Node.js 和项目依赖；C# 扩展需 .NET SDK 10+ 和 .NET 10 运行时。

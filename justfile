@@ -58,3 +58,7 @@ check: fmt-check check-i18n clippy test
 # Build and package the editor. Defaults to the native target and Cargo version.
 release $RA2_RELEASE_TAG="" $RA2_RELEASE_TARGET="":
     cargo run --locked -p ra2-map-release
+
+# Preview the GitHub release description without building the editor.
+release-notes $RA2_RELEASE_TAG="":
+    @cargo run --quiet --locked -p ra2-map-release -- --notes

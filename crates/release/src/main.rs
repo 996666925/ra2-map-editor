@@ -26,6 +26,29 @@ fn variable(name: &str) -> Option<String> {
     env::var(name).ok().filter(|value| !value.is_empty())
 }
 
+fn version_notes(changelog: &str, tag: &str) -> Result<String> {
+    let heading = format!("## {tag}");
+    let mut lines = changelog.lines().peekable();
+    let mut notes = None;
+    while let Some(line) = lines.next() {
+        if line.trim_end() != heading {
+            continue;
+        }
+        ensure!(notes.is_none(), "Duplicate `{heading}` in CHANGELOG.md");
+        let mut body = Vec::new();
+        while let Some(line) = lines.next_if(|line| !line.starts_with("## ")) {
+            body.push(line);
+        }
+        notes = Some(body.join("\n"));
+    }
+    let body = notes.as_deref().unwrap_or_default().trim();
+    ensure!(
+        !body.is_empty(),
+        "Add release notes under `{heading}` in CHANGELOG.md"
+    );
+    Ok(body.to_owned())
+}
+
 fn main() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     env::set_current_dir(root)?;
@@ -41,6 +64,15 @@ fn main() -> Result<()> {
             || (tag == format!("v{version}") && version.pre.is_empty() && version.build.is_empty()),
         "release tag {tag} must match a stable Cargo version, found {version}"
     );
+
+    if env::args().nth(1).as_deref() == Some("--notes") {
+        if !development {
+            let changelog = fs::read_to_string("CHANGELOG.md").context("Read CHANGELOG.md")?;
+            println!("## 本次更新\n\n{}\n", version_notes(&changelog, &tag)?);
+        }
+        println!("Windows / Linux 下载 ZIP 解压运行，macOS 下载 DMG。完整包已包含 MCP。");
+        return Ok(());
+    }
 
     let mut rustc = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
     rustc.args(["--print", "cfg"]);
@@ -219,6 +251,28 @@ mod tests {
 
     const BINARY: &[u8] = b"editor binary";
     const BRIDGE: &[u8] = b"MCP bridge";
+
+    #[test]
+    fn notes_match_the_exact_version_and_preserve_markdown() {
+        let changelog = "# 更新日志\r\n## v1.0.10\r\n- newer\r\n## v1.0.1\r\n\r\n### 修复\r\n\r\n- 地形\r\n\r\n## v1.0.0\r\n- older";
+        assert_eq!(
+            version_notes(changelog, "v1.0.1").unwrap(),
+            "### 修复\n\n- 地形"
+        );
+        assert_eq!(version_notes(changelog, "v1.0.0").unwrap(), "- older");
+    }
+
+    #[test]
+    fn rejects_missing_empty_and_duplicate_version_notes() {
+        for changelog in [
+            "## v1.0.10\n- newer",
+            "## v1.0.1\n \n## v1.0.0\n- older",
+            "## v1.0.1\n- first\n## v1.0.1\n- second",
+        ] {
+            let error = version_notes(changelog, "v1.0.1").unwrap_err();
+            assert!(error.to_string().contains("## v1.0.1"));
+        }
+    }
 
     fn assert_editor_package(platform: &str, suffix: &str, stable: bool) {
         let root = tempfile::tempdir().unwrap();

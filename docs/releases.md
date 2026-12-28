@@ -57,11 +57,20 @@ macOS DMG 中有 `RA2 Map Editor.app`、「应用程序」快捷方式和两份�
 
 ## GitHub Actions 发布
 
-先修改根目录 `Cargo.toml` 的 workspace 版本，更新 `Cargo.lock` 并提交。检查通过后，推送对应的 `vX.Y.Z` 标签，CI 就会发布稳定版。手动选择标签运行也一样。
+### 稳定版
 
-测试预览版时，在 Actions 中手动选择分支运行 Release，版本名为 `dev-<提交短码>`。平时推送分支不会触发发布。
+1. 修改根目录 `Cargo.toml` 的 workspace 版本，更新 `Cargo.lock`。
+2. 在 [CHANGELOG.md](../CHANGELOG.md) 顶部添加与标签一致的标题，如 `## v0.5.8`，下面用短句分条写出改动。
+3. 运行 `just release-notes` 预览正文。对应标题缺失、重复或内容为空时，发布会报错。
+4. 提交版本号和更新日志。检查通过后，推送对应的 `vX.Y.Z` 标签，或在 Actions 中选择该标签运行 Release。
 
-四个平台都构建成功后，CI 才会上传到 GitHub Release，并生成变更记录。Windows/Linux 上传 ZIP、独立编辑器和 MCP，macOS 上传 DMG、应用 ZIP 和独立 MCP。macOS 应用使用 ad hoc 签名，尚未接入 Developer ID 签名和公证。
+### 预览版
+
+在 Actions 中手动选择分支运行 Release，版本名为 `dev-<提交短码>`。GitHub 自动生成变更记录，无需填写更新日志。
+
+### 上传附件
+
+四个平台都构建成功后，CI 才会上传到 GitHub Release。Windows/Linux 上传 ZIP、独立编辑器和 MCP，macOS 上传 DMG、应用 ZIP 和独立 MCP。macOS 应用使用 ad hoc 签名，尚未接入 Developer ID 签名和公证。
 
 ## 自动更新
 
