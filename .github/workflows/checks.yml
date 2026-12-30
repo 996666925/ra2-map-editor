@@ -54,10 +54,10 @@ jobs:
         run: just fmt-check
 
       - name: Check translations
-        run: dotnet run tools/check_i18n.cs
+        run: just check-i18n
 
       - name: Check UI command catalog
-        run: dotnet run tools/update_ui_commands.cs --check
+        run: just update-ui-commands --check
 
       - name: Test verification tools
         run: just test-tools

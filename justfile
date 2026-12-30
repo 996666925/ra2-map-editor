@@ -42,10 +42,15 @@ test-package package *args:
 
 # Validate translation keys and placeholders.
 check-i18n:
-    dotnet run tools/check_i18n.cs
+    cargo run --quiet --locked -p ra2-map-source-tools -- check-i18n
 
-# Test the C# verification helpers without launching a game client.
+# Refresh the offline UI command catalog, or pass --check to verify it.
+update-ui-commands *args:
+    cargo run --quiet --locked -p ra2-map-source-tools -- update-ui-commands {{args}}
+
+# Test source analysis and verification helpers without launching a game client.
 test-tools:
+    cargo test --locked -p ra2-map-source-tools
     dotnet run tools/tests/verification_tests.cs
 
 # Local manual check only (not CI): test preview tools and enforce the C#-only inventory.
