@@ -4788,6 +4788,7 @@ dependencies = [
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "vera20k-core",
+ "walkdir",
 ]
 
 [[package]]
@@ -4875,6 +4876,7 @@ dependencies = [
  "toml_writer",
  "vera20k-core",
  "vera20k-wasm-ext",
+ "walkdir",
  "windows-sys 0.59.0",
  "zip",
 ]

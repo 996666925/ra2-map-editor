@@ -21,73 +21,77 @@ pub struct BuiltSnapshot {
     pub modules: Vec<FrozenModule>,
 }
 fn source_files(root: &Path, generated_directory: Option<&Path>) -> Result<Value> {
-    let mut pending = vec![root.to_owned()];
+    const MAX_DEPTH: usize = 24;
     let mut entries = Vec::new();
     let mut total = 0u64;
     let started = Instant::now();
-    while let Some(directory) = pending.pop() {
-        for entry in fs::read_dir(&directory)? {
-            ensure!(
-                started.elapsed() < Duration::from_secs(10),
-                "Project input scan exceeded 10 seconds"
-            );
-            let entry = entry?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if (name.starts_with('.') && name != ".vscode")
-                || matches!(
-                    name.as_ref(),
-                    "node_modules" | "build" | "dist" | "bin" | "obj"
-                )
-            {
-                continue;
+    // Keep the bounded directory stack open so a wide parent is never
+    // buffered in full between time and size checks.
+    let mut walk = walkdir::WalkDir::new(root)
+        .min_depth(1)
+        .max_open(MAX_DEPTH + 2)
+        .into_iter();
+    while let Some(entry) = walk.next() {
+        ensure!(
+            started.elapsed() < Duration::from_secs(10),
+            "Project input scan exceeded 10 seconds"
+        );
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy();
+        if (name.starts_with('.') && name != ".vscode")
+            || matches!(
+                name.as_ref(),
+                "node_modules" | "build" | "dist" | "bin" | "obj"
+            )
+        {
+            if entry.file_type().is_dir() {
+                walk.skip_current_dir();
             }
-            let path = entry.path();
-            let metadata = fs::symlink_metadata(&path)?;
+            continue;
+        }
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(path)?;
+        ensure!(
+            !metadata.file_type().is_symlink(),
+            "Project source links are not included: {}",
+            path.display()
+        );
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
             ensure!(
-                !metadata.file_type().is_symlink(),
+                metadata.file_attributes() & 0x400 == 0,
                 "Project source links are not included: {}",
                 path.display()
             );
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                ensure!(
-                    metadata.file_attributes() & 0x400 == 0,
-                    "Project source links are not included: {}",
-                    path.display()
-                );
+        }
+        let relative = path.strip_prefix(root)?;
+        if metadata.is_dir() {
+            if generated_directory == Some(relative) {
+                walk.skip_current_dir();
+                continue;
             }
-            if metadata.is_dir() {
-                if generated_directory.is_some_and(|generated| {
-                    path.strip_prefix(root)
-                        .is_ok_and(|relative| relative == generated)
-                }) {
-                    continue;
-                }
-                ensure!(
-                    path.strip_prefix(root)?.components().count() <= 24,
-                    "Project source nesting exceeds 24 levels"
-                );
-                pending.push(path);
-            } else if metadata.is_file() {
-                ensure!(
-                    entries.len() < 4096,
-                    "Project input scan exceeds 4096 files"
-                );
-                let mut bytes = Vec::new();
-                fs::File::open(&path)?
-                    .take(8 * 1024 * 1024 + 1)
-                    .read_to_end(&mut bytes)?;
-                ensure!(
-                    bytes.len() <= 8 * 1024 * 1024,
-                    "Project input exceeds 8 MiB: {}",
-                    path.display()
-                );
-                total += bytes.len() as u64;
-                ensure!(total <= 32 * 1024 * 1024, "Project inputs exceed 32 MiB");
-                entries.push(json!({"path":path.strip_prefix(root)?.to_string_lossy().replace('\\',"/"),"bytes":bytes.len(),"sha256":sha256_hex(&bytes)}));
-            }
+            ensure!(
+                entry.depth() <= MAX_DEPTH,
+                "Project source nesting exceeds 24 levels"
+            );
+        } else if metadata.is_file() {
+            ensure!(
+                entries.len() < 4096,
+                "Project input scan exceeds 4096 files"
+            );
+            let mut bytes = Vec::new();
+            fs::File::open(path)?
+                .take(8 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)?;
+            ensure!(
+                bytes.len() <= 8 * 1024 * 1024,
+                "Project input exceeds 8 MiB: {}",
+                path.display()
+            );
+            total += bytes.len() as u64;
+            ensure!(total <= 32 * 1024 * 1024, "Project inputs exceed 32 MiB");
+            entries.push(json!({"path":relative.to_string_lossy().replace('\\',"/"),"bytes":bytes.len(),"sha256":sha256_hex(&bytes)}));
         }
     }
     entries.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
@@ -166,6 +170,70 @@ pub fn build_snapshot(project: &Path) -> Result<BuiltSnapshot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_scan_prunes_only_the_configured_generated_tree_and_sorts_paths() {
+        let project = tempfile::tempdir().unwrap();
+        for name in [
+            "src/generated/skip.ts",
+            "src/index.ts",
+            "other/generated/keep.ts",
+            ".vscode/settings.json",
+            "other/.cache/skip.ts",
+            "src/node_modules/skip.ts",
+        ] {
+            let path = project.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, name).unwrap();
+        }
+        let report = source_files(project.path(), Some(Path::new("src/generated"))).unwrap();
+        let paths: Vec<_> = report["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ".vscode/settings.json",
+                "other/generated/keep.ts",
+                "src/index.ts"
+            ]
+        );
+    }
+
+    #[test]
+    fn source_scan_accepts_files_under_24_directories_and_rejects_deeper_trees() {
+        let project = tempfile::tempdir().unwrap();
+        let last = project.path().join("a/".repeat(24));
+        fs::create_dir_all(&last).unwrap();
+        fs::write(last.join("input.ts"), b"test").unwrap();
+        assert_eq!(source_files(project.path(), None).unwrap()["bytes"], 4);
+        fs::create_dir(last.join("extra")).unwrap();
+        let error = source_files(project.path(), None).unwrap_err();
+        assert!(error.to_string().contains("24 levels"));
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn source_scan_rejects_directory_links_even_at_the_generated_path() {
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as symlink_dir;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_dir;
+        let project = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        if let Err(err) = symlink_dir(outside.path(), project.path().join("generated")) {
+            if cfg!(windows) && err.raw_os_error() == Some(1314) {
+                return;
+            }
+            panic!("{err}");
+        }
+        let error = source_files(project.path(), Some(Path::new("generated"))).unwrap_err();
+        assert!(error.to_string().contains("source links"), "{error}");
+    }
+
     #[test]
     fn project_reports_are_content_bound_and_exclude_outputs_dependencies_and_hidden_files() {
         let root = tempfile::tempdir().unwrap();

@@ -249,14 +249,7 @@ impl Revision {
     }
     pub fn scan_controlled(directory: &Path, cancelled: &dyn Fn() -> bool) -> Result<Self> {
         let mut files = std::collections::BTreeMap::new();
-        crate::resource_view::collect_tree(
-            directory,
-            Path::new(""),
-            &mut files,
-            true,
-            &mut Vec::new(),
-            cancelled,
-        )?;
+        crate::resource_view::collect_tree(directory, &mut files, true, cancelled)?;
         Self::from_files(&files, cancelled)
     }
 
@@ -335,14 +328,7 @@ impl Revision {
             }
             for (role, path) in paths.directories() {
                 let mut files = std::collections::BTreeMap::new();
-                crate::resource_view::collect_mounted_tree(
-                    path,
-                    Path::new(""),
-                    &mut files,
-                    true,
-                    &mut Vec::new(),
-                    cancelled,
-                )?;
+                crate::resource_view::collect_mounted_tree(path, &mut files, true, cancelled)?;
                 let extra = Self::from_files(&files, cancelled)?;
                 manifest.extend_from_slice(format!("{role}:{};", extra.resources).as_bytes());
                 revision.files += extra.files;

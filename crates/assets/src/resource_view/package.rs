@@ -30,27 +30,13 @@ impl Install {
         let root = view.materialize(theater, &|| false)?;
         if root != view.directory {
             // Exclude other scenarios and synthesized langmd/expandmd99 MIXes.
-            collect_tree(
-                &root,
-                Path::new(""),
-                &mut files,
-                false,
-                &mut Vec::new(),
-                &|| false,
-            )?;
+            collect_tree(&root, &mut files, false, &|| false)?;
         }
         // Rebuild only the terrain that the view compacted. The cached
         // expansion can also contain entries from the game installation.
         let mut authored = BTreeMap::new();
         for dir in view.paths.high.iter().chain(&view.paths.extra) {
-            collect_tree(
-                dir,
-                Path::new(""),
-                &mut authored,
-                false,
-                &mut Vec::new(),
-                &|| false,
-            )?;
+            collect_tree(dir, &mut authored, false, &|| false)?;
         }
         let terrain: Vec<_> = authored
             .iter()

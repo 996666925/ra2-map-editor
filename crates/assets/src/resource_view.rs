@@ -332,14 +332,7 @@ impl ResourceView {
         // of seconds and duplicated every stock archive.
         let mut files = BTreeMap::new();
         for dir in self.paths.high.iter().chain(&self.paths.extra) {
-            collect_mounted_tree(
-                dir,
-                Path::new(""),
-                &mut files,
-                false,
-                &mut Vec::new(),
-                cancelled,
-            )?;
+            collect_mounted_tree(dir, &mut files, false, cancelled)?;
         }
         // Thousands of loose TMP terrain files make AssetManager's normal
         // mod-root enumeration needlessly expensive. Keep loose overrides for
@@ -437,14 +430,7 @@ impl ResourceView {
         }
         let mut low = BTreeMap::new();
         for dir in &self.paths.low {
-            collect_mounted_tree(
-                dir,
-                Path::new(""),
-                &mut low,
-                false,
-                &mut Vec::new(),
-                cancelled,
-            )?;
+            collect_mounted_tree(dir, &mut low, false, cancelled)?;
         }
         let needs_ini_products = self.config.ini.iter().any(|(key, _)| {
             self.config.is_incremental_ini(key)
@@ -728,94 +714,73 @@ fn mounted_resource_file(path: &Path) -> bool {
 /// Preserve install-relative subdirectories while detecting symlink loops.
 pub fn collect_tree(
     root: &Path,
-    relative: &Path,
     files: &mut BTreeMap<String, PathBuf>,
     mix: bool,
-    ancestors: &mut Vec<PathBuf>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
-    collect_tree_with(
-        root,
-        relative,
-        files,
-        mix,
-        ancestors,
-        cancelled,
-        resource_file,
-    )
+    collect_tree_with(root, files, mix, cancelled, resource_file)
 }
 
 /// Include scenario files explicitly mounted by a map resource configuration.
 pub(crate) fn collect_mounted_tree(
     root: &Path,
-    relative: &Path,
     files: &mut BTreeMap<String, PathBuf>,
     mix: bool,
-    ancestors: &mut Vec<PathBuf>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
-    collect_tree_with(
-        root,
-        relative,
-        files,
-        mix,
-        ancestors,
-        cancelled,
-        mounted_resource_file,
-    )
+    collect_tree_with(root, files, mix, cancelled, mounted_resource_file)
 }
 
 fn collect_tree_with(
     root: &Path,
-    relative: &Path,
     files: &mut BTreeMap<String, PathBuf>,
     mix: bool,
-    ancestors: &mut Vec<PathBuf>,
     cancelled: &dyn Fn() -> bool,
     include: fn(&Path) -> bool,
 ) -> Result<()> {
-    ensure!(!cancelled(), "resource load cancelled");
-    let current = root.join(relative);
-    let canonical = current.canonicalize()?;
+    ensure!(!cancelled(), tr!(workspace.loading_canceled));
     ensure!(
-        !ancestors.contains(&canonical),
-        tr!(
-            assets.circular_link_asset_directory_path,
-            path = current.display()
-        )
+        root.metadata()?.is_dir(),
+        std::io::Error::from(std::io::ErrorKind::NotADirectory)
     );
-    ancestors.push(canonical);
-    let mut entries = fs::read_dir(&current)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|entry| entry.file_name());
-    let mut seen = std::collections::HashSet::new();
-    for entry in entries {
-        let path = entry.path();
-        let next = relative.join(entry.file_name());
-        let name = next
+    let walk = walkdir::WalkDir::new(root)
+        .follow_links(true)
+        .sort_by_file_name()
+        .min_depth(1);
+    // Keep sibling names only for active directories. Different mounts may
+    // legitimately supply the same name, with the first mount taking priority.
+    let mut siblings = vec![std::collections::HashSet::new()];
+    for entry in walk {
+        ensure!(!cancelled(), tr!(workspace.loading_canceled));
+        let entry = match entry {
+            Err(error) if error.loop_ancestor().is_some() => {
+                anyhow::bail!(tr!(
+                    assets.circular_link_asset_directory_path,
+                    path = error.path().unwrap_or(root).display()
+                ));
+            }
+            entry => entry?,
+        };
+        let name = entry
+            .path()
+            .strip_prefix(root)?
             .to_string_lossy()
-            .replace(char::from(92), "/")
+            .replace('\\', "/")
             .to_ascii_lowercase();
+        siblings.truncate(entry.depth());
         ensure!(
-            seen.insert(name.clone()),
+            siblings[entry.depth() - 1].insert(name.clone()),
             tr!(assets.asset_filenames_differ_case_name, name = name)
         );
-        let kind = entry.file_type()?;
-        let (directory, file) = if kind.is_symlink() {
-            let metadata = fs::metadata(&path)?;
-            (metadata.is_dir(), metadata.is_file())
-        } else {
-            (kind.is_dir(), kind.is_file())
-        };
-        if directory {
-            collect_tree_with(root, &next, files, mix, ancestors, cancelled, include)?;
-        } else if file && include(&path) {
+        if entry.file_type().is_dir() {
+            siblings.push(std::collections::HashSet::new());
+        } else if entry.file_type().is_file() && include(entry.path()) {
             if !mix && name.ends_with(".mix") && name != "ares.mix" {
                 continue;
             }
-            files.entry(name).or_insert(path);
+            files.entry(name).or_insert_with(|| entry.into_path());
         }
     }
-    ancestors.pop();
     Ok(())
 }
 fn stage_named(source: &Path, target: &Path) -> Result<()> {

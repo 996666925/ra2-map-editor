@@ -25,6 +25,80 @@ fn game() -> crate::test_support::Fixture {
 }
 
 #[test]
+fn tree_scan_preserves_mount_priority_relative_paths_and_mix_policy() {
+    let high = tempfile::tempdir().unwrap();
+    let low = tempfile::tempdir().unwrap();
+    for root in [high.path(), low.path()] {
+        for name in [
+            "Ares.MIX",
+            "Art/Unit.SHP",
+            "Art/ares.mix",
+            "Other/Unit.SHP",
+            "Test.yrm",
+        ] {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, []).unwrap();
+        }
+    }
+    let mut files = BTreeMap::new();
+    collect_tree(high.path(), &mut files, false, &|| false).unwrap();
+    assert_eq!(
+        files.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["ares.mix", "art/unit.shp", "other/unit.shp"]
+    );
+    collect_mounted_tree(low.path(), &mut files, true, &|| false).unwrap();
+    assert_eq!(files["art/unit.shp"], high.path().join("Art/Unit.SHP"));
+    assert_eq!(files["art/ares.mix"], low.path().join("Art/ares.mix"));
+    assert_eq!(files["test.yrm"], low.path().join("Test.yrm"));
+}
+
+#[test]
+fn tree_scan_can_cancel_between_files_in_one_directory() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["b.shp", "a.shp"] {
+        fs::write(root.path().join(name), []).unwrap();
+    }
+    let checks = std::cell::Cell::new(0);
+    let mut files = BTreeMap::new();
+    let error = collect_tree(root.path(), &mut files, true, &|| {
+        checks.set(checks.get() + 1);
+        checks.get() == 3
+    })
+    .unwrap_err();
+    assert_eq!(error.to_string(), tr!(workspace.loading_canceled));
+    assert_eq!(files.len(), 1);
+    assert!(files.contains_key("a.shp"));
+}
+
+#[cfg(any(windows, unix))]
+#[test]
+fn tree_scan_follows_sibling_aliases_but_rejects_ancestor_loops() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink as symlink_dir;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_dir;
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("art");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("gi.shp"), []).unwrap();
+    if let Err(err) = symlink_dir(&target, root.path().join("alias")) {
+        if cfg!(windows) && err.raw_os_error() == Some(1314) {
+            return;
+        }
+        panic!("{err}");
+    }
+    let mut files = BTreeMap::new();
+    collect_tree(root.path(), &mut files, true, &|| false).unwrap();
+    assert_eq!(files["alias/gi.shp"], root.path().join("alias/gi.shp"));
+    assert_eq!(files["art/gi.shp"], target.join("gi.shp"));
+    symlink_dir(root.path(), target.join("loop")).unwrap();
+    let _english = ra2_map_i18n::enter(ra2_map_i18n::Language::English);
+    let error = collect_tree(root.path(), &mut files, true, &|| false).unwrap_err();
+    assert!(error.to_string().contains("Circular link"), "{error}");
+}
+
+#[test]
 fn mix_overlay_preserves_existing_tmp_asset_and_discards_cancelled_output() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

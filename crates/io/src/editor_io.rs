@@ -1175,14 +1175,7 @@ fn collect_session_assets(
     files: &mut std::collections::BTreeMap<String, PathBuf>,
 ) -> Result<()> {
     let mut collected = std::collections::BTreeMap::new();
-    ra2_map_assets::resource_view::collect_tree(
-        directory,
-        Path::new(""),
-        &mut collected,
-        true,
-        &mut Vec::new(),
-        &|| false,
-    )?;
+    ra2_map_assets::resource_view::collect_tree(directory, &mut collected, true, &|| false)?;
     files.extend(collected);
     Ok(())
 }

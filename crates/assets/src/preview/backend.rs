@@ -461,7 +461,82 @@ struct CatalogBuilder<'a> {
     scanned: usize,
     truncated: bool,
 }
-impl CatalogBuilder<'_> {
+impl<'a> CatalogBuilder<'a> {
+    fn new(manager: &'a AssetManager, limits: PreviewLimits) -> Self {
+        Self {
+            manager,
+            archives: manager
+                .registered_archives()
+                .map(|(name, mix)| (Arc::from(name), mix))
+                .collect(),
+            loose: BTreeSet::new(),
+            hints: BTreeMap::new(),
+            disk_mixes: Vec::new(),
+            entries: BTreeMap::new(),
+            limits,
+            scanned: 0,
+            truncated: false,
+        }
+    }
+
+    fn scan_root(
+        &mut self,
+        root: &Path,
+        notes: &mut Vec<ra2_map_i18n::Message>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        check(cancelled)?;
+        // A file in the 16th nested directory is at entry depth 17.
+        // Keep all levels open to avoid buffering unscanned siblings.
+        let mut walk = walkdir::WalkDir::new(root)
+            .min_depth(1)
+            .max_depth(17)
+            .max_open(18)
+            .into_iter();
+        while let Some(entry) = walk.next() {
+            check(cancelled)?;
+            if !self.step() {
+                break;
+            }
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    if let Some(path) = error.path() {
+                        notes.push(deferred!(
+                            preview.cannot_list_path_error,
+                            path = path.display(),
+                            error = error
+                        ));
+                    }
+                    continue;
+                }
+            };
+            let directory = entry.path().parent().unwrap_or(root);
+            let loose_root =
+                self.manager.mod_dir() == Some(directory) || directory == self.manager.ra2_dir();
+            let kind = entry.file_type();
+            if kind.is_dir() && loose_root {
+                walk.skip_current_dir();
+            } else if kind.is_file() || kind.is_symlink() {
+                // Only the two nonrecursive roots supply loose files.
+                // Configured source trees also contain hints for generated MIXes.
+                let name = entry
+                    .path()
+                    .strip_prefix(root)?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if loose_root && name.to_ascii_lowercase().ends_with(".mix") {
+                    self.disk_mixes.push(entry.into_path());
+                }
+                if loose_root && AssetKind::from_name(&name).is_some() {
+                    self.loose.insert(name.to_ascii_lowercase());
+                }
+                self.add(&name);
+            }
+        }
+        Ok(())
+    }
+
     fn step(&mut self) -> bool {
         if self.scanned >= self.limits.max_scan_entries {
             self.truncated = true;
@@ -528,20 +603,7 @@ fn build_catalog(
     limits: PreviewLimits,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(PreviewCatalog, ArchiveMap)> {
-    let mut builder = CatalogBuilder {
-        manager,
-        archives: manager
-            .registered_archives()
-            .map(|(name, mix)| (Arc::from(name), mix))
-            .collect(),
-        loose: BTreeSet::new(),
-        hints: BTreeMap::new(),
-        disk_mixes: Vec::new(),
-        entries: BTreeMap::new(),
-        limits,
-        scanned: 0,
-        truncated: false,
-    };
+    let mut builder = CatalogBuilder::new(manager, limits);
     let mut notes = vec![deferred!(preview.catalog_lists_known_names_resolved_enter)];
     // Nonrecursive, like the engine's loose-file catalog. Materialized overlays
     // expose loadable relative names; original configured trees also recover
@@ -564,52 +626,7 @@ fn build_catalog(
         if !seen_roots.insert(root.clone()) {
             continue;
         }
-        let mut pending = vec![(root, String::new(), 0)];
-        while let Some((directory, prefix, depth)) = pending.pop() {
-            check(cancelled)?;
-            let loose_root =
-                manager.mod_dir() == Some(directory.as_path()) || directory == manager.ra2_dir();
-            let entries = match std::fs::read_dir(&directory) {
-                Ok(entries) => entries,
-                Err(error) => {
-                    notes.push(deferred!(
-                        preview.cannot_list_path_error,
-                        path = directory.display(),
-                        error = error
-                    ));
-                    continue;
-                }
-            };
-            for entry in entries {
-                check(cancelled)?;
-                if !builder.step() {
-                    break;
-                }
-                let Ok(entry) = entry else {
-                    continue;
-                };
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
-                let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
-                if kind.is_dir() && depth < 16 && !loose_root {
-                    pending.push((entry.path(), format!("{name}/"), depth + 1));
-                } else if kind.is_file() || kind.is_symlink() {
-                    // Only these two nonrecursive roots supply loose files.
-                    // Configured source trees also contain hints for generated MIXes.
-                    if loose_root && name.to_ascii_lowercase().ends_with(".mix") {
-                        builder.disk_mixes.push(entry.path());
-                    }
-                    if loose_root && AssetKind::from_name(&name).is_some() {
-                        builder.loose.insert(name.to_ascii_lowercase());
-                    }
-                    builder.add(&name);
-                }
-            }
-            if builder.scanned >= limits.max_scan_entries {
-                break;
-            }
-        }
+        builder.scan_root(&root, &mut notes, cancelled)?;
     }
     let def = definition(source)?;
     for (_, def) in THEATER_DEFS {
@@ -835,4 +852,44 @@ fn build_catalog(
         },
         archives,
     ))
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn configured_tree_limits_depth_and_charges_directories_to_the_scan_budget() {
+        let root = tempfile::tempdir().unwrap();
+        let prefix = "a/".repeat(16);
+        let last = root.path().join(&prefix);
+        fs::create_dir_all(last.join("extra")).unwrap();
+        fs::write(last.join("unit.shp"), []).unwrap();
+        fs::write(last.join("extra/deeper.shp"), []).unwrap();
+        let manager = AssetManager::from_archives_only(Vec::new());
+        let mut builder = CatalogBuilder::new(&manager, PreviewLimits::default());
+        let mut notes = Vec::new();
+        builder
+            .scan_root(root.path(), &mut notes, &|| false)
+            .unwrap();
+        assert!(notes.is_empty());
+        assert_eq!(builder.scanned, 18);
+        assert_eq!(
+            builder.hints.into_values().collect::<Vec<_>>(),
+            [format!("{prefix}unit.shp")]
+        );
+
+        let limits = PreviewLimits {
+            max_scan_entries: 16,
+            ..Default::default()
+        };
+        let mut limited = CatalogBuilder::new(&manager, limits);
+        limited
+            .scan_root(root.path(), &mut notes, &|| false)
+            .unwrap();
+        assert!(limited.truncated);
+        assert_eq!(limited.scanned, 16);
+        assert!(limited.hints.is_empty());
+    }
 }

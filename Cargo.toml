@@ -43,6 +43,7 @@ serde_json = "1"
 vera20k-core = { git = "https://github.com/YuriPlanet/vera20k", rev = "642df74e03f1805f3ec9b63ce50bf37c0652a8c6", default-features = false }
 vera20k-render = { git = "https://github.com/YuriPlanet/vera20k", rev = "642df74e03f1805f3ec9b63ce50bf37c0652a8c6" }
 vera20k-wasm-ext = { git = "https://github.com/YuriPlanet/vera20k", rev = "642df74e03f1805f3ec9b63ce50bf37c0652a8c6" }
+walkdir = "2.5.0"
 wgpu = "=31.0.1"
 
 [package]

@@ -239,14 +239,7 @@ fn cache_directory(view: &ResourceView) -> PathBuf {
 }
 fn manifest(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<Entry>> {
     let mut files = BTreeMap::new();
-    collect_mounted_tree(
-        root,
-        Path::new(""),
-        &mut files,
-        true,
-        &mut Vec::new(),
-        cancelled,
-    )?;
+    collect_mounted_tree(root, &mut files, true, cancelled)?;
     files
         .into_iter()
         .map(|(name, path)| {
@@ -265,14 +258,7 @@ fn valid(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<bool> {
     let check = || -> Result<bool> {
         let records: Vec<Entry> = serde_json::from_slice(&fs::read(root.join(".complete"))?)?;
         let mut files = BTreeMap::new();
-        collect_mounted_tree(
-            root,
-            Path::new(""),
-            &mut files,
-            true,
-            &mut Vec::new(),
-            cancelled,
-        )?;
+        collect_mounted_tree(root, &mut files, true, cancelled)?;
         if files.len() != records.len() {
             return Ok(false);
         }
