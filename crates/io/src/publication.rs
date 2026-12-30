@@ -131,7 +131,10 @@ pub fn scene_png_bytes(
 
 /// Generate the complete engine terrain preview used by the navigator.
 pub fn render_preview(scene: &MapScene) -> Result<image::RgbaImage> {
-    let radar = ra2_map_scene::radar::terrain(scene)?;
+    radar_image(&ra2_map_scene::radar::terrain(scene)?)
+}
+
+fn radar_image(radar: &ra2_map_scene::radar::RadarImage) -> Result<image::RgbaImage> {
     let size = radar.image.resolution();
     let rgba = radar
         .image
@@ -144,12 +147,14 @@ pub fn render_preview(scene: &MapScene) -> Result<image::RgbaImage> {
 }
 
 pub fn embed_scene_preview(scene: &MapScene) -> Result<Vec<u8>> {
-    let preview = render_preview(scene)?;
-    ra2_map_document::preview::embed(
+    let radar = ra2_map_scene::radar::terrain(scene)?;
+    let preview = radar_image(&radar)?;
+    ra2_map_document::preview::embed_rendered(
         scene.source.bytes(),
         preview.width(),
         preview.height(),
         preview.as_raw(),
+        radar.start_header.as_ref(),
     )
 }
 

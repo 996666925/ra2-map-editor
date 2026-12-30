@@ -1198,6 +1198,40 @@ fn retail_map_assets_playtest_uses_the_loaded_profile() {
     );
 }
 #[test]
+fn preview_includes_the_last_waypoint_when_publication_terminates_its_line() {
+    use ra2_map_document::{new_map::NewMapOptions, preview};
+    use vera20k_core::map::scenario_menu::preview_source_bounds_from_verified_source;
+
+    let resources = ra2_map_assets::test_support::Fixture::with_startup_archives();
+    let mut bytes = b"[Header]\r\nNumberStartingPoints=1\r\nWaypoint1=1,2\r\n".to_vec();
+    let map = NewMapOptions {
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    bytes.extend_from_slice(map.strip_suffix(b"\r\n").unwrap());
+    assert_eq!(validate(&bytes).unwrap().waypoints.len(), 1);
+    for saved in [
+        crate::publication::Publisher::default()
+            .map_bytes(bytes.clone(), &resources.0)
+            .unwrap(),
+        preview::embed(&bytes, 1, 1, &[0; 4]).unwrap(),
+        preview::save_without_render(&bytes).unwrap(),
+    ] {
+        let reopened = validate(&saved).unwrap();
+        let frame = preview_source_bounds_from_verified_source(&reopened.ini).unwrap();
+        assert_eq!(reopened.waypoints.len(), 2);
+        assert_eq!(frame.start_points.len(), reopened.waypoints.len());
+        let last = reopened.waypoints[&1];
+        let (x, y) = (i32::from(last.rx), i32::from(last.ry));
+        let point = frame.start_points[1];
+        assert_eq!((point.x, point.y), ((x - y + 512) / 2, (x + y + 1) / 2));
+    }
+}
+
+#[test]
 fn save_worker_preserves_named_maps_with_and_without_preview_resources() {
     use ra2_map_document::{
         document::{Baseline, MapDocument},
@@ -1216,6 +1250,7 @@ fn save_worker_preserves_named_maps_with_and_without_preview_resources() {
     let map = validate(&bytes).unwrap();
     let mut doc = MapDocument::new(Baseline::parse(bytes.into(), &map).unwrap());
     doc.waypoint(7, [20, 20]).unwrap();
+    doc.waypoint(0, [19, 20]).unwrap();
     doc.commit("edit without renaming");
     let snapshot = doc.snapshot().bytes().unwrap();
     let io = EditorIo::new(egui::Context::default(), root.clone()).unwrap();
@@ -1248,6 +1283,38 @@ fn save_worker_preserves_named_maps_with_and_without_preview_resources() {
         assert_eq!(map.basic.name.as_deref(), Some("Named battlefield"));
         assert!(map.waypoints.contains_key(&7));
         assert_eq!(map.preview.decoded.is_some(), index == 1);
+        if let Some(preview) = &map.preview.decoded {
+            let frame =
+                vera20k_core::map::scenario_menu::preview_source_bounds_from_verified_source(
+                    &map.ini,
+                )
+                .unwrap();
+            assert_eq!(
+                (frame.width * 2, frame.height),
+                (preview.width, preview.height)
+            );
+            assert_eq!(
+                frame.start_points.len(),
+                2,
+                "slot 7 must not become player 3"
+            );
+            let first = frame.start_points[0];
+            assert_eq!((first.x, first.y), (255, 20));
+            let col = 2 * (first.x - frame.origin_x) as u32;
+            let row = (first.y - frame.origin_y) as u32;
+            let pixel = ((row * preview.width + col) * 4) as usize;
+            assert_eq!(&preview.rgba[pixel..pixel + 4], &[240, 0, 0, 255]);
+            assert_eq!(
+                ra2_map_document::preview::embed(
+                    &snapshot,
+                    preview.width,
+                    preview.height,
+                    &preview.rgba
+                )
+                .unwrap(),
+                bytes
+            );
+        }
     }
     // Publishing must not add derived data to the editable/recovery state.
     assert_eq!(doc.snapshot().bytes().unwrap(), snapshot);

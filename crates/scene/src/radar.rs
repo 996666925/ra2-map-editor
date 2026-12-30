@@ -8,6 +8,7 @@ use ra2_map_i18n::tr;
 pub struct RadarImage {
     pub image: ColorImage,
     pub bounds: Rect,
+    pub start_header: Option<vera20k_core::map::preview::PreviewSourceBounds>,
 }
 
 pub fn shares_terrain(previous: &MapScene, next: &MapScene) -> bool {
@@ -35,7 +36,7 @@ pub fn render(scene: &MapScene, doc: Option<&MapDocument>) -> Result<RadarImage>
         Some(doc) => doc.snapshot().bytes()?,
         None => scene.source.bytes().to_vec(),
     };
-    let map = vera20k_core::map::map_file::load_from_bytes(bytes)?;
+    let map = ra2_map_document::preview::load_for_preview(bytes)?;
     let resolved = scene
         .resolved
         .as_deref()
@@ -94,32 +95,29 @@ pub fn render(scene: &MapScene, doc: Option<&MapDocument>) -> Result<RadarImage>
     for cell in &mut cells {
         (cell.left, cell.right) = ra2_map_assets::radar::Palette::quantize((cell.left, cell.right));
     }
-    let starts: Vec<_> = map
-        .waypoints
-        .values()
-        .filter(|w| w.index < u32::from(preview::MARKER_WAYPOINT_COUNT) && (w.rx, w.ry) != (0, 0))
-        .map(|w| (w.index as u8, w.rx, w.ry))
-        .collect();
-    let waypoints = preview::marker_waypoints(&starts);
-    let mut rendered = preview::render_preview(&cells, &waypoints)
+    let starts = ra2_map_document::preview::start_cells(&map);
+    // The navigator, embedded red squares and numbered Header markers use
+    // exactly the same surface origin, including cropped or partial maps.
+    let frame = ra2_map_document::preview::projected_bounds(
+        cells.iter().map(|c| (c.x, c.y)),
+        starts.as_deref().unwrap_or_default(),
+    )
+    .with_context(|| tr!(map.no_terrain_available_map_navigation_preview))?;
+    let markers = &starts.as_deref().unwrap_or_default()[..frame.start_points.len()];
+    let mut rendered = preview::render_preview(&cells, markers)
         .with_context(|| tr!(map.no_terrain_available_map_navigation_preview))?;
-    // Convert the engine's surface origin to the editor's flat canvas frame.
-    // Each pair spans 60 world pixels and each row 30. Keep the same integer
-    // projection as GenerateTerrainPreview so clicks and annotations stay aligned.
-    let min_x = cells
-        .iter()
-        .map(|c| (i32::from(c.x) - i32::from(c.y) + 512) / 2 * 60 - 15360)
-        .min()
-        .unwrap();
-    let min_y = cells
-        .iter()
-        .map(|c| (i32::from(c.x) + i32::from(c.y) + 1) / 2 * 30 + 15)
-        .min()
-        .unwrap();
+    debug_assert_eq!(
+        (frame.width * 2, frame.height),
+        (rendered.width, rendered.height)
+    );
     let bounds = Rect::from_min_size(
-        egui::pos2(min_x as f32, min_y as f32),
+        egui::pos2(
+            (frame.origin_x * 60 - 15360) as f32,
+            (frame.origin_y * 30 + 15) as f32,
+        ),
         egui::vec2(rendered.width as f32 * 30., rendered.height as f32 * 30.),
     );
+    let start_header = starts.map(|_| frame);
     // PreviewPack stores RGB, including black for unpainted pixels. Give the
     // navigator the same opaque background as the image decoded from the pack.
     for pixel in rendered.rgba.as_chunks_mut::<4>().0 {
@@ -127,6 +125,7 @@ pub fn render(scene: &MapScene, doc: Option<&MapDocument>) -> Result<RadarImage>
     }
     let size = [rendered.width as usize, rendered.height as usize];
     Ok(RadarImage {
+        start_header,
         image: ColorImage::from_rgba_unmultiplied(size, &rendered.rgba),
         bounds,
     })

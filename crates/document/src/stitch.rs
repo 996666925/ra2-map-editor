@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 #[path = "stitch_storage.rs"]
 mod storage;
+pub(crate) use storage::upgrade_preview_layout;
 
 /// The exact bytes read when a file was imported, independent of later edits
 /// to either the source file or the layer's name and position.

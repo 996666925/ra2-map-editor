@@ -46,6 +46,10 @@ pub(super) fn without_layout(raw: &RawIni) -> Vec<u8> {
 // Publication regenerates previews and may add empty lines. Everything authored
 // in the actual composite remains part of this consistency check.
 fn checksum(raw: &RawIni) -> u64 {
+    layout_checksum(raw, true)
+}
+
+fn layout_checksum(raw: &RawIni, skip_start_header: bool) -> u64 {
     let mut hash = FnvHasher::default();
     for line in &raw.lines {
         if matches!(
@@ -55,6 +59,13 @@ fn checksum(raw: &RawIni) -> u64 {
             continue;
         }
         let bytes = raw.bytes[line.bytes.clone()].trim_ascii_end();
+        if skip_start_header
+            && line.section == "Header"
+            && (bytes.trim_ascii_start().starts_with(b"[Header]")
+                || line.key.as_deref().is_some_and(crate::preview::derived_key))
+        {
+            continue;
+        }
         if bytes.is_empty() {
             continue;
         }
@@ -62,6 +73,96 @@ fn checksum(raw: &RawIni) -> u64 {
         hash.write(b"\n");
     }
     hash.finish()
+}
+
+/// Old v1 packs included the original Header. Migrate only a pack that
+/// matches the unmodified composite, before publication changes that Header.
+pub(crate) fn upgrade_preview_layout(
+    raw: &RawIni,
+    packs: &mut std::collections::BTreeMap<String, Vec<u8>>,
+) -> Result<()> {
+    if raw.entries(SECTION).next().is_none() {
+        return Ok(());
+    }
+    let Ok(packed) = raw.packed(SECTION) else {
+        return Ok(());
+    };
+    // Compare the exact prefix emitted by persist. Leave unknown formats,
+    // stale packs and current packs byte-for-byte intact. Avoid materializing
+    // the potentially large baseline and all clipboards just to change a u64.
+    let prefix = |sum: u64| format!("{{\"version\":1,\"checksum\":{sum},");
+    let old = prefix(layout_checksum(raw, false));
+    let mut decoder = ZlibDecoder::new(packed.as_slice());
+    let mut buf = vec![0; old.len()];
+    if decoder.read_exact(&mut buf).is_err() || buf != old.as_bytes() {
+        return Ok(());
+    }
+    let new = prefix(checksum(raw));
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(new.as_bytes())?;
+    let limit = (MAX_LAYOUT_BYTES - new.len()) as u64;
+    let copied = std::io::copy(&mut decoder.take(limit + 1), &mut encoder)?;
+    ensure!(
+        copied <= limit,
+        tr!(map.independent_map_layer_data_exceeds_size)
+    );
+    packs.insert(SECTION.into(), pack_lines(&encoder.finish()?, &raw.newline));
+    Ok(())
+}
+
+#[test]
+fn layout_ignores_published_starts_but_checks_coop_settings_and_waypoints() {
+    let raw = |bytes: &[u8]| RawIni::parse(bytes.into()).unwrap();
+    let original = raw(b"[Waypoints]\n0=2002\n");
+    let published = raw(b"[Waypoints]\n0=2002\n[Header]\nWidth=80\nWaypoint1=256,2\n");
+    let changed = raw(b"[Waypoints]\n0=3002\n[Header]\nWidth=80\nWaypoint1=256,2\n");
+    let coop = raw(b"[Waypoints]\n0=2002\n[Header]\nNumCoopHumanStartSpots=2\n");
+    assert_eq!(checksum(&original), checksum(&published));
+    assert_ne!(checksum(&published), checksum(&changed));
+    assert_ne!(checksum(&published), checksum(&coop));
+}
+
+#[test]
+fn publishing_legacy_layout_preserves_only_current_layers() {
+    let reopen = |bytes: Vec<u8>| {
+        let (source, _) =
+            crate::source::SourceMap::parse("test.yrm".into(), "test".into(), bytes).unwrap();
+        MapDocument::new(source.edit_base.unwrap())
+    };
+    let mut bytes = crate::new_map::NewMapOptions {
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    bytes.extend_from_slice(b"[Header]\r\nWaypoint1=1,2\r\n");
+    let base = reopen(bytes);
+    let workspace = Workspace::new(&base, "base".into()).unwrap();
+    let composed = workspace.compose(&Default::default()).unwrap();
+    let raw = RawIni::parse(composed.bytes.into()).unwrap();
+    assert_ne!(layout_checksum(&raw, false), checksum(&raw));
+    let packed = raw.packed(SECTION).unwrap();
+    let mut layout: Layout = serde_json::from_reader(ZlibDecoder::new(packed.as_slice())).unwrap();
+    layout.checksum = layout_checksum(&raw, false);
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    serde_json::to_writer(&mut encoder, &layout).unwrap();
+    let mut legacy = without_layout(&raw);
+    legacy.extend_from_slice(b"\r\n[YRMapEditorLayersPack]\r\n");
+    legacy.extend_from_slice(&pack_lines(&encoder.finish().unwrap(), b"\r\n"));
+    assert!(
+        Workspace::restore(&reopen(legacy.clone()))
+            .unwrap()
+            .is_some()
+    );
+    for expected in [true, false] {
+        let published = crate::preview::embed(&legacy, 1, 1, &[0; 4]).unwrap();
+        assert_eq!(
+            Workspace::restore(&reopen(published)).unwrap().is_some(),
+            expected
+        );
+        legacy.extend_from_slice(b"[LightingExtra]\r\nAmbient=1\r\n");
+    }
 }
 
 #[test]
@@ -141,7 +242,8 @@ impl Workspace {
             layout.version == 1,
             tr!(map.unsupported_multi_map_layout_version)
         );
-        if layout.checksum != checksum(&raw) {
+        // Older layouts included Header markers in their checksum.
+        if layout.checksum != checksum(&raw) && layout.checksum != layout_checksum(&raw, false) {
             return Ok(None);
         }
         ensure!(

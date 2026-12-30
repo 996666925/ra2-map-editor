@@ -83,7 +83,7 @@ impl PreparedSave {
             let scene = publisher.scene_with_resources(bytes, directory, resources.clone())?;
             crate::publication::embed_scene_preview(&scene)?
         } else {
-            ra2_map_document::digest::embed(&bytes)?
+            ra2_map_document::preview::save_without_render(&bytes)?
         };
         validate(&bytes)?;
         Ok(Self {
