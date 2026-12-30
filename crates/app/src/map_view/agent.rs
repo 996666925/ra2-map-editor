@@ -1322,6 +1322,42 @@ mod tests {
         }
     }
     #[test]
+    fn random_draft_seed_retry_returns_the_original_result() {
+        use ra2_map_mcp::session::RpcClient as _;
+
+        let (mut view, root) = super::super::test_support::view();
+        let discovery = tempfile::tempdir().unwrap();
+        let mut agent = AgentUi {
+            enabled: true,
+            server: Some(Server::start(discovery.path(), || {}).unwrap()),
+            ..Default::default()
+        };
+        let mut rpc = Rpc {
+            agent: &mut agent,
+            view: &mut view,
+        };
+        let draft = rpc.call("editor_random_state", json!({}));
+        let request = json!({
+            "context_id": draft["draft_context_id"],
+            "request_id": "refresh-seed",
+            "operations": [{"op": "fresh_seed"}]
+        });
+        let first = rpc.call("editor_random_edit", request.clone());
+        assert_eq!(first["applied"], true, "{first}");
+        assert_ne!(
+            first["context"]["options"]["seed"],
+            draft["options"]["seed"]
+        );
+        assert_eq!(rpc.call("editor_random_edit", request), first);
+        assert_eq!(
+            first["context"]["options"]["seed"],
+            view.workbench.random_options.terrain.seed
+        );
+        drop(view);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn public_terrain_discovery_delivers_sketch_and_atlas_png_through_transport_and_ui_worker() {
         let fixture = ra2_map_assets::test_support::Fixture::with_startup_archives();
         let mut install = fixture.install();

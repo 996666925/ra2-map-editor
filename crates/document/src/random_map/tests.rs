@@ -3,6 +3,17 @@ use crate::{document::MapDocument, source::SourceMap};
 use vera20k_core::map::{map_file, overlay::OverlayEntry};
 
 #[test]
+fn refreshed_seed_stays_in_range_and_differs_from_the_previous_seed() {
+    let mut options = RandomMapOptions::default();
+    for previous in [0, 1, 32768, 65535] {
+        options.terrain.seed = previous;
+        options.refresh_seed();
+        assert_ne!(options.terrain.seed, previous);
+        assert!((0..=65535).contains(&options.terrain.seed));
+    }
+}
+
+#[test]
 fn random_map_lighting_defaults_to_blank_and_roundtrips_selected_time() {
     use vera20k_core::rules::ini_parser::IniFile;
 
