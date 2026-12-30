@@ -98,6 +98,22 @@ fn parallel_edges_and_permutations_do_not_change_layout() {
     assert_eq!(expected, layout(&m, &view));
 }
 #[test]
+fn cycles_follow_canonical_node_order_and_ignore_off_page_edges() {
+    let nodes = [90, 41, 7, 18];
+    let edges = [
+        (18, 7),
+        (7, 90),
+        (90, 7),
+        (90, 41),
+        (18, 41),
+        (41, 99),
+        (99, 18),
+    ];
+    let expected = BTreeMap::from([(18, (0, 0)), (90, (1, 0)), (7, (1, 1)), (41, (2, 0))]);
+    assert_eq!(auto_layout::layout(&nodes, &edges), expected);
+}
+
+#[test]
 fn every_three_node_digraph_preserves_scc_rank_and_nonoverlap() {
     // Exhaustive small oracle including loops, not an unbounded production closure.
     for mask in 0..512 {

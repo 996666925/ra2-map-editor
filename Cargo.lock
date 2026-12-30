@@ -4742,6 +4742,7 @@ dependencies = [
  "image",
  "log",
  "notify",
+ "petgraph",
  "ra2-map-assets",
  "ra2-map-document",
  "ra2-map-editing",

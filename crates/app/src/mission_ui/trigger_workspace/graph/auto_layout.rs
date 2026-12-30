@@ -3,7 +3,8 @@
 //! Iterative Kosaraju, longest-path DAG ranks, four bounded barycentric sweeps,
 //! and shelf packing of weak components. O((V + E) log(V + E)) time and O(V + E)
 //! space, with no recursive DFS, transitive closure, or dummy nodes on long edges.
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use petgraph::{algo::kosaraju_scc, graph::DiGraph};
+use std::collections::{BTreeMap, VecDeque};
 
 /// `nodes` is in canonical key order. Edge order and multiplicity do not matter.
 /// Cells are unique; the caller supplies fixed card dimensions smaller than pitch.
@@ -12,97 +13,44 @@ pub(super) fn layout(nodes: &[usize], edges: &[(usize, usize)]) -> BTreeMap<usiz
     if n == 0 {
         return BTreeMap::new();
     }
-    let dense: BTreeMap<_, _> = nodes.iter().enumerate().map(|(i, &id)| (id, i)).collect();
-    let mut out = vec![Vec::new(); n];
-    let mut incoming = vec![Vec::new(); n];
+    let mut graph = DiGraph::<(), ()>::with_capacity(n, edges.len());
+    let dense: BTreeMap<_, _> = nodes.iter().map(|&id| (id, graph.add_node(()))).collect();
     for &(from, to) in edges {
         if let (Some(&a), Some(&b)) = (dense.get(&from), dense.get(&to)) {
-            out[a].push(b);
+            graph.add_edge(a, b, ());
         }
     }
-    for (a, neighbors) in out.iter_mut().enumerate() {
-        neighbors.sort_unstable();
-        neighbors.dedup();
-        for &b in neighbors.iter() {
-            incoming[b].push(a);
-        }
-    }
-    // Iterative postorder; stack depth does not consume the Rust call stack.
-    let mut seen = vec![false; n];
-    let mut finish = Vec::with_capacity(n);
-    for root in 0..n {
-        if seen[root] {
-            continue;
-        }
-        seen[root] = true;
-        let mut stack = vec![(root, 0)];
-        while let Some((node, next)) = stack.last_mut() {
-            if *next < out[*node].len() {
-                let child = out[*node][*next];
-                *next += 1;
-                if !seen[child] {
-                    seen[child] = true;
-                    stack.push((child, 0));
-                }
-            } else {
-                finish.push(*node);
-                stack.pop();
-            }
-        }
-    }
+
+    // Kosaraju returns components in reverse topological order. Number them
+    // source-first so one forward pass computes the longest path to each group.
     let mut component = vec![usize::MAX; n];
-    let mut members = Vec::<Vec<usize>>::new();
-    for &root in finish.iter().rev() {
-        if component[root] != usize::MAX {
-            continue;
-        }
-        let id = members.len();
-        let mut group = Vec::new();
-        let mut stack = vec![root];
-        component[root] = id;
-        while let Some(node) = stack.pop() {
-            group.push(node);
-            for &next in &incoming[node] {
-                if component[next] == usize::MAX {
-                    component[next] = id;
-                    stack.push(next);
-                }
-            }
-        }
+    let mut members = Vec::new();
+    for group in kosaraju_scc(&graph).into_iter().rev() {
+        let mut group: Vec<_> = group.into_iter().map(|node| node.index()).collect();
+        // Graph indices follow canonical node order, independent of edge order.
         group.sort_unstable();
+        for &node in &group {
+            component[node] = members.len();
+        }
         members.push(group);
     }
     let count = members.len();
     let mut dag = vec![Vec::new(); count];
     let mut reverse = vec![Vec::new(); count];
-    for (a, neighbors) in out.iter().enumerate() {
-        for &b in neighbors {
-            if component[a] != component[b] {
-                dag[component[a]].push(component[b]);
-            }
+    for edge in graph.raw_edges() {
+        let a = component[edge.source().index()];
+        let b = component[edge.target().index()];
+        if a != b {
+            dag[a].push(b);
         }
     }
-    let mut indegree = vec![0; count];
+    let mut rank = vec![0; count];
     for (a, neighbors) in dag.iter_mut().enumerate() {
         neighbors.sort_unstable();
         neighbors.dedup();
         for &b in neighbors.iter() {
             reverse[b].push(a);
-            indegree[b] += 1;
-        }
-    }
-    let mut ready: BTreeSet<_> = (0..count)
-        .filter(|&i| indegree[i] == 0)
-        .map(|i| (members[i][0], i))
-        .collect();
-    let mut rank = vec![0; count];
-    while let Some((_, a)) = ready.pop_first() {
-        for &b in &dag[a] {
             rank[b] = rank[b].max(rank[a] + 1);
-            indegree[b] -= 1;
-            if indegree[b] == 0 {
-                ready.insert((members[b][0], b));
-            }
         }
     }
     let mut assigned = vec![false; count];
