@@ -266,11 +266,25 @@ fn enum_variants<T: JsonSchema>() -> Vec<(String, Value)> {
     out
 }
 
+pub(crate) fn sketch_apply_schema() -> Value {
+    let mut schema = contracts::schema::<contracts::SketchApply>();
+    // The dispatcher supplies the request ID after validating the public call.
+    schema["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("request_id");
+    schema["required"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|key| key != "request_id");
+    schema
+}
+
 fn topic_variants(topic: &str) -> Vec<(String, Value)> {
     match topic {
         "terrain" => {
             let mut v = enum_variants::<spatial::TerrainOperation>();
-            v.push(("apply_sketch".into(), crate::tools::sketch_apply_schema()));
+            v.push(("apply_sketch".into(), sketch_apply_schema()));
             v
         }
         "objects" => enum_variants::<spatial::ObjectOperation>(),
@@ -290,7 +304,10 @@ fn topic_variants(topic: &str) -> Vec<(String, Value)> {
         "files" => enum_variants::<contracts::FileOperation>(),
         "query" => {
             let mut queries = enum_variants::<domains::Query>();
-            queries.push(("sketch".into(), crate::tools::sketch_query_schema()));
+            queries.push((
+                "sketch".into(),
+                contracts::schema::<contracts::SketchQuery>(),
+            ));
             queries
         }
         _ => Vec::new(),

@@ -3,11 +3,15 @@ use crate::Mode;
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
+mod editor;
 mod extension;
+mod sketch;
 mod structure_report;
 mod terrain_path;
 mod validation;
+pub use editor::*;
 pub use extension::*;
+pub use sketch::*;
 pub use structure_report::*;
 pub use terrain_path::*;
 pub use validation::*;

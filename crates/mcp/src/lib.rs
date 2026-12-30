@@ -12,6 +12,7 @@ pub mod spatial;
 pub mod tools;
 pub mod transport;
 
+use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -95,20 +96,35 @@ pub struct Call {
     pub arguments: Value,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+// Schema for the editor's [x, y] arrays, bounded by the logical cell grid.
+#[derive(JsonSchema)]
+#[schemars(inline)]
+#[allow(dead_code)]
+struct ScopeCell(#[schemars(inner(range(max = 1023)))] [u16; 2]);
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(inline)]
 pub struct Scope {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(required)]
     pub kind: Option<ScopeKind>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<ScopeCell>", length(max = 4096))]
     pub cells: Vec<[u16; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "[ScopeCell; 2]")]
     pub rectangle: Option<[[u16; 2]; 2]>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<ScopeCell>", length(min = 3, max = 256))]
     pub polygon: Vec<[u16; 2]>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<ScopeCell>", length(min = 2, max = 256))]
     pub path: Vec<[u16; 2]>,
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 pub enum ScopeKind {
     Selection,
     Cells,

@@ -4,7 +4,9 @@ use anyhow::ensure;
 use base64::Engine;
 use ra2_map_editing::agent::{Agent, Picture};
 use ra2_map_mcp::{
-    Call, failure, identity,
+    Call,
+    contracts::SketchQuery,
+    failure, identity,
     transport::{self, Pending, Server},
 };
 use serde_json::{Value, json};
@@ -634,10 +636,11 @@ impl AgentUi {
                     "Wait for the current map to finish loading"
                 );
                 let scene = view.scene.as_ref().context("Open an editable map first")?;
+                let query: SketchQuery = serde::Deserialize::deserialize(&call.arguments)?;
                 view.editor.sketch_snapshot(
                     scene,
-                    call.arguments["region_id"].as_str(),
-                    call.arguments["sketch_id"].as_str(),
+                    query.region_id.as_deref(),
+                    query.sketch_id.as_deref(),
                 )
             })()
             .unwrap_or_else(|e| failure("sketch_unavailable", format!("{e:#}")));

@@ -1,4 +1,5 @@
 //! MCP response formatting. Presentation options never enter edit receipts.
+use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -29,23 +30,24 @@ pub struct Options {
     full: bool,
     page: Option<Page>,
 }
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct Page {
+    #[schemars(length(min = 1, max = 1024), regex(pattern = r"^/"))]
     path: String,
     #[serde(default)]
+    #[schemars(range(max = u32::MAX))]
     offset: u32,
     #[serde(default = "page_limit")]
+    #[schemars(range(min = 1, max = 128))]
     limit: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(required, regex(pattern = r"^[0-9a-f]{64}$"))]
     sha256: Option<String>,
 }
 
 pub(crate) fn page_schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"required":["path"],"properties":{
-        "path":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^/"},
-        "offset":{"type":"integer","minimum":0,"maximum":u32::MAX,"default":0},
-        "limit":{"type":"integer","minimum":1,"maximum":128,"default":64},
-        "sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}
-    }})
+    crate::contracts::schema::<Page>()
 }
 fn page_limit() -> u16 {
     64
@@ -248,6 +250,27 @@ mod tests {
         let options = Options::take(name, &mut arguments).unwrap();
         crate::tools::validate(name, &arguments).unwrap();
         options.format(name, &arguments, value)
+    }
+
+    #[test]
+    fn page_schema_preserves_defaults_and_bounds() {
+        let schema = page_schema();
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        let args = json!({"path":"/items"});
+        validator.validate(&args).unwrap();
+        let page: Page = serde_json::from_value(args).unwrap();
+        assert_eq!(schema["properties"]["limit"]["default"], page.limit);
+        assert_eq!(schema["properties"]["offset"]["default"], page.offset);
+        for invalid in [
+            json!({"path":"items"}),
+            json!({"path":"/","sha256":null}),
+            json!({"path":"/","sha256":"A".repeat(64)}),
+            json!({"path":"/","offset":4294967296u64}),
+            json!({"path":"/","limit":129}),
+            json!({"path":"/","extra":true}),
+        ] {
+            assert!(!validator.is_valid(&invalid), "{invalid}");
+        }
     }
 
     #[test]

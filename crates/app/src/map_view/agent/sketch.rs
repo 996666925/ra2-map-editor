@@ -9,6 +9,7 @@ use ra2_map_document::document::{
     Cell, MapDocument, Target as DocTarget, TerrainValue, Value as DocValue,
 };
 use ra2_map_editing::editing::SketchGround;
+use ra2_map_mcp::contracts::{SketchApply, SketchLandType, SketchMaterial};
 use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::map::theater::TileKey;
 mod blend;
@@ -18,37 +19,23 @@ mod tests;
 mod tile;
 use blend::{Cover, Variant};
 
-#[derive(serde::Deserialize)]
-struct Material {
-    region_id: String,
-    source: PathBuf,
-    cliff_source: Option<PathBuf>,
-    land_type: Option<String>,
-    repeat: Option<u16>,
-}
-impl Material {
-    fn terrain(&self, water: bool) -> Result<u8> {
-        ensure!(
-            (1..=8).contains(&self.repeat.unwrap_or(2)),
-            "Invalid texture period"
-        );
-        let terrain = match self.land_type.as_deref() {
-            None if water => 9,
-            None | Some("clear") => 0,
-            Some("rock") => 7,
-            Some("water") => 9,
-            Some("beach") => 10,
-            Some("road") => 11,
-            Some("rough") => 14,
-            _ => anyhow::bail!("Invalid land_type"),
-        };
-        ensure!(
-            (terrain == 9) == water,
-            "land_type conflicts with sketch surface for {}. Omit land_type to inherit the sketch setting",
-            self.region_id
-        );
-        Ok(terrain)
-    }
+fn terrain(material: &SketchMaterial, water: bool) -> Result<u8> {
+    ensure!((1..=8).contains(&material.repeat), "Invalid texture period");
+    let terrain = match material.land_type {
+        None if water => 9,
+        None | Some(SketchLandType::Clear) => 0,
+        Some(SketchLandType::Rock) => 7,
+        Some(SketchLandType::Water) => 9,
+        Some(SketchLandType::Beach) => 10,
+        Some(SketchLandType::Road) => 11,
+        Some(SketchLandType::Rough) => 14,
+    };
+    ensure!(
+        (terrain == 9) == water,
+        "land_type conflicts with sketch surface for {}. Omit land_type to inherit the sketch setting",
+        material.region_id
+    );
+    Ok(terrain)
 }
 
 pub(super) struct Job {
@@ -94,10 +81,13 @@ impl AgentUi {
             self.sketch_job.is_none(),
             "A terrain import is already running"
         );
-        let expected = call.arguments["sketch_id"]
-            .as_str()
-            .context("Missing sketch_id")?;
-        ready(view, expected)?;
+        let SketchApply {
+            request_id,
+            sketch_id,
+            materials,
+            ..
+        } = serde::Deserialize::deserialize(&call.arguments)?;
+        ready(view, &sketch_id)?;
         let map = view
             .editor
             .target()
@@ -106,8 +96,7 @@ impl AgentUi {
             .clone();
         let original = MapResources::read(&map)?;
         let scene = view.scene.as_ref().context("Open a map")?.clone();
-        let ground = view.editor.sketch_ground(&scene, expected)?;
-        let materials: Vec<Material> = serde_json::from_value(call.arguments["materials"].clone())?;
+        let ground = view.editor.sketch_ground(&scene, &sketch_id)?;
         let provided: BTreeSet<_> = materials.iter().map(|m| &m.region_id).collect();
         ensure!(
             provided.len() == materials.len() && provided == ground.regions.values().collect(),
@@ -135,7 +124,7 @@ impl AgentUi {
             original,
             receiver,
         });
-        Ok(json!({"status":"preparing","request_id":call.arguments["request_id"]}))
+        Ok(json!({"status":"preparing","request_id":request_id}))
     }
     pub(super) fn poll_sketch(&mut self, view: &mut MapView, ctx: &egui::Context) {
         let Some(job) = &self.sketch_job else { return };
@@ -219,7 +208,7 @@ fn prepare(
     scene: &MapScene,
     doc: &MapDocument,
     ground: SketchGround,
-    materials: Vec<Material>,
+    materials: Vec<SketchMaterial>,
 ) -> Result<Prepared> {
     if ground.regions.is_empty() {
         return Prepared {
@@ -240,8 +229,8 @@ fn prepare(
     let mut by_region = BTreeMap::new();
     for m in &materials {
         let id = m.region_id.as_str();
-        let terrain = m.terrain(ground.water_regions.contains(id))?;
-        let pixels = tile::texture(&m.source, m.repeat.unwrap_or(2))
+        let terrain = terrain(m, ground.water_regions.contains(id))?;
+        let pixels = tile::texture(&m.source, m.repeat)
             .with_context(|| format!("Invalid texture for {id}"))?;
         if walls.contains_key(id) {
             let path = m.cliff_source.as_deref().with_context(|| format!(
@@ -251,7 +240,7 @@ fn prepare(
                 path != m.source,
                 "Provide a separate cliff_source for {id}, distinct from the ground source"
             );
-            let face = tile::texture(path, m.repeat.unwrap_or(2))
+            let face = tile::texture(path, m.repeat)
                 .with_context(|| format!("Invalid cliff_source for {id}"))?;
             faces.insert(id, (textures.len(), face));
         }

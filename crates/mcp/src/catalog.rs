@@ -20,31 +20,12 @@ fn strict_obj(properties: Value, required: &[&str]) -> Value {
     })
 }
 
-fn cell() -> Value {
-    json!({
-        "type": "array",
-        "items": {"type": "integer", "minimum": 0, "maximum": 1023},
-        "minItems": 2,
-        "maxItems": 2
-    })
-}
-
-fn scope_schema() -> Value {
+fn scope_schema(scope: &Value) -> Value {
     json!({
         "description": "Target map area. Accepts shorthand string ('whole_map', 'selection', 'document') or object: {rectangle: [[x1,y1],[x2,y2]]}, {cells: [[x,y],...]}, {polygon: [[x,y],...]}, {path: [[x,y],...]}. Defaults to 'whole_map' if omitted.",
         "oneOf": [
             {"type": "string", "enum": ["whole_map", "selection", "document"]},
-            {
-                "type": "object",
-                "properties": {
-                    "kind": {"type": "string", "enum": ["selection", "cells", "rectangle", "polygon", "path", "whole_map", "document"]},
-                    "rectangle": {"type": "array", "items": cell(), "minItems": 2, "maxItems": 2},
-                    "cells": {"type": "array", "items": cell(), "maxItems": 4096},
-                    "polygon": {"type": "array", "items": cell(), "minItems": 3, "maxItems": 256},
-                    "path": {"type": "array", "items": cell(), "minItems": 2, "maxItems": 256}
-                },
-                "additionalProperties": false
-            }
+            scope
         ]
     })
 }
@@ -68,21 +49,26 @@ fn edit_common_props(default_scope_policy: &str, op_list: &str) -> Value {
 }
 
 pub fn tools() -> Vec<Value> {
+    let scope = crate::contracts::schema::<crate::Scope>();
+    let mut rectangle = scope["properties"]["rectangle"].clone();
+    rectangle["description"] =
+        json!("[[x1,y1],[x2,y2]] inclusive logical cell rectangle to render.");
     let mut terrain_props =
         edit_common_props("expand", &crate::help::list_ops("terrain").join(", "));
-    terrain_props["scope"] = scope_schema();
-    let sketch = crate::tools::sketch_apply_schema();
+    terrain_props["scope"] = scope_schema(&scope);
+    let sketch = crate::help::sketch_apply_schema();
+    let sketch_query = crate::contracts::schema::<crate::contracts::SketchQuery>();
     for key in ["sketch_id", "materials"] {
         terrain_props[key] = sketch["properties"][key].clone();
     }
 
     let mut object_props =
         edit_common_props("strict", &crate::help::list_ops("objects").join(", "));
-    object_props["scope"] = scope_schema();
+    object_props["scope"] = scope_schema(&scope);
 
     let mut region_props =
         edit_common_props("expand", "copy, move, mirror, delete, paste, ice_growth");
-    region_props["scope"] = scope_schema();
+    region_props["scope"] = scope_schema(&scope);
 
     let settings_props = edit_common_props("strict", &crate::help::list_ops("settings").join(", "));
 
@@ -144,9 +130,9 @@ pub fn tools() -> Vec<Value> {
                         ],
                         "description": "What to query. Use 'cells' to inspect objects and terrain inside `scope`."
                     },
-                    "region_id":{"type":"string","description":"Sketch only. Isolate a returned legend region."},
-                    "sketch_id":{"type":"string","description":"Sketch only. Require the same draft as the previous read."},
-                    "scope": scope_schema(),
+                    "region_id": sketch_query["properties"]["region_id"],
+                    "sketch_id": sketch_query["properties"]["sketch_id"],
+                    "scope": scope_schema(&scope),
                     "preview_id": {"type": "string", "description": "Optional preview_id to inspect instead of the live map. Read scope may cover any valid map cells; it defaults to whole_map and is independent of the edit scope."},
                     "offset": {"type": "integer", "minimum": 0, "default": 0},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
@@ -160,13 +146,7 @@ pub fn tools() -> Vec<Value> {
             "Render a PNG image of a logical cell rectangle on the current map (or a preview_id) and return it directly.",
             strict_obj(
                 json!({
-                    "rectangle": {
-                        "type": "array",
-                        "items": cell(),
-                        "minItems": 2,
-                        "maxItems": 2,
-                        "description": "[[x1,y1],[x2,y2]] inclusive logical cell rectangle to render."
-                    },
+                    "rectangle": rectangle,
                     "preview_id": {"type": "string", "description": "Optional preview_id to render instead of the live map."}
                 }),
                 &["rectangle"],

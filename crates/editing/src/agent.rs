@@ -1332,14 +1332,13 @@ impl Agent {
             }
             "history_step" => {
                 let document = doc(editor)?;
-                let c = self.context(client, arg(a, "context_ref")?, document, scene)?;
-                let redo = match arg(a, "direction")? {
-                    "undo" => false,
-                    "redo" => true,
-                    _ => bail!("direction must be undo or redo"),
-                };
+                use ra2_map_mcp::contracts::{HistoryDirection, HistoryStep};
+                let request: HistoryStep = serde::Deserialize::deserialize(a)?;
+                let c = self.context(client, &request.context_ref, document, scene)?;
+                let redo = matches!(request.direction, HistoryDirection::Redo);
                 ensure!(
-                    document.history_token(redo).as_deref() == Some(arg(a, "expected_token")?),
+                    document.history_token(redo).as_deref()
+                        == Some(request.expected_token.as_str()),
                     "History changed; obtain current context before undo/redo"
                 );
                 ensure!(
