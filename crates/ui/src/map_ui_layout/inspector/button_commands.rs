@@ -85,6 +85,7 @@ impl Command {
             "held" => Some(tr!(layout.command_held)),
             "ares" => Some(tr!(layout.command_ares)),
             "phobos" => Some(tr!(layout.command_phobos)),
+            "copilot" => Some(tr!(layout.command_copilot)),
             _ => None,
         }
     }
@@ -268,6 +269,10 @@ mod tests {
             4
         );
         assert_eq!(find("CameraUp").unwrap().restriction, "held");
+        assert_eq!(
+            find("CopilotDelegateSelected").unwrap().restriction,
+            "copilot"
+        );
         assert!(commands.iter().any(|command| command.name.contains(' ')));
     }
 

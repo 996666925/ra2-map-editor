@@ -196,6 +196,7 @@ pub enum RoomOptionKey {
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
 pub enum InformationSection {
+    AudioVisual,
     Basic,
     General,
     Map,

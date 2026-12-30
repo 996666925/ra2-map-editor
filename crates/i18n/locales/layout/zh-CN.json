@@ -16,6 +16,7 @@
     "command_unknown": "当前引擎命令目录中没有此名称。未知命令会使按钮在游戏中被忽略。请核对目标引擎版本和拼写。",
     "command_held": "此命令需要持续按键，单次按钮点击无法触发。",
     "command_ares": "此命令受 Ares 或相关规则设置影响，请在目标游戏中确认可用性。",
+    "command_copilot": "需要在对局中启用副驾驶，并允许自动操作。",
     "command_phobos": "此命令受 Phobos 及超武侧栏设置影响，请在目标游戏中确认可用性。",
     "command_stop": "停止",
     "command_deploy": "部署",

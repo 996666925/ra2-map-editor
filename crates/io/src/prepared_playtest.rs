@@ -237,6 +237,12 @@ impl PreparedPlaytest {
         let out = fs::File::create(self.folder.path().join("stdout.log"))?;
         let err = fs::File::create(self.folder.path().join("stderr.log"))?;
         let mut command = Command::new(&self.engine);
+        if std::env::var_os("VERA20K_HD_ART_PACK").is_none()
+            && let Some(pack) =
+                crate::map_picture::session_hd_pack(self.folder.path(), &self.game_directory)
+        {
+            command.env("VERA20K_HD_ART_PACK", pack);
+        }
         command
             .arg("-SPAWN")
             .current_dir(self.folder.path())

@@ -45,6 +45,7 @@ fn recipe(options: &RandomMapOptions) -> Value {
             "derelict_amount":t.derelict_amount,"damage_amount":t.damage_amount,
             "civilian_amount":t.civilian_amount,"animal_amount":t.animal_amount,"wild_amount":t.wild_amount},
         "extras":{"ore_variant":t.extras.get(Extra::OreVariant),"town_variant":t.extras.get(Extra::TownVariant),
+            "town_style":t.extras.get(Extra::TownStyle),
             "mood":t.extras.get(Extra::Mood),"ruins":t.extras.get(Extra::Ruins),
             "countryside":t.extras.get(Extra::Countryside),"landmark":t.extras.get(Extra::Landmark)!=0,
             "fences":t.extras.get(Extra::Fences)!=0,"centre_gems":t.extras.get(Extra::CentreGems),
@@ -118,6 +119,7 @@ impl RandomDrafts {
                 "region_size":matches!(t.map_type,3|4),"tiberium":options.ore,"tiberium_layout":options.ore,
                 "gems":options.ore,"tech_building_amount":options.tech_buildings,
                 "ore_variant":options.ore,"centre_gems":options.ore,"fair_tech":options.tech_buildings,
+                "town_style":t.urban_enabled && t.urban_presence > 0,
                 "town_variant":t.urban_enabled && t.urban_presence > 0,
                 "urban_presence":t.urban_enabled,"time":!options.use_default_lighting && !options.has_mood()},
             "effect":"random_map_draft_only","undo_policy":"no_map_history",
@@ -191,12 +193,14 @@ mod tests {
     fn random_draft_round_trips_all_options_and_patches_without_resetting_other_values() {
         let mut options = RandomMapOptions::default();
         options.terrain.extras.set(Extra::SeaAccess, 1);
+        options.terrain.extras.set(Extra::TownStyle, 1);
         options.terrain.extras.set(Extra::OreVariant, 9);
         options.terrain.time = 3;
         options.use_default_lighting = false;
         let recipe = recipe(&options);
         let copy =
             documents::random_options(serde_json::from_value(recipe.clone()).unwrap()).unwrap();
+        assert_eq!(copy.terrain.extras.get(Extra::TownStyle), 1);
         assert_eq!(super::recipe(&copy), recipe);
         let mut patched = copy;
         parameters(

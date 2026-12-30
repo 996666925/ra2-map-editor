@@ -188,11 +188,16 @@ fn retail_tank_enters_and_exits_editor_authored_tunnel() {
             )
             .unwrap();
         let tank = runtime.simulation.entities().get(id).unwrap();
-        if tank.low_bridge_tube_state().is_some() && !entered {
+        let in_tunnel = runtime
+            .simulation
+            .entities()
+            .low_bridge_tube_state(id)
+            .is_some();
+        if in_tunnel && !entered {
             println!("tank entered {:?} at frame {frame}", tube.entry);
             entered = true;
         }
-        if entered && tank.low_bridge_tube_state().is_none() {
+        if entered && !in_tunnel {
             let position = (tank.position.rx(), tank.position.ry());
             assert!(position.0.abs_diff(tube.exit.0) <= 1 && position.1.abs_diff(tube.exit.1) <= 1);
             println!(

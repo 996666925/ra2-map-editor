@@ -102,8 +102,8 @@ fn check_paved_road_slopes(
     scene: &MapScene,
     axis: usize,
     positive: bool,
-    slope: Option<u8>,
-) -> Option<(Vec<u8>, PlateauPlan)> {
+    slope: u8,
+) -> (Vec<u8>, PlateauPlan) {
     use crate::flatten_tools::{Options, plan_with_options};
     let cell = |i, j| if axis == 0 { [i, j] } else { [j, i] };
     let road = road_tools::plan(&doc, scene, cell(40, 50), cell(56, 50), false).unwrap();
@@ -117,17 +117,6 @@ fn check_paved_road_slopes(
         ..Default::default()
     };
     let result = plan_with_options(&doc, scene, &selection, 5, true, options);
-    let Some(slope) = slope else {
-        assert!(
-            result
-                .err()
-                .expect("unsupported direction must be rejected")
-                .to_string()
-                .contains("没有匹配的公路坡面")
-        );
-        assert_eq!(doc.snapshot().bytes().unwrap(), before);
-        return None;
-    };
     let plan = result.unwrap();
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
     assert_eq!(
@@ -192,7 +181,7 @@ fn check_paved_road_slopes(
     for cut in [false, true] {
         assert!(road_tools::plan(&doc, scene, center(48), center(46), cut).is_err());
     }
-    Some((doc.snapshot().bytes().unwrap(), plan))
+    (doc.snapshot().bytes().unwrap(), plan)
 }
 
 mod coastal;

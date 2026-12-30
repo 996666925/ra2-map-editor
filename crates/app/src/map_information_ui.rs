@@ -55,11 +55,11 @@ pub(crate) fn show(
                         if group == Group::Listing {
                             identity_fields(ui, &mut identity, label_width);
                         }
-                        for field in FIELDS.iter().filter(|f| {
-                            f.group == group
-                                && (f.key != "VeraIce"
-                                    || doc.base.header.theater.eq_ignore_ascii_case("SNOW"))
-                        }) {
+                        let snow = doc.base.header.theater.eq_ignore_ascii_case("SNOW");
+                        for field in FIELDS
+                            .iter()
+                            .filter(|f| f.group == group && (snow || !f.snow_only))
+                        {
                             field_row(ui, draft, field, doc, scene, label_width);
                             ui.end_row();
                         }
@@ -174,7 +174,7 @@ fn field_row(
                 .accessible_name(label);
         }
 
-        Kind::Multiplier | Kind::Limits | Kind::Units => {
+        Kind::NonNegativeNumber | Kind::Limits | Kind::Units => {
             ui.add(
                 egui::TextEdit::singleline(value)
                     .desired_width(width)

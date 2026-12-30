@@ -215,14 +215,19 @@ fn road_segments(
             let ramp = scene.catalog.raw_tiles[&ramp_tile];
             let clear = scene.catalog.raw_tiles[&(ids.clear as u16)];
             let lateral_offset = u16::from(style == RoadStyle::Paved);
-            for across in 69..=69 + width - 1 {
-                for long in 53..=87 {
+            // Carry the grade through the terrain on both sides of the road.
+            // Raising just the road strip leaves an open seam in the preview.
+            for cell in &scene.cells {
+                let pos = [cell.rx, cell.ry];
+                let long = pos[axis];
+                let raised = if positive { long > 70 } else { long < 70 };
+                if long == 70 || raised {
                     d.set(
-                        Target::Terrain(at(long, across)),
+                        Target::Terrain(pos),
                         Some(Value::Terrain(TerrainValue {
-                            tile: if long == 70 { ramp } else { clear },
+                            tile: if raised { clear } else { ramp },
                             sub: 0,
-                            level: 4 + u8::from(if positive { long > 70 } else { long < 70 }),
+                            level: 4 + u8::from(raised),
                             ice: 0,
                         })),
                     )?;
@@ -231,16 +236,7 @@ fn road_segments(
             d.commit("graded base");
             let a = at(54, 69 + lateral_offset);
             let b = at(86, 69 + lateral_offset);
-            let before = d.snapshot().bytes()?;
             let p = plan_segment(&d, scene, a, b, style, false, false);
-            if theater == "NEWURBAN" && style == RoadStyle::Paved && axis == 1 {
-                // The shipped 3x1 TMPs encode X-axis slopes instead of Y-axis slopes.
-                ensure!(
-                    p.is_err() && d.snapshot().bytes()? == before,
-                    "incompatible retail ramp should be rejected atomically"
-                );
-                continue;
-            }
             let p = p.with_context(|| format!("{name}-segment-slope-{slope}"))?;
             ensure!(
                 p.edits == plan_segment(&d, scene, b, a, style, false, false)?.edits,
@@ -253,7 +249,7 @@ fn road_segments(
                 .context("road ramp missing")?;
             let t = &scene.palette.templates[&(stamp.tile, 0)];
             ensure!(
-                t.cells.len() == usize::from(width)
+                t.cells.len() == width
                     && t.cells
                         .iter()
                         .all(|c| c.is_some_and(|c| u16::from(c.slope) == slope)),

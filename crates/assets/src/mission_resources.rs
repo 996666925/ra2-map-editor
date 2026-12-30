@@ -191,6 +191,8 @@ pub struct NativeRegistries {
     pub voxel_light: ra2_map_voxel::vxl_normals::VxlLight,
     pub production_inventory: std::sync::Arc<ra2_map_document::production_settings::Inventory>,
     pub wall_buildings: vera20k_core::rules::ruleset::GeneralBuildingTypes,
+    pub ew_gate_types: Vec<String>,
+    pub ns_gate_types: Vec<String>,
     pub radar: std::sync::Arc<crate::radar::Palette>,
     pub infantry_appearances: BTreeMap<String, InfantryAppearance>,
     pub vehicle_appearances: BTreeMap<String, crate::vehicle_appearance::VehicleAppearance>,
@@ -404,6 +406,8 @@ pub fn scenario_registries_with_art(
             rules.phobos_visuals.use_fixed_voxel_lighting,
         ),
         wall_buildings: rules.general.building_types.clone(),
+        ew_gate_types: rules.ew_gate_types.clone(),
+        ns_gate_types: rules.ns_gate_types.clone(),
         production_inventory: Arc::new(ra2_map_document::production_settings::inventory(&rules)),
         radar,
         water_images: rules

@@ -336,7 +336,7 @@ impl VisualScene {
                 let Some(image) = scene.image(cell) else {
                     continue;
                 };
-                let key = MapScene::key(cell);
+                let key = scene.draw_key(cell);
                 let height_tile = scene.palette.framework_height_tile(key);
                 let (surface, mode) = *tiles
                     .entry((key, if height_tile { cell.z } else { 0 }))

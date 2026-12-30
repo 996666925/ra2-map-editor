@@ -4,6 +4,9 @@
 //! the engine renderer crate directly: no copied raster implementation,
 //! engine modifications, game client, audio or simulation startup.
 pub use vera20k_core::{assets, map, rules, sim, util};
+pub use vera20k_render::render::overlay_atlas::{
+    OverlayRadarColorSource, OverlayRadarColors, compute_overlay_radar_colors,
+};
 pub use vera20k_render::render::sprite_atlas::{
     building_anim_cell_drawer, building_anim_scheme_drawer,
 };

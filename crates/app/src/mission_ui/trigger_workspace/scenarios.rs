@@ -79,6 +79,8 @@ fn chain(doc: &mut MapDocument) -> (String, String, String) {
 fn run_chain(bytes: Vec<u8>, first: &str, second: &str) {
     let map = map_file::load_from_bytes(bytes).unwrap();
     let mut sim = Simulation::with_seed(71);
+    // A real source map can fire its own team actions alongside the test chain.
+    sim.attach_drivers(vera20k_core::sim_drivers());
     sim.install_session_mode(ScenarioGameMode::Skirmish);
     let teams = TeamAiIniRegistry::from_sources(
         &vera20k_core::rules::ini_parser::IniFile::empty(),

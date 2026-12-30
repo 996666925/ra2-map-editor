@@ -39,6 +39,25 @@ fn bundled_ice_is_an_undoable_snow_map_option() {
     let mut doc = make_doc(bytes.clone());
     let mut draft = Draft::read(&doc);
     draft.values.insert(field, "yes".into());
+    draft
+        .values
+        .insert(("General", "VeraIceRisk"), "yes".into());
+    draft
+        .values
+        .insert(("AudioVisual", "IceGrowthRate"), "2.0825".into());
+    draft
+        .values
+        .insert(("AudioVisual", "IceSolidifyFrameTime"), "832".into());
+    draft
+        .values
+        .insert(("General", "IceCrackingWeight"), "2".into());
+    draft
+        .values
+        .insert(("General", "IceBreakingWeight"), "6".into());
+    let thin = ("AudioVisual", "VeraThinIceFrames");
+    draft.values.insert(thin, "-1".into());
+    assert!(draft.validate(&Draft::read(&doc)).is_err());
+    draft.values.insert(thin, "90".into());
     draft.apply(&mut doc).unwrap();
     assert!(doc.commit("enable ice"));
     let enabled = doc.snapshot().bytes().unwrap();

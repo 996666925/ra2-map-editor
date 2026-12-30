@@ -1135,6 +1135,7 @@ pub(super) fn random_options(
     for (extra, value) in [
         (Extra::OreVariant, e.ore_variant),
         (Extra::TownVariant, e.town_variant),
+        (Extra::TownStyle, e.town_style),
         (Extra::Mood, e.mood),
         (Extra::Ruins, e.ruins),
         (Extra::Countryside, e.countryside),

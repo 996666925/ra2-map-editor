@@ -123,6 +123,8 @@ pub struct Catalog {
     pub phobos: bool,
     pub voxel_light: ra2_map_voxel::vxl_normals::VxlLight,
     pub wall_buildings: vera20k_core::rules::ruleset::GeneralBuildingTypes,
+    pub ew_gate_types: Vec<String>,
+    pub ns_gate_types: Vec<String>,
     pub radar: Arc<crate::radar::Palette>,
     /// Per-InfantryType retained banks projected by the production Rules owner.
     pub infantry_appearances: BTreeMap<String, crate::mission_resources::InfantryAppearance>,
@@ -169,6 +171,8 @@ impl Default for Catalog {
             phobos: false,
             voxel_light: Default::default(),
             wall_buildings: Default::default(),
+            ew_gate_types: Vec::new(),
+            ns_gate_types: Vec::new(),
             radar: Default::default(),
             infantry_appearances: BTreeMap::new(),
             aircraft_appearances: BTreeMap::new(),
@@ -353,6 +357,23 @@ impl Catalog {
 
     pub fn terrain_palette(&self, manager: &AssetManager, theater: &TheaterData) -> TerrainPalette {
         use vera20k_core::assets::tmp_file::TmpFile;
+        use vera20k_core::map::rmg::{
+            phases::shore::TileBlocks, theater_blocks::TheaterTileBlocks,
+        };
+        // Use the engine's signature-checked slopes for stock New Urban roads.
+        // Limit the second decode to the two affected templates. Raw asset
+        // inspection and any replacement art retain their own TMP metadata.
+        let roads = theater.extension.eq_ignore_ascii_case("ubn").then(|| {
+            TheaterTileBlocks::build(&theater.lookup, |name| {
+                if name.eq_ignore_ascii_case("prslpe02.ubn")
+                    || name.eq_ignore_ascii_case("prslpe04.ubn")
+                {
+                    manager.get_ref(name)
+                } else {
+                    None
+                }
+            })
+        });
         let framework = crate::framework::Source::open(manager.ra2_dir(), theater);
         let mut palette = TerrainPalette {
             supports_ice: theater.ice_sets.is_some(),
@@ -390,9 +411,20 @@ impl Catalog {
                 let Some(bytes) = manager.get_ref(name) else {
                     continue;
                 };
-                let Ok(tmp) = TmpFile::from_bytes(bytes) else {
+                let Ok(mut tmp) = TmpFile::from_bytes(bytes) else {
                     continue;
                 };
+                if variant == 0
+                    && let Some(road) = roads
+                        .as_ref()
+                        .and_then(|roads| roads.block(i32::from(tile_id)))
+                {
+                    for (tile, sub) in tmp.tiles.iter_mut().zip(&road.subtiles) {
+                        if let (Some(tile), Some(sub)) = (tile, sub) {
+                            tile.ramp_type = sub.slope;
+                        }
+                    }
+                }
                 if variant == 0
                     && wood_bridge_bounds.is_some_and(|bounds| {
                         tile_id
@@ -658,6 +690,8 @@ impl Catalog {
             catalog.phobos = registries.phobos;
             catalog.voxel_light = registries.voxel_light;
             catalog.wall_buildings = registries.wall_buildings;
+            catalog.ew_gate_types = registries.ew_gate_types;
+            catalog.ns_gate_types = registries.ns_gate_types;
             catalog.mission_country_indices = registries.countries;
             catalog.mission_country_names = registries.country_names;
             catalog.mission_type_orders = registries.type_orders;

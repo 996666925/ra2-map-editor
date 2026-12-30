@@ -916,11 +916,16 @@ pub fn connect_walls(
         let id = record.type_id();
         let is =
             |slot: &Option<String>| slot.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(&id));
+        let listed = |gates: &[String]| {
+            scene.catalog.phobos && gates.iter().any(|gate| gate.eq_ignore_ascii_case(&id))
+        };
         let tower = is(&types.wall_tower);
         let flags = u8::from(tower || is(&types.gdi_gate_one))
             | (u8::from(tower || is(&types.gdi_gate_two)) << 1)
             | (u8::from(is(&types.nod_gate_one)) << 2)
-            | (u8::from(is(&types.nod_gate_two)) << 3);
+            | (u8::from(is(&types.nod_gate_two)) << 3)
+            | (u8::from(listed(&scene.catalog.ew_gate_types)) << 4)
+            | (u8::from(listed(&scene.catalog.ns_gate_types)) << 5);
         if flags != 0 {
             for cell in crate::placement::footprint(scene, record)? {
                 *buildings.entry(cell).or_default() |= flags;
@@ -945,11 +950,13 @@ pub fn connect_walls(
                 let neighbor = [x as u16, y as u16];
                 let axis = usize::from(bit % 2 == 0);
                 // These are native OverlayTypes ordinals, not INI key numbers.
-                let gate_mask = match id {
-                    0 | 2 => 1 << axis,
-                    26 => 1 << (axis + 2),
-                    _ => 0,
-                };
+                // Phobos lists add an axis-specific connection for every family.
+                let gate_mask = (1 << (axis + 4))
+                    | match id {
+                        0 | 2 => 1 << axis,
+                        26 => 1 << (axis + 2),
+                        _ => 0,
+                    };
                 if doc.overlay(neighbor).0 == id
                     || buildings
                         .get(&neighbor)

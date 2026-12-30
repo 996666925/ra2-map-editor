@@ -290,3 +290,32 @@ fn dropship_action_preserves_team_reference_and_validates_payload() {
         assert!(errors(&doc));
     }
 }
+
+#[test]
+fn phobos_launch_uses_numeric_waypoint_after_weapon_and_house() {
+    let mut doc = fixture();
+    let trigger = ids(&doc, Kind::Trigger)[0].clone();
+    let mut row = schema::row(false, 506).unwrap();
+    row[3] = "7".into();
+    row[4] = "-3".into();
+    row[5] = "1".into();
+    let encoded = encode_list(&[row.clone()]);
+    assert_eq!(encoded, "1,506,0,0,7,-3,1,0,A");
+    put(&mut doc, "Actions", &trigger, encoded).unwrap();
+    let loaded = parse(doc.snapshot().bytes().unwrap());
+    let errors = |doc: &MapDocument| {
+        diagnostics(doc, None)
+            .iter()
+            .any(|d| d.field == "Actions" && d.severity == Severity::Error)
+    };
+    assert!(!errors(&loaded));
+    for (index, value) in [(3, "-1"), (4, "-4"), (5, "B"), (5, "18278")] {
+        let mut invalid = row.clone();
+        invalid[index] = value.into();
+        put(&mut doc, "Actions", &trigger, encode_list(&[invalid])).unwrap();
+        assert!(errors(&doc), "field {index} must reject {value}");
+    }
+    for id in [67, 73, 10101] {
+        assert!(scripts::opcode(id).unwrap().parameters.is_empty());
+    }
+}

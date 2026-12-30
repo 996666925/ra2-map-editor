@@ -123,7 +123,12 @@ fn resource_file_whitelist_is_case_insensitive_and_preserves_existing_policy() {
             assert!(resource_file(Path::new(&name)), "{name}");
         }
     }
-    for name in ["Mouse.ShA", "Movies/Intro.WeBm", "BUILDNGZ.SHA"] {
+    for name in [
+        "Mouse.ShA",
+        "Movies/Intro.WeBm",
+        "BUILDNGZ.SHA",
+        "Mod/HD_ART/Pack/Ground/Plans_snow.TSV",
+    ] {
         assert!(resource_file(Path::new(name)), "{name}");
     }
     for name in [
@@ -139,6 +144,8 @@ fn resource_file_whitelist_is_case_insensitive_and_preserves_existing_policy() {
         "rules.wasm",
         "UI.WASM",
         "notes.md",
+        "plans_snow.tsv",
+        "hd_art/pack/ground/notes.tsv",
         "launcher.exe",
         "plugin.dll",
         "asset",

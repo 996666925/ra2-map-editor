@@ -103,6 +103,8 @@ fn generated_map_roundtrip_keeps_terrain_overlays_objects_starts_and_recipe() {
     };
     options.terrain.urban_enabled = true;
     options.terrain.urban_presence = 73;
+    use vera20k_core::map::rmg::extras::Extra;
+    options.terrain.extras.set(Extra::TownStyle, 1);
     let bytes = options
         .map_bytes(&map, false, |tile| Ok(if tile == 100 { 97 } else { tile }))
         .unwrap();
@@ -123,6 +125,7 @@ fn generated_map_roundtrip_keeps_terrain_overlays_objects_starts_and_recipe() {
     let restored = RandomMapOptions::from_source(&source).unwrap();
     assert!(restored.terrain.urban_enabled);
     assert_eq!(restored.terrain.urban_presence, 73);
+    assert_eq!(restored.terrain.extras.get(Extra::TownStyle), 1);
     assert_eq!(restored.terrain.seed, options.terrain.seed);
     assert_eq!(restored.ore, options.ore);
     assert_eq!(

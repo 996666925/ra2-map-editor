@@ -602,6 +602,20 @@ pub const OPCODES: &[Opcode] = &[
         )],
         source!(mission.uses_signed_frame_count)
     ),
+    opcode!(
+        73,
+        source!(mission.phobos_rearm),
+        0,
+        [],
+        source!(mission.phobos_rearm_hint)
+    ),
+    opcode!(
+        10101,
+        source!(mission.phobos_rearm),
+        0,
+        [],
+        source!(mission.phobos_rearm_live_hint)
+    ),
 ];
 pub fn opcode(id: i32) -> Option<&'static Opcode> {
     opcodes().find(|s| s.id == id)

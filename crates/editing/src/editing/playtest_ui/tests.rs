@@ -195,6 +195,8 @@ fn playtest_settings_survive_restart_and_map_loading() {
         units: 10,
         tech: 8,
         superweapons: false,
+        dropship_loadout: true,
+        automation_allowed: true,
         crates: true,
         short_game: false,
         fog_of_war: PlaytestFog::On,

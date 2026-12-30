@@ -124,7 +124,9 @@ fn extra(
 ) {
     let enabled = match key {
         Extra::OreVariant | Extra::CentreGems => options.ore,
-        Extra::TownVariant => options.terrain.urban_enabled && options.terrain.urban_presence > 0,
+        Extra::TownVariant | Extra::TownStyle => {
+            options.terrain.urban_enabled && options.terrain.urban_presence > 0
+        }
         Extra::FairTech => options.tech_buildings,
         _ => true,
     };
@@ -347,6 +349,13 @@ impl RandomDialog {
                     ui.label("");
                     crate::ui_theme::check(ui, &mut t.urban_areas, tr!(map.rmg_urban_areas));
                     ui.end_row();
+                    extra(
+                        ui,
+                        options,
+                        Extra::TownStyle,
+                        tr!(map.rmg_planned_towns),
+                        &[],
+                    );
                     extra(
                         ui,
                         options,

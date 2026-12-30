@@ -121,6 +121,7 @@ pub struct TerrainLayer {
     pub images: Arc<HashMap<TileKey, Arc<TileImage>>>,
     pub bounds: egui::Rect,
     buckets: PixelBuckets,
+    frozen_shores: Arc<HashMap<[u16; 2], TileKey>>,
 }
 
 impl Default for TerrainLayer {
@@ -130,6 +131,7 @@ impl Default for TerrainLayer {
             images: Arc::new(HashMap::new()),
             bounds: egui::Rect::NOTHING,
             buckets: Arc::new(HashMap::new()),
+            frozen_shores: Default::default(),
         }
     }
 }
@@ -359,8 +361,24 @@ impl MapScene {
             variant: cell.variant,
         }
     }
+    /// The game paints snow over dry, frozen shorelines without changing
+    /// the authored template, terrain type, or movement rules.
+    pub fn draw_key(&self, cell: &TerrainCell) -> TileKey {
+        let original = Self::key(cell);
+        if let Some(&snow) = self.frozen_shores.get(&[cell.rx, cell.ry]) {
+            let plain_diamond = |key| {
+                self.images.get(key).is_some_and(|image| {
+                    (image.width, image.height, image.offset_x, image.offset_y) == (60, 30, 0, 0)
+                })
+            };
+            if plain_diamond(&original) && plain_diamond(&snow) {
+                return snow;
+            }
+        }
+        original
+    }
     pub fn image(&self, cell: &TerrainCell) -> Option<&TileImage> {
-        self.images.get(&Self::key(cell)).map(Arc::as_ref)
+        self.images.get(&self.draw_key(cell)).map(Arc::as_ref)
     }
     pub fn cell_rect(&self, cell: &TerrainCell) -> Option<egui::Rect> {
         let image = self.image(cell)?;
@@ -956,6 +974,8 @@ fn scenario_catalog(
                 catalog.phobos = registries.phobos;
                 catalog.voxel_light = registries.voxel_light;
                 catalog.wall_buildings = registries.wall_buildings;
+                catalog.ew_gate_types = registries.ew_gate_types;
+                catalog.ns_gate_types = registries.ns_gate_types;
                 catalog.mission_country_indices = registries.countries;
                 catalog.mission_country_names = registries.country_names;
                 catalog.mission_type_orders = registries.type_orders;
@@ -1335,6 +1355,23 @@ impl MapScene {
         });
         let mut needed: HashSet<_> = grid.cells.iter().map(MapScene::key).collect();
         needed.extend(install.catalog.defaults.iter().copied());
+        let mut frozen_shores = HashMap::new();
+        if resolved.uses_bundled_ice() {
+            let ids = vera20k_core::map::rmg::TileIds::from_keys(&install.theater.rmg_tiles);
+            for cell in &grid.cells {
+                if let Some(tile_id) =
+                    crate::ice_tools::frozen_bank_art(&resolved, &ids, [cell.rx, cell.ry])
+                {
+                    let snow = TileKey {
+                        tile_id,
+                        sub_tile: 0,
+                        variant: 0,
+                    };
+                    frozen_shores.insert([cell.rx, cell.ry], snow);
+                    needed.insert(snow);
+                }
+            }
+        }
         // Diagnose authored choices before core's ClearTile fallback hides them.
         // Raw -1 must cross LastTilesInSet translation before sentinel admission.
         let mut authored = HashMap::new();
@@ -1466,6 +1503,7 @@ impl MapScene {
             .unwrap_or(grid.cells.len());
         self.refresh_metrics.terrain_diff_ms = diff_started.elapsed().as_secs_f64() * 1000.;
         self.cells = grid.cells.into();
+        self.frozen_shores = Arc::new(frozen_shores);
         self.images = images;
         self.bounds = bounds;
         let indexing = Instant::now();
@@ -1538,8 +1576,8 @@ fn pixel_bucket_keys(rect: egui::Rect) -> Vec<PixelBucketKey> {
 }
 
 fn same_cell_image(old: &MapScene, new: &MapScene, a: &TerrainCell, b: &TerrainCell) -> bool {
-    let old_image = old.images.get(&MapScene::key(a));
-    let new_image = new.images.get(&MapScene::key(b));
+    let old_image = old.images.get(&old.draw_key(a));
+    let new_image = new.images.get(&new.draw_key(b));
     match (old_image, new_image) {
         (Some(old), Some(new)) => Arc::ptr_eq(old, new),
         (None, None) => true,

@@ -4,7 +4,7 @@ use super::*;
 fn raising_across_paved_roads_places_complete_ramps_and_rejects_partial_strokes() {
     for (axis, positive, slope) in [(0, true, 1), (0, false, 3), (1, true, 2), (1, false, 4)] {
         let (doc, scene) = setup();
-        check_paved_road_slopes(doc, &scene, axis, positive, Some(slope));
+        check_paved_road_slopes(doc, &scene, axis, positive, slope);
     }
     let (mut doc, scene) = setup();
     let road = road_tools::plan(&doc, &scene, [40, 50], [56, 50], false).unwrap();
@@ -49,11 +49,7 @@ fn retail_paved_road_slopes_survive_map_reload() {
         .unwrap();
         for (axis, positive, slope) in [(0, true, 1), (0, false, 3), (1, true, 2), (1, false, 4)] {
             let doc = MapDocument::new(scene.source.edit_base.as_ref().unwrap().clone());
-            let slope = (theater != "NEWURBAN" || axis == 0).then_some(slope);
-            let Some((bytes, plan)) = check_paved_road_slopes(doc, &scene, axis, positive, slope)
-            else {
-                continue;
-            };
+            let (bytes, plan) = check_paved_road_slopes(doc, &scene, axis, positive, slope);
             let reloaded = load_scene_bytes(
                 &mut install,
                 "retail-road-edited.map",

@@ -1266,6 +1266,66 @@ fn whole_map_context_is_complete_bounded_and_inspection_is_pageable_without_sele
 }
 
 #[test]
+fn snow_information_fields_support_typed_edits_and_undo() {
+    let (_fixture, scene) = scene();
+    let (mut editor, _, root) = crate::test_support::editor();
+    editor.attach(&scene);
+    let bytes = ra2_map_document::new_map::NewMapOptions {
+        theater: "SNOW".into(),
+        width: 20,
+        height: 20,
+        ..Default::default()
+    }
+    .bytes()
+    .unwrap();
+    let map = vera20k_core::map::map_file::load_from_bytes(bytes.clone()).unwrap();
+    let baseline = ra2_map_document::document::Baseline::parse(bytes.clone().into(), &map).unwrap();
+    editor.replace_document_for_test(Some(MapDocument::new(baseline)));
+    let mut agent = Agent::default();
+    let c = context(&mut agent, &mut editor, &scene);
+    let values = [
+        ("IceGrowthRate", "1.25"),
+        ("IceSolidifyFrameTime", "500"),
+        ("VeraThinIceFrames", "60"),
+    ];
+    let operations: Vec<_> = values.iter().map(|(key,value)| json!({
+        "op":"information","section":"AudioVisual","key":key,"value":{"op":"set","value":value}
+    })).collect();
+    let applied = invoke(
+        &mut agent,
+        &mut editor,
+        &scene,
+        "map_settings_edit",
+        json!({"context_id":c["context_ref"],"request_id":"snow","mode":"apply","operations":operations}),
+    );
+    let query = invoke(
+        &mut agent,
+        &mut editor,
+        &scene,
+        "editor_query",
+        json!({"context_id":applied["context"]["context_ref"],"query":{"kind":"information_fields"},"limit":100}),
+    );
+    for (key, value) in values {
+        assert!(
+            query["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| field["section"] == "AudioVisual"
+                    && field["key"] == key
+                    && field["value"] == value
+                    && field["snow_only"] == true),
+            "{key}"
+        );
+        assert_eq!(doc(&editor).unwrap().ini_text("AudioVisual", key), value);
+    }
+    editor.history(false, &scene);
+    assert_eq!(doc(&editor).unwrap().snapshot().bytes().unwrap(), bytes);
+    drop(editor);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn typed_map_information_validates_deliberate_edits_and_undoes_player_starts() {
     let (_fixture, scene) = scene();
     let (mut editor, _, root) = crate::test_support::editor();

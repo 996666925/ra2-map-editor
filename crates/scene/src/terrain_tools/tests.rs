@@ -738,3 +738,30 @@ fn wall_gate_health_uses_signed_scenario_values() {
         );
     }
 }
+
+#[test]
+fn phobos_gate_lists_connect_other_wall_families_on_the_listed_axis_only() {
+    let (mut doc, mut scene) = setup();
+    let catalog = Arc::make_mut(&mut scene.catalog);
+    catalog.overlays = vec!["NONE".into(), "FENCE".into()];
+    catalog.rules = IniFile::from_str("[FENCE]\nWall=yes\n");
+    catalog.ew_gate_types.push("gate".into());
+    doc.add_record("Structures", [20, 20], "Neutral", "GATE")
+        .unwrap();
+    for at in [[19, 20], [20, 19]] {
+        doc.set(Target::Overlay(at), Some(Value::Overlay(1, 0x30)))
+            .unwrap();
+    }
+    let touched = BTreeSet::from([[20, 20]]);
+    connect_walls(&mut doc, &scene, &touched).unwrap();
+    assert_eq!(doc.overlay([19, 20]), (1, 0x30));
+    Arc::make_mut(&mut scene.catalog).phobos = true;
+    connect_walls(&mut doc, &scene, &touched).unwrap();
+    assert_eq!(doc.overlay([19, 20]), (1, 0x32));
+    assert_eq!(doc.overlay([20, 19]), (1, 0x30));
+    let catalog = Arc::make_mut(&mut scene.catalog);
+    catalog.ns_gate_types = std::mem::take(&mut catalog.ew_gate_types);
+    connect_walls(&mut doc, &scene, &touched).unwrap();
+    assert_eq!(doc.overlay([19, 20]), (1, 0x30));
+    assert_eq!(doc.overlay([20, 19]), (1, 0x34));
+}

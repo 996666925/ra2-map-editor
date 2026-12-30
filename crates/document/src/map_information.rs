@@ -58,11 +58,12 @@ pub enum Kind {
     Choice(&'static [&'static str]),
     Units,
     Limits,
-    Multiplier,
+    NonNegativeNumber,
 }
 
 pub struct Field {
     pub group: Group,
+    pub snow_only: bool,
     pub section: &'static str,
     pub key: &'static str,
     pub label: &'static str,
@@ -71,6 +72,7 @@ pub struct Field {
 
 const fn basic(group: Group, key: &'static str, label: &'static str, kind: Kind) -> Field {
     Field {
+        snow_only: false,
         group,
         section: "Basic",
         key,
@@ -78,6 +80,17 @@ const fn basic(group: Group, key: &'static str, label: &'static str, kind: Kind)
         kind,
     }
 }
+const fn ice(section: &'static str, key: &'static str, label: &'static str, kind: Kind) -> Field {
+    Field {
+        snow_only: true,
+        group: Group::Environment,
+        section,
+        key,
+        label,
+        kind,
+    }
+}
+
 const fn loadout(
     section: &'static str,
     key: &'static str,
@@ -85,6 +98,7 @@ const fn loadout(
     kind: Kind,
 ) -> Field {
     Field {
+        snow_only: false,
         group: Group::Loadout,
         section,
         key,
@@ -100,6 +114,7 @@ const fn loadout_override(
     kind: Kind,
 ) -> Field {
     Field {
+        snow_only: false,
         group: Group::LoadoutOverrides,
         section,
         key,
@@ -110,6 +125,7 @@ const fn loadout_override(
 
 const fn special(key: &'static str, label: &'static str) -> Field {
     Field {
+        snow_only: false,
         group: Group::Special,
         section: "SpecialFlags",
         key,
@@ -119,6 +135,7 @@ const fn special(key: &'static str, label: &'static str) -> Field {
 }
 const fn multiplayer(key: &'static str, label: &'static str, kind: Kind) -> Field {
     Field {
+        snow_only: false,
         group: Group::Multiplayer,
         section: "MultiplayerDialogSettings",
         key,
@@ -166,18 +183,53 @@ pub const FIELDS: &[Field] = &[
         source!(settings.enable_ore_growth_system),
         Kind::Boolean,
     ),
-    Field {
-        group: Group::Environment,
-        section: "Map",
-        key: "VeraIce",
-        label: source!(settings.use_vera_breakable_ice),
-        kind: Kind::Boolean,
-    },
+    ice(
+        "Map",
+        "VeraIce",
+        source!(settings.use_vera_breakable_ice),
+        Kind::Boolean,
+    ),
     basic(
         Group::Environment,
         "IceGrowthEnabled",
         source!(settings.enable_ice_growth),
         Kind::Boolean,
+    ),
+    ice(
+        "General",
+        "VeraIceRisk",
+        source!(settings.ice_risk),
+        Kind::Boolean,
+    ),
+    ice(
+        "General",
+        "IceCrackingWeight",
+        source!(settings.ice_cracking_weight),
+        Kind::NonNegativeNumber,
+    ),
+    ice(
+        "General",
+        "IceBreakingWeight",
+        source!(settings.ice_breaking_weight),
+        Kind::NonNegativeNumber,
+    ),
+    ice(
+        "AudioVisual",
+        "IceGrowthRate",
+        source!(settings.ice_growth_rate),
+        Kind::NonNegativeNumber,
+    ),
+    ice(
+        "AudioVisual",
+        "IceSolidifyFrameTime",
+        source!(settings.ice_solidify_frames),
+        Kind::Integer(0, i32::MAX),
+    ),
+    ice(
+        "AudioVisual",
+        "VeraThinIceFrames",
+        source!(settings.thin_ice_frames),
+        Kind::Integer(0, i32::MAX),
     ),
     basic(
         Group::Environment,
@@ -222,6 +274,7 @@ pub const FIELDS: &[Field] = &[
         Kind::Boolean,
     ),
     Field {
+        snow_only: false,
         group: Group::Environment,
         section: "General",
         key: "SpySatPasses",
@@ -262,7 +315,7 @@ pub const FIELDS: &[Field] = &[
         "General",
         "DropshipCostMultiplier",
         source!(settings.dropship_multiplier),
-        Kind::Multiplier,
+        Kind::NonNegativeNumber,
     ),
     loadout(
         "General",
@@ -406,7 +459,7 @@ pub const FIELDS: &[Field] = &[
         "Basic",
         "DropshipLoadout.CostMultiplier",
         source!(settings.phobos_cost),
-        Kind::Multiplier,
+        Kind::NonNegativeNumber,
     ),
     loadout_override(
         "Basic",
@@ -711,9 +764,12 @@ impl Draft {
                         choices = choices.join(", ")
                     )
                 ),
-                Kind::Multiplier => ensure!(
+                Kind::NonNegativeNumber => ensure!(
                     value.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.),
-                    tr!(settings.invalid_multiplier)
+                    tr!(
+                        settings.invalid_nonnegative_number,
+                        field = ra2_map_i18n::text(field.label)
+                    )
                 ),
                 Kind::Units | Kind::Limits => {
                     // The engine reads at most 511 bytes per INI line, including the key.

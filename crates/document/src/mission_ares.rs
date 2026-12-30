@@ -288,10 +288,10 @@ pub const ACTIONS: &[Opcode] = &[
 pub const ORDERS: &[Opcode] = &[
     opcode!(
         67,
-        source!(mission.enter_occupiable_building_using_vehicle),
+        source!(mission.steal_vehicle),
         0,
         [],
-        source!(mission.ares_find_occupiable_building_using_vehicle)
+        source!(mission.ares_steal_vehicle_hint)
     ),
     opcode!(
         68,

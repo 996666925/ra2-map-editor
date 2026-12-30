@@ -40,6 +40,8 @@ var pattern = """
 var rows = Regex.Matches(catalog, pattern).Cast<Match>().Select(match => {
     var section = sections.Last(item => item.Index < match.Index).Groups[1].Value;
     var restriction = section switch { "CAMERA" => "held", "ARES" => "ares", "PHOBOS" => "phobos", _ => "" };
+    if (match.Groups[1].Value.StartsWith("Copilot", StringComparison.Ordinal))
+        restriction = "copilot";
     return new[] { match.Groups[1].Value, match.Groups[2].Value,
         match.Groups[4].Value, match.Groups[6].Value, restriction };
 }).ToList();

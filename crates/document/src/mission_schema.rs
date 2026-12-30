@@ -1935,6 +1935,29 @@ pub const ACTIONS: &[Opcode] = &[
         source!(schema.clears_active_trigger_house_alternate)
     ),
     opcode!(
+        506,
+        source!(schema.phobos_launch_at_waypoint),
+        0,
+        [
+            opaque_int(
+                3,
+                source!(schema.superweapon_index),
+                0,
+                i32::MAX,
+                source!(schema.super_weapon_types_index)
+            ),
+            opaque_int(
+                4,
+                source!(schema.phobos_launch_house),
+                -3,
+                i32::MAX,
+                source!(schema.phobos_house_selectors)
+            ),
+            wp(5, false)
+        ],
+        source!(schema.phobos_launch_hint)
+    ),
+    opcode!(
         901,
         source!(schema.dropship_transport),
         1,
@@ -2083,7 +2106,14 @@ pub fn parameter_error(doc: &MapDocument, kind: ParameterKind, value: &str) -> O
                 !doc.record_iter()
                     .any(|(_, r)| r.section == "Waypoints" && r.key.parse::<u32>().ok() == Some(id))
             }) {
-                return Some(tr!(schema.waypoint_not_found_use_b_aa).into());
+                return Some(
+                    if letters {
+                        tr!(schema.waypoint_not_found_use_b_aa)
+                    } else {
+                        tr!(schema.numeric_waypoint_not_found)
+                    }
+                    .into(),
+                );
             }
         }
         ParameterKind::Country => {

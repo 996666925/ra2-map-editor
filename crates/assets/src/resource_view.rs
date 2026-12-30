@@ -658,6 +658,12 @@ pub fn resource_file(path: &Path) -> bool {
         .unwrap_or_default()
         .to_string_lossy()
         .to_ascii_lowercase();
+    // HD ground sheets need their plan index. Do not stage unrelated TSVs.
+    if name.starts_with("plans_") && name.ends_with(".tsv") {
+        return path.parent().is_some_and(|dir| {
+            Path::new(&dir.as_os_str().to_ascii_lowercase()).ends_with("hd_art/pack/ground")
+        });
+    }
     !matches!(
         name.as_str(),
         "spawn.ini" | "spawnmap.ini" | "ra2.ini" | "ra2md.ini" | "ddraw.ini" | "vera.ini"

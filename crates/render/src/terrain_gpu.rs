@@ -462,7 +462,7 @@ impl TerrainGpu {
             .iter()
             .filter_map(|cell| {
                 let image = scene.image(cell)?;
-                let atlas = *placements.get(&MapScene::key(cell))?;
+                let atlas = *placements.get(&scene.draw_key(cell))?;
                 Some(Instance {
                     position: [
                         cell.screen_x + image.offset_x as f32,

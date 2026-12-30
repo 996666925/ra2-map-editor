@@ -719,3 +719,29 @@ fn phobos_auto_ignores_disabled_queue_rules_but_honors_map_opt_in() {
         assert_eq!(projected.phobos, expected);
     }
 }
+
+#[test]
+fn preview_uses_type_colors_for_map_enabled_ares_and_headers_for_stock() {
+    use vera20k_core::rules::ruleset::RuleSet;
+    let fixture = Fixture::new();
+    let path = fixture.0.join("wall01.shp");
+    crate::test_support::write_shp(&path, 1);
+    let mut shp = std::fs::read(&path).unwrap();
+    shp[20..23].copy_from_slice(&[248, 0, 0]);
+    std::fs::write(&path, shp).unwrap();
+    let install = fixture.install();
+    let preview = |ares: &str, color: &str, frame| {
+        let ini = IniFile::from_str(&format!(
+            "[General]\nAres={ares}\n[OverlayTypes]\n0=WALL01\n[WALL01]\nWall=yes\n{color}\n"
+        ));
+        let rules = RuleSet::from_ini(&ini).unwrap();
+        crate::radar::Palette::load(&rules, &install.manager, "TEMPERATE", "tem")
+            .overlay(0, frame, ([0; 3], [0; 3]))
+            .map(|pair| pair.0)
+    };
+    let color = "RadarColor=0,252,0";
+    assert_eq!(preview("no", color, 0), Some([248, 0, 0]));
+    assert_eq!(preview("yes", color, 0), Some([0, 252, 0]));
+    assert_eq!(preview("yes", color, 255), Some([0, 252, 0]));
+    assert_eq!(preview("yes", "", 0), None);
+}

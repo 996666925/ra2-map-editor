@@ -72,6 +72,33 @@ fn neighbor_mask<const N: usize>(
     })
 }
 
+/// The editor keeps whole-map LAT disabled to preserve authored templates.
+/// In that mode frozen_shore_art identifies dry banks but returns plain snow.
+/// Apply the engine's Green LAT mask to the draw tile alone, using the same
+/// source neighbours and exemptions as the runtime terrain catalog.
+pub(crate) fn frozen_bank_art(
+    grid: &vera20k_core::map::resolved_terrain::ResolvedTerrainGrid,
+    ids: &vera20k_core::map::rmg::TileIds,
+    at: Cell,
+) -> Option<u16> {
+    let snow = grid.frozen_shore_art(at[0], at[1])?;
+    let ice = grid.ice_tiles()?;
+    let mask = neighbor_mask(at, SIDES, |[x, y]| {
+        let Some(cell) = grid.draw_attributes(x, y) else {
+            return true;
+        };
+        let tile = cell.source_tile_index;
+        let bridge =
+            ids.water_bridge >= 0 && (ids.water_bridge..ids.water_bridge + 2).contains(&tile);
+        !bridge && !ice.is_smoothed_family(tile) && !ice.is_shore(tile) && !ids.is_green_lat(tile)
+    });
+    if mask == 0 || ids.green_lat < 0 {
+        Some(snow)
+    } else {
+        u16::try_from(ids.green_lat + mask as i32).ok()
+    }
+}
+
 fn ice_tile(scene: &MapScene, sets: [u16; 3], cell: TerrainValue) -> Option<(u16, u16)> {
     if cell.sub != 0 {
         return None;

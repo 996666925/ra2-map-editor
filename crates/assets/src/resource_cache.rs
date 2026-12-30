@@ -20,8 +20,8 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 
 // Bump when editor-side resource assembly changes its generated output. This
 // version and the engine source affect only disposable caches, not compatibility.
-// v14: include scenario files from explicitly mounted resource directories.
-const RESOURCE_VIEW_VERSION: u32 = 14;
+// v15: retain HD ground material plan indices in staged resource views.
+const RESOURCE_VIEW_VERSION: u32 = 15;
 
 // Cargo generates this format. Ignore unrelated packages and keep the resolved
 // engine commit so an engine upgrade cannot reuse old generated INI/TMP output.

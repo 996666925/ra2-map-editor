@@ -104,6 +104,8 @@ pub struct PlayOptions {
     pub units: u8,
     pub tech: u8,
     pub superweapons: bool,
+    pub dropship_loadout: bool,
+    pub automation_allowed: bool,
     pub crates: bool,
     pub short_game: bool,
     pub fog_of_war: PlaytestFog,
@@ -130,6 +132,8 @@ impl Default for PlayOptions {
             units: 0,
             tech: 10,
             superweapons: true,
+            dropship_loadout: false,
+            automation_allowed: false,
             crates: false,
             short_game: false,
             fog_of_war: PlaytestFog::Map,
@@ -177,11 +181,20 @@ impl PlayOptions {
                 tr!(playtest.invalid_playtest_monitor_device_name)
             );
         }
+        let skirmish_setting = |enabled: bool| {
+            if !self.mission && enabled {
+                "Yes"
+            } else {
+                "No"
+            }
+        };
         let settings = format!(
-            "[VERA]\r\nFullScreen={}\r\nDisplay={}\r\nZoom={}\r\n",
+            "[VERA]\r\nFullScreen={}\r\nDisplay={}\r\nZoom={}\r\nDropshipLoadout={}\r\nAutomationAllowed={}\r\n",
             if self.full_screen { "Yes" } else { "No" },
             self.display.as_deref().unwrap_or_default(),
             self.zoom,
+            skirmish_setting(self.dropship_loadout),
+            skirmish_setting(self.automation_allowed),
         );
         std::fs::create_dir_all(directory)?;
         std::fs::write(directory.join("VERA.INI"), settings)?;

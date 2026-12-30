@@ -63,7 +63,7 @@ pub(crate) fn render_with_resources(
             .arg("4096x4096")
             .current_dir(&folder)
             .env("RA2_DIR", &game_dir.directory);
-        enable_hd_art_capture(&mut command, &game_dir.directory);
+        enable_hd_art_capture(&mut command, &folder, &game_dir.directory);
         command
             .stdin(Stdio::null())
             .stdout(fs::File::create(folder.join("stdout.log"))?)
@@ -118,28 +118,37 @@ pub(crate) fn render_with_resources(
     result
 }
 
-/// The engine's map-picture capture has no mouse-wheel input. When the staged
-/// game resources contain a VERA HD art pack, explicitly enable the same 200%
-/// HD presentation used by the live battlefield. Explicit process overrides
-/// remain authoritative for reproducible captures.
-fn enable_hd_art_capture(command: &mut Command, game_dir: &Path) {
-    if std::env::var_os("VERA20K_HD_ART_PACK").is_none()
-        && let Some(pack) = hd_art_pack(game_dir)
-    {
+/// The editor may stage loose mod art in the asset root or a distinct mod
+/// folder. Prefer the selected mod, just as the game does.
+pub(crate) fn session_hd_pack(folder: &Path, game_dir: &Path) -> Option<std::path::PathBuf> {
+    hd_art_pack(&folder.join("settings/Mods/MapResources")).or_else(|| hd_art_pack(game_dir))
+}
+
+fn enable_hd_art_capture(command: &mut Command, folder: &Path, game_dir: &Path) {
+    if std::env::var_os("VERA20K_HD_ART_PACK").is_none() {
+        let Some(pack) = session_hd_pack(folder, game_dir) else {
+            return;
+        };
         command.env("VERA20K_HD_ART_PACK", pack);
-        if std::env::var_os("VERA20K_HD_ART").is_none() {
-            command.env("VERA20K_HD_ART", "1");
-        }
-        if std::env::var_os("VERA20K_HD_CAPTURE_ZOOM").is_none() {
-            command.env("VERA20K_HD_CAPTURE_ZOOM", "200");
-        }
+    }
+    // Windowless captures need the HD switch even when the user supplied
+    // the pack path. Respect explicit render and capture zoom overrides.
+    if std::env::var_os("VERA20K_HD_ART").is_none() {
+        command.env("VERA20K_HD_ART", "1");
+    }
+    if std::env::var_os("VERA20K_HD_CAPTURE_ZOOM").is_none() {
+        command.env("VERA20K_HD_CAPTURE_ZOOM", "200");
     }
 }
 
 fn hd_art_pack(game_dir: &Path) -> Option<std::path::PathBuf> {
     let pack = game_dir.join("hd_art/pack");
-    let reference = fs::metadata(pack.join("reference.pal")).ok()?;
-    (reference.len() >= 768).then_some(pack)
+    // Only indexed sprite replacements need the reference palette. The
+    // engine loads the other HD layers independently from their directories.
+    let sprites = fs::metadata(pack.join("reference.pal"))
+        .is_ok_and(|file| file.is_file() && (768..=65536).contains(&file.len()));
+    let layers = ["ground", "terrain", "objects", "voxels", "sidebar"];
+    (sprites || layers.iter().any(|layer| pack.join(layer).is_dir())).then_some(pack)
 }
 
 #[cfg(test)]
@@ -157,6 +166,18 @@ mod tests {
         assert!(hd_art_pack(game.path()).is_none());
 
         fs::write(pack.join("reference.pal"), [0; 768]).unwrap();
-        assert_eq!(hd_art_pack(game.path()), Some(pack));
+        let session = tempfile::tempdir().unwrap();
+        assert_eq!(session_hd_pack(session.path(), game.path()), Some(pack));
+        let selected = session
+            .path()
+            .join("settings/Mods/MapResources/hd_art/pack");
+        fs::create_dir_all(&selected).unwrap();
+        fs::create_dir(selected.join("ground")).unwrap();
+        assert_eq!(
+            session_hd_pack(session.path(), game.path()),
+            Some(selected.clone())
+        );
+        fs::write(selected.join("reference.pal"), [0; 768]).unwrap();
+        assert_eq!(session_hd_pack(session.path(), game.path()), Some(selected));
     }
 }

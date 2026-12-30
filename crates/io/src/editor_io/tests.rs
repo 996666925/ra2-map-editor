@@ -335,6 +335,12 @@ fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
     )
     .unwrap();
     fs::write(mod_root.join("probe.webp"), b"mod picture").unwrap();
+    let pack = mod_root.join("hd_art/pack");
+    fs::create_dir_all(pack.join("ground")).unwrap();
+    // Ground-only packs are valid even without a sprite reference palette.
+    fs::write(pack.join("ground/Plans_Tem.TSV"), b"ground plan").unwrap();
+    fs::write(pack.join("ground/Plans_Tem.webp"), b"ground sheet").unwrap();
+    fs::write(pack.join("ground/notes.tsv"), b"unrelated").unwrap();
     fs::write(
         mod_root.join("modrules.ini"),
         b"[General]\nCrateMinimum=7\n",
@@ -378,6 +384,16 @@ fn playtest_activates_a_selected_native_mod_in_its_isolated_profile() {
         fs::read(mod_root.join("expandmd97.mix")).unwrap()
     );
     assert!(!staged_mod.join("probe.webp").exists());
+    let staged_pack = crate::map_picture::session_hd_pack(&folder, &prepared.directory).unwrap();
+    assert_eq!(
+        fs::read(staged_pack.join("ground/plans_tem.tsv")).unwrap(),
+        b"ground plan"
+    );
+    assert_eq!(
+        fs::read(staged_pack.join("ground/plans_tem.webp")).unwrap(),
+        b"ground sheet"
+    );
+    assert!(!staged_pack.join("ground/notes.tsv").exists());
     // The ordinary resource-view merge keeps loose mod files in the session's
     // asset root, while the selected Mod contributes its manifest and archives.
     assert_eq!(
@@ -764,6 +780,32 @@ fn playtest_window_options_are_written_to_the_isolated_vera_profile() {
                 display.as_deref().unwrap_or_default(),
             );
         }
+    }
+    for (mission, enabled, expected) in [
+        (true, false, false),
+        (false, false, false),
+        (false, true, true),
+        (true, true, false),
+    ] {
+        options.mission = mission;
+        options.dropship_loadout = enabled;
+        options.automation_allowed = !enabled;
+        options.write_settings(&settings).unwrap();
+        let ini = vera20k_core::rules::ini_parser::IniFile::from_bytes(
+            &fs::read(settings.join("VERA.INI")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            ini.section_or_empty("VERA")
+                .read_bool("DropshipLoadout", !expected),
+            expected
+        );
+        let automation = !mission && !enabled;
+        assert_eq!(
+            ini.section_or_empty("VERA")
+                .read_bool("AutomationAllowed", !automation),
+            automation
+        );
     }
     options.display = Some("DISPLAY2\r\n[Audio]".into());
     assert!(options.write_settings(&root.join("invalid")).is_err());

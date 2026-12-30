@@ -16,6 +16,7 @@
     "command_unknown": "This name is absent from the current engine command catalog. Unknown commands cause the game to omit the button. Check the target engine version and spelling.",
     "command_held": "This command requires a held key and cannot be triggered by a button click.",
     "command_ares": "Availability depends on Ares or related rules. Verify it in the target game.",
+    "command_copilot": "Requires an active co-pilot and permission to automate in this match.",
     "command_phobos": "Availability depends on Phobos and superweapon sidebar settings. Verify it in the target game.",
     "command_stop": "Stop",
     "command_deploy": "Deploy",

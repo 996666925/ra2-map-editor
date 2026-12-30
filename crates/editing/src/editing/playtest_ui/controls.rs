@@ -257,6 +257,14 @@ fn rules(ui: &mut egui::Ui, o: &mut PlayOptions, bases: bool) {
     ui.horizontal_wrapped(|ui| {
         crate::ui_theme::check(ui, &mut o.superweapons, tr!(playtest.superweapons));
         crate::ui_theme::check(ui, &mut o.crates, tr!(common.random_crates));
+        crate::ui_theme::check(ui, &mut o.dropship_loadout, tr!(playtest.dropship_loadout))
+            .on_hover_text(tr!(playtest.dropship_loadout_hint));
+        crate::ui_theme::check(
+            ui,
+            &mut o.automation_allowed,
+            tr!(playtest.automation_allowed),
+        )
+        .on_hover_text(tr!(playtest.automation_allowed_hint));
         // A no-bases map temporarily overrides the saved preference.
         let mut short_game = bases && o.short_game;
         if ui

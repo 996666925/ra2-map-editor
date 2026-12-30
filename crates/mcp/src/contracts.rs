@@ -263,6 +263,10 @@ pub struct PlaytestPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub superweapons: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub dropship_loadout: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation_allowed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub crates: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub short_game: Option<bool>,
@@ -1347,6 +1351,10 @@ pub struct RandomExtras {
     #[serde(default)]
     #[schemars(range(max = 9))]
     pub town_variant: u8,
+    /// 0 for classic districts, 1 for planned street grids.
+    #[serde(default)]
+    #[schemars(range(max = 1))]
+    pub town_style: u8,
     #[serde(default)]
     #[schemars(range(max = 5))]
     pub mood: u8,

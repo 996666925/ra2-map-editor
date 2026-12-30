@@ -393,6 +393,68 @@ fn ice_lake_loads_and_ordinary_snow_restores_the_stock_palette() {
         },
     )
     .unwrap();
+    // Freeze all the way to a real stock shoreline and check the loaded
+    // projection, including the original template used for editing.
+    let mut frozen = bank_doc.fork();
+    frozen
+        .set_ini("Map", "VeraIce", Some(b"yes".to_vec()))
+        .unwrap();
+    direct.apply(&mut frozen).unwrap();
+    // Paint a strip of clear snow against the outer bank, leaving the
+    // other three banks bordered by the shore tool's rough snow.
+    for y in 17..=22 {
+        frozen
+            .set(
+                Target::Terrain([13, y]),
+                Some(Value::Terrain(TerrainValue {
+                    tile: 0,
+                    sub: 0,
+                    level: 0,
+                    ice: 0,
+                })),
+            )
+            .unwrap();
+    }
+    frozen.commit("freeze up to the bank");
+    let projected = load_scene_bytes(
+        &mut install,
+        "frozen-bank.map",
+        "fixture".into(),
+        frozen.snapshot().bytes().unwrap(),
+        Instant::now(),
+    )
+    .unwrap();
+    let map =
+        vera20k_core::map::map_file::load_from_bytes(projected.source.bytes().to_vec()).unwrap();
+    let game = ResolvedTerrainGrid::build(
+        &map,
+        Some(&install.theater),
+        Some(&install.manager),
+        Some(&Default::default()),
+        Some(&projected.catalog.radar.overlays),
+        true,
+        0,
+    );
+    let mut saw_transition = false;
+    for cell in &projected.cells {
+        let Some(tile_id) = game.frozen_shore_art(cell.rx, cell.ry) else {
+            continue;
+        };
+        assert!(crate::shore_tools::shore(&projected, cell.tile_id));
+        assert_eq!(
+            projected.frozen_shores[&[cell.rx, cell.ry]].tile_id,
+            tile_id,
+            "bank at {}, {}",
+            cell.rx,
+            cell.ry
+        );
+        if projected.draw_key(cell) != MapScene::key(cell) {
+            assert_eq!(projected.draw_key(cell).tile_id, tile_id);
+            assert!(projected.image(cell).is_some());
+            saw_transition |= Some(tile_id) != game.icy_snow_tile();
+        }
+    }
+    assert!(saw_transition);
     let transition =
         crate::ice_tools::plan(&bank_doc, &lake, lake_box.clone(), Default::default()).unwrap();
     let fringe = direct
@@ -692,6 +754,7 @@ fn scene() -> MapScene {
             ])),
             bounds: egui::Rect::from_min_max(egui::pos2(-2., -2.), egui::pos2(2., 2.)),
             buckets: std::sync::Arc::new(HashMap::new()),
+            frozen_shores: Default::default(),
         }),
         diagnostics: vec![],
         elapsed_ms: 0,
@@ -705,6 +768,34 @@ fn scene() -> MapScene {
     scene.index_pixels(None);
     scene
 }
+#[test]
+fn frozen_banks_replace_only_plain_diamonds_and_keep_the_authored_key() {
+    let mut scene = scene();
+    let cell = &scene.cells[0];
+    let at = [cell.rx, cell.ry];
+    let shore = MapScene::key(cell);
+    let snow = MapScene::key(&scene.cells[1]);
+    scene.frozen_shores = Arc::new(HashMap::from([(at, snow)]));
+    assert_eq!(scene.draw_key(&scene.cells[0]), shore);
+    for key in [shore, snow] {
+        let tile = Arc::make_mut(&mut scene.images).get_mut(&key).unwrap();
+        let image = Arc::get_mut(tile).unwrap();
+        image.width = 60;
+        image.height = 30;
+    }
+    assert_eq!(scene.draw_key(&scene.cells[0]), snow);
+    assert_eq!(MapScene::key(&scene.cells[0]), shore);
+    let before = scene.clone();
+    Arc::make_mut(&mut scene.images).remove(&snow);
+    assert_eq!(scene.draw_key(&scene.cells[0]), shore);
+    assert!(!same_cell_image(
+        &before,
+        &scene,
+        &before.cells[0],
+        &scene.cells[0]
+    ));
+}
+
 #[test]
 fn picking_obeys_depth_alpha_negative_buckets_and_half_open_edges() {
     let scene = scene();

@@ -1,12 +1,13 @@
 //! Immutable inputs for the engine's traditional terrain-preview callbacks.
-use ra2_map_voxel::{preview_mix as mix, preview_pack as pack, preview_unpack as unpack};
+use ra2_map_voxel::{
+    OverlayRadarColorSource, OverlayRadarColors, compute_overlay_radar_colors, preview_mix as mix,
+    preview_pack as pack, preview_unpack as unpack,
+};
 use std::collections::HashMap;
 use vera20k_core::{
-    assets::{asset_manager::AssetManager, shp_file::ShpFile},
+    assets::asset_manager::AssetManager,
     rules::{
-        art_data,
-        effect_asset_catalog::load_overlay_shape,
-        overlay_types::{NO_OVERLAY_ID, OverlayTypeRegistry, overlay_radar_channel_order},
+        overlay_types::{NO_OVERLAY_ID, OverlayTypeRegistry},
         ruleset::RuleSet,
         terrain_object_type::TerrainObjectType,
     },
@@ -15,14 +16,14 @@ use vera20k_core::{
 pub type Pair = ([u8; 3], [u8; 3]);
 pub struct Palette {
     pub overlays: OverlayTypeRegistry,
-    pub headers: HashMap<(u16, u8), [u8; 3]>,
+    pub colors: OverlayRadarColors,
     pub terrain: HashMap<String, TerrainObjectType>,
 }
 impl Default for Palette {
     fn default() -> Self {
         Self {
             overlays: OverlayTypeRegistry::empty(),
-            headers: HashMap::new(),
+            colors: OverlayRadarColors::default(),
             terrain: HashMap::new(),
         }
     }
@@ -34,39 +35,24 @@ impl Palette {
 
     pub fn load(rules: &RuleSet, manager: &AssetManager, theater: &str, extension: &str) -> Self {
         let overlays = rules.overlay_registry().clone();
-        let mut headers = HashMap::new();
-        for id in Self::overlay_ids(&overlays) {
-            let Some(name) = overlays.name(id) else {
-                continue;
-            };
-            let shp = load_overlay_shape(manager, &overlays, name, extension, theater)
-                .map(|(_, shp)| shp)
-                .or_else(|| {
-                    let anim = overlays.flags(id)?.cell_anim.as_deref()?;
-                    let image = rules.art().resolve_anim_image_id(anim);
-                    art_data::effect_shp_candidates(
-                        art_data::EffectImageKind::Animation,
-                        Some(rules.art()),
-                        anim,
-                        &image,
-                        extension,
-                        theater,
-                    )
-                    .iter()
-                    .find_map(|name| ShpFile::from_bytes(manager.get_ref(name)?).ok())
-                });
-            if let Some(shp) = shp {
-                for (frame, header) in shp.frames.iter().take(256).enumerate() {
-                    headers.insert(
-                        (id, frame as u8),
-                        overlay_radar_channel_order(id, header.radar_color),
-                    );
-                }
-            }
-        }
+        // The navigator and PreviewPack use the random map preview path.
+        // Collect all types so newly painted overlays also have a color.
+        let names = Self::overlay_ids(&overlays)
+            .filter_map(|id| Some((id, overlays.name(id)?.to_owned())))
+            .collect();
+        let colors = compute_overlay_radar_colors(
+            manager,
+            &overlays,
+            OverlayRadarColorSource::OverlayType,
+            &names,
+            extension,
+            theater,
+            rules.art(),
+            rules.ares(),
+        );
         Self {
             overlays,
-            headers,
+            colors,
             terrain: rules.terrain_object_types.clone(),
         }
     }
@@ -76,7 +62,7 @@ impl Palette {
     pub fn overlay(&self, id: u16, stage: u8, ground: Pair) -> Option<Pair> {
         let flags = self.overlays.flags(id)?;
         let declared = pack(flags.radar_color.unwrap_or([0; 3]));
-        let header = pack(self.headers.get(&(id, stage)).copied().unwrap_or([0; 3]));
+        let header = pack(self.colors.color_or_black(id, stage));
         let (source, amount) = if flags.tiberium {
             (
                 if declared > 5 { declared } else { header },
