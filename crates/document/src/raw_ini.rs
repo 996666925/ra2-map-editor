@@ -343,46 +343,8 @@ pub fn pack_lines(bytes: &[u8], newline: &[u8]) -> Vec<u8> {
     }
     out
 }
-/// Westwood Format80 chunks: literal packets plus the RLE fill opcode.
-/// Frames are bounded to 8192 output bytes so all u16 lengths remain valid.
+
+/// OverlayPack and OverlayDataPack use LCW frames of up to 8192 uncompressed bytes.
 pub fn lcw_encode(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for block in bytes.chunks(8192) {
-        let mut encoded = Vec::new();
-        let mut index = 0;
-        while index < block.len() {
-            let run = block[index..]
-                .iter()
-                .take_while(|b| **b == block[index])
-                .count();
-            if run >= 4 {
-                encoded.push(0xfe);
-                encoded.extend_from_slice(&(run as u16).to_le_bytes());
-                encoded.push(block[index]);
-                index += run;
-            } else {
-                let start = index;
-                index += 1;
-                while index < block.len() && index - start < 63 {
-                    if block[index..]
-                        .iter()
-                        .take(4)
-                        .filter(|b| **b == block[index])
-                        .count()
-                        == 4
-                    {
-                        break;
-                    }
-                    index += 1;
-                }
-                encoded.push(0x80 | (index - start) as u8);
-                encoded.extend_from_slice(&block[start..index]);
-            }
-        }
-        encoded.push(0x80);
-        out.extend_from_slice(&(encoded.len() as u16).to_le_bytes());
-        out.extend_from_slice(&(block.len() as u16).to_le_bytes());
-        out.extend_from_slice(&encoded);
-    }
-    out
+    vera20k_core::util::lcw::compress_chunks(bytes, 8192)
 }

@@ -158,6 +158,20 @@ fn packed_lines_use_standard_base64_and_wrap_at_70_characters() {
 }
 
 #[test]
+fn overlay_lcw_starts_a_new_frame_after_8192_bytes() {
+    let mut data = vec![0xff; 8192];
+    data.extend_from_slice(&[1, 2]);
+    let packed = lcw_encode(&data);
+    assert_eq!(
+        packed,
+        [
+            5, 0, 0, 0x20, 0xfe, 0, 0x20, 0xff, 0x80, // 8192-byte fill
+            4, 0, 2, 0, 0x82, 1, 2, 0x80, // two literals
+        ]
+    );
+}
+
+#[test]
 fn formats_roundtrip_chunk_edges_literals_and_full_overlay_grid() {
     for len in [0, 1, 2, 3, 4, 62, 63, 64, 8191, 8192, 8193, 512 * 512] {
         for data in [
