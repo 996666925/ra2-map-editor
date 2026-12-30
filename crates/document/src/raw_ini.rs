@@ -211,35 +211,15 @@ impl RawIni {
     }
 
     fn packed_pipe_bytes(&self, section: &str) -> Vec<u8> {
-        let source: Vec<u8> = self
+        // The engine groups four characters at a time. Widen each physical
+        // byte separately so non-ASCII input cannot shift quartet boundaries.
+        let source: String = self
             .entries(section)
             .flat_map(|(line, _)| self.value(line).iter().copied())
+            .map(char::from)
             .collect();
         let mut decoded = Vec::with_capacity(source.len() * 3 / 4 + 3);
-        for group in source.chunks(4) {
-            if group.is_empty() {
-                continue;
-            }
-            let mut bits = 0u32;
-            let mut count = 0usize;
-            for &byte in group {
-                if byte == b'=' {
-                    break;
-                }
-                let Some(value) = packed_sextet(byte) else {
-                    continue;
-                };
-                bits |= u32::from(value) << (18 - 6 * count);
-                count += 1;
-            }
-            decoded.push((bits >> 16) as u8);
-            if count >= 3 {
-                decoded.push((bits >> 8) as u8);
-            }
-            if count == 4 {
-                decoded.push(bits as u8);
-            }
-        }
+        decoded.extend(vera20k_core::util::base64::packed_section_bytes(&source));
         decoded
     }
 
@@ -314,16 +294,6 @@ impl RawIni {
             out.extend_from_slice(&extra);
         }
         out
-    }
-}
-fn packed_sextet(byte: u8) -> Option<u8> {
-    match byte {
-        b'A'..=b'Z' => Some(byte - b'A'),
-        b'a'..=b'z' => Some(byte - b'a' + 26),
-        b'0'..=b'9' => Some(byte - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
     }
 }
 

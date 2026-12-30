@@ -2,6 +2,22 @@ use super::*;
 use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
 
 #[test]
+fn native_packed_reader_groups_physical_bytes_across_keys_and_flushes_short_tail() {
+    // One LCW frame containing a single literal (42). The two high bytes each
+    // occupy a slot in the first quartet, even though together they form UTF-8.
+    // '=' ends only the second quartet and the final "KoA" has no padding.
+    let raw = RawIni::parse(Arc::from(
+        b"[OverlayPack]\n1=A\nother=w\xc3\xa9AA=Z\n1=AQCBKoA\n".as_slice(),
+    ))
+    .unwrap();
+    assert_eq!(
+        raw.packed_native("OverlayPack", 8192, PackedCodec::Lcw)
+            .unwrap(),
+        [42]
+    );
+}
+
+#[test]
 fn native_packed_reader_stops_on_short_frame_without_rejecting_prior_blocks() {
     let payload = vec![1, 2, 3, 4, 5, 6, 7];
     let mut packed = lzo::compress_chunks(&payload, 8192);
