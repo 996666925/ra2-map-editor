@@ -112,8 +112,8 @@ fn finish(harness: &mut Harness<'_, UiState>) {
     while harness
         .state()
         .browser
-        .placed_view
-        .as_ref()
+        .mode
+        .placed()
         .is_some_and(|view| view.request.is_some())
     {
         let ctx = harness.ctx.clone();
@@ -154,7 +154,7 @@ fn placed_object_widgets_match_map_passes_and_revoke_source_snapshots() {
             .unwrap()
             .render_controlled(ViewOptions::default(), &|| false)
             .unwrap();
-        let view = harness.state().browser.placed_view.as_ref().unwrap();
+        let view = harness.state().browser.mode.placed().unwrap();
         assert_eq!(view.displayed.as_ref().unwrap().image.rgba, expected.rgba);
         let canvas = harness.state().browser.canvas_rect.unwrap();
         assert!(
@@ -164,15 +164,7 @@ fn placed_object_widgets_match_map_passes_and_revoke_source_snapshots() {
         assert!(harness.ctx.content_rect().contains_rect(canvas));
         click(&mut harness, tr!(object_preview.map_lighting));
         finish(&mut harness);
-        assert!(
-            !harness
-                .state()
-                .browser
-                .placed_view
-                .as_ref()
-                .unwrap()
-                .lighting
-        );
+        assert!(!harness.state().browser.mode.placed().unwrap().lighting);
         click(&mut harness, tr!(object_preview.house_colors));
         finish(&mut harness);
         let expected = scene
@@ -192,8 +184,8 @@ fn placed_object_widgets_match_map_passes_and_revoke_source_snapshots() {
             harness
                 .state()
                 .browser
-                .placed_view
-                .as_ref()
+                .mode
+                .placed()
                 .unwrap()
                 .displayed
                 .as_ref()
@@ -206,8 +198,8 @@ fn placed_object_widgets_match_map_passes_and_revoke_source_snapshots() {
             &harness
                 .state()
                 .browser
-                .placed_view
-                .as_ref()
+                .mode
+                .placed()
                 .unwrap()
                 .displayed
                 .as_ref()
@@ -221,7 +213,7 @@ fn placed_object_widgets_match_map_passes_and_revoke_source_snapshots() {
             .state_mut()
             .browser
             .set_applied_scene(Some((source, &cloned, baseline.clone())));
-        assert!(harness.state().browser.placed_view.is_none());
+        assert!(harness.state().browser.mode.placed().is_none());
         assert!(weak_image.upgrade().is_none());
     }
 }
@@ -232,11 +224,11 @@ fn placed_request_is_cancelled_when_opening_a_resource_or_changing_source_mode()
     let mut harness = harness(&scene, source, 1.);
     click(&mut harness, tr!(object_preview.map_objects));
     let browser = &mut harness.state_mut().browser;
-    browser.placed_view.as_mut().unwrap().selected = Some(0);
+    browser.mode.placed_mut().unwrap().selected = Some(0);
     browser.request_placed();
-    assert!(browser.placed_view.as_ref().unwrap().request.is_some());
+    assert!(browser.mode.placed().unwrap().request.is_some());
     browser.open_name("gi.shp".into(), 0);
-    assert!(browser.placed_view.is_none());
+    assert!(browser.mode.placed().is_none());
     // A pending asynchronous decode legitimately keeps the spinner repainting.
     // Wait for actual completion instead of asking the UI to become idle.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
@@ -252,7 +244,7 @@ fn placed_request_is_cancelled_when_opening_a_resource_or_changing_source_mode()
     click(&mut harness, tr!(object_preview.map_objects));
     click(&mut harness, tr!(preview.resource_source));
     click(&mut harness, tr!(preview.separate_game_directory));
-    assert!(harness.state().browser.placed_view.is_none());
+    assert!(harness.state().browser.mode.placed().is_none());
     assert!(harness.state().browser.displayed.is_none());
 }
 
@@ -333,8 +325,8 @@ fn placed_house_blackout_toggle_preserves_published_raster_and_retries_current_r
     let displayed = |state: &UiState| {
         state
             .browser
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .unwrap()
             .displayed
             .as_ref()
@@ -353,8 +345,8 @@ fn placed_house_blackout_toggle_preserves_published_raster_and_retries_current_r
         !harness
             .state()
             .browser
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .unwrap()
             .house_blackout
     );
@@ -392,8 +384,8 @@ fn vehicle_single_layer_probe_does_not_weaken_multilayer_object_audit() {
     finish(&mut h);
     h.state_mut()
         .browser
-        .placed_view
-        .as_mut()
+        .mode
+        .placed_mut()
         .unwrap()
         .displayed
         .as_mut()
@@ -409,8 +401,8 @@ fn vehicle_single_layer_probe_does_not_weaken_multilayer_object_audit() {
     assert_eq!(probe["draw_count"], 1);
     h.state_mut()
         .browser
-        .placed_view
-        .as_mut()
+        .mode
+        .placed_mut()
         .unwrap()
         .displayed
         .as_mut()
@@ -599,8 +591,8 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
             let image = &h
                 .state()
                 .browser
-                .placed_view
-                .as_ref()
+                .mode
+                .placed()
                 .unwrap()
                 .displayed
                 .as_ref()
@@ -642,13 +634,13 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
                     tr!(object_preview.house_colors),
                     tr!(object_preview.simulate_house_blackout_rules_art),
                 ] {
-                    let view = h.state().browser.placed_view.as_ref().unwrap();
+                    let view = h.state().browser.mode.placed().unwrap();
                     let old_texture = view.displayed.as_ref().unwrap().texture.id();
                     let old_image = Arc::downgrade(&view.displayed.as_ref().unwrap().image);
                     let old_options = (view.lighting, view.remap, view.house_blackout);
                     h.get_by_label(option).click();
                     h.step();
-                    let view = h.state().browser.placed_view.as_ref().unwrap();
+                    let view = h.state().browser.mode.placed().unwrap();
                     assert_ne!(
                         (view.lighting, view.remap, view.house_blackout),
                         old_options
@@ -697,7 +689,7 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
                 h.state_mut().browser.request_placed();
                 h.state().browser.placed_service.as_ref().unwrap().cancel();
                 let browser = &mut h.state_mut().browser;
-                browser.placed_view.as_mut().unwrap().request = None;
+                browser.mode.placed_mut().unwrap().request = None;
                 browser.error = Some(format!(
                     "load failure {cycle}: {}",
                     "very-long-resource-path/".repeat(40)
@@ -705,15 +697,7 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
                 h.run();
                 assert_placed_layout(&h, &baseline);
                 assert_eq!(placed_camera(&mut h, image_size), camera);
-                assert!(
-                    h.state()
-                        .browser
-                        .placed_view
-                        .as_ref()
-                        .unwrap()
-                        .displayed
-                        .is_none()
-                );
+                assert!(h.state().browser.mode.placed().unwrap().displayed.is_none());
                 placed_button_enabled(&h, tr!(common.retry_selected_asset), true);
                 placed_button_enabled(&h, tr!(common.export_png), false);
                 h.get_by_role_and_label(
@@ -723,15 +707,7 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
                 .click();
                 h.step();
                 assert!(h.state().browser.error.is_none());
-                assert!(
-                    h.state()
-                        .browser
-                        .placed_view
-                        .as_ref()
-                        .unwrap()
-                        .request
-                        .is_some()
-                );
+                assert!(h.state().browser.mode.placed().unwrap().request.is_some());
                 assert_placed_layout(&h, &baseline);
                 finish(&mut h);
                 assert_placed_layout(&h, &baseline);
@@ -744,8 +720,8 @@ fn placed_controls_stay_fixed_during_requests_errors_exports_and_repeated_option
                 let image = h
                     .state()
                     .browser
-                    .placed_view
-                    .as_ref()
+                    .mode
+                    .placed()
                     .unwrap()
                     .displayed
                     .as_ref()

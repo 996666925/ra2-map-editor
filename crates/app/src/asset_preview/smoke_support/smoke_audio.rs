@@ -203,7 +203,7 @@ impl Browser {
             .audio_playback
             .as_ref()
             .map(|playback| playback.status());
-        let view = self.audio_view.as_ref();
+        let view = self.media.audio();
         let resource = view.map(|view| &view.resource);
         let clip = resource.and_then(|resource| resource.clip.as_ref());
         let entry = resource
@@ -234,13 +234,13 @@ impl Browser {
 
     pub(crate) fn smoke_audio_pcm(&self) -> Option<Weak<[f32]>> {
         Some(Arc::downgrade(
-            &self.audio_view.as_ref()?.resource.clip.as_ref()?.samples,
+            &self.media.audio()?.resource.clip.as_ref()?.samples,
         ))
     }
 
     pub(crate) fn smoke_audio_directory(&self) -> Option<Weak<preview::audio::BagDirectory>> {
         Some(Arc::downgrade(
-            self.audio_view.as_ref()?.resource.directory.as_ref()?,
+            self.media.audio()?.resource.directory.as_ref()?,
         ))
     }
 
@@ -249,8 +249,8 @@ impl Browser {
     /// Retain the original resource/waveform for provenance and UI seek coverage.
     pub(crate) fn smoke_audio_limit(&mut self) -> Result<Arc<[f32]>> {
         let view = self
-            .audio_view
-            .as_mut()
+            .media
+            .audio_mut()
             .context("Decoded audio view is absent")?;
         let clip = view
             .resource
@@ -274,10 +274,7 @@ impl Browser {
     }
 
     pub(crate) fn smoke_audio_entry_filter(&mut self, wanted: Option<&str>) -> Result<String> {
-        let view = self
-            .audio_view
-            .as_mut()
-            .context("BAG directory is absent")?;
+        let view = self.media.audio_mut().context("BAG directory is absent")?;
         let directory = view
             .resource
             .directory

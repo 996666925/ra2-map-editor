@@ -712,21 +712,17 @@ impl Browser {
                 .context(tr!(media.no_video_selection))?;
             self.submit_selection(selection, false);
         } else {
-            self.video_view
-                .as_ref()
+            self.media
+                .video()
                 .context(tr!(media.video_not_initialized))?
                 .state_mut()
                 .command(operation, self.preview_visible)?;
         }
         Ok(())
     }
-    pub(super) fn clear_video(&mut self) {
-        self.video_view = None;
-    }
-
     pub(super) fn accept_video(&mut self, resource: preview::VideoResource, ctx: &egui::Context) {
         match VideoView::new(resource, ctx) {
-            Ok(view) => self.video_view = Some(view),
+            Ok(view) => self.media = MediaView::Video(view),
             Err(error) => self.error = Some(format!("{error:#}")),
         }
     }
@@ -737,7 +733,7 @@ impl Browser {
         // The transport actor progresses independently of native/UI cadence.
         // This consumer only publishes errors; it must never tick a second time.
         let _ = ctx;
-        if let Some(view) = &self.video_view
+        if let Some(view) = self.media.video()
             && let Some(error) = view.take_error()
         {
             self.error = Some(error);
@@ -770,7 +766,7 @@ impl Browser {
         if retry && let Err(error) = self.video_command(&VideoOp::Retry) {
             self.error = Some(format!("{error:#}"));
         }
-        let Some(view) = &mut self.video_view else {
+        let Some(view) = self.media.video() else {
             let ui = &mut panes.canvas;
             let (rect, _) = ui.allocate_exact_size(
                 ui.available_size().max(egui::vec2(1., 1.)),

@@ -14,6 +14,7 @@ mod image_playback;
 mod image_settings;
 mod layout;
 mod library;
+mod lifecycle;
 mod media_controls;
 mod model3d;
 mod model_animation;
@@ -51,6 +52,7 @@ mod voxel_playback;
 use crate::{i18n::tr, ui_theme as theme};
 use anyhow::{Context, Result, ensure};
 use eframe::egui;
+use lifecycle::{MediaView, PreviewMode};
 use ra2_map_assets::{
     assets::{AssetSelection, DecodedImage},
     preview::{
@@ -117,8 +119,8 @@ pub(crate) struct Browser {
     pending_request: Option<PreviewRequest>,
     video_initialization: VideoInitialization,
     suspended_request: Option<PreviewRequest>,
-    audio_view: Option<audio::AudioView>,
-    video_view: Option<video::VideoView>,
+    mode: PreviewMode,
+    media: MediaView,
     audio_layout: Option<preview::audio::BagLayout>,
     audio_playback: Option<audio_output::Playback>,
     preferences: Preferences,
@@ -127,14 +129,9 @@ pub(crate) struct Browser {
     followed_map: Option<PreviewSource>,
     applied_objects: Option<object_preview::AppliedObjects>,
     applied_scene: Option<placed_objects::AppliedScene>,
-    placed_view: Option<placed_objects::PlacedView>,
     placed_service: Option<placed_object_worker::Service>,
-    object_view: Option<object_preview::ObjectView>,
-    aircraft_view: Option<object_preview::AircraftView>,
-    vehicle_view: Option<vehicle_preview::VehicleView>,
     catalog: Option<Arc<PreviewCatalog>>,
     request_id: Option<u64>,
-    game_model_pending: bool,
     selection: Option<PreviewSelection>,
     displayed: Option<Displayed>,
     pending_image_metadata: Option<PreviewMetadata>,
@@ -208,8 +205,8 @@ impl Browser {
             pending_request: None,
             video_initialization: VideoInitialization::default(),
             suspended_request: None,
-            audio_view: None,
-            video_view: None,
+            mode: PreviewMode::Files,
+            media: MediaView::None,
             audio_layout: None,
             audio_playback: None,
             preferences,
@@ -218,14 +215,9 @@ impl Browser {
             followed_map: None,
             applied_objects: None,
             applied_scene: None,
-            placed_view: None,
             placed_service: None,
-            object_view: None,
-            aircraft_view: None,
-            vehicle_view: None,
             catalog: None,
             request_id: None,
-            game_model_pending: false,
             selection: None,
             displayed: None,
             pending_image_metadata: None,
@@ -269,131 +261,14 @@ impl Browser {
         eframe::set_value(storage, "asset-browser-v1", &preferences);
     }
 
-    pub(crate) fn hide(&mut self) {
-        // The map calls this every frame. Cancel once per visible -> hidden
-        // transition, or once if an explicit off-screen request was queued.
-        if self.preview_visible || self.request_id.is_some() {
-            self.thumbnails.suspend();
-            self.suspended_request = self.pending_request.take();
-            self.service.cancel();
-            self.request_id = None;
-            self.pending_image_metadata = None;
-            self.game_model_pending = false;
-        }
-        self.preview_visible = false;
-        self.pause();
-    }
-
-    pub(crate) fn pause(&mut self) {
-        self.suspend_placed();
-        self.native_context.invalidate();
-        if let Some(view) = &mut self.video_view {
-            view.pause();
-        }
-        self.pause_audio();
-        self.playing = false;
-        self.export_draw3d = None;
-    }
-
-    fn cancel_primary(&mut self) {
-        self.pending_request = None;
-        self.suspended_request = None;
-        self.service.cancel();
-    }
-
-    fn submit(&mut self, action: PreviewAction, refresh: bool, preserve_view: bool) {
-        self.suspended_request = None;
-        self.pending_request = None;
-        self.pending_image_metadata = None;
-        self.clear_native_context();
-        let Some(source) = self.source.clone() else {
-            return;
-        };
-        self.error = None;
-        self.notice = None;
-        if !preserve_view {
-            self.clear_audio();
-            self.clear_video();
-            self.export_draw3d = None;
-            self.pending_export3d = None;
-            self.view3d = None;
-            self.native3d = Default::default();
-            self.selection3d = None;
-            if let Some(renderer) = &self.renderer3d {
-                renderer.clear();
-            }
-            self.displayed = None;
-            self.camera.reset_fit();
-            self.playing = false;
-        }
-        if let PreviewAction::Scene3d(selection) = &action {
-            self.selection3d = Some(selection.clone());
-        }
-        let game_model = matches!(&action, PreviewAction::GameModel3d(_));
-        self.game_model_pending = false;
-        let request = PreviewRequest {
-            mix: preview::MixRequest {
-                file: self.mix.file.clone(),
-                member: self.selection.as_ref().and(self.mix.member.clone()),
-            },
-            source,
-            refresh,
-            action,
-        };
-        #[cfg(feature = "smoke-test")]
-        let video_initialization = VideoInitialization {
-            submitted: matches!(&request.action, PreviewAction::Video(_)).then(Instant::now),
-            ..Default::default()
-        };
-        #[cfg(not(feature = "smoke-test"))]
-        let video_initialization = VideoInitialization::default();
-        self.video_initialization = video_initialization;
-        match self.service.request(request.clone()) {
-            Ok(id) => {
-                self.request_id = Some(id);
-                self.pending_request = Some(request);
-                self.game_model_pending = game_model;
-            }
-            Err(error) => {
-                self.request_id = None;
-                self.error = Some(format!("{error:#}"));
-                self.playing = false;
-            }
-        }
-    }
-
     fn unmount(&mut self) {
-        self.pending_request = None;
-        self.suspended_request = None;
-        self.pending_image_metadata = None;
-        self.clear_video();
+        self.switch_mode(PreviewMode::Files);
         self.audio_layout = None;
-        self.clear_audio();
-        self.clear_placed();
-        self.clear_aircraft();
-        self.object_view = None;
-        self.cancel_primary();
         self.options3d.hva.clear();
         self.options3d.art_section.clear();
-        self.game_model_pending = false;
-        self.pending_export3d = None;
-        self.export_draw3d = None;
         self.source = None;
         self.followed_map = None;
         self.clear_catalog();
-        self.view3d = None;
-        self.native3d = Default::default();
-        self.selection3d = None;
-        if let Some(renderer) = &self.renderer3d {
-            renderer.clear();
-        }
-        self.displayed = None;
-        self.selection = None;
-        self.request_id = None;
-        self.error = None;
-        self.notice = None;
-        self.playing = false;
-        self.camera.reset_fit();
     }
 
     fn apply_source_mode(&mut self, directory: &str, map: Option<&PreviewSource>) {
@@ -421,9 +296,6 @@ impl Browser {
     }
 
     fn mount(&mut self, mut source: PreviewSource, refresh: bool) {
-        self.clear_placed();
-        self.clear_vehicle();
-        self.object_view = None;
         if self.source.as_ref() != Some(&source) {
             self.options3d.hva.clear();
             self.options3d.art_section.clear();
@@ -439,8 +311,7 @@ impl Browser {
         self.source = Some(source);
         self.clear_catalog();
         self.mix.file = file;
-        self.selection = None;
-        self.submit(PreviewAction::Catalog, refresh, false);
+        self.load_catalog(refresh);
     }
 
     fn frame_delay(&self) -> Duration {
@@ -498,11 +369,6 @@ impl Browser {
     /// Manual and restored selections share the same capability decision.
     /// Unsupported names revoke old pixels and in-flight work, not just change a label.
     pub(super) fn open_name(&mut self, name: String, index: usize) {
-        self.clear_video();
-        self.clear_audio();
-        self.clear_placed();
-        self.object_view = None;
-        self.clear_aircraft();
         let name = name.trim().to_owned();
         if let Some(kind) = kind_for_name(&name) {
             self.select_at(
@@ -512,23 +378,8 @@ impl Browser {
             );
             return;
         }
-        self.cancel_primary();
-        self.request_id = None;
-        self.game_model_pending = false;
+        self.switch_mode(PreviewMode::Files);
         self.options3d.art_section.clear();
-        self.selection = None;
-        self.export_draw3d = None;
-        self.pending_export3d = None;
-        self.view3d = None;
-        self.native3d = Default::default();
-        self.selection3d = None;
-        if let Some(renderer) = &self.renderer3d {
-            renderer.clear();
-        }
-        self.displayed = None;
-        self.playing = false;
-        self.error = None;
-        self.camera.reset_fit();
         self.notice = Some(match preview::format_for_name(&name) {
             Some(format) => tr!(
                 preview.recognized_format_preview_not_implemented,
@@ -561,7 +412,7 @@ impl Browser {
             _ => None,
         };
         self.set_member(member);
-        self.select_resource(name, kind, index, false);
+        self.select_file(name, kind, index);
     }
 
     fn set_member(&mut self, member: Option<(Arc<str>, String)>) {
@@ -573,45 +424,33 @@ impl Browser {
         }
     }
 
-    fn select_resource(
-        &mut self,
-        name: String,
-        kind: AssetKind,
-        index: usize,
-        keep_aircraft: bool,
-    ) {
-        if self
+    fn select_file(&mut self, name: String, kind: AssetKind, index: usize) {
+        if !matches!(self.mode, PreviewMode::Files) {
+            self.switch_mode(PreviewMode::Files);
+        }
+        self.select_resource(name, kind, index);
+    }
+
+    fn select_bound_model(&mut self, name: String, kind: AssetKind) {
+        self.set_member(None);
+        self.select_resource(name, kind, 0);
+    }
+
+    fn select_resource(&mut self, name: String, kind: AssetKind, index: usize) {
+        let name = name.trim().to_owned();
+        let changed = self
             .selection
             .as_ref()
-            .is_none_or(|selection| !selection.name.eq_ignore_ascii_case(name.trim()))
-        {
+            .is_none_or(|selection| !selection.name.eq_ignore_ascii_case(&name));
+        if changed {
             self.audio_layout = None;
         }
-        self.clear_placed();
-        if !keep_aircraft {
-            self.clear_aircraft();
-        }
-        self.object_view = None;
-        if kind != AssetKind::Model
-            || self
-                .selection
-                .as_ref()
-                .is_none_or(|s| !s.name.eq_ignore_ascii_case(name.trim()))
-        {
+        if kind != AssetKind::Model || changed {
             self.options3d.art_section.clear();
         }
-        if kind == AssetKind::Vxl
-            && self
-                .selection
-                .as_ref()
-                .is_none_or(|s| !s.name.eq_ignore_ascii_case(name.trim()))
-        {
-            // HVA is file-specific; do not silently apply the last model's override.
+        if kind == AssetKind::Vxl && changed {
+            // HVA overrides belong to a specific file.
             self.options3d.hva.clear();
-        }
-        let name = name.trim().to_owned();
-        if keep_aircraft {
-            self.mix.member = None;
         }
         self.preferences.name.clone_from(&name);
         let selection = PreviewSelection {
@@ -685,9 +524,7 @@ impl Browser {
             Ok(Some(response)) => response,
             Ok(None) => return,
             Err(error) => {
-                self.request_id = None;
-                self.pending_request = None;
-                self.game_model_pending = false;
+                self.finish_primary();
                 self.error = Some(format!("{error:#}"));
                 self.playing = false;
                 return;
@@ -702,10 +539,7 @@ impl Browser {
             }
             return;
         }
-        self.request_id = None;
-        self.pending_request = None;
-        self.pending_image_metadata = None;
-        self.game_model_pending = false;
+        self.finish_primary();
         // A movie request must never reach the generic Loaded/image uploader,
         // even if a malformed same-identity response carries another variant.
         match response.result {
@@ -735,9 +569,8 @@ impl Browser {
                 Ok(Some(response)) => response,
                 Ok(None) => break,
                 Err(error) => {
-                    if self.request_id.take().is_some() {
-                        self.pending_request = None;
-                        self.game_model_pending = false;
+                    if self.request_id.is_some() {
+                        self.finish_primary();
                         self.error = Some(format!("{error:#}"));
                         self.playing = false;
                     }
@@ -751,10 +584,8 @@ impl Browser {
             if !self.accepts(&response) {
                 continue;
             }
-            self.request_id = None;
-            self.pending_request = None;
-            self.pending_image_metadata = None;
-            let game_model = std::mem::take(&mut self.game_model_pending);
+            let game_model = self.game_model_pending();
+            self.finish_primary();
             self.accept_catalog(response.catalog);
             let native_result = matches!(&response.result, Ok(PreviewOutput::VxlRaster(_)));
             match response.result {
@@ -789,32 +620,7 @@ impl Browser {
                     }
                     self.view3d = Some(view);
                     self.presented_at = Instant::now();
-                    let aircraft_glb = self.aircraft_view.as_ref().and_then(|aircraft| {
-                        self.current_objects()
-                            .and_then(|objects| objects.catalog.aircraft_appearance(&aircraft.id))
-                            .filter(|appearance| {
-                                appearance.model_source
-                                    == ra2_map_assets::mission_resources::AircraftModelSource::Glb
-                            })
-                            .map(|appearance| (aircraft.id.clone(), appearance.art_section.clone()))
-                    });
-                    let vehicle_glb = self.vehicle_view.as_ref().and_then(|view| {
-                        self.current_objects()
-                            .and_then(|o| o.catalog.vehicle_appearance(&view.id))
-                            .map(|a| (view.id.clone(), Some(a.art_section.clone())))
-                    });
-                    if let Some((id, section)) = aircraft_glb.or(vehicle_glb) {
-                        if let Some(section) = section {
-                            self.options3d.art_section = section;
-                            self.request_game_model();
-                        } else {
-                            self.error = Some(format!(
-                                "{}: {}",
-                                id,
-                                tr!(preview.rules_glb_no_art_section_identity)
-                            ));
-                        }
-                    }
+                    self.request_bound_game_model();
                 }
                 Ok(PreviewOutput::Loaded(loaded) | PreviewOutput::VxlRaster(loaded)) => {
                     let result = (|| -> Result<Displayed> {
@@ -857,7 +663,7 @@ impl Browser {
                         Ok(displayed) => {
                             if native_result {
                                 self.native3d.accept(&displayed.metadata);
-                            } else if self.object_view.is_none() {
+                            } else if self.mode.infantry().is_none() {
                                 if let Some(selection) = &mut self.selection {
                                     selection.index = displayed.metadata.index;
                                 }
@@ -962,18 +768,12 @@ impl Browser {
             .max_size(420.)
             .resizable(true)
             .frame(theme::panel_frame())
-            .show(ui, |ui| {
-                if self.placed_view.is_some() {
-                    self.placed_library(ui);
-                } else if self.object_view.is_some() {
-                    self.object_library(ui);
-                } else if self.vehicle_view.is_some() {
-                    self.vehicle_library(ui);
-                } else if self.aircraft_view.is_some() {
-                    self.aircraft_library(ui);
-                } else {
-                    self.library(ui);
-                }
+            .show(ui, |ui| match self.mode {
+                PreviewMode::Files => self.library(ui),
+                PreviewMode::Infantry(_) => self.object_library(ui),
+                PreviewMode::Aircraft(_) => self.aircraft_library(ui),
+                PreviewMode::Vehicle(_) => self.vehicle_library(ui),
+                PreviewMode::Placed(_) => self.placed_library(ui),
             });
         egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(4).fill(theme::BACKGROUND))

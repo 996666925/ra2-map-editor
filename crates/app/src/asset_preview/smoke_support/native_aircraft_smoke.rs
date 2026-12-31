@@ -78,8 +78,8 @@ impl Browser {
         ensure!(!studio, "VXL context stages do not use studio projection");
         ensure!(
             Some(
-                self.aircraft_view
-                    .as_ref()
+                self.mode
+                    .aircraft()
                     .context("Aircraft missing")?
                     .id
                     .as_str()
@@ -90,7 +90,7 @@ impl Browser {
         if !self.native3d.enabled {
             self.switch_native3d(true);
         }
-        let aircraft = self.aircraft_view.as_mut().unwrap();
+        let aircraft = self.mode.aircraft_mut().unwrap();
         aircraft.placement = Some(placement);
         aircraft.pose.pitch_degrees = 15.;
         aircraft.pose.roll_degrees = -8.;
@@ -207,8 +207,8 @@ impl Browser {
             self.switch_native3d(true);
         }
         let aircraft = self
-            .aircraft_view
-            .as_mut()
+            .mode
+            .aircraft_mut()
             .context("Aircraft picker identity lost")?;
         aircraft.placement = None; // Exercise distinct primary/secondary, not a bound map facing.
         aircraft.pose.primary_facing = input.primary;
@@ -252,8 +252,8 @@ impl Browser {
             "Native Aircraft controls changed during {stage}"
         );
         let aircraft = self
-            .aircraft_view
-            .as_ref()
+            .mode
+            .aircraft()
             .context("Native Aircraft identity lost")?;
         ensure!(
             Some(aircraft.id.as_str()) == selected["rules_id"].as_str()

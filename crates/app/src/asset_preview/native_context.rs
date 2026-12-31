@@ -106,11 +106,11 @@ impl Browser {
         let objects = self.current_objects()?;
         let view = self.view3d.as_ref()?;
         let game = view.active_game()?;
-        let placement = self.aircraft_view.as_ref()?.placement?;
+        let placement = self.mode.aircraft()?.placement?;
         let (pose, shadows) = self.aircraft_frame_state();
         let pose = pose?;
         if !matches!(pose.locomotor, LocomotorKind::Fly | LocomotorKind::Rocket)
-            || self.game_model_pending
+            || self.game_model_pending()
             || self.request_id.is_some()
         {
             return None;
@@ -197,8 +197,8 @@ impl Browser {
                             .catalog
                             .clone(),
                         type_id: self
-                            .aircraft_view
-                            .as_ref()
+                            .mode
+                            .aircraft()
                             .context(tr!(model.aircraft_identity_unavailable))?
                             .id
                             .clone(),

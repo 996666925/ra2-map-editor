@@ -24,7 +24,7 @@ pub(super) fn key(browser: &Browser) -> Option<Key> {
     let scene = browser.current_scene()?;
     scene.terrain.as_ref()?;
     let objects = browser.current_objects()?;
-    let aircraft = browser.aircraft_view.as_ref()?;
+    let aircraft = browser.mode.aircraft()?;
     let placement = aircraft.placement?;
     let mut request = browser.native_aircraft_request().ok()?.request;
     // Context always includes both pages, independently of the inspection tab.

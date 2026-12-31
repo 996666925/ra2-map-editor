@@ -256,7 +256,7 @@ impl Browser {
                 name: selection.name.clone(),
                 palette: selection.palette.clone(),
                 attach_companions: self.options3d.companions,
-                bound_voxels: self.aircraft_view.as_ref().and_then(|view| {
+                bound_voxels: self.mode.aircraft().and_then(|view| {
                     self.current_objects()?
                         .catalog
                         .aircraft_appearance(&view.id)?
@@ -337,6 +337,7 @@ impl Browser {
         let mut request_game = false;
         let mut model_mode = None;
         let game_active = self.view3d.as_ref().and_then(View3d::active_game).is_some();
+        let game_model_pending = self.game_model_pending();
         let mut voxel_operation = None;
         use super::scene_controls::PlaybackOperation as Playback;
         let mut export = false;
@@ -448,7 +449,7 @@ impl Browser {
                                 .add_enabled(
                                     !self.exporter.busy()
                                         && self.renderer3d.is_some()
-                                        && !self.game_model_pending
+                                        && !game_model_pending
                                         && view.bounds().is_some(),
                                     egui::Button::new(tr!(model.export_3d_view_png)),
                                 )
@@ -588,24 +589,24 @@ impl Browser {
                                 let label = ui.label(tr!(model.art_section));
                                 let width = ui.available_width().min(240.);
                                 ui.add_enabled(
-                                    !aircraft_context && self.vehicle_view.is_none(),
+                                    !aircraft_context && self.mode.vehicle().is_none(),
                                     egui::TextEdit::singleline(&mut self.options3d.art_section)
                                         .desired_width(width),
                                 )
                                 .labelled_by(label.id);
-                                if aircraft_context || self.vehicle_view.is_some() {
+                                if aircraft_context || self.mode.vehicle().is_some() {
                                     ui.small(tr!(model.art_declaration_bound_current_rules_type));
                                 }
                                 request_game |= ui
                                     .add_enabled(
-                                        !self.game_model_pending
+                                        !game_model_pending
                                             && !self.options3d.art_section.trim().is_empty(),
                                         egui::Button::new(tr!(model.inspect_art_declaration)),
                                     )
                                     .clicked();
                                 layout::status_line(
                                     ui,
-                                    if self.game_model_pending {
+                                    if game_model_pending {
                                         tr!(model.reading_art_declaration)
                                     } else {
                                         ""
@@ -613,7 +614,7 @@ impl Browser {
                                 );
                                 if ui
                                     .add_enabled(
-                                        !self.game_model_pending,
+                                        !game_model_pending,
                                         egui::Button::new(tr!(model.reload_model)),
                                     )
                                     .clicked()
@@ -636,7 +637,7 @@ impl Browser {
                                 }
                                 return;
                             }
-                            if self.aircraft_view.is_some() {
+                            if self.mode.aircraft().is_some() {
                                 ui.small(tr!(model.vxl_hva_use_actual_rules_bindings));
                             } else {
                                 reload |= crate::ui_theme::check(
@@ -951,6 +952,8 @@ impl Browser {
         {
             self.error = Some(format!("{error:#}"));
         }
+        // Inspector actions can start or cancel the request in this frame.
+        let game_model_pending = self.game_model_pending();
         let placement_error = self.active_aircraft_placement_error();
         let (aircraft_pose, model_shadows) = self.aircraft_frame_state();
         let Some(view) = &mut self.view3d else {
@@ -1131,10 +1134,7 @@ impl Browser {
         };
         let frame = Arc::new(frame);
 
-        let automated_export = self
-            .pending_export3d
-            .take()
-            .filter(|_| !self.game_model_pending);
+        let automated_export = self.pending_export3d.take().filter(|_| !game_model_pending);
         if export || automated_export.is_some() {
             self.playing = false;
             let stem = view

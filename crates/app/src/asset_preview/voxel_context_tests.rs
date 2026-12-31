@@ -114,7 +114,7 @@ fn voxel_body_and_shadow_use_independent_world_z_and_native_occlusion_on_slopes(
             height: 416,
             on_bridge: false,
         };
-        b.aircraft_view.as_mut().unwrap().placement = Some(placement);
+        b.mode.aircraft_mut().unwrap().placement = Some(placement);
         let sample = b.aircraft_placement_sample().unwrap().unwrap();
         assert_eq!(
             [sample.xyz[2], sample.shadow_z.unwrap()],

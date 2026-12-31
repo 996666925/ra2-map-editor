@@ -80,7 +80,7 @@ impl Browser {
                 "P5 failed to restore raw gi.shp frame zero"
             );
             ensure!(
-                self.object_view.is_none() && self.placed_view.is_none(),
+                self.mode.infantry().is_none() && self.mode.placed().is_none(),
                 "P5 retained an object mode"
             );
         }
@@ -236,9 +236,9 @@ impl Browser {
             .filter(|(_, meta)| meta.name == "asset-preview-placed")
             .count();
         json!({"observed_object_images":images.len(),"live_object_images":live,
-            "placed_texture_allocations":textures,"placed_mode":self.placed_view.is_some(),
-            "infantry_mode":self.object_view.is_some(),
-            "released":live == 0 && textures == 0 && self.placed_view.is_none() && self.object_view.is_none(),
+            "placed_texture_allocations":textures,"placed_mode":self.mode.placed().is_some(),
+            "infantry_mode":self.mode.infantry().is_some(),
+            "released":live == 0 && textures == 0 && self.mode.placed().is_none() && self.mode.infantry().is_none(),
             "scope":"Observed image Arc release and egui named texture allocation release; map remains published; worker cancellation is cooperative"})
     }
 }
@@ -254,7 +254,7 @@ mod tests {
         browser.error = Some("raw decode error".into());
         browser.clear_placed();
         assert_eq!(browser.error.as_deref(), Some("raw decode error"));
-        browser.placed_view = Some(crate::asset_preview::placed_objects::PlacedView::default());
+        browser.switch_mode(PreviewMode::Placed(Box::default()));
         browser.notice = Some("placed notice".into());
         browser.export_status = Some("placed export".into());
         browser.canvas_rect = Some(egui::Rect::from_min_size(
@@ -262,7 +262,7 @@ mod tests {
             egui::vec2(40., 40.),
         ));
         browser.clear_placed();
-        assert!(browser.placed_view.is_none());
+        assert!(browser.mode.placed().is_none());
         assert!(browser.error.is_none());
         assert!(browser.notice.is_none());
         assert!(browser.export_status.is_none());

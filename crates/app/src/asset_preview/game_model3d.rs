@@ -583,6 +583,44 @@ fn part_name(part: ModelPart) -> String {
 }
 
 impl Browser {
+    /// Once the raw scene has loaded, resolve the ART declaration from the
+    /// active Rules identity. Several objects may share the same GLB file.
+    pub(super) fn request_bound_game_model(&mut self) {
+        let Some(objects) = self.current_objects() else {
+            return;
+        };
+        let section = match &self.mode {
+            PreviewMode::Aircraft(view) => {
+                let Some(appearance) = objects.catalog.aircraft_appearance(&view.id) else {
+                    return;
+                };
+                if appearance.model_source
+                    != ra2_map_assets::mission_resources::AircraftModelSource::Glb
+                {
+                    return;
+                }
+                let Some(section) = &appearance.art_section else {
+                    self.error = Some(format!(
+                        "{}: {}",
+                        view.id,
+                        tr!(preview.rules_glb_no_art_section_identity)
+                    ));
+                    return;
+                };
+                section
+            }
+            PreviewMode::Vehicle(view) => {
+                let Some(appearance) = objects.catalog.vehicle_appearance(&view.id) else {
+                    return;
+                };
+                &appearance.art_section
+            }
+            PreviewMode::Files | PreviewMode::Infantry(_) | PreviewMode::Placed(_) => return,
+        };
+        self.options3d.art_section = section.clone();
+        self.request_game_model();
+    }
+
     pub(super) fn request_game_model(&mut self) {
         let section = self.options3d.art_section.trim();
         let Some(selection) = self
@@ -628,7 +666,7 @@ impl Browser {
             self.error = Some(tr!(model.models_use_art_declaration_bound_current).into());
             return;
         }
-        let initial_aircraft = self.aircraft_view.is_some()
+        let initial_aircraft = self.mode.aircraft().is_some()
             && self.view3d.as_ref().is_none_or(|view| view.game.is_none());
         // Both payloads refer to the same virtual model by the backend's
         // expected_model guard. Preserve raw state only when the raw tables
@@ -651,13 +689,13 @@ impl Browser {
             (view, true)
         };
         let mut state = state;
-        if self.vehicle_view.is_some() {
+        if self.mode.vehicle().is_some() {
             state.ground_enabled = true;
         }
         view.game = Some(state);
         // A structural refresh discards the old View3d, including its camera.
         // Its new default must match Aircraft space even if ART was already on.
-        if initial_aircraft || (fresh_view && self.aircraft_view.is_some()) {
+        if initial_aircraft || (fresh_view && self.mode.aircraft().is_some()) {
             view.aircraft_game_camera();
         }
         view.reset_model_fit();
@@ -668,10 +706,8 @@ impl Browser {
     }
 
     pub(super) fn set_game_model_mode(&mut self, active: bool) {
-        if !active && self.game_model_pending {
+        if !active && self.game_model_pending() {
             self.cancel_primary();
-            self.request_id = None;
-            self.game_model_pending = false;
             self.error = None;
         }
         if let Some(view) = &mut self.view3d

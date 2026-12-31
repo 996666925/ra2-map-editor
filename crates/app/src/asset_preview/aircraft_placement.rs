@@ -31,8 +31,8 @@ pub(super) struct PlacementSample {
 impl Browser {
     pub(super) fn clear_aircraft_placement(&mut self) {
         if self
-            .aircraft_view
-            .as_mut()
+            .mode
+            .aircraft_mut()
             .is_some_and(|view| view.placement.take().is_some())
         {
             if let Some(view) = &mut self.view3d {
@@ -54,7 +54,7 @@ impl Browser {
     }
 
     pub(super) fn aircraft_placement_sample(&self) -> Option<Result<PlacementSample>> {
-        let view = self.aircraft_view.as_ref()?;
+        let view = self.mode.aircraft()?;
         let selection = view.placement?;
         Some((|| {
             ensure!(
@@ -148,21 +148,21 @@ impl Browser {
     }
 
     pub(super) fn aircraft_placement_inspector(&mut self, ui: &mut egui::Ui) {
-        let Some(id) = self.aircraft_view.as_ref().map(|view| view.id.clone()) else {
+        let Some(id) = self.mode.aircraft().map(|view| view.id.clone()) else {
             return;
         };
         let options = self.aircraft_map_records(&id);
         if options.is_empty()
             && self
-                .aircraft_view
-                .as_ref()
+                .mode
+                .aircraft()
                 .is_none_or(|view| view.placement.is_none())
         {
             return;
         }
         // Keep the disabled facing control truthful even with this section closed.
         if let Some(Ok(sample)) = self.aircraft_placement_sample()
-            && let Some(view) = &mut self.aircraft_view
+            && let Some(view) = self.mode.aircraft_mut()
         {
             view.pose.primary_facing = sample.facing;
             view.pose.secondary_facing = sample.facing;
@@ -173,7 +173,7 @@ impl Browser {
             .default_open(true)
             .show(ui, |ui| {
                 ui.small(tr!(object_preview.position_facing_come_published_map_height));
-                let view = self.aircraft_view.as_mut().expect("checked aircraft view");
+                let view = self.mode.aircraft_mut().expect("checked aircraft view");
                 let mut selected = view.placement.map(|p| p.owner);
                 let previous = selected;
                 let label = ui.label(tr!(object_preview.map_aircraft_record));
@@ -226,13 +226,13 @@ impl Browser {
                 if let Some(result) = self.aircraft_placement_sample() {
                     match result {
                         Ok(sample) => {
-                            if let Some(view) = &mut self.aircraft_view {
+                            if let Some(view) = self.mode.aircraft_mut() {
                                 view.pose.primary_facing = sample.facing;
                                 view.pose.secondary_facing = sample.facing;
                             }
                             if let Some(placement) = self
-                                .aircraft_view
-                                .as_mut()
+                                .mode
+                                .aircraft_mut()
                                 .and_then(|view| view.placement.as_mut())
                             {
                                 changed |= ui
@@ -285,10 +285,8 @@ impl Browser {
                         Err(error) => {
                             // Invalid bridge input must remain recoverable without
                             // discarding the selected record and test height.
-                            if let Some(placement) = self
-                                .aircraft_view
-                                .as_mut()
-                                .and_then(|v| v.placement.as_mut())
+                            if let Some(placement) =
+                                self.mode.aircraft_mut().and_then(|v| v.placement.as_mut())
                                 && placement.on_bridge
                             {
                                 changed |= crate::ui_theme::check(

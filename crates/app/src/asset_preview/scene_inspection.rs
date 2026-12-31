@@ -178,7 +178,7 @@ impl Browser {
         configuration: &super::scene_controls::SceneDependencies,
     ) -> Result<()> {
         ensure!(
-            self.request_id.is_none() && !self.game_model_pending,
+            self.request_id.is_none() && !self.game_model_pending(),
             tr!(preview.wait_active_resource_request_before)
         );
         let selection = self

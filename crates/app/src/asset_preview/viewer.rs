@@ -27,7 +27,7 @@ impl Browser {
             self.preview_audio(ui);
             return;
         }
-        if self.placed_view.is_some() {
+        if self.mode.placed().is_some() {
             self.preview_placed(ui);
             return;
         }
@@ -166,7 +166,7 @@ impl Browser {
                         });
                 });
             if ui.button(tr!(common.retry_selected_asset)).clicked() {
-                if self.object_view.is_some() {
+                if self.mode.infantry().is_some() {
                     self.request_object();
                 } else if let Some(selection) = self.selection.clone() {
                     self.submit(
@@ -214,7 +214,7 @@ impl Browser {
         let mut native_timing = self.preferences.native_timing;
         let whole_template = metadata.kind == AssetKind::Tmp && self.options.tmp_template;
         let max = metadata.count.saturating_sub(1);
-        if self.object_view.is_some() {
+        if self.mode.infantry().is_some() {
             ui.small(tr!(
                 object_preview.shp_file_frame_index_max_zero,
                 index = metadata.index,
@@ -392,7 +392,7 @@ impl Browser {
                     ))
                     .wrap(),
                 );
-                if self.object_view.is_some() {
+                if self.mode.infantry().is_some() {
                     ui.small(tr!(preview.infantry_shp_action_frame_current_map));
                 } else {
                     ui.small(tr!(preview.raw_file_preview_art_sequences_building));

@@ -261,7 +261,7 @@ fn map_republication_revokes_binding_and_clears_frozen_image_and_pending_work() 
     assert!(b.native_context.image.is_none());
     assert!(old.upgrade().is_none());
     assert!(b.native_context.request.is_none());
-    assert!(b.aircraft_view.as_ref().unwrap().placement.is_none());
+    assert!(b.mode.aircraft().unwrap().placement.is_none());
     assert!(b.native_context_key().is_none());
     b.poll_native_context(&ctx);
     assert!(b.native_context.image.is_none());

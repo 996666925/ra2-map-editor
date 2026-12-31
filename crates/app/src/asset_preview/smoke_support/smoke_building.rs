@@ -55,8 +55,8 @@ impl Browser {
             .context("Published map needs a GAPOWR with ART activity and a building template")?;
         self.enter_placed_mode(ctx)?;
         let view = self
-            .placed_view
-            .as_mut()
+            .mode
+            .placed_mut()
             .context("Building placed view missing")?;
         view.selected = Some(index);
         view.section = Some("Structures".into());
@@ -68,7 +68,7 @@ impl Browser {
 
     // Only manual seeks use direct state setup. Enable and rewind are real UI clicks.
     pub(crate) fn smoke_building_seek(&mut self, tick: u32) -> Result<()> {
-        let view = self.placed_view.as_mut().context("Building view missing")?;
+        let view = self.mode.placed_mut().context("Building view missing")?;
         ensure!(
             view.timeline.enabled && !view.timeline.playing(),
             "Building timeline is not manually enabled"
@@ -118,8 +118,8 @@ impl Browser {
             self.error
         );
         let view = self
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .context("Building playback view missing")?;
         let tick = if view.request.is_none() {
             view.displayed
@@ -170,8 +170,8 @@ impl Browser {
             .current_scene()
             .context("Building published source was revoked")?;
         let view = self
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .context("Building placed view disappeared")?;
         if view.request.is_some() || !view.timeline.enabled {
             return Ok(None);
@@ -246,8 +246,8 @@ impl Browser {
 
     pub(crate) fn smoke_building_export(&mut self, ctx: &egui::Context, path: &Path) -> Result<()> {
         let image = self
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .and_then(|view| view.displayed.as_ref())
             .context("Building export has no committed image")?;
         self.export_status = None;
@@ -264,8 +264,8 @@ impl Browser {
             return Ok(false);
         }
         let image = &self
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .and_then(|view| view.displayed.as_ref())
             .context("Building image disappeared during export")?
             .image;
@@ -285,8 +285,8 @@ impl Browser {
         screenshot: &egui::ColorImage,
     ) -> Result<Value> {
         let view = self
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .context("Building view missing at capture")?;
         let displayed = view
             .displayed

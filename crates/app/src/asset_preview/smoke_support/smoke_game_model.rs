@@ -160,7 +160,7 @@ impl Browser {
                 self.options3d.art_section = ART_SECTION.into();
                 self.request_game_model();
                 ensure!(
-                    self.game_model_pending && self.request_id.is_some(),
+                    self.game_model_pending() && self.request_id.is_some(),
                     "ART production request was not submitted: {:?}",
                     self.error
                 );
@@ -228,7 +228,7 @@ impl Browser {
         {
             anyhow::bail!("ART GPU failed: {error}");
         }
-        if self.request_id.is_some() || self.game_model_pending {
+        if self.request_id.is_some() || self.game_model_pending() {
             return Ok(None);
         }
         let Some(view) = self.view3d.as_mut() else {

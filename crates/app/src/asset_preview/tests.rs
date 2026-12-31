@@ -125,6 +125,82 @@ fn switching_sources_clears_committed_image_and_frame_state_immediately() {
 }
 
 #[test]
+fn switching_libraries_revokes_requests_and_resets_shared_preview_state() {
+    let ctx = egui::Context::default();
+    for suspend in [false, true] {
+        let mut browser = browser(&ctx);
+        browser.source = Some(source("fixture".into()));
+        display(&ctx, &mut browser);
+        browser.frame(1);
+        let id = browser.request_id.unwrap();
+        if suspend {
+            browser.hide();
+            assert!(browser.suspended_request.is_some());
+        }
+        browser.pending_image_metadata = Some(browser.displayed.as_ref().unwrap().metadata.clone());
+        browser.native3d.enabled = true;
+        browser.native_context.enabled = true;
+        browser.playing = true;
+        browser.error = Some("old error".into());
+        browser.notice = Some("old notice".into());
+        browser.export_status = Some("old export".into());
+        browser.pending_export3d = Some("old.png".into());
+        browser.canvas_rect = Some(egui::Rect::ZERO);
+        browser.list_rect = Some(egui::Rect::ZERO);
+        browser.camera.one_to_one(1.);
+        browser.camera.pan(egui::vec2(20., 15.));
+
+        browser.enter_object_mode();
+        assert!(matches!(browser.mode, PreviewMode::Infantry(_)));
+        assert!(browser.selection.is_none());
+        assert!(browser.displayed.is_none());
+        assert!(browser.pending_image_metadata.is_none());
+        assert!(browser.request_id.is_none());
+        assert!(browser.pending_request.is_none());
+        assert!(browser.suspended_request.is_none());
+        assert!(!browser.native3d.enabled && !browser.native_context.enabled);
+        assert!(!browser.playing);
+        assert!(browser.error.is_none() && browser.notice.is_none());
+        assert!(browser.export_status.is_none() && browser.pending_export3d.is_none());
+        assert!(browser.canvas_rect.is_none() && browser.list_rect.is_none());
+        let viewport = egui::vec2(320., 200.);
+        let image = egui::vec2(50., 50.);
+        assert_eq!(
+            browser.camera.view(viewport, image),
+            camera::Camera::default().view(viewport, image)
+        );
+        let catalog = Arc::new(PreviewCatalog::default());
+        assert!(!browser.accepts(&preview::PreviewResponse {
+            id,
+            source: browser.source.clone().unwrap(),
+            catalog: Ok(catalog.clone()),
+            result: Ok(PreviewOutput::Catalog(catalog)),
+        }));
+    }
+}
+
+#[test]
+fn direct_mode_changes_and_catalog_reload_leave_one_active_library() {
+    let ctx = egui::Context::default();
+    let mut browser = browser(&ctx);
+    browser.enter_placed_mode(&ctx).unwrap();
+    assert!(matches!(browser.mode, PreviewMode::Placed(_)));
+    browser.enter_vehicle_mode();
+    assert!(matches!(browser.mode, PreviewMode::Vehicle(_)));
+    browser.enter_aircraft_mode();
+    assert!(matches!(browser.mode, PreviewMode::Aircraft(_)));
+    browser.export_status = Some("aircraft export".into());
+    browser.canvas_rect = Some(egui::Rect::ZERO);
+    browser.mount(source("different-install".into()), false);
+    assert!(matches!(browser.mode, PreviewMode::Files));
+    assert!(browser.canvas_rect.is_none() && browser.export_status.is_none());
+    assert!(matches!(
+        browser.pending_request.as_ref().map(|r| &r.action),
+        Some(PreviewAction::Catalog)
+    ));
+}
+
+#[test]
 fn mismatched_context_response_cannot_publish_pixels_or_catalog() {
     let ctx = egui::Context::default();
     let mut browser = browser(&ctx);

@@ -61,17 +61,14 @@ impl Browser {
             _ => true,
         };
         if changed {
-            self.clear_aircraft();
+            match self.mode {
+                PreviewMode::Aircraft(_) | PreviewMode::Vehicle(_) | PreviewMode::Infantry(_) => {
+                    self.switch_mode(PreviewMode::Files);
+                }
+                PreviewMode::Files | PreviewMode::Placed(_) => self.clear_native_context(),
+            }
             self.applied_objects =
                 mapped.map(|(source, catalog)| AppliedObjects { source, catalog });
-            if self.object_view.take().is_some() {
-                self.clear_audio();
-                self.cancel_primary();
-                self.request_id = None;
-                self.displayed = None;
-                self.error = None;
-                self.playing = false;
-            }
         }
     }
 
@@ -81,76 +78,25 @@ impl Browser {
         })
     }
 
-    pub(super) fn clear_aircraft(&mut self) {
-        self.clear_vehicle();
-        self.clear_native_context();
-        if self.aircraft_view.take().is_some() {
-            self.clear_aircraft_preview();
-        }
-    }
-
-    pub(super) fn clear_aircraft_preview(&mut self) {
-        self.export_status = None;
-        self.cancel_primary();
-        self.request_id = None;
-        self.game_model_pending = false;
-        self.selection = None;
-        self.selection3d = None;
-        self.displayed = None;
-        self.view3d = None;
-        self.native3d = Default::default();
-        self.pending_export3d = None;
-        self.export_draw3d = None;
-        self.playing = false;
-        self.notice = None;
-        self.error = None;
-        self.canvas_rect = None;
-        if let Some(renderer) = &self.renderer3d {
-            renderer.clear();
-        }
-    }
-
     pub(super) fn aircraft_mode_button(&mut self, ui: &mut egui::Ui) {
         let available = self.current_objects().is_some();
-        let active = self.aircraft_view.is_some();
+        let active = self.mode.aircraft().is_some();
         if theme::navigation_tab(ui, tr!(object_preview.aircraft_models), active, available)
             .on_disabled_hover_text(tr!(object_preview.available_after_opening_map_loading))
             .clicked()
             && !active
         {
-            self.clear_placed();
             self.enter_aircraft_mode();
         }
     }
 
     pub(super) fn enter_aircraft_mode(&mut self) {
-        self.clear_vehicle();
-        self.object_view = None;
-        self.clear_video();
-        self.clear_audio();
-        self.cancel_primary();
-        self.request_id = None;
-        self.error = None;
-        self.notice = None;
-        self.selection = None;
-        self.selection3d = None;
-        self.game_model_pending = false;
-        self.displayed = None;
-        self.view3d = None;
-        self.native3d = Default::default();
-        self.pending_export3d = None;
-        self.export_draw3d = None;
-        self.playing = false;
-        if let Some(renderer) = &self.renderer3d {
-            renderer.clear();
-        }
-        self.canvas_rect = None;
-        self.aircraft_view = Some(AircraftView::default());
+        self.switch_mode(PreviewMode::Aircraft(AircraftView::default()));
     }
 
     pub(super) fn aircraft_library(&mut self, ui: &mut egui::Ui) {
         let Some(objects) = self.current_objects() else {
-            self.clear_aircraft();
+            self.switch_mode(PreviewMode::Files);
             ui.label(tr!(object_preview.current_map_resource_catalog_changed));
             return;
         };
@@ -175,7 +121,7 @@ impl Browser {
 
         let mut selected = None;
         let active_id = {
-            let Some(view) = &mut self.aircraft_view else {
+            let Some(view) = self.mode.aircraft_mut() else {
                 return;
             };
             ui.add(
@@ -308,7 +254,7 @@ impl Browser {
             mission_resources::AircraftModelSource, preview::model3d::ModelAircraftPose3d,
         };
         use vera20k_core::rules::locomotor_type::LocomotorKind;
-        let Some(aircraft) = self.aircraft_view.as_ref() else {
+        let Some(aircraft) = self.mode.aircraft() else {
             return (None, self.vehicle_model_shadows());
         };
         if !view3d::aircraft_game_active(self.view3d.as_ref()) {
@@ -355,7 +301,7 @@ impl Browser {
     pub(super) fn aircraft_inspector_context(
         &self,
     ) -> Option<(vera20k_core::rules::locomotor_type::LocomotorKind, bool)> {
-        let aircraft = self.aircraft_view.as_ref()?;
+        let aircraft = self.mode.aircraft()?;
         let appearance = self
             .current_objects()?
             .catalog
@@ -367,7 +313,7 @@ impl Browser {
     /// A logical Aircraft must never combine one Rules identity with another
     /// ART declaration, even when both declarations share the same GLB file.
     pub(super) fn aircraft_model_binding_matches(&self, section: &str, model: &str) -> bool {
-        let Some(aircraft) = self.aircraft_view.as_ref() else {
+        let Some(aircraft) = self.mode.aircraft() else {
             return true;
         };
         self.current_objects()
@@ -395,7 +341,7 @@ impl Browser {
             return;
         };
         let available =
-            self.view3d.as_ref().is_some_and(|v| v.game.is_some()) && !self.game_model_pending;
+            self.view3d.as_ref().is_some_and(|v| v.game.is_some()) && !self.game_model_pending();
         let active = view3d::aircraft_game_active(self.view3d.as_ref());
         egui::CollapsingHeader::new(tr!(object_preview.manual_aircraft_pose_inspection))
             .id_salt("aircraft-pose-inspector")
@@ -420,10 +366,10 @@ impl Browser {
                 }
                 self.aircraft_placement_inspector(ui);
                 let map_placement = self
-                    .aircraft_view
-                    .as_ref()
+                    .mode
+                    .aircraft()
                     .is_some_and(|view| view.placement.is_some());
-                if let Some(aircraft) = &mut self.aircraft_view {
+                if let Some(aircraft) = self.mode.aircraft_mut() {
                     ui.add_enabled_ui(active, |ui| {
                         egui::Grid::new("aircraft-manual-pose-controls")
                             .num_columns(2)
@@ -519,13 +465,13 @@ impl Browser {
             .current_objects()
             .map(|objects| objects.catalog.clone())
         else {
-            self.clear_aircraft();
+            self.switch_mode(PreviewMode::Files);
             return;
         };
-        if self.aircraft_view.is_none() {
+        if self.mode.aircraft().is_none() {
             self.enter_aircraft_mode();
         }
-        if let Some(view) = &mut self.aircraft_view {
+        if let Some(view) = self.mode.aircraft_mut() {
             // A different Rules identity can own a different locomotor. Do
             // not carry a Fly bank into Rocket or another level-only mode.
             if !view.id.eq_ignore_ascii_case(id) {
@@ -534,74 +480,51 @@ impl Browser {
             }
             view.id = id.to_owned();
         }
-        if let Some((entry, kind)) = catalog
-            .aircraft_appearance(id)
-            .and_then(|a| a.model_file.as_deref())
-            .and_then(|entry| {
-                ra2_map_assets::preview::format_for_name(entry)
-                    .and_then(|format| format.preview_kind.map(|kind| (entry.to_owned(), kind)))
-            })
+        let appearance = catalog.aircraft_appearance(id);
+        if let Some((entry, kind)) =
+            appearance
+                .and_then(|a| a.model_file.as_deref())
+                .and_then(|entry| {
+                    ra2_map_assets::preview::format_for_name(entry)
+                        .and_then(|format| format.preview_kind.map(|kind| (entry.to_owned(), kind)))
+                })
         {
-            self.options3d.art_section = catalog
-                .aircraft_appearance(id)
-                .and_then(|appearance| appearance.art_section.clone())
+            self.select_bound_model(entry, kind);
+            self.options3d.art_section = appearance
+                .and_then(|a| a.art_section.clone())
                 .unwrap_or_else(|| id.to_owned());
-            self.select_resource(entry, kind, 0, true);
         } else {
             // Revoke stale pixels without discarding the list/search context.
-            self.clear_aircraft_preview();
-            self.error = Some(
-                if catalog.aircraft_appearance(id).is_some_and(|a| {
-                    a.model_source == ra2_map_assets::mission_resources::AircraftModelSource::Sprite
-                }) {
+            self.clear_selection();
+            self.error = Some(match appearance {
+                Some(a)
+                    if a.model_source
+                        == ra2_map_assets::mission_resources::AircraftModelSource::Sprite =>
+                {
                     tr!(
                         object_preview.aircraft_uses_non_3d_appearance_such,
-                        image = catalog
-                            .aircraft_appearance(id)
-                            .map(|a| a.image.as_str())
-                            .unwrap_or("—")
+                        image = a.image.as_str()
                     )
-                } else {
-                    tr!(object_preview.aircraft_requests_3d_model_but_rules).into()
-                },
-            );
+                }
+                _ => tr!(object_preview.aircraft_requests_3d_model_but_rules).into(),
+            });
         }
     }
 
     pub(super) fn object_mode_button(&mut self, ui: &mut egui::Ui) {
         let available = self.current_objects().is_some();
-        let active = self.object_view.is_some();
+        let active = self.mode.infantry().is_some();
         if theme::navigation_tab(ui, tr!(object_preview.infantry_actions), active, available)
             .on_disabled_hover_text(tr!(object_preview.available_after_opening_map_loading))
             .clicked()
             && !active
         {
-            self.clear_placed();
             self.enter_object_mode();
         }
     }
 
-    fn enter_object_mode(&mut self) {
-        self.clear_aircraft();
-        self.clear_video();
-        self.clear_audio();
-        self.cancel_primary();
-        self.request_id = None;
-        self.error = None;
-        self.notice = None;
-        self.selection = None;
-        self.selection3d = None;
-        self.game_model_pending = false;
-        self.displayed = None;
-        self.view3d = None;
-        self.native3d = Default::default();
-        self.pending_export3d = None;
-        self.export_draw3d = None;
-        self.playing = false;
-        if let Some(renderer) = &self.renderer3d {
-            renderer.clear();
-        }
-        self.object_view = Some(ObjectView::default());
+    pub(super) fn enter_object_mode(&mut self) {
+        self.switch_mode(PreviewMode::Infantry(ObjectView::default()));
     }
 
     #[cfg(feature = "smoke-test")]
@@ -620,11 +543,10 @@ impl Browser {
             !walking || action.frame_count() > 1,
             "GI Walk has no nonzero relative frame"
         );
-        self.clear_placed();
         self.enter_object_mode();
         let view = self
-            .object_view
-            .as_mut()
+            .mode
+            .infantry_mut()
             .context("Infantry mode was not entered")?;
         view.id = "E1".into();
         view.action = action.action();
@@ -643,10 +565,7 @@ impl Browser {
         let objects = self
             .current_objects()
             .context("Infantry catalog was revoked")?;
-        let view = self
-            .object_view
-            .as_ref()
-            .context("Infantry mode was revoked")?;
+        let view = self.mode.infantry().context("Infantry mode was revoked")?;
         let theater = theater_def(&objects.source.theater).context("Unknown infantry theater")?;
         let plan = objects
             .catalog
@@ -708,7 +627,7 @@ impl Browser {
             self.open_name(self.preferences.name.clone(), self.manual_index);
             return;
         }
-        let Some(view) = &mut self.object_view else {
+        let Some(view) = self.mode.infantry_mut() else {
             return;
         };
         ui.spacing_mut().slider_width = (ui.available_width() * 0.45).clamp(48., 100.);
@@ -861,7 +780,7 @@ impl Browser {
     }
 
     pub(super) fn request_object(&mut self) {
-        let Some(view) = &self.object_view else {
+        let Some(view) = self.mode.infantry() else {
             return;
         };
         let plan = self.current_objects().and_then(|objects| {
@@ -875,9 +794,7 @@ impl Browser {
                 view.relative_frame,
             )
         });
-        self.clear_audio();
         self.cancel_primary();
-        self.request_id = None;
         self.displayed = None;
         self.playing = false;
         let Some(plan) = plan else {
@@ -967,12 +884,11 @@ mod tests {
         browser.mount(source.clone(), false);
         drain(&mut browser, &ctx);
         browser.set_applied_objects(Some((source.clone(), catalog.clone())));
-        browser.selection = None;
-        browser.object_view = Some(ObjectView {
+        browser.switch_mode(PreviewMode::Infantry(ObjectView {
             id: "GI".into(),
             facing: 64,
             ..Default::default()
-        });
+        }));
         browser.manual_index = 11;
         browser.request_object();
         drain(&mut browser, &ctx);
@@ -992,7 +908,7 @@ mod tests {
         assert_eq!(actual.metadata.palette, "isotem.pal");
         assert_eq!(browser.manual_index, 11);
 
-        let view = browser.object_view.as_mut().unwrap();
+        let view = browser.mode.infantry_mut().unwrap();
         view.action = 3;
         view.relative_frame = 2;
         browser.request_object();
@@ -1004,7 +920,7 @@ mod tests {
         // A different published Catalog can share the resource profile revision.
         browser.set_applied_objects(Some((source, Arc::new((*catalog).clone()))));
         assert!(browser.request_id.is_none());
-        assert!(browser.object_view.is_none());
+        assert!(browser.mode.infantry().is_none());
         assert!(browser.displayed.is_none());
     }
 
@@ -1144,7 +1060,7 @@ mod tests {
         harness.event(egui::Event::Text(query.into()));
         harness.run();
         assert_eq!(
-            harness.state().browser.object_view.as_ref().unwrap().query,
+            harness.state().browser.mode.infantry().unwrap().query,
             query
         );
     }
@@ -1182,7 +1098,7 @@ mod tests {
             for (size, ppp) in [([800., 600.], 1.), ([900., 600.], 1.), ([1024., 768.], 1.5)] {
                 let mut harness = object_harness(&source, &catalog, size, ppp);
                 click(&mut harness, tr!(object_preview.infantry_actions));
-                assert!(harness.state().browser.object_view.is_some());
+                assert!(harness.state().browser.mode.infantry().is_some());
                 search(&mut harness, "GI");
                 click(&mut harness, &infantry_label(&catalog, "GI"));
                 let ctx = harness.ctx.clone();
@@ -1230,7 +1146,7 @@ mod tests {
                     back.right() < canvas.left(),
                     "return control belongs in sidebar"
                 );
-                let before_facing = browser.object_view.as_ref().unwrap().facing;
+                let before_facing = browser.mode.infantry().unwrap().facing;
                 harness
                     .get_by_role_and_label(egui::accesskit::Role::Slider, tr!(common.facing))
                     .scroll_to_me();
@@ -1246,7 +1162,7 @@ mod tests {
                 drain(&mut harness.state_mut().browser, &ctx);
                 harness.run();
                 assert_ne!(
-                    harness.state().browser.object_view.as_ref().unwrap().facing,
+                    harness.state().browser.mode.infantry().unwrap().facing,
                     before_facing
                 );
                 choose_action(&mut harness, "Walk");
@@ -1271,7 +1187,7 @@ mod tests {
                     let canvas = browser.canvas_rect.unwrap();
                     assert!(canvas.height() >= 220., "action frame {step}: {canvas:?}");
                     assert!(canvas.height() >= preview_height * 0.55);
-                    assert_eq!(browser.object_view.as_ref().unwrap().relative_frame, step);
+                    assert_eq!(browser.mode.infantry().unwrap().relative_frame, step);
                     assert_eq!(
                         browser.displayed.as_ref().unwrap().metadata.index,
                         12 + step
@@ -1365,7 +1281,7 @@ mod tests {
                 click(&mut harness, tr!(common.resource_files));
                 drain(&mut harness.state_mut().browser, &ctx);
                 harness.run();
-                assert!(harness.state().browser.object_view.is_none());
+                assert!(harness.state().browser.mode.infantry().is_none());
                 assert_eq!(
                     harness
                         .state()
@@ -1390,8 +1306,8 @@ mod tests {
         let count = harness
             .state()
             .browser
-            .object_view
-            .as_ref()
+            .mode
+            .infantry()
             .unwrap()
             .filtered
             .len();
@@ -1426,7 +1342,7 @@ mod tests {
         drain(&mut harness.state_mut().browser, &ctx);
         harness.run();
         assert_eq!(
-            harness.state().browser.object_view.as_ref().unwrap().id,
+            harness.state().browser.mode.infantry().unwrap().id,
             last_id.as_str()
         );
         search(&mut harness, "does-not-exist");
@@ -1434,8 +1350,8 @@ mod tests {
             harness
                 .state()
                 .browser
-                .object_view
-                .as_ref()
+                .mode
+                .infantry()
                 .unwrap()
                 .filtered
                 .is_empty()
@@ -1446,7 +1362,7 @@ mod tests {
                 .is_some()
         );
         assert_eq!(
-            harness.state().browser.object_view.as_ref().unwrap().id,
+            harness.state().browser.mode.infantry().unwrap().id,
             last_id.as_str()
         );
         assert!(harness.state().browser.displayed.is_some());
@@ -1475,13 +1391,13 @@ mod tests {
         assert_eq!(aircraft.model_file.as_deref(), Some("aircraft.glb"));
         let mut harness = object_harness(&source, &catalog, [960., 720.], 1.);
         click(&mut harness, tr!(object_preview.aircraft_models));
-        assert!(harness.state().browser.aircraft_view.is_some());
+        assert!(harness.state().browser.mode.aircraft().is_some());
         click(&mut harness, "Test Aircraft · TESTAIR · GLB");
         let ctx = harness.ctx.clone();
         finish(&mut harness.state_mut().browser, &ctx);
         harness.run();
         let browser = &harness.state().browser;
-        assert_eq!(browser.aircraft_view.as_ref().unwrap().id, "TESTAIR");
+        assert_eq!(browser.mode.aircraft().unwrap().id, "TESTAIR");
         assert_eq!(browser.selection.as_ref().unwrap().name, "aircraft.glb");
         assert!(
             browser
@@ -1491,7 +1407,7 @@ mod tests {
                 .is_some(),
             "err={:?}, pending={}, selection={:?}, view={:?}",
             browser.error,
-            browser.game_model_pending,
+            browser.game_model_pending(),
             browser.selection.as_ref().map(|s| (&s.name, s.kind)),
             browser.view3d.as_ref().map(|v| v.scene.model.is_some())
         );
@@ -1513,7 +1429,7 @@ mod tests {
                 .query_by_label(tr!(object_preview.shadow_inspection_slope_id))
                 .is_some()
         );
-        assert_eq!(browser.aircraft_view.as_ref().unwrap().pose.ground_slope, 0);
+        assert_eq!(browser.mode.aircraft().unwrap().pose.ground_slope, 0);
         assert!(!view3d::aircraft_game_active(browser.view3d.as_ref()));
         let browser = &mut harness.state_mut().browser;
         browser.view3d.as_mut().unwrap().style = ra2_map_render::asset_preview3d::Style3d::Game;
@@ -1559,7 +1475,7 @@ mod tests {
         for projection in [Projection::Perspective, Projection::Orthographic] {
             for (facing, pitch, roll) in [(0, 0., 0.), (16384, 25., -20.), (40000, -18., 35.)] {
                 let browser = &mut harness.state_mut().browser;
-                let settings = &mut browser.aircraft_view.as_mut().unwrap().pose;
+                let settings = &mut browser.mode.aircraft_mut().unwrap().pose;
                 settings.secondary_facing = facing;
                 settings.pitch_degrees = pitch;
                 settings.roll_degrees = roll;
@@ -1683,16 +1599,16 @@ mod tests {
             assert_eq!(pose.unwrap().considered_aircraft, considered);
         }
         // An ordinary ground ART model must not inherit Aircraft fail-closed.
-        let aircraft = browser.aircraft_view.take();
+        let aircraft = std::mem::take(&mut browser.mode);
         let (pose, shadows) = browser.aircraft_frame_state();
         assert!(pose.is_none());
         assert!(shadows);
-        browser.aircraft_view = aircraft;
-        browser.aircraft_view.as_mut().unwrap().id = "unknown-type".into();
+        browser.mode = aircraft;
+        browser.mode.aircraft_mut().unwrap().id = "unknown-type".into();
         let (pose, shadows) = browser.aircraft_frame_state();
         assert!(pose.is_none());
         assert!(!shadows, "Aircraft identity loss must fail closed");
-        browser.aircraft_view.as_mut().unwrap().id = "TESTAIR".into();
+        browser.mode.aircraft_mut().unwrap().id = "TESTAIR".into();
         browser.view3d.as_mut().unwrap().style = Style3d::Studio;
         let (pose, shadows) = browser.aircraft_frame_state();
         assert!(pose.is_none());
@@ -1748,7 +1664,7 @@ mod tests {
         assert_eq!(selected["rules_id"], "TESTAIR");
         assert_eq!(selected["catalog_registry"], "AircraftTypes");
         assert_eq!(
-            harness.state().browser.aircraft_view.as_ref().unwrap().id,
+            harness.state().browser.mode.aircraft().unwrap().id,
             "TESTAIR"
         );
     }
@@ -1764,21 +1680,17 @@ mod tests {
         assert!(browser.view3d.as_ref().unwrap().active_game().is_some());
         // A new Catalog Arc denotes a freshly published map even at the same VFS.
         browser.set_applied_objects(Some((source.clone(), Arc::new((*catalog).clone()))));
-        assert!(browser.aircraft_view.is_none());
+        assert!(browser.mode.aircraft().is_none());
         assert!(browser.view3d.is_none());
         assert!(browser.selection.is_none());
         assert!(browser.selection3d.is_none());
         assert!(browser.request_id.is_none());
-        assert!(!browser.game_model_pending);
-        browser.enter_aircraft_mode();
-        browser.aircraft_view.as_mut().unwrap().id = "TESTAIR".into();
-        let view = browser.aircraft_view.take();
-        browser.select_at("aircraft.glb".into(), AssetKind::Model, 0);
-        browser.aircraft_view = view;
+        assert!(!browser.game_model_pending());
+        browser.select_aircraft("TESTAIR");
         assert!(browser.request_id.is_some());
         browser.set_applied_objects(None);
         finish(browser, &ctx);
-        assert!(browser.aircraft_view.is_none());
+        assert!(browser.mode.aircraft().is_none());
         assert!(
             browser.view3d.is_none(),
             "late worker output republished stale geometry"
@@ -1797,8 +1709,8 @@ mod tests {
         harness
             .state_mut()
             .browser
-            .aircraft_view
-            .as_mut()
+            .mode
+            .aircraft_mut()
             .unwrap()
             .query = "AIR".into();
         harness.run();
@@ -1810,7 +1722,7 @@ mod tests {
             ),
         );
         let browser = &harness.state().browser;
-        let view = browser.aircraft_view.as_ref().unwrap();
+        let view = browser.mode.aircraft().unwrap();
         assert_eq!(view.query, "AIR");
         assert_eq!(view.id, "MISSINGAIR");
         assert!(browser.error.is_some());
@@ -1830,15 +1742,15 @@ mod tests {
                 .is_some()
         );
         click(&mut harness, tr!(object_preview.infantry_actions));
-        assert!(harness.state().browser.aircraft_view.is_none());
+        assert!(harness.state().browser.mode.aircraft().is_none());
         assert!(harness.state().browser.view3d.is_none());
         click(&mut harness, tr!(object_preview.aircraft_models));
-        assert!(harness.state().browser.object_view.is_none());
+        assert!(harness.state().browser.mode.infantry().is_none());
         click(&mut harness, "Test Aircraft · TESTAIR · GLB");
         let browser = &mut harness.state_mut().browser;
         browser.open_name("gi.shp".into(), 0);
         drain(browser, &ctx);
-        assert!(browser.aircraft_view.is_none());
+        assert!(browser.mode.aircraft().is_none());
         assert!(browser.view3d.is_none());
         assert!(browser.displayed.is_some());
     }

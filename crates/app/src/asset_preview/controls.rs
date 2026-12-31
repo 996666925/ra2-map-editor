@@ -10,10 +10,7 @@ impl Browser {
     ) {
         ui.horizontal_wrapped(|ui| {
             theme::toolbar_style(ui);
-            let files = self.object_view.is_none()
-                && self.aircraft_view.is_none()
-                && self.vehicle_view.is_none()
-                && self.placed_view.is_none();
+            let files = matches!(self.mode, PreviewMode::Files);
             if theme::navigation_tab(ui, tr!(preview.file_preview), files, true).clicked() && !files
             {
                 self.open_name(self.preferences.name.clone(), self.manual_index);

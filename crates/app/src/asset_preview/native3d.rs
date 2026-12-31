@@ -123,7 +123,6 @@ impl Browser {
             }
         }
         self.cancel_primary();
-        self.request_id = None;
         self.displayed = None;
         self.error = if enabled {
             None
@@ -144,7 +143,6 @@ impl Browser {
         }
         let Some(mut selection) = self.selection3d.clone() else {
             self.cancel_primary();
-            self.request_id = None;
             self.displayed = None;
             self.native3d.aircraft_key = None;
             self.error = Some(tr!(model.vxl_dependencies_no_longer_valid_select).into());
@@ -168,7 +166,6 @@ impl Browser {
                 }
                 Err(error) => {
                     self.cancel_primary();
-                    self.request_id = None;
                     self.displayed = None;
                     self.error = Some(format!("{error:#}"));
                     self.native3d.aircraft_key = None;
@@ -186,7 +183,6 @@ impl Browser {
 
     fn cancel_native3d(&mut self) {
         self.cancel_primary();
-        self.request_id = None;
         self.displayed = None;
         self.native3d.aircraft_key = None;
         self.error = Some(tr!(model.fixed_raster_request_cancelled_click_update).into());

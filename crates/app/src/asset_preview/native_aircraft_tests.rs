@@ -119,7 +119,7 @@ fn rules_aircraft_native_request_retains_binding_pose_and_engine_options() {
     let ctx = egui::Context::default();
     let mut b = browser(&scene, &source, &ctx);
     {
-        let v = b.aircraft_view.as_mut().unwrap();
+        let v = b.mode.aircraft_mut().unwrap();
         v.pose.primary_facing = 0x1000;
         v.pose.secondary_facing = 0xa000;
         v.pose.pitch_degrees = 20.;
@@ -163,7 +163,7 @@ fn native_aircraft_map_changes_revoke_pages_and_raw_mode_restores_independence()
     let (_fixture, scene, source, owner) = fixture();
     let ctx = egui::Context::default();
     let mut b = browser(&scene, &source, &ctx);
-    b.aircraft_view.as_mut().unwrap().placement = Some(AircraftPlacement {
+    b.mode.aircraft_mut().unwrap().placement = Some(AircraftPlacement {
         owner,
         height: 512,
         on_bridge: false,
@@ -173,8 +173,8 @@ fn native_aircraft_map_changes_revoke_pages_and_raw_mode_restores_independence()
     assert!(b.error.is_none(), "{:?}", b.error);
     let old = b.native3d.aircraft_key.clone().unwrap();
     let image = Arc::downgrade(&b.displayed.as_ref().unwrap().image);
-    b.aircraft_view
-        .as_mut()
+    b.mode
+        .aircraft_mut()
         .unwrap()
         .placement
         .as_mut()
@@ -212,12 +212,12 @@ fn native_aircraft_rules_switch_and_invalid_pose_do_not_keep_old_pixels() {
     b.switch_native3d(true);
     finish(&mut b, &ctx);
     assert!(b.error.is_none(), "{:?}", b.error);
-    b.aircraft_view.as_mut().unwrap().pose.pitch_degrees = f32::NAN;
+    b.mode.aircraft_mut().unwrap().pose.pitch_degrees = f32::NAN;
     b.sync_native_aircraft_request();
     assert!(b.displayed.is_none());
     assert!(b.request_id.is_none());
     assert!(b.error.is_some());
-    b.aircraft_view.as_mut().unwrap().pose.pitch_degrees = 10.;
+    b.mode.aircraft_mut().unwrap().pose.pitch_degrees = 10.;
     b.request_native3d();
     finish(&mut b, &ctx);
     assert!(b.error.is_none(), "{:?}", b.error);
@@ -249,7 +249,7 @@ fn native_aircraft_cancel_stays_cancelled_and_explicit_retry_recovers() {
     assert!(b.request_id.is_none());
     assert!(b.displayed.is_none());
     assert!(b.native3d.aircraft_key.is_none());
-    b.aircraft_view.as_mut().unwrap().pose.secondary_facing = 12345;
+    b.mode.aircraft_mut().unwrap().pose.secondary_facing = 12345;
     b.poll(&ctx);
     b.sync_native_aircraft_request();
     assert!(
@@ -283,7 +283,7 @@ fn native_aircraft_unsupported_shadow_slope_is_empty_and_body_recovers() {
     b.switch_native3d(true);
     finish(&mut b, &ctx);
     b.native3d.shadow = true;
-    b.aircraft_view.as_mut().unwrap().pose.ground_slope = 17;
+    b.mode.aircraft_mut().unwrap().pose.ground_slope = 17;
     b.request_native3d();
     finish(&mut b, &ctx);
     assert!(b.error.is_none(), "{:?}", b.error);
@@ -400,7 +400,7 @@ fn native_aircraft_missing_dependency_snapshot_revokes_displayed_pixels() {
 
 fn bind_context(b: &mut Browser, ctx: &egui::Context, owner: u64) {
     b.switch_native3d(true);
-    b.aircraft_view.as_mut().unwrap().placement = Some(AircraftPlacement {
+    b.mode.aircraft_mut().unwrap().placement = Some(AircraftPlacement {
         owner,
         height: 160,
         on_bridge: false,
@@ -466,21 +466,21 @@ fn native_aircraft_vxl_context_key_tracks_inputs_but_not_the_page_tab() {
     b.native3d.remap_enabled = true;
     assert_ne!(b.native_context_key().unwrap(), original);
     b.native3d.remap_enabled = false;
-    b.aircraft_view.as_mut().unwrap().pose.pitch_degrees = 10.;
+    b.mode.aircraft_mut().unwrap().pose.pitch_degrees = 10.;
     assert_ne!(b.native_context_key().unwrap(), original);
-    b.aircraft_view.as_mut().unwrap().pose.pitch_degrees = 0.;
+    b.mode.aircraft_mut().unwrap().pose.pitch_degrees = 0.;
     b.native3d.frame = 1;
     assert_ne!(b.native_context_key().unwrap(), original);
     b.native3d.frame = 0;
-    b.aircraft_view
-        .as_mut()
+    b.mode
+        .aircraft_mut()
         .unwrap()
         .placement
         .as_mut()
         .unwrap()
         .height += 1;
     assert_ne!(b.native_context_key().unwrap(), original);
-    b.aircraft_view.as_mut().unwrap().placement = None;
+    b.mode.aircraft_mut().unwrap().placement = None;
     assert!(b.native_context_key().is_none());
 }
 
@@ -493,8 +493,8 @@ fn native_aircraft_vxl_context_revokes_changed_map_input_and_cancel_does_not_ret
     b.start_native_context(&ctx);
     finish_context(&mut b, &ctx);
     let old = Arc::downgrade(b.native_context_pixels().unwrap());
-    b.aircraft_view
-        .as_mut()
+    b.mode
+        .aircraft_mut()
         .unwrap()
         .placement
         .as_mut()
@@ -512,7 +512,7 @@ fn native_aircraft_vxl_context_revokes_changed_map_input_and_cancel_does_not_ret
     b.start_native_context(&ctx);
     finish_context(&mut b, &ctx);
     assert!(b.native_context_pixels().is_some());
-    b.aircraft_view.as_mut().unwrap().placement = None;
+    b.mode.aircraft_mut().unwrap().placement = None;
     b.poll_native_context(&ctx);
     assert!(b.native_context_pixels().is_none());
 }
@@ -592,7 +592,7 @@ fn rocket_no_shadow_pages_compose_into_map_context_without_gpu_at_multiple_heigh
     assert!(b.context_gpu.is_none() && b.renderer3d.is_none());
     let mut previous_top = f32::INFINITY;
     for height in [0, 416, 928] {
-        b.aircraft_view.as_mut().unwrap().placement = Some(AircraftPlacement {
+        b.mode.aircraft_mut().unwrap().placement = Some(AircraftPlacement {
             owner,
             height,
             on_bridge: false,

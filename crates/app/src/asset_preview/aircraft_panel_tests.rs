@@ -32,7 +32,7 @@ fn choose_aircraft(h: &mut Harness<'_, ObjectUi>, catalog: &Catalog, id: &str) {
     // Reuse the parent's localized display-name logic; Aircraft adds a source suffix.
     let label = format!("{} · {}", infantry_label(catalog, id), tr!(object_preview.glb));
     click(h, &label);
-    assert_eq!(h.state().browser.aircraft_view.as_ref().unwrap().id, id);
+    assert_eq!(h.state().browser.mode.aircraft().unwrap().id, id);
     assert!(
         h.state().browser.error.is_none(),
         "{:?}",
@@ -51,7 +51,7 @@ fn open_aircraft(h: &mut Harness<'_, ObjectUi>, catalog: &Catalog, id: &str) {
 }
 
 fn pose_values(h: &Harness<'_, ObjectUi>) -> (u16, u16, f32, f32, u8) {
-    let p = &h.state().browser.aircraft_view.as_ref().unwrap().pose;
+    let p = &h.state().browser.mode.aircraft().unwrap().pose;
     (
         p.primary_facing,
         p.secondary_facing,
@@ -402,12 +402,12 @@ fn aircraft_panel_restores_game_and_art_revokes_on_source_change_and_clears_hidd
     finish(&mut h.state_mut().browser, &ctx);
     h.run();
     let browser = &h.state().browser;
-    assert!(browser.aircraft_view.is_none());
+    assert!(browser.mode.aircraft().is_none());
     assert!(browser.view3d.is_none());
     assert!(browser.selection.is_none());
     assert!(browser.selection3d.is_none());
     assert!(browser.request_id.is_none());
-    assert!(!browser.game_model_pending);
+    assert!(!browser.game_model_pending());
     assert!(h.query_by_label(tr!(object_preview.manual_aircraft_pose_inspection)).is_none());
     assert!(h.query_by_label(tr!(object_preview.apply_aircraft_pose)).is_none());
 }
@@ -450,7 +450,7 @@ fn aircraft_panel_cannot_mix_another_art_section_with_the_same_glb() {
     click(&mut h, tr!(common.resource_files));
     h.state_mut().browser.open_name("aircraft.glb".into(), 0);
     finish(&mut h.state_mut().browser, &ctx);
-    assert!(h.state().browser.aircraft_view.is_none());
+    assert!(h.state().browser.mode.aircraft().is_none());
     h.state_mut().browser.options3d.art_section = "OtherAircraft".into();
     h.state_mut().browser.request_game_model();
     drain(&mut h.state_mut().browser, &ctx);
@@ -562,24 +562,24 @@ fn task_tabs_keep_the_active_aircraft_and_return_to_files_in_one_click() {
     let scene = h.state().browser.view3d.as_ref().unwrap().scene.clone();
     h.get_by_role_and_label(egui::accesskit::Role::Button, tr!(object_preview.aircraft_models)).click();
     h.run();
-    assert_eq!(h.state().browser.aircraft_view.as_ref().unwrap().id, "TESTAIR");
+    assert_eq!(h.state().browser.mode.aircraft().unwrap().id, "TESTAIR");
     assert!(Arc::ptr_eq(&scene, &h.state().browser.view3d.as_ref().unwrap().scene));
     h.get_by_role_and_label(egui::accesskit::Role::Button, tr!(preview.file_preview)).click();
     h.run_steps(2);
     let ctx = h.ctx.clone();
     finish(&mut h.state_mut().browser, &ctx);
     h.run();
-    assert!(h.state().browser.aircraft_view.is_none());
-    assert!(h.state().browser.object_view.is_none());
-    assert!(h.state().browser.placed_view.is_none());
+    assert!(h.state().browser.mode.aircraft().is_none());
+    assert!(h.state().browser.mode.infantry().is_none());
+    assert!(h.state().browser.mode.placed().is_none());
     assert!(h.state().browser.selection.is_some());
     h.get_by_role_and_label(egui::accesskit::Role::Button, tr!(object_preview.infantry_actions)).click();
     h.run();
-    assert!(h.state().browser.object_view.is_some());
+    assert!(h.state().browser.mode.infantry().is_some());
     h.get_by_role_and_label(egui::accesskit::Role::Button, tr!(preview.file_preview)).click();
     h.run_steps(2);
     let ctx = h.ctx.clone();
     finish(&mut h.state_mut().browser, &ctx);
     h.run();
-    assert!(h.state().browser.object_view.is_none());
+    assert!(h.state().browser.mode.infantry().is_none());
 }

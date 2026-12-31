@@ -1166,7 +1166,7 @@ fn gpu_export_final_pass(glb: bool, isolated_clips: bool, aircraft: bool) {
         browser.select_aircraft("FIT");
         finish_preview_request(&mut browser, &ctx);
         assert!(browser.error.is_none(), "{:?}", browser.error);
-        let pose = &mut browser.aircraft_view.as_mut().unwrap().pose;
+        let pose = &mut browser.mode.aircraft_mut().unwrap().pose;
         pose.secondary_facing = 16384;
         pose.pitch_degrees = 25.;
         pose.roll_degrees = -20.;
@@ -1212,7 +1212,7 @@ fn gpu_export_final_pass(glb: bool, isolated_clips: bool, aircraft: bool) {
         if aircraft && passes == 1 {
             // The live view changes on the discarded-pass retry; the retained
             // export callback must continue to own the first pass's pose.
-            let pose = &mut browser.aircraft_view.as_mut().unwrap().pose;
+            let pose = &mut browser.mode.aircraft_mut().unwrap().pose;
             pose.secondary_facing = 43008;
             pose.pitch_degrees = -35.;
             pose.roll_degrees = 30.;

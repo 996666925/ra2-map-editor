@@ -39,7 +39,7 @@ fn harness(size: [f32; 2], ppp: f32) -> Harness<'static, Browser> {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let ready = {
-            let mut state = harness.state().video_view.as_ref().unwrap().state_mut();
+            let mut state = harness.state().media.video().unwrap().state_mut();
             state.upload_picture(&ctx);
             state.pending.is_none() && state.texture.is_some()
         };
@@ -98,7 +98,7 @@ fn video_inspector_never_expands_for_long_paths_and_diagnostics() {
                 let mut harness = harness(size, ppp);
                 let canvas = harness.state().canvas_rect.unwrap();
                 harness.state_mut().error = Some("unbroken_resource_error_".repeat(80));
-                let mut state = harness.state().video_view.as_ref().unwrap().state_mut();
+                let mut state = harness.state().media.video().unwrap().state_mut();
                 let view = &mut *state;
                 view.name = format!("{}.bik", "long_unbroken_name".repeat(50));
                 view.resolved_name = format!("{}.webm", "resolved_resource_".repeat(50));
@@ -144,8 +144,8 @@ fn video_inspector_never_expands_for_long_paths_and_diagnostics() {
                 assert!(
                     !harness
                         .state()
-                        .video_view
-                        .as_ref()
+                        .media
+                        .video()
                         .unwrap()
                         .state()
                         .output
@@ -171,8 +171,8 @@ fn video_sliders_remain_usable_and_do_not_move_when_frame_digits_change() {
         // huge fixture or claiming that these synthetic UI edits decode video.
         harness
             .state_mut()
-            .video_view
-            .as_mut()
+            .media
+            .video()
             .unwrap()
             .state_mut()
             .info
@@ -194,7 +194,7 @@ fn video_sliders_remain_usable_and_do_not_move_when_frame_digits_change() {
             "frame rail collapsed: {frame_rect:?}"
         );
         for frame in [0, 9, 999, 99_999] {
-            let mut state = harness.state().video_view.as_ref().unwrap().state_mut();
+            let mut state = harness.state().media.video().unwrap().state_mut();
             let view = &mut *state;
             view.frame = frame;
             view.source = "unbroken_new_source_".repeat(60);
@@ -225,8 +225,8 @@ fn video_sliders_remain_usable_and_do_not_move_when_frame_digits_change() {
         // Rendering the alternate caption is not permission to open an audio device.
         harness
             .state_mut()
-            .video_view
-            .as_ref()
+            .media
+            .video()
             .unwrap()
             .state_mut()
             .playing = true;
@@ -251,8 +251,8 @@ fn video_sliders_remain_usable_and_do_not_move_when_frame_digits_change() {
         );
         harness
             .state_mut()
-            .video_view
-            .as_ref()
+            .media
+            .video()
             .unwrap()
             .state_mut()
             .playing = false;
@@ -262,7 +262,7 @@ fn video_sliders_remain_usable_and_do_not_move_when_frame_digits_change() {
                 .set_value_accesskit(volume);
             harness.run();
             assert_eq!(
-                harness.state().video_view.as_ref().unwrap().state().volume,
+                harness.state().media.video().unwrap().state().volume,
                 volume as f32
             );
         }
@@ -295,7 +295,7 @@ fn pending_and_empty_movie_messages_use_the_allocated_canvas() {
             .expect("loading/empty canvas allocation");
         assert!(harness.ctx.content_rect().contains_rect(rect));
         assert!(rect.width() > 250. && rect.height() > 200.);
-        assert!(harness.state().video_view.is_none());
+        assert!(harness.state().media.video().is_none());
         let label = if pending {
             tr!(common.reading_assets)
         } else {

@@ -40,7 +40,7 @@ impl Browser {
             self.options3d.art_section = section.into();
             self.request_game_model();
             ensure!(
-                self.game_model_pending && self.request_id.is_some(),
+                self.game_model_pending() && self.request_id.is_some(),
                 "P4 comparison ART request not submitted"
             );
             return Ok(None);

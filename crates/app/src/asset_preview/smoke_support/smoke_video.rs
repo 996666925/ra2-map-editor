@@ -115,10 +115,7 @@ impl Browser {
             ctx.data_mut(|data| data.remove::<Click>(click_id()));
             return;
         }
-        let playing = self
-            .video_view
-            .as_ref()
-            .is_some_and(|view| view.state().playing);
+        let playing = self.media.video().is_some_and(|view| view.state().playing);
         if !Self::smoke_video_transport_allowed(ctx, playing) {
             input
                 .events
@@ -158,10 +155,7 @@ impl Browser {
             .data(|data| data.get_temp::<Targets>(targets_id()))
             .and_then(|targets| targets.labels.get(label).copied());
         let Some(point) = point else { return false };
-        let playing = self
-            .video_view
-            .as_ref()
-            .is_some_and(|view| view.state().playing);
+        let playing = self.media.video().is_some_and(|view| view.state().playing);
         ctx.data_mut(|data| {
             data.insert_temp(
                 click_id(),
@@ -187,8 +181,8 @@ impl Browser {
     /// gain stays safe even if the window stalls while playback is running.
     pub(crate) fn smoke_video_silent(&mut self) -> Result<()> {
         let mut state = self
-            .video_view
-            .as_ref()
+            .media
+            .video()
             .context("Movie view missing")?
             .state_mut();
         let view = &mut *state;
@@ -203,8 +197,8 @@ impl Browser {
     /// Invoke exactly the seek operation used by the production frame slider.
     pub(crate) fn smoke_video_seek(&mut self, frame: usize) -> Result<()> {
         let mut state = self
-            .video_view
-            .as_ref()
+            .media
+            .video()
             .context("Movie view missing")?
             .state_mut();
         let view = &mut *state;
@@ -216,8 +210,8 @@ impl Browser {
     }
 
     pub(crate) fn smoke_video_output_release_probe(&self) -> Option<Box<dyn Fn() -> bool>> {
-        self.video_view
-            .as_ref()?
+        self.media
+            .video()?
             .state()
             .output
             .as_ref()
@@ -225,8 +219,8 @@ impl Browser {
     }
 
     pub(crate) fn smoke_video_texture(&self) -> Option<egui::TextureId> {
-        self.video_view
-            .as_ref()?
+        self.media
+            .video()?
             .state()
             .texture
             .as_ref()
@@ -295,7 +289,7 @@ impl Browser {
     }
 
     pub(crate) fn smoke_video_snapshot(&self) -> Value {
-        let Some(view) = &self.video_view else {
+        let Some(view) = self.media.video() else {
             return self.with_video_initialization_diagnostics(json!({
                 "view":false,"request_pending":self.request_id.is_some(),
                 "error":self.error,"canvas":self.canvas_rect.is_some()}));
@@ -368,7 +362,7 @@ impl Browser {
             anyhow::bail!("P7 video failed: {error}");
         }
         Ok(self.request_id.is_none()
-            && self.video_view.as_ref().is_some_and(|view| {
+            && self.media.video().is_some_and(|view| {
                 let state = view.state();
                 let view = &*state;
                 !view.failed
@@ -400,10 +394,7 @@ impl Browser {
                 .is_some_and(|targets| targets.movie_mesh),
             "Movie texture was not painted in the production window"
         );
-        let view = self
-            .video_view
-            .as_ref()
-            .context("Movie capture lost view")?;
+        let view = self.media.video().context("Movie capture lost view")?;
         let state = view.state();
         let view = &*state;
         let canvas = self.canvas_rect.context("Movie canvas missing")?;

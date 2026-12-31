@@ -123,7 +123,7 @@ pub(crate) fn browser(
     browser.select_aircraft("TESTAIR");
     finish(&mut browser, &ctx);
     browser.view3d.as_mut().unwrap().style = Style3d::Game;
-    browser.aircraft_view.as_mut().unwrap().placement = Some(AircraftPlacement {
+    browser.mode.aircraft_mut().unwrap().placement = Some(AircraftPlacement {
         owner,
         height: 0,
         on_bridge: false,
@@ -140,14 +140,14 @@ fn map_record_anchor_uses_published_terrain_and_clears_on_new_snapshot() {
         scene.source.edit_base.as_ref().unwrap().clone(),
     )));
     assert!(
-        b.aircraft_view.as_ref().unwrap().placement.is_some(),
+        b.mode.aircraft().unwrap().placement.is_some(),
         "unchanged published snapshot must retain placement"
     );
     let zero = b.aircraft_placement_sample().unwrap().unwrap();
     assert_eq!(zero.xyz[0..2], [20 * 256 + 128, 20 * 256 + 128]);
     assert_eq!(zero.relative_anchor, [0., 0.]);
-    b.aircraft_view
-        .as_mut()
+    b.mode
+        .aircraft_mut()
         .unwrap()
         .placement
         .as_mut()
@@ -168,15 +168,15 @@ fn map_record_anchor_uses_published_terrain_and_clears_on_new_snapshot() {
         &replacement,
         scene.source.edit_base.as_ref().unwrap().clone(),
     )));
-    assert!(b.aircraft_view.as_ref().unwrap().placement.is_none());
+    assert!(b.mode.aircraft().unwrap().placement.is_none());
 }
 #[test]
 fn frame_bounds_contain_actual_shadow_and_no_shadow_does_not_expand_fit() {
     use glam::{Mat4, Vec3};
     let (_fixture, scene, source, owner) = fixture();
     let mut b = browser(scene, source, owner);
-    b.aircraft_view
-        .as_mut()
+    b.mode
+        .aircraft_mut()
         .unwrap()
         .placement
         .as_mut()
@@ -232,8 +232,8 @@ fn frame_bounds_contain_actual_shadow_and_no_shadow_does_not_expand_fit() {
 fn invalid_map_bridge_and_missing_record_fail_closed() {
     let (_fixture, scene, source, owner) = fixture();
     let mut b = browser(scene, source, owner);
-    b.aircraft_view
-        .as_mut()
+    b.mode
+        .aircraft_mut()
         .unwrap()
         .placement
         .as_mut()
@@ -254,8 +254,8 @@ fn invalid_map_bridge_and_missing_record_fail_closed() {
             .frame_bounds_with_aircraft(None, true)
             .is_some()
     );
-    b.aircraft_view
-        .as_mut()
+    b.mode
+        .aircraft_mut()
         .unwrap()
         .placement
         .as_mut()
@@ -294,7 +294,7 @@ fn placement_inspector_changes_height_without_unbinding_record() {
     h.event(egui::Event::Text("512".into()));
     h.key_press(egui::Key::Enter);
     h.run();
-    let p = h.state().aircraft_view.as_ref().unwrap().placement.unwrap();
+    let p = h.state().mode.aircraft().unwrap().placement.unwrap();
     assert_eq!(p.owner, owner);
     assert_eq!(p.height, 512);
     assert!(
@@ -451,14 +451,7 @@ fn map_placement_panel_reserves_canvas_in_compact_and_hidpi_windows() {
                     );
                     assert!(canvas.height() >= (canvas.bottom() - top) * 0.5);
                 }
-                assert!(
-                    h.state()
-                        .aircraft_view
-                        .as_ref()
-                        .unwrap()
-                        .placement
-                        .is_some()
-                );
+                assert!(h.state().mode.aircraft().unwrap().placement.is_some());
             }
         }
     }
@@ -670,7 +663,7 @@ fn aircraft_installed_terrain_bridge_thresholds_and_high_ramps() {
         ] {
             assert!(b.smoke_aircraft_placement_configure(stage).unwrap());
             let sample = b.aircraft_placement_sample().unwrap().unwrap();
-            let selection = b.aircraft_view.as_ref().unwrap().placement.unwrap();
+            let selection = b.mode.aircraft().unwrap().placement.unwrap();
             if stage.starts_with("terrain-bridge-") {
                 assert_eq!(
                     *bridge_owner.get_or_insert(selection.owner),
@@ -737,9 +730,9 @@ fn native_context_identity_tracks_pose_visibility_remap_and_map_publication() {
         key,
         "orbit is not native projection state"
     );
-    b.aircraft_view.as_mut().unwrap().pose.pitch_degrees = 12.;
+    b.mode.aircraft_mut().unwrap().pose.pitch_degrees = 12.;
     assert_ne!(b.native_context_key().unwrap(), key);
-    b.aircraft_view.as_mut().unwrap().pose.pitch_degrees = 0.;
+    b.mode.aircraft_mut().unwrap().pose.pitch_degrees = 0.;
     assert_eq!(b.native_context_key().unwrap(), key);
     b.view3d.as_mut().unwrap().game.as_mut().unwrap().visible[0] = false;
     assert_ne!(b.native_context_key().unwrap(), key);

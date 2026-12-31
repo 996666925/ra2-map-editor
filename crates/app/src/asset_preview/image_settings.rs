@@ -35,10 +35,7 @@ impl Browser {
         }
     }
     pub(super) fn raw_image_mode(&self) -> bool {
-        self.object_view.is_none()
-            && self.aircraft_view.is_none()
-            && self.vehicle_view.is_none()
-            && self.placed_view.is_none()
+        matches!(self.mode, PreviewMode::Files)
             && self.selection.as_ref().is_none_or(|s| {
                 matches!(
                     s.kind,

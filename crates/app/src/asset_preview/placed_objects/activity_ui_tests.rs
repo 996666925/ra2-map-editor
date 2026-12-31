@@ -228,15 +228,7 @@ fn injected_harness(
     let (owner, label) = gun(scene);
     click(&mut h, &label);
     assert!(scene.visual.has_building_activity_pose(owner));
-    assert!(
-        !h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .timeline
-            .enabled
-    );
+    assert!(!h.state().browser.mode.placed().unwrap().timeline.enabled);
     let body = Arc::clone(scene.sprites.objects[&("Structures".into(), "GUN".into())].image(0));
     let (started_tx, started) = mpsc::channel();
     let (replies, replies_rx) = mpsc::channel();
@@ -269,20 +261,13 @@ fn injected_harness(
 }
 
 fn request(h: &mut Harness<'_, UiState>, tick: u32, blackout: bool) -> u64 {
-    let view = h.state_mut().browser.placed_view.as_mut().unwrap();
+    let view = h.state_mut().browser.mode.placed_mut().unwrap();
     view.timeline.stop();
     view.timeline.enabled = true;
     view.timeline.tick = tick;
     view.house_blackout = blackout;
     h.state_mut().browser.request_placed();
-    let id = h
-        .state()
-        .browser
-        .placed_view
-        .as_ref()
-        .unwrap()
-        .request
-        .unwrap();
+    let id = h.state().browser.mode.placed().unwrap().request.unwrap();
     h.run(); // layout harness never polls: a blocked/buffered response stays pending.
     id
 }
@@ -318,15 +303,7 @@ fn assert_input(
 }
 
 fn assert_revoked(h: &Harness<'_, UiState>, old_texture: egui::TextureId) {
-    assert!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .displayed
-            .is_none()
-    );
+    assert!(h.state().browser.mode.placed().unwrap().displayed.is_none());
     assert!(
         !h.output()
             .shapes
@@ -358,8 +335,8 @@ fn manual_activity_requests_apply_published_inputs_and_keep_reference_camera() {
     let reference = h
         .state()
         .browser
-        .placed_view
-        .as_ref()
+        .mode
+        .placed()
         .unwrap()
         .reference_bounds
         .unwrap();
@@ -372,8 +349,8 @@ fn manual_activity_requests_apply_published_inputs_and_keep_reference_camera() {
         let displayed = h
             .state()
             .browser
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .unwrap()
             .displayed
             .as_ref()
@@ -394,7 +371,7 @@ fn manual_activity_requests_apply_published_inputs_and_keep_reference_camera() {
             .object_preview_building_activity_controlled(owner, &expected_sample.pose, &|| false)
             .unwrap();
         let options = {
-            let view = h.state().browser.placed_view.as_ref().unwrap();
+            let view = h.state().browser.mode.placed().unwrap();
             ViewOptions {
                 lighting: view.lighting,
                 remap: view.remap,
@@ -402,7 +379,7 @@ fn manual_activity_requests_apply_published_inputs_and_keep_reference_camera() {
             }
         };
         let image = expected.render_controlled(options, &|| false).unwrap();
-        let view = h.state().browser.placed_view.as_ref().unwrap();
+        let view = h.state().browser.mode.placed().unwrap();
         let shown = view.displayed.as_ref().unwrap();
         let frame = shown.activity.as_ref().unwrap();
         assert_eq!(frame.tick, tick);
@@ -436,7 +413,7 @@ fn manual_activity_requests_apply_published_inputs_and_keep_reference_camera() {
     let resets = control.resets.load(Ordering::SeqCst);
     h.state_mut().browser.pause();
     h.state_mut().browser.pause();
-    let view = h.state().browser.placed_view.as_ref().unwrap();
+    let view = h.state().browser.mode.placed().unwrap();
     assert!(view.suspended && view.resume_request);
     assert!(view.request.is_none());
     assert!(!view.timeline.playing());
@@ -444,14 +421,7 @@ fn manual_activity_requests_apply_published_inputs_and_keep_reference_camera() {
     control.returned(21, true);
     wait_until(|| control.resets.load(Ordering::SeqCst) > resets);
     h.run();
-    let new_id = h
-        .state()
-        .browser
-        .placed_view
-        .as_ref()
-        .unwrap()
-        .request
-        .unwrap();
+    let new_id = h.state().browser.mode.placed().unwrap().request.unwrap();
     assert_ne!(old_id, new_id);
     let observed = control.started(21);
     assert_input(&h, &observed, &scene, &source, 73, false);
@@ -459,12 +429,7 @@ fn manual_activity_requests_apply_published_inputs_and_keep_reference_camera() {
     finish(&mut h);
     control.returned(21, false);
     assert_eq!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .reference_bounds,
+        h.state().browser.mode.placed().unwrap().reference_bounds,
         Some(reference)
     );
     assert_eq!(placed_camera(&mut h, reference.size()), camera);
@@ -480,7 +445,7 @@ fn delayed_failure_revokes_pixels_stops_playback_and_only_explicit_retry_recover
     control.reply(SMALL);
     finish(&mut h);
     control.returned(0, false);
-    let view = h.state().browser.placed_view.as_ref().unwrap();
+    let view = h.state().browser.mode.placed().unwrap();
     let reference = view.reference_bounds;
     let old_texture = view.displayed.as_ref().unwrap().texture.id();
     let old_image = Arc::downgrade(&view.displayed.as_ref().unwrap().image);
@@ -498,25 +463,8 @@ fn delayed_failure_revokes_pixels_stops_playback_and_only_explicit_retry_recover
     h.run();
     h.get_by_label(tr!(common.play)).click();
     h.step();
-    assert!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .timeline
-            .playing()
-    );
-    assert_eq!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .timeline
-            .tick,
-        9
-    );
+    assert!(h.state().browser.mode.placed().unwrap().timeline.playing());
+    assert_eq!(h.state().browser.mode.placed().unwrap().timeline.tick, 9);
     assert_revoked(&h, old_texture);
     let resets = control.resets.load(Ordering::SeqCst);
     control.replies.send(Reply::Error).unwrap();
@@ -524,13 +472,7 @@ fn delayed_failure_revokes_pixels_stops_playback_and_only_explicit_retry_recover
     wait_until(|| {
         let ctx = h.ctx.clone();
         h.state_mut().browser.poll_placed(&ctx);
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .request
-            .is_none()
+        h.state().browser.mode.placed().unwrap().request.is_none()
     });
     h.run();
     assert!(
@@ -541,15 +483,7 @@ fn delayed_failure_revokes_pixels_stops_playback_and_only_explicit_retry_recover
             .unwrap()
             .contains("injected activity failure")
     );
-    assert!(
-        !h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .timeline
-            .playing()
-    );
+    assert!(!h.state().browser.mode.placed().unwrap().timeline.playing());
     assert!(control.resets.load(Ordering::SeqCst) > resets);
     assert_revoked(&h, old_texture);
     placed_button_enabled(&h, tr!(common.retry_selected_asset), true);
@@ -560,48 +494,17 @@ fn delayed_failure_revokes_pixels_stops_playback_and_only_explicit_retry_recover
     placed_button_enabled(&h, tr!(common.play), false);
     h.get_by_label(tr!(common.play)).click();
     h.run();
-    assert!(
-        !h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .timeline
-            .playing()
-    );
-    assert!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .request
-            .is_none()
-    );
+    assert!(!h.state().browser.mode.placed().unwrap().timeline.playing());
+    assert!(h.state().browser.mode.placed().unwrap().request.is_none());
     assert!(matches!(
         control.started.try_recv(),
         Err(mpsc::TryRecvError::Empty)
     ));
 
     h.state_mut().browser.pause();
-    assert!(
-        !h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .resume_request
-    );
+    assert!(!h.state().browser.mode.placed().unwrap().resume_request);
     h.run(); // Returning to the inspector must not auto-retry an existing error.
-    assert!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .request
-            .is_none()
-    );
+    assert!(h.state().browser.mode.placed().unwrap().request.is_none());
     assert!(h.state().browser.error.is_some());
     assert!(matches!(
         control.started.try_recv(),
@@ -620,22 +523,14 @@ fn delayed_failure_revokes_pixels_stops_playback_and_only_explicit_retry_recover
     .click();
     h.step();
     assert!(h.state().browser.error.is_none());
-    assert!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .request
-            .is_some()
-    );
+    assert!(h.state().browser.mode.placed().unwrap().request.is_some());
     assert_revoked(&h, old_texture);
     let retry = control.started(9);
     assert!(retry.blackout);
     control.reply(LARGE);
     finish(&mut h);
     control.returned(9, false);
-    let view = h.state().browser.placed_view.as_ref().unwrap();
+    let view = h.state().browser.mode.placed().unwrap();
     assert_eq!(
         view.displayed
             .as_ref()
@@ -702,7 +597,7 @@ fn republished_input_for_same_owner_cancels_old_source_and_discards_its_success(
             &next,
             next.source.edit_base.as_ref().unwrap().clone(),
         )));
-        assert!(state.browser.placed_view.is_none());
+        assert!(state.browser.mode.placed().is_none());
         assert_eq!(state.browser.current_scene().unwrap().source, next_source);
         state.browser.enter_placed_mode(&ctx).unwrap();
     }
@@ -711,15 +606,7 @@ fn republished_input_for_same_owner_cancels_old_source_and_discards_its_success(
     h.step(); // Queue a published pose, without waiting for the blocked old sample.
     let new_id = request(&mut h, 99, true); // Supersedes that pending static request.
     assert_ne!(old_id, new_id);
-    assert!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .displayed
-            .is_none()
-    );
+    assert!(h.state().browser.mode.placed().unwrap().displayed.is_none());
     control.reply(LARGE);
     control.returned(4, true);
     let current = control.started(99);
@@ -729,7 +616,7 @@ fn republished_input_for_same_owner_cancels_old_source_and_discards_its_success(
     let ctx = h.ctx.clone();
     h.state_mut().browser.poll_placed(&ctx);
     h.run();
-    let view = h.state().browser.placed_view.as_ref().unwrap();
+    let view = h.state().browser.mode.placed().unwrap();
     assert_eq!(view.request, Some(new_id));
     assert!(view.displayed.is_none());
     assert!(h.state().browser.error.is_none());
@@ -737,7 +624,7 @@ fn republished_input_for_same_owner_cancels_old_source_and_discards_its_success(
     control.reply(SMALL);
     finish(&mut h);
     control.returned(99, false);
-    let view = h.state().browser.placed_view.as_ref().unwrap();
+    let view = h.state().browser.mode.placed().unwrap();
     assert_eq!(view.requested_owner, Some(owner));
     assert_eq!(
         view.displayed
@@ -773,8 +660,8 @@ fn fit_on_completed_empty_activity_keeps_published_reference_and_seek_scale() {
     let published = h
         .state()
         .browser
-        .placed_view
-        .as_ref()
+        .mode
+        .placed()
         .unwrap()
         .reference_bounds
         .unwrap();
@@ -787,8 +674,8 @@ fn fit_on_completed_empty_activity_keeps_published_reference_and_seek_scale() {
     let empty = h
         .state()
         .browser
-        .placed_view
-        .as_ref()
+        .mode
+        .placed()
         .unwrap()
         .displayed
         .as_ref()
@@ -803,12 +690,7 @@ fn fit_on_completed_empty_activity_keeps_published_reference_and_seek_scale() {
         .click();
     h.run();
     assert_eq!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .reference_bounds,
+        h.state().browser.mode.placed().unwrap().reference_bounds,
         Some(expected)
     );
     let camera = placed_camera(&mut h, expected.size());
@@ -818,12 +700,7 @@ fn fit_on_completed_empty_activity_keeps_published_reference_and_seek_scale() {
     finish(&mut h);
     control.returned(0, false);
     assert_eq!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .reference_bounds,
+        h.state().browser.mode.placed().unwrap().reference_bounds,
         Some(expected)
     );
     assert_eq!(placed_camera(&mut h, expected.size()), camera);
@@ -838,8 +715,8 @@ fn ui_texture_validation_failure_resets_activity_session_off_thread_and_can_retr
     let old_texture = h
         .state()
         .browser
-        .placed_view
-        .as_ref()
+        .mode
+        .placed()
         .unwrap()
         .displayed
         .as_ref()
@@ -856,13 +733,7 @@ fn ui_texture_validation_failure_resets_activity_session_off_thread_and_can_retr
     ctx.input_mut(|input| input.max_texture_side = 1);
     wait_until(|| {
         h.state_mut().browser.poll_placed(&ctx);
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .request
-            .is_none()
+        h.state().browser.mode.placed().unwrap().request.is_none()
     });
     ctx.input_mut(|input| input.max_texture_side = max);
     h.run();
@@ -872,15 +743,7 @@ fn ui_texture_validation_failure_resets_activity_session_off_thread_and_can_retr
     )));
     wait_until(|| control.resets.load(Ordering::SeqCst) > resets);
     assert_revoked(&h, old_texture);
-    assert!(
-        !h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .timeline
-            .playing()
-    );
+    assert!(!h.state().browser.mode.placed().unwrap().timeline.playing());
     request(&mut h, 7, false);
     control.started(7);
     control.reply(SMALL);
@@ -941,24 +804,8 @@ fn malformed_published_record_cancels_previous_idle_activity_session() {
             .unwrap()
             .contains(tr!(object_preview.published_building_health_unavailable))
     );
-    assert!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .displayed
-            .is_none()
-    );
-    assert!(
-        h.state()
-            .browser
-            .placed_view
-            .as_ref()
-            .unwrap()
-            .request
-            .is_none()
-    );
+    assert!(h.state().browser.mode.placed().unwrap().displayed.is_none());
+    assert!(h.state().browser.mode.placed().unwrap().request.is_none());
     wait_until(|| control.resets.load(Ordering::SeqCst) > resets);
     assert!(matches!(
         control.started.try_recv(),

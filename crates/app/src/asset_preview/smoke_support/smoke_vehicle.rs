@@ -63,7 +63,7 @@ impl Browser {
                 "Wrong Vehicle map identity"
             );
             ensure!(
-                self.view3d.is_none() && self.vehicle_view.is_none(),
+                self.view3d.is_none() && self.mode.vehicle().is_none(),
                 "Map retained Vehicle geometry"
             );
             ensure!(
@@ -101,7 +101,7 @@ impl Browser {
             "VPREVLARGE"
         };
         ensure!(
-            self.vehicle_view.as_ref().is_some_and(|v| v.id == identity),
+            self.mode.vehicle().is_some_and(|v| v.id == identity),
             "Vehicle identity lost"
         );
         let shadows = self.vehicle_model_shadows();

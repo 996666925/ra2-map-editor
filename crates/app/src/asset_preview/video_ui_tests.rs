@@ -444,9 +444,9 @@ fn entering_object_mode_by_widget_revokes_browser_video_and_queued_audio_owner()
         .build_ui_state(|ui, browser| browser.object_mode_button(ui), browser);
     let ctx = harness.ctx.clone();
     harness.state_mut().accept_video(resource(), &ctx);
-    settle_handle(harness.state().video_view.as_ref().unwrap(), &ctx);
+    settle_handle(harness.state().media.video().unwrap(), &ctx);
     {
-        let mut view = harness.state().video_view.as_ref().unwrap().state_mut();
+        let mut view = harness.state().media.video().unwrap().state_mut();
         assert!(view.texture.is_some());
         assert!(view.output.is_some());
         assert!(!view.output.as_ref().unwrap().status().ready);
@@ -458,7 +458,7 @@ fn entering_object_mode_by_widget_revokes_browser_video_and_queued_audio_owner()
         assert!(view.pending.is_some());
         assert!(!view.chunks.is_empty());
     }
-    assert!(harness.state().object_view.is_none());
+    assert!(harness.state().mode.infantry().is_none());
 
     // Playback now repaints independently; do not wait for UI quiescence.
     harness.run_steps(2);
@@ -471,11 +471,11 @@ fn entering_object_mode_by_widget_revokes_browser_video_and_queued_audio_owner()
     harness.run_steps(2);
     let browser = harness.state();
     assert!(
-        browser.object_view.is_some(),
+        browser.mode.infantry().is_some(),
         "production object entry was clicked"
     );
     assert!(
-        browser.video_view.is_none(),
+        browser.media.video().is_none(),
         "video/output owner survived object entry"
     );
     assert!(!browser.playing);
@@ -488,10 +488,10 @@ fn actor_picture_failure_is_polled_by_browser_and_can_seek_again() {
     let ctx = egui::Context::default();
     let mut browser = Browser::new(ctx.clone(), None, &AssetSelection::default()).unwrap();
     browser.accept_video(resource(), &ctx);
-    settle_handle(browser.video_view.as_ref().unwrap(), &ctx);
+    settle_handle(browser.media.video().unwrap(), &ctx);
     let oversized_width = ctx.input(|input| input.max_texture_side) as u32 + 1;
     let (old_texture, width) = {
-        let mut view = browser.video_view.as_ref().unwrap().state_mut();
+        let mut view = browser.media.video().unwrap().state_mut();
         assert!(view.output.is_some());
         let old_texture = view.texture.as_ref().unwrap().id();
         let width = view.info.width;
@@ -507,7 +507,7 @@ fn actor_picture_failure_is_polled_by_browser_and_can_seek_again() {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         // Observe failure without polling: Browser must not drive this step.
-        let failed = browser.video_view.as_ref().unwrap().state().failed;
+        let failed = browser.media.video().unwrap().state().failed;
         if failed {
             break;
         }
@@ -527,7 +527,7 @@ fn actor_picture_failure_is_polled_by_browser_and_can_seek_again() {
             .contains(tr!(media.movie_exceeds_device_texture_dimensions))
     );
     {
-        let view = browser.video_view.as_ref().unwrap().state();
+        let view = browser.media.video().unwrap().state();
         assert!(view.failed);
         assert!(!view.playing);
         assert!(view.pending.is_none());
@@ -540,15 +540,15 @@ fn actor_picture_failure_is_polled_by_browser_and_can_seek_again() {
     // Repeated polls cannot silently restart the failed transport.
     browser.poll_video(&ctx);
     {
-        let mut view = browser.video_view.as_ref().unwrap().state_mut();
+        let mut view = browser.media.video().unwrap().state_mut();
         assert!(view.failed);
         assert!(view.output.is_none());
         assert!(view.pending.is_none());
         view.info.width = width;
         view.seek(2).unwrap();
     }
-    settle_handle(browser.video_view.as_ref().unwrap(), &ctx);
-    let view = browser.video_view.as_ref().unwrap().state();
+    settle_handle(browser.media.video().unwrap(), &ctx);
+    let view = browser.media.video().unwrap().state();
     assert!(!view.failed);
     assert_eq!(view.frame, 2);
     assert!(!view.playing);
@@ -575,7 +575,7 @@ fn paused_video_widgets_step_back_and_stop_through_production_transport() {
         );
     let ctx = harness.ctx.clone();
     harness.state_mut().accept_video(resource(), &ctx);
-    settle_handle(harness.state().video_view.as_ref().unwrap(), &ctx);
+    settle_handle(harness.state().media.video().unwrap(), &ctx);
     harness.run();
     for (label, expected) in [
         (tr!(common.next_frame), 1),
@@ -587,10 +587,10 @@ fn paused_video_widgets_step_back_and_stop_through_production_transport() {
         assert!(harness.ctx.content_rect().contains_rect(button.rect()));
         button.click();
         harness.run_steps(2);
-        assert!(!harness.state().video_view.as_ref().unwrap().state().playing);
-        settle_handle(harness.state().video_view.as_ref().unwrap(), &ctx);
+        assert!(!harness.state().media.video().unwrap().state().playing);
+        settle_handle(harness.state().media.video().unwrap(), &ctx);
         {
-            let view = harness.state().video_view.as_ref().unwrap().state();
+            let view = harness.state().media.video().unwrap().state();
             assert_eq!(view.frame, expected);
             assert!(view.texture.is_some());
             assert!(!view.output.as_ref().unwrap().status().ready);
@@ -599,13 +599,7 @@ fn paused_video_widgets_step_back_and_stop_through_production_transport() {
         harness.run();
     }
     assert_eq!(
-        harness
-            .state()
-            .video_view
-            .as_ref()
-            .unwrap()
-            .state()
-            .clock_seconds,
+        harness.state().media.video().unwrap().state().clock_seconds,
         0.
     );
 }
@@ -615,30 +609,22 @@ fn unsupported_resource_and_source_unmount_revoke_video_owner() {
     let ctx = egui::Context::default();
     let mut browser = Browser::new(ctx.clone(), None, &AssetSelection::default()).unwrap();
     browser.accept_video(resource(), &ctx);
-    settle_handle(browser.video_view.as_ref().unwrap(), &ctx);
+    settle_handle(browser.media.video().unwrap(), &ctx);
     {
-        let mut view = browser.video_view.as_ref().unwrap().state_mut();
+        let mut view = browser.media.video().unwrap().state_mut();
         assert!(view.output.is_some());
         view.chunks.push_back(pcm_chunk(100));
         view.request(1, VideoAudioMode::Emit).unwrap();
     }
     browser.open_name("unavailable.xyz".into(), 0);
-    assert!(browser.video_view.is_none());
+    assert!(browser.media.video().is_none());
     assert!(browser.request_id.is_none());
 
     browser.accept_video(resource(), &ctx);
-    settle_handle(browser.video_view.as_ref().unwrap(), &ctx);
-    assert!(
-        browser
-            .video_view
-            .as_ref()
-            .unwrap()
-            .state()
-            .output
-            .is_some()
-    );
+    settle_handle(browser.media.video().unwrap(), &ctx);
+    assert!(browser.media.video().unwrap().state().output.is_some());
     browser.unmount();
-    assert!(browser.video_view.is_none());
+    assert!(browser.media.video().is_none());
     assert!(browser.source.is_none());
     assert!(browser.request_id.is_none());
     assert!(!browser.playing);
@@ -932,20 +918,20 @@ fn device_failure_button_rebuilds_autonomous_transport_without_reusing_generatio
                         );
                     let ctx = harness.ctx.clone();
                     harness.state_mut().accept_video(resource(), &ctx);
-                    settle_handle(harness.state().video_view.as_ref().unwrap(), &ctx);
+                    settle_handle(harness.state().media.video().unwrap(), &ctx);
                     harness
                         .state()
-                        .video_view
-                        .as_ref()
+                        .media
+                        .video()
                         .unwrap()
                         .state_mut()
                         .seek(4)
                         .unwrap();
-                    settle_handle(harness.state().video_view.as_ref().unwrap(), &ctx);
+                    settle_handle(harness.state().media.video().unwrap(), &ctx);
 
                     for attempt in 0..3 {
                         let (generation, old_texture, frame, track) = {
-                            let mut view = harness.state().video_view.as_ref().unwrap().state_mut();
+                            let mut view = harness.state().media.video().unwrap().state_mut();
                             let generation = view.generation;
                             let old_texture = view.texture.as_ref().unwrap().id();
                             let frame = view.frame;
@@ -993,7 +979,7 @@ fn device_failure_button_rebuilds_autonomous_transport_without_reusing_generatio
                             .click();
                         harness.run_steps(2);
                         {
-                            let view = harness.state().video_view.as_ref().unwrap().state();
+                            let view = harness.state().media.video().unwrap().state();
                             assert!(view.audio_error.is_none());
                             assert_eq!(view.frame, frame);
                             assert_eq!(view.track, track);
@@ -1045,10 +1031,10 @@ fn device_failure_button_rebuilds_autonomous_transport_without_reusing_generatio
                                 .click();
                             harness.run_steps(2);
                         }
-                        assert!(!harness.state().video_view.as_ref().unwrap().state().playing);
-                        settle_handle(harness.state().video_view.as_ref().unwrap(), &ctx);
+                        assert!(!harness.state().media.video().unwrap().state().playing);
+                        settle_handle(harness.state().media.video().unwrap(), &ctx);
                         {
-                            let view = harness.state().video_view.as_ref().unwrap().state();
+                            let view = harness.state().media.video().unwrap().state();
                             assert_ne!(view.generation, generation);
                             assert_eq!(view.frame, frame);
                             assert_eq!(view.track, track);
@@ -1062,7 +1048,7 @@ fn device_failure_button_rebuilds_autonomous_transport_without_reusing_generatio
                         harness.run();
                     }
                     harness.state_mut().unmount();
-                    assert!(harness.state().video_view.is_none());
+                    assert!(harness.state().media.video().is_none());
                 }
             }
         }
@@ -1181,7 +1167,7 @@ fn autonomous_hidden_video_keeps_latest_picture_and_ui_only_uploads_once() {
     core.reached = true;
     core.clock = Clock::Wall;
     let size = core.info.width as usize * core.info.height as usize * 4;
-    browser.video_view = Some(VideoView::from_state(core, &ctx).unwrap());
+    browser.media = MediaView::Video(VideoView::from_state(core, &ctx).unwrap());
     let mut hidden = egui::RawInput::default();
     hidden
         .viewports
@@ -1192,7 +1178,7 @@ fn autonomous_hidden_video_keeps_latest_picture_and_ui_only_uploads_once() {
 
     for frame in 1..=20 {
         let ticks = {
-            let mut view = browser.video_view.as_ref().unwrap().state_mut();
+            let mut view = browser.media.video().unwrap().state_mut();
             let ticks = view.transport_ticks;
             view.playing = true;
             view.clock_seconds = view.frame_seconds(frame) + 1.;
@@ -1207,7 +1193,7 @@ fn autonomous_hidden_video_keeps_latest_picture_and_ui_only_uploads_once() {
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             let presented = {
-                let view = browser.video_view.as_ref().unwrap().state();
+                let view = browser.media.video().unwrap().state();
                 assert!(!view.failed);
                 view.frame == frame
                     && view
@@ -1227,7 +1213,7 @@ fn autonomous_hidden_video_keeps_latest_picture_and_ui_only_uploads_once() {
         // The picture must arrive without run_logic/poll_video advancing it.
         let _ = ctx.run_logic(&hidden, |ctx| browser.poll_video(ctx));
         {
-            let view = browser.video_view.as_ref().unwrap().state();
+            let view = browser.media.video().unwrap().state();
             assert_eq!(view.frame, frame);
             assert_eq!(view.upload.as_ref().unwrap().index, frame);
             assert_eq!(view.upload.as_ref().unwrap().rgba.len(), size);
@@ -1246,17 +1232,17 @@ fn autonomous_hidden_video_keeps_latest_picture_and_ui_only_uploads_once() {
     // Quiesce the actor before comparing exact counters. Autonomous scheduling
     // makes an exact number of playing ticks meaningless, but neither logic
     // nor paint may add a tick to this fully idle owner.
-    browser.video_view.as_ref().unwrap().pause();
-    let ticks = browser.video_view.as_ref().unwrap().state().transport_ticks;
+    browser.media.video().unwrap().pause();
+    let ticks = browser.media.video().unwrap().state().transport_ticks;
     let _ = ctx.run_logic(&hidden, |ctx| browser.poll_video(ctx));
     assert_eq!(
-        browser.video_view.as_ref().unwrap().state().transport_ticks,
+        browser.media.video().unwrap().state().transport_ticks,
         ticks
     );
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| browser.preview_video(ui));
     output.textures_delta.clear();
     {
-        let view = browser.video_view.as_ref().unwrap().state();
+        let view = browser.media.video().unwrap().state();
         assert_eq!(
             view.transport_ticks, ticks,
             "UI must not advance transport again"
@@ -1271,7 +1257,7 @@ fn autonomous_hidden_video_keeps_latest_picture_and_ui_only_uploads_once() {
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| browser.preview_video(ui));
     output.textures_delta.clear();
     {
-        let view = browser.video_view.as_ref().unwrap().state();
+        let view = browser.media.video().unwrap().state();
         assert_eq!(
             view.transport_ticks, ticks,
             "repaint must not tick transport"
@@ -1283,11 +1269,11 @@ fn autonomous_hidden_video_keeps_latest_picture_and_ui_only_uploads_once() {
     }
 
     // This is the same explicit pause boundary used when switching to the map.
-    browser.video_view.as_ref().unwrap().state_mut().playing = true;
+    browser.media.video().unwrap().state_mut().playing = true;
     browser.hide();
-    let paused = browser.video_view.as_ref().unwrap().state().clock_seconds;
+    let paused = browser.media.video().unwrap().state().clock_seconds;
     let _ = ctx.run_logic(&hidden, |ctx| browser.poll_video(ctx));
-    let view = browser.video_view.as_ref().unwrap().state();
+    let view = browser.media.video().unwrap().state();
     assert!(!view.playing);
     assert_eq!(view.clock_seconds, paused);
 }
@@ -1300,14 +1286,14 @@ fn autonomous_hidden_seek_decodes_without_polling_or_gpu_and_replaces_pending_up
     let hidden = egui::RawInput::default();
     for target in [0, 8, 2] {
         if target != 0 {
-            let mut view = browser.video_view.as_ref().unwrap().state_mut();
+            let mut view = browser.media.video().unwrap().state_mut();
             view.seek(target).unwrap();
             assert!(view.upload.is_none(), "seek must discard stale upload");
         }
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             let ready = {
-                let view = browser.video_view.as_ref().unwrap().state();
+                let view = browser.media.video().unwrap().state();
                 assert!(!view.failed, "hidden seek failed");
                 if view.pending.is_none()
                     && view.warmup.is_none()
@@ -1337,7 +1323,7 @@ fn autonomous_hidden_seek_decodes_without_polling_or_gpu_and_replaces_pending_up
     }
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| browser.preview_video(ui));
     output.textures_delta.clear();
-    let view = browser.video_view.as_ref().unwrap().state();
+    let view = browser.media.video().unwrap().state();
     assert!(view.upload.is_none());
     assert_eq!(view.texture_uploads, 1);
     assert_eq!(view.frame, 2);

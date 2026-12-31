@@ -158,7 +158,7 @@ fn video_initialization_logic_does_not_consume_catalog_or_image_responses() {
         assert_eq!(browser.request_id, id);
         assert!(browser.catalog.is_none());
         assert!(browser.displayed.is_none());
-        assert!(browser.video_view.is_none());
+        assert!(browser.media.video().is_none());
         assert_eq!(browser.video_initialization.logic_polls, 0);
         let received = received.unwrap();
         assert!(
@@ -214,7 +214,7 @@ fn video_initialization_rejects_stale_id_and_source_before_publishing() {
     assert_eq!(browser.request_id, Some(id));
     assert!(browser.error.is_none());
     assert!(browser.catalog.is_none());
-    assert!(browser.video_view.is_none());
+    assert!(browser.media.video().is_none());
     assert_eq!(browser.video_initialization.rejected_id, 1);
     assert_eq!(browser.video_initialization.rejected_source, 1);
     browser.receive_video_initialization(
@@ -228,7 +228,7 @@ fn video_initialization_rejects_stale_id_and_source_before_publishing() {
     assert!(browser.request_id.is_none());
     assert!(browser.pending_request.is_none());
     assert!(browser.catalog.is_some());
-    assert!(browser.video_view.is_some());
+    assert!(browser.media.video().is_some());
     assert_eq!(
         browser.smoke_video_snapshot()["transport"]["texture_uploads"],
         0
@@ -251,7 +251,7 @@ fn video_initialization_cancelled_request_and_worker_exit_are_safe() {
             Ok(PreviewOutput::Video(Box::new(resource()))),
         ))),
     );
-    assert!(browser.video_view.is_none());
+    assert!(browser.media.video().is_none());
     assert!(browser.catalog.is_none());
     browser.submit(PreviewAction::Video("tiny.bik".into()), false, false);
     browser.receive_video_initialization(&ctx, Err(anyhow::anyhow!("worker exited")));

@@ -63,7 +63,7 @@ fn vehicle_rules_shared_glb_reloads_exact_art_size_and_rejects_cross_binding() {
     let mut browser = browser(&fixture, &ctx);
     browser.select_vehicle("SMALL");
     finish(&mut browser, &ctx);
-    assert!(browser.aircraft_view.is_none());
+    assert!(browser.mode.aircraft().is_none());
     let old = browser.view3d.as_ref().unwrap().scene.clone();
     let small = old.model.as_ref().unwrap().game.as_ref().unwrap();
     assert_eq!(small.art_section, "SMALLART");
@@ -119,7 +119,7 @@ fn vehicle_rules_shared_glb_reloads_exact_art_size_and_rejects_cross_binding() {
     browser.select_vehicle("SMALL");
     browser.select_vehicle("LARGE");
     finish(&mut browser, &ctx);
-    assert_eq!(browser.vehicle_view.as_ref().unwrap().id, "LARGE");
+    assert_eq!(browser.mode.vehicle().unwrap().id, "LARGE");
 }
 
 #[test]
@@ -185,14 +185,14 @@ fn vehicle_parts_raw_return_and_catalog_revocation_are_independent() {
     let state = browser.view3d.as_ref().unwrap().active_game().unwrap();
     assert_eq!(state.frames, frames);
     assert_eq!(state.visible, visible);
-    assert_eq!(browser.vehicle_view.as_ref().unwrap().id, "SMALL");
+    assert_eq!(browser.mode.vehicle().unwrap().id, "SMALL");
     browser.options3d.art_section = "LARGEART".into();
     browser.request_game_model();
     assert!(browser.error.is_some());
     assert!(browser.request_id.is_none());
     browser.select_vehicle("SMALL");
     browser.set_applied_objects(None);
-    assert!(browser.vehicle_view.is_none());
+    assert!(browser.mode.vehicle().is_none());
     assert!(browser.view3d.is_none());
     assert!(browser.request_id.is_none());
     browser.poll(&ctx);
@@ -215,7 +215,7 @@ fn vehicle_invalid_selection_revokes_pixels_and_file_mode_drops_identity() {
     assert!(browser.vehicle_model_shadows());
     browser.open_name("shared.glb".into(), 0);
     finish(&mut browser, &ctx);
-    assert!(browser.vehicle_view.is_none());
+    assert!(browser.mode.vehicle().is_none());
     assert!(browser.view3d.as_ref().unwrap().game.is_none());
 }
 
@@ -292,7 +292,7 @@ fn vehicle_map_comparison_uses_exact_published_units_identity_and_returns_to_rul
     );
     assert_eq!(baseline.records[&small[0].0].type_id(), "SMALL");
     assert!(browser.open_vehicle_map_record(&ctx, large[0].0).is_err());
-    assert!(browser.vehicle_view.is_some());
+    assert!(browser.mode.vehicle().is_some());
     // The same production snapshot used by the comparison has real model draws.
     let expected = scene
         .visual
@@ -300,16 +300,16 @@ fn vehicle_map_comparison_uses_exact_published_units_identity_and_returns_to_rul
         .unwrap();
     assert!(!expected.draws().is_empty());
     browser.open_vehicle_map_record(&ctx, small[0].0).unwrap();
-    assert!(browser.placed_view.is_some());
-    assert!(browser.vehicle_view.is_none());
+    assert!(browser.mode.placed().is_some());
+    assert!(browser.mode.vehicle().is_none());
     assert!(
         browser.view3d.is_none(),
         "map page must not retain raw/Game geometry"
     );
     browser.return_vehicle_model().unwrap();
     finish(&mut browser, &ctx);
-    assert!(browser.placed_view.is_none());
-    assert_eq!(browser.vehicle_view.as_ref().unwrap().id, "SMALL");
+    assert!(browser.mode.placed().is_none());
+    assert_eq!(browser.mode.vehicle().unwrap().id, "SMALL");
     assert_eq!(
         browser
             .view3d

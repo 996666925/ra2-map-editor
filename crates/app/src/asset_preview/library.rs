@@ -228,14 +228,15 @@ impl Browser {
                 revision: String::new(),
             });
         }
-        self.clear_placed();
-        self.clear_aircraft();
-        self.object_view = None;
         self.clear_catalog();
         self.filters = Filters::default();
         self.mix.file = Some(path);
-        self.selection = None;
-        self.submit(PreviewAction::Catalog, true, false);
+        self.load_catalog(true);
+    }
+
+    pub(super) fn load_catalog(&mut self, refresh: bool) {
+        self.switch_mode(PreviewMode::Files);
+        self.submit(PreviewAction::Catalog, refresh, true);
     }
 
     pub(super) fn choose_source(&mut self, ui: &mut egui::Ui, directory: &mut String) {
@@ -604,7 +605,7 @@ impl Browser {
         });
         if let Some(entry) = clicked {
             self.set_member(self.filters.member(&entry));
-            self.select_resource(entry.name, entry.kind, 0, false);
+            self.select_file(entry.name, entry.kind, 0);
         }
     }
 }

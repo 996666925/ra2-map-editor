@@ -11,10 +11,7 @@ use serde_json::{Value, json};
 
 impl Browser {
     pub(super) fn smoke_placement_input(&self, stage: &str) -> Result<(AircraftPlacement, bool)> {
-        let controls = self
-            .aircraft_view
-            .as_ref()
-            .context("Missing Aircraft controls")?;
+        let controls = self.mode.aircraft().context("Missing Aircraft controls")?;
         let terrain_stage = stage.starts_with("terrain-");
         let bridge_stage = stage.starts_with("terrain-bridge-");
         ensure!(
@@ -179,8 +176,8 @@ impl Browser {
     pub(super) fn smoke_aircraft_placement_configure(&mut self, stage: &str) -> Result<bool> {
         let (placement, studio) = self.smoke_placement_input(stage)?;
         let aircraft = self
-            .aircraft_view
-            .as_mut()
+            .mode
+            .aircraft_mut()
             .context("Missing Aircraft controls")?;
         aircraft.pose = Default::default();
         aircraft.placement = Some(placement);
@@ -218,10 +215,7 @@ impl Browser {
         let sample = self
             .aircraft_placement_sample()
             .context("Missing map placement")??;
-        let controls = self
-            .aircraft_view
-            .as_ref()
-            .context("Missing aircraft controls")?;
+        let controls = self.mode.aircraft().context("Missing aircraft controls")?;
         let placement = controls.placement.context("Missing placement selection")?;
         let (expected, studio) = self.smoke_placement_input(stage)?;
         ensure!(

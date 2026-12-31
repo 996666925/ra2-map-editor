@@ -323,13 +323,13 @@ fn art_mismatch_keeps_committed_raw_view_and_source_switch_revokes_pending_game(
     );
     assert!(Arc::ptr_eq(&raw, &browser.view3d.as_ref().unwrap().scene));
     assert!(browser.view3d.as_ref().unwrap().active_game().is_none());
-    assert!(!browser.game_model_pending);
+    assert!(!browser.game_model_pending());
 
     browser.options3d.art_section = "Demo".into();
     browser.request_game_model();
-    assert!(browser.game_model_pending);
+    assert!(browser.game_model_pending());
     browser.unmount();
-    assert!(!browser.game_model_pending);
+    assert!(!browser.game_model_pending());
     assert!(browser.options3d.art_section.is_empty());
     browser.poll(&ctx);
     assert!(browser.view3d.is_none());

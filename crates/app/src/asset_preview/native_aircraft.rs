@@ -19,7 +19,7 @@ pub(in crate::asset_preview) struct Key {
 
 impl Browser {
     pub(super) fn native_aircraft_available(&self) -> bool {
-        let Some(aircraft) = &self.aircraft_view else {
+        let Some(aircraft) = self.mode.aircraft() else {
             return false;
         };
         self.current_objects()
@@ -36,8 +36,8 @@ impl Browser {
 
     pub(in crate::asset_preview) fn native_aircraft_request(&self) -> Result<Key> {
         let aircraft = self
-            .aircraft_view
-            .as_ref()
+            .mode
+            .aircraft()
             .context(tr!(model.no_aircraft_rules_identity))?;
         let objects = self
             .current_objects()
@@ -184,12 +184,9 @@ impl Browser {
         if self.native3d.shadow {
             ui.small(tr!(model.shadow_page_shows_native_black_stencil));
         }
-        let before = self
-            .aircraft_view
-            .as_ref()
-            .map(|view| (view.pose, view.placement));
+        let before = self.mode.aircraft().map(|view| (view.pose, view.placement));
         self.aircraft_placement_inspector(ui);
-        if let Some(view) = self.aircraft_view.as_mut() {
+        if let Some(view) = self.mode.aircraft_mut() {
             let bound = view.placement.is_some();
             let kind = self
                 .applied_objects
@@ -261,11 +258,7 @@ impl Browser {
                     }
                 });
         }
-        changed |= before
-            != self
-                .aircraft_view
-                .as_ref()
-                .map(|view| (view.pose, view.placement));
+        changed |= before != self.mode.aircraft().map(|view| (view.pose, view.placement));
         if let Ok(key) = self.native_aircraft_request()
             && let Some(pose) = &key.request.aircraft
         {

@@ -137,8 +137,8 @@ impl Browser {
             "Framing requires a GLB aircraft"
         );
         let aircraft = self
-            .aircraft_view
-            .as_mut()
+            .mode
+            .aircraft_mut()
             .context("Missing aircraft controls")?;
         let appearance = self
             .applied_objects
@@ -233,12 +233,12 @@ impl Browser {
         if let Some(error) = self.renderer3d.as_ref().and_then(|r| r.last_error()) {
             anyhow::bail!("Aircraft GPU renderer failed: {error}");
         }
-        if self.request_id.is_some() || self.game_model_pending {
+        if self.request_id.is_some() || self.game_model_pending() {
             return Ok(None);
         }
         ensure!(
-            self.aircraft_view
-                .as_ref()
+            self.mode
+                .aircraft()
                 .is_some_and(|v| Some(v.id.as_str()) == selected["rules_id"].as_str()),
             "Aircraft Rules id lost"
         );
@@ -397,10 +397,7 @@ impl Browser {
             !view.grid && !view.axes && !self.playing,
             "Unstable or decorated aircraft capture"
         );
-        let controls = self
-            .aircraft_view
-            .as_ref()
-            .context("Missing Aircraft controls")?;
+        let controls = self.mode.aircraft().context("Missing Aircraft controls")?;
         let tilted = !matches!(stage, "catalog" | "level");
         let expected_pitch = if tilted
             && matches!(

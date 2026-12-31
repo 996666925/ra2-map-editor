@@ -12,56 +12,46 @@ pub(super) struct VehicleView {
 }
 
 impl Browser {
-    pub(super) fn clear_vehicle(&mut self) {
-        if self.vehicle_view.take().is_some() {
-            self.clear_aircraft_preview();
-        }
-    }
-
     pub(super) fn vehicle_mode_button(&mut self, ui: &mut egui::Ui) {
         let available = self.current_objects().is_some();
         if theme::navigation_tab(
             ui,
             tr!(object_preview.vehicle_models),
-            self.vehicle_view.is_some(),
+            self.mode.vehicle().is_some(),
             available,
         )
         .on_disabled_hover_text(tr!(object_preview.available_after_opening_map_loading))
         .clicked()
-            && self.vehicle_view.is_none()
+            && self.mode.vehicle().is_none()
         {
             self.enter_vehicle_mode();
         }
     }
 
     pub(super) fn enter_vehicle_mode(&mut self) {
-        self.clear_placed();
-        // Reuse the common model-resource teardown, but never keep an Aircraft pose.
-        self.enter_aircraft_mode();
-        self.aircraft_view = None;
-        self.vehicle_view = Some(VehicleView::default());
+        self.switch_mode(PreviewMode::Vehicle(VehicleView::default()));
     }
 
     pub(super) fn select_vehicle(&mut self, id: &str) {
-        if self.vehicle_view.is_none() {
+        if self.mode.vehicle().is_none() {
             self.enter_vehicle_mode();
         }
         let binding = self
             .current_objects()
             .and_then(|o| o.catalog.vehicle_appearance(id))
             .cloned();
-        self.clear_aircraft_preview();
-        self.vehicle_view.as_mut().expect("vehicle mode").id = id.to_owned();
+        self.mode.vehicle_mut().expect("vehicle mode").id = id.to_owned();
         let Some(binding) = binding else {
+            self.clear_selection();
             self.error = Some(tr!(object_preview.vehicle_no_loaded_rules_glb_binding).into());
             return;
         };
-        self.select_resource(binding.model_file, AssetKind::Model, 0, true);
+        self.select_bound_model(binding.model_file, AssetKind::Model);
         self.options3d.art_section = binding.art_section;
     }
 
     pub(super) fn vehicle_model_binding_matches(&self, section: &str, model: &str) -> bool {
-        let Some(view) = &self.vehicle_view else {
+        let Some(view) = self.mode.vehicle() else {
             return true;
         };
         self.current_objects()
@@ -75,7 +65,7 @@ impl Browser {
     }
 
     pub(super) fn vehicle_model_shadows(&self) -> bool {
-        let Some(view) = &self.vehicle_view else {
+        let Some(view) = self.mode.vehicle() else {
             return true;
         };
         if self
@@ -92,7 +82,7 @@ impl Browser {
     }
 
     pub(super) fn vehicle_empty_message(&self) -> Option<String> {
-        let view = self.vehicle_view.as_ref()?;
+        let view = self.mode.vehicle()?;
         if self.request_id.is_some() || !view.id.is_empty() {
             return None;
         }
@@ -106,10 +96,10 @@ impl Browser {
 
     pub(super) fn vehicle_library(&mut self, ui: &mut egui::Ui) {
         let Some(catalog) = self.current_objects().map(|o| o.catalog.clone()) else {
-            self.clear_vehicle();
+            self.switch_mode(PreviewMode::Files);
             return;
         };
-        let Some(view) = &mut self.vehicle_view else {
+        let Some(view) = self.mode.vehicle_mut() else {
             return;
         };
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
@@ -194,7 +184,7 @@ impl Browser {
             self.select_vehicle(&id);
         }
         #[cfg(test)]
-        if let Some(view) = &mut self.vehicle_view {
+        if let Some(view) = self.mode.vehicle_mut() {
             view.records_rect = None;
         }
         // No meaningless "no records" message before a Rules identity is chosen.
@@ -231,7 +221,7 @@ impl Browser {
                         }
                     });
                 #[cfg(test)]
-                if let Some(view) = &mut self.vehicle_view {
+                if let Some(view) = self.mode.vehicle_mut() {
                     view.records_rect = Some(list.inner_rect);
                 }
                 #[cfg(not(test))]

@@ -158,10 +158,7 @@ fn search(harness: &mut Harness<'_, VehicleUi>, text: &str) {
     );
     harness.event(egui::Event::Text(text.into()));
     harness.run();
-    assert_eq!(
-        harness.state().browser.vehicle_view.as_ref().unwrap().query,
-        text
-    );
+    assert_eq!(harness.state().browser.mode.vehicle().unwrap().query, text);
 }
 
 fn scroll_to_end(harness: &mut Harness<'_, VehicleUi>, rect: egui::Rect) {
@@ -200,8 +197,8 @@ fn assert_single_line(harness: &Harness<'_, VehicleUi>, label: &str, list: egui:
 
 fn assert_identity(harness: &Harness<'_, VehicleUi>, id: &str) {
     let browser = &harness.state().browser;
-    assert_eq!(browser.vehicle_view.as_ref().unwrap().id, id);
-    assert!(browser.aircraft_view.is_none());
+    assert_eq!(browser.mode.vehicle().unwrap().id, id);
+    assert!(browser.mode.aircraft().is_none());
     let game = browser
         .view3d
         .as_ref()
@@ -251,7 +248,7 @@ fn vehicle_ui_compact_chinese_english_high_dpi_clicks_selection_search_and_raw_r
             harness.get_by_label(tr!(object_preview.no_matching_vehicle_types));
             assert_identity(&harness, &type_id(1));
             click(&mut harness, tr!(preview.file_preview));
-            assert!(harness.state().browser.vehicle_view.is_none());
+            assert!(harness.state().browser.mode.vehicle().is_none());
             assert!(
                 harness
                     .state()
@@ -287,8 +284,8 @@ fn vehicle_ui_no_glb_has_explicit_library_and_canvas_empty_states() {
             harness
                 .state()
                 .browser
-                .vehicle_view
-                .as_ref()
+                .mode
+                .vehicle()
                 .unwrap()
                 .id
                 .is_empty()
@@ -349,8 +346,8 @@ fn vehicle_ui_virtualized_types_and_records_reach_tail_wait_for_map_image_then_r
         harness
             .state()
             .browser
-            .vehicle_view
-            .as_ref()
+            .mode
+            .vehicle()
             .unwrap()
             .filtered
             .len(),
@@ -385,8 +382,8 @@ fn vehicle_ui_virtualized_types_and_records_reach_tail_wait_for_map_image_then_r
     let rect = harness
         .state()
         .browser
-        .vehicle_view
-        .as_ref()
+        .mode
+        .vehicle()
         .unwrap()
         .records_rect
         .unwrap();
@@ -397,15 +394,15 @@ fn vehicle_ui_virtualized_types_and_records_reach_tail_wait_for_map_image_then_r
         harness
             .state()
             .browser
-            .vehicle_view
-            .as_ref()
+            .mode
+            .vehicle()
             .unwrap()
             .records_rect
             .unwrap(),
     );
     click(&mut harness, label);
-    assert!(harness.state().browser.placed_view.is_some());
-    assert!(harness.state().browser.vehicle_view.is_none());
+    assert!(harness.state().browser.mode.placed().is_some());
+    assert!(harness.state().browser.mode.vehicle().is_none());
     assert!(harness.state().browser.view3d.is_none());
     // The pending page deliberately keeps its canvas rectangle for layout
     // stability. Geometry is not evidence that the async image has arrived.
@@ -442,7 +439,7 @@ fn vehicle_ui_virtualized_types_and_records_reach_tail_wait_for_map_image_then_r
     harness.get_by_label(&format!("Units [{}]", record.key));
     harness.get_by_label(&expected_image);
     click(&mut harness, tr!(object_preview.return_vehicle_rules_model));
-    assert!(harness.state().browser.placed_view.is_none());
+    assert!(harness.state().browser.mode.placed().is_none());
     assert_identity(&harness, &id);
     assert!(harness.state().browser.error.is_none());
 }

@@ -38,10 +38,7 @@ impl Browser {
             let Some(mut probe) = self.smoke_probe()? else {
                 return Ok(None);
             };
-            let aircraft = self
-                .aircraft_view
-                .as_ref()
-                .context("VXL Aircraft identity lost")?;
+            let aircraft = self.mode.aircraft().context("VXL Aircraft identity lost")?;
             ensure!(
                 Some(aircraft.id.as_str()) == selected["rules_id"].as_str(),
                 "VXL context Rules identity changed"

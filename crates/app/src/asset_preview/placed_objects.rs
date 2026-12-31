@@ -199,8 +199,8 @@ impl Browser {
         owner: u64,
     ) -> Result<()> {
         let id = self
-            .vehicle_view
-            .as_ref()
+            .mode
+            .vehicle()
             .context(tr!(object_preview.vehicle_identity_missing))?
             .id
             .clone();
@@ -217,8 +217,8 @@ impl Browser {
             .context(tr!(object_preview.vehicle_map_record_no_longer_matches))?;
         self.enter_placed_mode(ctx)?;
         let view = self
-            .placed_view
-            .as_mut()
+            .mode
+            .placed_mut()
             .context(tr!(object_preview.placed_mode_missing))?;
         view.selected = Some(index);
         view.section = Some("Units".into());
@@ -230,8 +230,8 @@ impl Browser {
 
     pub(super) fn return_vehicle_model(&mut self) -> Result<()> {
         let id = self
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .and_then(|view| view.vehicle_return.clone())
             .context(tr!(object_preview.no_vehicle_rules_identity_restore))?;
         ensure!(
@@ -278,7 +278,7 @@ impl Browser {
     }
 
     pub(super) fn suspend_placed(&mut self) {
-        if let Some(view) = &mut self.placed_view
+        if let Some(view) = self.mode.placed_mut()
             && !view.suspended
         {
             view.suspended = true;
@@ -291,20 +291,14 @@ impl Browser {
     }
 
     pub(super) fn clear_placed(&mut self) {
-        if self.placed_view.take().is_some() {
-            self.error = None;
-            self.notice = None;
-            self.export_status = None;
-            self.canvas_rect = None;
-        }
-        if let Some(service) = &self.placed_service {
-            service.cancel();
+        if matches!(self.mode, PreviewMode::Placed(_)) {
+            self.switch_mode(PreviewMode::Files);
         }
     }
 
     pub(super) fn placed_mode_button(&mut self, ui: &mut egui::Ui) {
         let available = self.current_scene().is_some();
-        let active = self.placed_view.is_some();
+        let active = self.mode.placed().is_some();
         if !theme::navigation_tab(ui, tr!(object_preview.map_objects), active, available)
             .on_disabled_hover_text(tr!(object_preview.available_after_opening_map_loading))
             .clicked()
@@ -317,33 +311,11 @@ impl Browser {
         }
     }
 
-    fn enter_placed_mode(&mut self, ctx: &egui::Context) -> Result<()> {
+    pub(super) fn enter_placed_mode(&mut self, ctx: &egui::Context) -> Result<()> {
         if self.placed_service.is_none() {
             self.placed_service = Some(super::placed_object_worker::Service::new(ctx.clone())?);
         }
-        self.clear_video();
-        self.clear_audio();
-        self.cancel_primary();
-        self.request_id = None;
-        self.clear_aircraft();
-        self.object_view = None;
-        self.selection = None;
-        self.selection3d = None;
-        self.game_model_pending = false;
-        self.displayed = None;
-        self.view3d = None;
-        self.native3d = Default::default();
-        self.pending_export3d = None;
-        self.export_draw3d = None;
-        self.playing = false;
-        self.error = None;
-        self.notice = None;
-        self.export_status = None;
-        self.camera.reset_fit();
-        if let Some(renderer) = &self.renderer3d {
-            renderer.clear();
-        }
-        self.placed_view = Some(PlacedView::default());
+        self.switch_mode(PreviewMode::Placed(Box::default()));
         Ok(())
     }
 
@@ -378,8 +350,8 @@ impl Browser {
         let selected =
             selected.context("Neither MTNK nor GAPOWR has a published multilayer appearance")?;
         self.enter_placed_mode(ctx)?;
-        self.placed_view
-            .as_mut()
+        self.mode
+            .placed_mut()
             .context("Placed mode was not entered")?
             .selected = Some(selected);
         self.request_placed();
@@ -390,8 +362,8 @@ impl Browser {
     #[cfg(feature = "smoke-test")]
     pub(super) fn smoke_placed_options(&mut self, lighting: bool, remap: bool) -> Result<()> {
         let view = self
-            .placed_view
-            .as_mut()
+            .mode
+            .placed_mut()
             .context("Placed smoke lost selection")?;
         view.lighting = lighting;
         view.remap = remap;
@@ -405,8 +377,8 @@ impl Browser {
             .current_scene()
             .context("Placed smoke map was revoked")?;
         let entry = self
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .and_then(|view| view.selected)
             .and_then(|index| scene.entries.get(index))
             .context("Placed smoke lost selection")?;
@@ -414,8 +386,8 @@ impl Browser {
             !house_blackout || scene.visual.has_house_blackout_pose(entry.owner),
             "Placed smoke record has no house blackout pose"
         );
-        self.placed_view
-            .as_mut()
+        self.mode
+            .placed_mut()
             .context("Placed smoke mode was revoked")?
             .house_blackout = house_blackout;
         self.request_placed();
@@ -444,8 +416,8 @@ impl Browser {
             .current_scene()
             .context("Placed smoke map was revoked")?;
         let view = self
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .context("Placed smoke mode was revoked")?;
         if view.request.is_some() {
             return Ok(None);
@@ -478,7 +450,7 @@ impl Browser {
         let Some(scene) = self.applied_scene.as_ref() else {
             return;
         };
-        let Some(view) = &mut self.placed_view else {
+        let Some(view) = self.mode.placed_mut() else {
             return;
         };
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
@@ -567,7 +539,7 @@ impl Browser {
         };
         let visual = scene.visual.clone();
         let activity_input = Arc::clone(&scene.activity_input);
-        let Some(view) = &mut self.placed_view else {
+        let Some(view) = self.mode.placed_mut() else {
             return;
         };
         let Some(entry) = view
@@ -646,7 +618,7 @@ impl Browser {
             Ok(Some(response)) => response,
             Ok(None) => return,
             Err(error) => {
-                if let Some(view) = &mut self.placed_view
+                if let Some(view) = self.mode.placed_mut()
                     && view.request.take().is_some()
                 {
                     view.timeline.stop();
@@ -671,7 +643,7 @@ impl Browser {
         if !Arc::ptr_eq(&scene.visual, &response.scene) {
             return;
         }
-        let Some(view) = &mut self.placed_view else {
+        let Some(view) = self.mode.placed_mut() else {
             return;
         };
         if view.request != Some(response.id) {
@@ -767,7 +739,7 @@ impl Browser {
     }
 
     pub(super) fn preview_placed(&mut self, ui: &mut egui::Ui) {
-        let resume = self.placed_view.as_mut().is_some_and(|view| {
+        let resume = self.mode.placed_mut().is_some_and(|view| {
             view.suspended = false;
             std::mem::take(&mut view.resume_request)
         });
@@ -775,8 +747,8 @@ impl Browser {
             self.request_placed();
         }
         if self
-            .placed_view
-            .as_ref()
+            .mode
+            .placed()
             .is_some_and(|view| view.vehicle_return.is_some())
             && ui
                 .button(tr!(object_preview.return_vehicle_rules_model))
@@ -790,7 +762,7 @@ impl Browser {
 
         let now = ui.input(|input| input.time);
         let error_free = self.error.is_none();
-        let advance = self.placed_view.as_mut().is_some_and(|view| {
+        let advance = self.mode.placed_mut().is_some_and(|view| {
             let ready = error_free && view.request.is_none() && view.displayed.is_some();
             if view.timeline.playing() && ready {
                 ui.ctx().request_repaint_after(Duration::from_millis(16));
@@ -801,7 +773,7 @@ impl Browser {
             self.request_placed();
         }
         let scene = self.applied_scene.as_ref();
-        let Some(view) = &mut self.placed_view else {
+        let Some(view) = self.mode.placed_mut() else {
             return;
         };
         let mut changed = false;
@@ -998,10 +970,7 @@ impl Browser {
             self.request_placed();
         }
         if export
-            && let Some(displayed) = self
-                .placed_view
-                .as_ref()
-                .and_then(|view| view.displayed.as_ref())
+            && let Some(displayed) = self.mode.placed().and_then(|view| view.displayed.as_ref())
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("PNG", &["png"])
                 .set_file_name(displayed.activity.as_ref().map_or_else(
@@ -1019,16 +988,12 @@ impl Browser {
                 self.export_status = Some(tr!(common.export_failed, error = format!("{error:#}")));
             }
         }
-        if let Some(displayed) = self
-            .placed_view
-            .as_ref()
-            .and_then(|view| view.displayed.as_ref())
-        {
+        if let Some(displayed) = self.mode.placed().and_then(|view| view.displayed.as_ref()) {
             let texture = displayed.texture.clone();
             let size = [displayed.image.info.width, displayed.image.info.height];
             let reference = self
-                .placed_view
-                .as_ref()
+                .mode
+                .placed()
                 .and_then(|view| view.reference_bounds)
                 .unwrap_or(displayed.bounds);
             let offset = displayed.bounds.min - reference.min;
@@ -1049,8 +1014,8 @@ impl Browser {
             let message = if self.error.is_some() {
                 tr!(common.loading_failed)
             } else if self
-                .placed_view
-                .as_ref()
+                .mode
+                .placed()
                 .is_some_and(|view| view.request.is_some())
             {
                 tr!(common.reading_assets)

@@ -33,12 +33,12 @@ impl Browser {
                 tr!(media.audio_request_still_pending)
             );
             if self
-                .audio_view
-                .as_ref()
+                .media
+                .audio()
                 .is_some_and(|v| v.resource.clip.is_some())
             {
                 self.load_audio_output(ctx)?;
-            } else if let Some(entry) = self.audio_view.as_ref().and_then(|v| v.resource.entry) {
+            } else if let Some(entry) = self.media.audio().and_then(|v| v.resource.entry) {
                 self.request_audio_entry(Some(entry));
             } else {
                 let selection = self
@@ -68,10 +68,7 @@ impl Browser {
             }
             return Ok(());
         }
-        let view = self
-            .audio_view
-            .as_ref()
-            .context(tr!(media.audio_not_decoded))?;
+        let view = self.media.audio().context(tr!(media.audio_not_decoded))?;
         match operation {
             AudioOp::Filter { query } => {
                 ensure!(
@@ -83,7 +80,7 @@ impl Browser {
                     tr!(media.current_audio_no_bag_directory)
                 );
                 if view.query != *query {
-                    let view = self.audio_view.as_mut().unwrap();
+                    let view = self.media.audio_mut().unwrap();
                     view.query = query.clone();
                     view.filtered = filter_entries(&view.resource, query);
                 }
@@ -110,7 +107,7 @@ impl Browser {
                     tr!(media.audio_volume_finite_0_1)
                 );
                 if view.volume != *volume {
-                    self.audio_view.as_mut().unwrap().volume = *volume;
+                    self.media.audio_mut().unwrap().volume = *volume;
                     if let Some(playback) = &self.audio_playback {
                         playback.volume(*volume);
                     }
@@ -162,41 +159,27 @@ impl Browser {
         }
         Ok(())
     }
-    pub(super) fn clear_audio(&mut self) {
-        self.audio_view = None;
-        if let Some(playback) = &self.audio_playback {
-            playback.clear();
-        }
-    }
 
     pub(super) fn accept_audio(&mut self, resource: preview::AudioResource, ctx: &egui::Context) {
-        let old = self.audio_view.take();
-        let query = old
-            .as_ref()
-            .map_or_else(String::new, |view| view.query.clone());
-        let volume = old.as_ref().map_or(0.8, |view| view.volume);
+        let (query, volume) = self.media.audio_mut().map_or_else(
+            || (String::new(), 0.8),
+            |view| (std::mem::take(&mut view.query), view.volume),
+        );
         let filtered = filter_entries(&resource, &query);
-        self.audio_view = Some(AudioView {
+        let has_clip = resource.clip.is_some();
+        self.media = MediaView::Audio(Box::new(AudioView {
             resource,
             query,
             filtered,
             volume,
-        });
-        if self
-            .audio_view
-            .as_ref()
-            .is_some_and(|view| view.resource.clip.is_some())
-            && let Err(error) = self.load_audio_output(ctx)
-        {
+        }));
+        if has_clip && let Err(error) = self.load_audio_output(ctx) {
             self.error = Some(format!("{error:#}"));
         }
     }
 
     fn load_audio_output(&mut self, ctx: &egui::Context) -> Result<()> {
-        let view = self
-            .audio_view
-            .as_ref()
-            .context(tr!(media.no_decoded_audio))?;
+        let view = self.media.audio().context(tr!(media.no_decoded_audio))?;
         let clip = view
             .resource
             .clip
@@ -220,7 +203,7 @@ impl Browser {
     }
 
     fn request_audio_entry(&mut self, entry: Option<usize>) {
-        let Some(view) = &mut self.audio_view else {
+        let Some(view) = self.media.audio_mut() else {
             return;
         };
         let request = preview::AudioRequest {
@@ -296,7 +279,7 @@ impl Browser {
                 });
         }
         let pending = self.request_id.is_some();
-        let Some(view) = &mut self.audio_view else {
+        let Some(view) = self.media.audio_mut() else {
             let ui = &mut panes.canvas;
             ui.label(if pending {
                 tr!(common.reading_assets)
@@ -624,7 +607,7 @@ mod tests {
         let weak = Arc::downgrade(&resource.clip.as_ref().unwrap().samples);
         browser.accept_audio(resource, &ctx);
         browser.open_name("unavailable.xyz".into(), 0);
-        assert!(browser.audio_view.is_none());
+        assert!(browser.media.audio().is_none());
         assert!(!browser.audio_playback.as_ref().unwrap().status().playing);
         let deadline = Instant::now() + Duration::from_secs(3);
         while weak.upgrade().is_some() {
