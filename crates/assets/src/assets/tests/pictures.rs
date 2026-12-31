@@ -49,6 +49,74 @@ fn picture_art_replaces_shp_and_keeps_canvas_relative_offsets() {
 }
 
 #[test]
+fn picture_and_shp_use_the_same_idle_frames_for_each_heading() {
+    for picture in [false, true] {
+        let fixture = Fixture::new();
+        std::fs::write(
+            fixture.0.join("rulesmd.ini"),
+            b"[VehicleTypes]\n0=TANK\n1=NATIVE\n[AircraftTypes]\n0=JET\n\
+              [TANK]\nStrength=100\n[NATIVE]\nStrength=100\n[JET]\nStrength=100\n",
+        )
+        .unwrap();
+        let source = if picture {
+            let frames: Vec<_> = (0..24).map(|i| vec![i, 60, 90, 255]).collect();
+            let bytes = vera20k_core::assets::picture_file::encode_frames(1, 1, &frames).unwrap();
+            std::fs::write(fixture.0.join("unit.png"), bytes).unwrap();
+            "Picture=unit.png\nPictureSize=1,1\n"
+        } else {
+            for name in ["tank.shp", "native.shp", "jet.shp"] {
+                crate::test_support::write_shp(&fixture.0.join(name), 24);
+            }
+            ""
+        };
+        std::fs::write(
+            fixture.0.join("artmd.ini"),
+            format!(
+                "[TANK]\n{source}Facings=8\nWalkFrames=2\nStandingFrames=0\n\
+                 [JET]\n{source}Facings=8\nWalkFrames=1\nStandingFrames=2\n\
+                 [NATIVE]\n{source}Facings=8\nWalkFrames=1\n"
+            ),
+        )
+        .unwrap();
+        let install = fixture.install();
+        let mut catalog = crate::catalog::Catalog::load(&install.manager, &install.theater);
+        let mut native = [None; 256];
+        native[7] = Some(4);
+        native[8] = Some(5);
+        native[255] = Some(4);
+        std::sync::Arc::make_mut(&mut catalog)
+            .shp_vehicle_body_frames
+            .insert("NATIVE".into(), native);
+        let sprites = crate::sprites::SpritePalette::load(&install, &catalog);
+
+        // Sample both sides of the slot boundaries, including the wrap back to north.
+        let tank = &sprites.objects[&("Units".into(), "TANK".into())];
+        let jet = &sprites.objects[&("Aircraft".into(), "JET".into())];
+        assert_eq!(tank.facings.len(), 32);
+        assert_eq!(jet.facings.len(), 32);
+        let headings = [0, 8, 16, 200, 208, 232, 240, 248];
+        assert_eq!(
+            headings.map(|f| tank.image(f).info.index),
+            [2, 2, 4, 14, 0, 0, 2, 2],
+            "walk frames with picture={picture}"
+        );
+        assert_eq!(
+            headings.map(|f| jet.image(f).info.index),
+            [10, 10, 12, 22, 8, 8, 10, 10],
+            "standing frames with picture={picture}"
+        );
+        let unit = &sprites.objects[&("Units".into(), "NATIVE".into())];
+        assert_eq!(unit.facings.len(), 256);
+        assert_eq!(
+            [6, 7, 8, 255].map(|f| unit.image(f).info.index),
+            [0, 4, 5, 4],
+            "native frames with picture={picture}"
+        );
+        assert!(std::sync::Arc::ptr_eq(unit.image(7), unit.image(255)));
+    }
+}
+
+#[test]
 fn missing_picture_declared_structure_reports_the_missing_asset_without_panicking() {
     let fixture = Fixture::new();
     std::fs::write(

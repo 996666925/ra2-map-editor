@@ -248,133 +248,37 @@ pub(crate) fn load(
                     Ok(frames) => frames,
                     Err(_) => continue,
                 }
-            } else if picture.is_some() {
-                if section == "Structures" {
-                    {
-                        let Some(image) = &preview.image else {
-                            // A mod may declare Picture= for a state whose file is
-                            // intentionally absent. Do not let one incomplete external
-                            // art entry panic the whole resource worker.
-                            continue;
-                        };
-                        vec![image.clone()]
-                    }
-                } else if let Some(base) = &preview.image {
-                    let native_frames = (section == "Units")
-                        .then(|| {
-                            catalog
-                                .shp_vehicle_body_frames
-                                .get(&id.to_ascii_uppercase())
-                        })
-                        .flatten();
-                    let facing_count = if native_frames.is_some() { 256 } else { 32 };
-                    let frame_numbers = (0..facing_count).map(|step| {
-                        let facing = (step * (256 / facing_count)) as u8;
-                        if section == "Infantry" {
-                            catalog
-                                .infantry_frame(id, facing)
-                                .unwrap_or(base.info.index)
-                        } else if let Some(frames) = native_frames {
-                            frames[step].map_or(base.info.index, usize::from)
-                        } else if matches!(section.as_str(), "Units" | "Aircraft") {
-                            art.map_or(base.info.index, |a| {
-                                let stand = a
-                                    .standing_frames
-                                    .unwrap_or(u16::from(a.firing_frames.unwrap_or(0) > 0));
-                                let walk = a.walk_frames.unwrap_or(12);
-                                let slot = if a.shp_facings == 8 {
-                                    (((u16::from(facing) + 16) / 32 + 1) & 7) as usize
-                                } else {
-                                    0
-                                };
-                                if stand > 0 {
-                                    usize::from(walk) * usize::from(a.shp_facings)
-                                        + slot * usize::from(stand)
-                                } else {
-                                    slot * usize::from(walk)
-                                }
-                            })
-                        } else {
-                            base.info.index
-                        }
-                    });
-                    let frame_numbers: Vec<_> = frame_numbers.collect();
-                    let picture = frame_numbers
-                        .iter()
-                        .any(|&frame| frame != base.info.index)
-                        .then(|| {
-                            crate::sprites::PictureDecoder::read(install, catalog, section, id).ok()
-                        })
-                        .flatten();
-                    let mut frames = HashMap::from([(base.info.index, base.clone())]);
-                    frame_numbers
-                        .into_iter()
-                        .map(|frame| {
-                            frames
-                                .entry(frame)
-                                .or_insert_with(|| {
-                                    picture
-                                        .as_ref()
-                                        .and_then(|picture| picture.frame(frame).ok())
-                                        .map(Arc::new)
-                                        .unwrap_or_else(|| base.clone())
-                                })
-                                .clone()
-                        })
-                        .collect()
-                } else {
-                    continue;
+            } else if section == "Structures" {
+                match &preview.image {
+                    Some(base) => vec![base.clone()],
+                    // A blank SHP body (e.g. NAMISL) can have visible attachments.
+                    // A missing declared Picture, however, leaves no usable body.
+                    None if preview.empty_building_body && picture.is_none() => Vec::new(),
+                    None => continue,
                 }
-            } else if section == "Structures"
-                && let Some(base) = &preview.image
-            {
-                vec![base.clone()]
-            } else if let Some(base) = &preview.image {
-                let palette = object_palette(install, catalog, metadata_image, section, id);
-                let native_frames = (section == "Units")
-                    .then(|| {
-                        catalog
-                            .shp_vehicle_body_frames
-                            .get(&id.to_ascii_uppercase())
-                    })
-                    .flatten();
-                let facing_count = if native_frames.is_some() { 256 } else { 32 };
-                let frame_numbers = (0..facing_count).map(|step| {
-                    let facing = (step * (256 / facing_count)) as u8;
-                    if section == "Infantry" {
-                        catalog
-                            .infantry_frame(id, facing)
-                            .unwrap_or(base.info.index)
-                    } else if let Some(frames) = native_frames {
-                        frames[step].map_or(base.info.index, usize::from)
-                    } else if matches!(section.as_str(), "Units" | "Aircraft") {
-                        art.map_or(base.info.index, |a| {
-                            let stand = a
-                                .standing_frames
-                                .unwrap_or(u16::from(a.firing_frames.unwrap_or(0) > 0));
-                            let walk = a.walk_frames.unwrap_or(12);
-                            let slot = if a.shp_facings == 8 {
-                                (((u16::from(facing) + 16) / 32 + 1) & 7) as usize
-                            } else {
-                                0
-                            };
-                            if stand > 0 {
-                                usize::from(walk) * usize::from(a.shp_facings)
-                                    + slot * usize::from(stand)
-                            } else {
-                                slot * usize::from(walk)
-                            }
-                        })
-                    } else {
-                        base.info.index
-                    }
-                });
-                load_shp_facings(install, base, &palette, frame_numbers)
-            } else if preview.empty_building_body {
-                // Stock NAMISL can have a blank body and visible attached art.
-                Vec::new()
             } else {
-                continue;
+                let Some(base) = &preview.image else { continue };
+                let frame_numbers =
+                    facing_frame_numbers(catalog, section, id, art, base.info.index);
+                if picture.is_some() {
+                    // Open the picture only if a heading needs a different frame.
+                    let decoder = std::cell::LazyCell::new(|| {
+                        crate::sprites::PictureDecoder::read(install, catalog, section, id).ok()
+                    });
+                    decode_facings(frame_numbers, |frame| {
+                        if frame == base.info.index {
+                            return base.clone();
+                        }
+                        decoder
+                            .as_ref()
+                            .and_then(|picture| picture.frame(frame).ok())
+                            .map(Arc::new)
+                            .unwrap_or_else(|| base.clone())
+                    })
+                } else {
+                    let palette = object_palette(install, catalog, metadata_image, section, id);
+                    load_shp_facings(install, base, &palette, frame_numbers)
+                }
             };
             if section == "Units"
                 && !preview.voxel
@@ -440,34 +344,81 @@ pub(crate) fn load(
     Ok((result, budget, limited))
 }
 
+fn facing_frame_numbers(
+    catalog: &Catalog,
+    section: &str,
+    id: &str,
+    art: Option<&art_data::ArtEntry>,
+    base_frame: usize,
+) -> impl Iterator<Item = usize> {
+    let native = match section {
+        "Units" => catalog
+            .shp_vehicle_body_frames
+            .get(&id.to_ascii_uppercase()),
+        _ => None,
+    };
+    // Ares vehicles index all 256 headings. Other sprites sample 32 evenly spaced headings.
+    let stride = if native.is_some() { 1 } else { 8 };
+    (0..=u8::MAX).step_by(stride).map(move |facing| {
+        if let Some(frames) = native {
+            return frames[usize::from(facing)].map_or(base_frame, usize::from);
+        }
+        match section {
+            "Infantry" => catalog.infantry_frame(id, facing).unwrap_or(base_frame),
+            "Units" | "Aircraft" => art.map_or(base_frame, |a| idle_frame(a, facing)),
+            _ => base_frame,
+        }
+    })
+}
+
+fn idle_frame(art: &art_data::ArtEntry, facing: u8) -> usize {
+    let stand = art
+        .standing_frames
+        .unwrap_or(u16::from(art.firing_frames.unwrap_or(0) > 0));
+    let walk = usize::from(art.walk_frames.unwrap_or(12));
+    let slot = if art.shp_facings == 8 {
+        // Round to the nearest eighth of a turn, then shift one slot for SHP frame order.
+        ((usize::from(facing) + 16) / 32 + 1) & 7
+    } else {
+        0
+    };
+    if stand > 0 {
+        walk * usize::from(art.shp_facings) + slot * usize::from(stand)
+    } else {
+        slot * walk
+    }
+}
+
+fn decode_facings(
+    frame_numbers: impl Iterator<Item = usize>,
+    decode: impl Fn(usize) -> Arc<DecodedImage>,
+) -> Vec<Arc<DecodedImage>> {
+    let mut frames = HashMap::new();
+    frame_numbers
+        .map(|frame| frames.entry(frame).or_insert_with(|| decode(frame)).clone())
+        .collect()
+}
+
 fn load_shp_facings(
     install: &Install,
     base: &Arc<DecodedImage>,
     palette: &Palette,
     frame_numbers: impl Iterator<Item = usize>,
 ) -> Vec<Arc<DecodedImage>> {
-    let mut frames = HashMap::new();
-    frame_numbers
-        .map(|frame| {
-            frames
-                .entry(frame)
-                .or_insert_with(|| {
-                    decode_shp_frame(install, &base.info.name, palette, frame)
-                        .ok()
-                        .filter(|image| {
-                            image
-                                .rgba
-                                .as_chunks::<4>()
-                                .0
-                                .iter()
-                                .any(|pixel| pixel[3] != 0)
-                        })
-                        .map(Arc::new)
-                        .unwrap_or_else(|| base.clone())
-                })
-                .clone()
-        })
-        .collect()
+    decode_facings(frame_numbers, |frame| {
+        decode_shp_frame(install, &base.info.name, palette, frame)
+            .ok()
+            .filter(|image| {
+                image
+                    .rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 0)
+            })
+            .map(Arc::new)
+            .unwrap_or_else(|| base.clone())
+    })
 }
 
 fn composite_shp_turret(
