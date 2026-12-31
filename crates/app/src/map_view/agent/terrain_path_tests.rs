@@ -111,7 +111,7 @@ fn publishing_an_older_candidate_refreshes_without_cancelling_a_newer_terrain_pa
     let image_request =
         std::thread::spawn(move || transport::request(&endpoint, image_call).unwrap());
     let deadline = Instant::now() + Duration::from_secs(5);
-    let render = loop {
+    let (pending, render) = loop {
         agent.poll(&mut view, &ctx);
         if let Ok(render) = render_requests.try_recv() {
             break render;
@@ -132,7 +132,7 @@ fn publishing_an_older_candidate_refreshes_without_cancelling_a_newer_terrain_pa
         )
         .unwrap();
     assert_eq!(render.picture.bytes, exact.bytes);
-    render
+    pending
         .reply
         .send(json!({"preview_status":"failed","preview_error":"injected renderer failure"}))
         .unwrap();

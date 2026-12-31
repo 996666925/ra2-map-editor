@@ -3,29 +3,23 @@ use super::*;
 use ra2_map_scene::terrain_catalog::AtlasSnapshot;
 use std::collections::VecDeque;
 
-pub(super) struct Request {
-    pub snapshot: AtlasSnapshot,
-    pub call: Call,
-    pub reply: mpsc::SyncSender<Value>,
-}
-pub(super) type Worker = (mpsc::SyncSender<Request>, mpsc::Receiver<Rendered>);
 const PANEL: [u32; 2] = [256, 220];
 const MAX_PNG: usize = 1024 * 1024;
 
-pub(super) fn start(wake: egui::Context) -> Result<Worker> {
-    let (send, receive) = mpsc::sync_channel::<Request>(2);
+pub(super) fn start(wake: egui::Context) -> Result<ImageWorker<AtlasSnapshot>> {
+    let (send, receive) = mpsc::sync_channel::<(Pending, AtlasSnapshot)>(2);
     let (done, results) = mpsc::channel();
     std::thread::Builder::new()
         .name("agent-terrain-atlas".into())
         .spawn(move || {
             // Cache only encoded results, not palettes. Four 1 MiB PNGs at most.
             let mut cache: VecDeque<(String, Value)> = VecDeque::new();
-            while let Ok(job) = receive.recv() {
+            while let Ok((pending, snapshot)) = receive.recv() {
                 let key = format!(
                     "atlas-v2:{}:{}:{}",
-                    job.snapshot.geometry,
-                    job.snapshot.catalog_ref,
-                    job.snapshot
+                    snapshot.geometry,
+                    snapshot.catalog_ref,
+                    snapshot
                         .entries
                         .iter()
                         .map(|e| e.reference.as_str())
@@ -35,7 +29,7 @@ pub(super) fn start(wake: egui::Context) -> Result<Worker> {
                 let mut result = if let Some((_, value)) = cache.iter().find(|(k, _)| *k == key) {
                     value.clone()
                 } else {
-                    match render(&job.snapshot) {
+                    match render(&snapshot) {
                         Ok(result) => {
                             if cache.len() == 4 {
                                 cache.pop_front();
@@ -46,15 +40,8 @@ pub(super) fn start(wake: egui::Context) -> Result<Worker> {
                         Err(error) => ra2_map_scene::terrain_catalog::failure(error),
                     }
                 };
-                result["candidate"] = job.call.arguments["candidate"].clone();
-                if done
-                    .send(Rendered {
-                        call: job.call,
-                        result,
-                        reply: job.reply,
-                    })
-                    .is_err()
-                {
+                result["candidate"] = pending.call.arguments["candidate"].clone();
+                if done.send(Rendered { pending, result }).is_err() {
                     break;
                 }
                 wake.request_repaint();
@@ -414,15 +401,17 @@ mod tests {
     fn atlas_worker_returns_png_without_editing_or_publishing_a_document() {
         let (send, receive) = start(egui::Context::default()).unwrap();
         let (reply, _unused) = mpsc::sync_channel(1);
-        send.send(Request {
-            snapshot: snapshot(2),
-            call: Call {
-                client: "atlas-test".into(),
-                tool: "editor_terrain_atlas".into(),
-                arguments: json!({"candidate":{"plan_id":"snapshot-owner","generation":1}}),
+        send.send((
+            Pending {
+                call: Call {
+                    client: "atlas-test".into(),
+                    tool: "editor_terrain_atlas".into(),
+                    arguments: json!({"candidate":{"plan_id":"snapshot-owner","generation":1}}),
+                },
+                reply,
             },
-            reply,
-        })
+            snapshot(2),
+        ))
         .unwrap_or_else(|_| panic!("Atlas worker exited"));
         let result = receive
             .recv_timeout(Duration::from_secs(10))

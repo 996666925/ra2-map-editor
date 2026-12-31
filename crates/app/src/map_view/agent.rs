@@ -4,14 +4,13 @@ use anyhow::ensure;
 use base64::Engine;
 use ra2_map_editing::agent::{Agent, Picture};
 use ra2_map_mcp::{
-    Call,
-    contracts::SketchQuery,
-    failure, identity,
+    Call, failure, identity,
     transport::{self, Pending, Server},
 };
 use serde_json::{Value, json};
 use std::{io::Cursor, sync::mpsc};
 mod batch;
+mod dispatch;
 mod documents;
 mod extension;
 mod files;
@@ -34,9 +33,9 @@ pub(crate) struct AgentUi {
     server: Option<Server>,
     state: Agent,
     jobs: jobs::Registry,
-    worker: Option<(mpsc::SyncSender<Render>, mpsc::Receiver<Rendered>)>,
+    worker: Option<ImageWorker<Render>>,
     sketch_job: Option<sketch::Job>,
-    atlas_worker: Option<terrain_atlas::Worker>,
+    atlas_worker: Option<ImageWorker<ra2_map_scene::terrain_catalog::AtlasSnapshot>>,
     error: String,
     last_client: String,
     recent_clients: std::collections::VecDeque<String>,
@@ -49,17 +48,17 @@ pub(crate) struct AgentUi {
     random: random::RandomDrafts,
     application_request: Option<Pending>,
 }
+type ImageWorker<T> = (mpsc::SyncSender<(Pending, T)>, mpsc::Receiver<Rendered>);
+
 struct Render {
     picture: Picture,
     source: ra2_map_assets::preview::PreviewSource,
-    call: Call,
     result: Value,
-    reply: mpsc::SyncSender<Value>,
 }
+
 struct Rendered {
-    call: Call,
+    pending: Pending,
     result: Value,
-    reply: mpsc::SyncSender<Value>,
 }
 
 /// Full packages use the short name; standalone release assets include the platform.
@@ -98,8 +97,6 @@ fn connection_configuration(exe: &Path, client: &str) -> Value {
 impl AgentUi {
     fn handle_job(&mut self, call: &Call, view: &mut MapView, ctx: &egui::Context) -> Value {
         let result = (|| -> Result<Value> {
-            ra2_map_mcp::tools::validate(&call.tool, &call.arguments)
-                .map_err(|error| anyhow::anyhow!("{error}"))?;
             let request: ra2_map_mcp::contracts::EditorJob =
                 serde_json::from_value(call.arguments.clone())?;
             let reference = request.reference();
@@ -125,7 +122,16 @@ impl AgentUi {
             let document = self.documents.job_id(&call.client, reference);
             if !request.is_get() {
                 if let Some(id) = document {
-                    return self.documents.discard(&Call {client:call.client.clone(),tool:"edit_discard".into(),arguments:json!({"plan_id":id,"generation":1,"request_id":call.arguments["request_id"]})},view);
+                    let discard = Call {
+                        client: call.client.clone(),
+                        tool: "edit_discard".into(),
+                        arguments: json!({
+                            "plan_id": id,
+                            "generation": 1,
+                            "request_id": call.arguments["request_id"],
+                        }),
+                    };
+                    return self.documents.discard(&discard, view);
                 }
                 if let Some(result) = self.state.release_job(
                     &call.client,
@@ -155,13 +161,8 @@ impl AgentUi {
                 tool: "job_get".into(),
                 arguments: json!({"ref":reference}),
             };
-            let result = self.state.retained(&query).unwrap();
-            if result["error"]["code"] == "unknown_request"
-                && let Some(saved) = self.files.receipt(&call.client, reference, None)
-            {
-                return Ok(saved);
-            }
-            Ok(result)
+            self.retained_result(&query)
+                .context("Missing job lookup result")
         })();
         result.unwrap_or_else(|error| failure("job_rejected", format!("{error:#}")))
     }
@@ -173,8 +174,7 @@ impl AgentUi {
         self.application_request.take()
     }
     pub(crate) fn finish_application_request(&mut self, pending: Pending, result: Value) {
-        self.record_result(&pending.call, result.clone());
-        let _ = pending.reply.send(result);
+        self.finish_request(pending, dispatch::Response::Record(result));
     }
     pub(crate) fn with_gpu(mut self, gpu: egui_wgpu::RenderState) -> Self {
         self.documents.gpu = Some(gpu);
@@ -227,14 +227,14 @@ impl AgentUi {
             }
         }
         if self.worker.is_none() && self.server.is_some() {
-            let (send, receive) = mpsc::sync_channel::<Render>(2);
+            let (send, receive) = mpsc::sync_channel::<(Pending, Render)>(2);
             let (done, results) = mpsc::channel();
             let wake = ctx.clone();
             let worker = std::thread::Builder::new()
                 .name("agent-map-image".into())
                 .spawn(move || {
                     let mut publisher = ra2_map_io::publication::Publisher::default();
-                    while let Ok(job) = receive.recv() {
+                    while let Ok((pending, job)) = receive.recv() {
                         let mut result = job.result;
                         match render(&mut publisher, job.picture, job.source) {
                             Ok(image) => {
@@ -246,14 +246,7 @@ impl AgentUi {
                                 result["preview_error"] = json!(format!("{error:#}"));
                             }
                         }
-                        if done
-                            .send(Rendered {
-                                call: job.call,
-                                result,
-                                reply: job.reply,
-                            })
-                            .is_err()
-                        {
+                        if done.send(Rendered { pending, result }).is_err() {
                             break;
                         }
                         wake.request_repaint();
@@ -278,6 +271,29 @@ impl AgentUi {
 impl AgentUi {
     pub(crate) fn poll(&mut self, view: &mut MapView, ctx: &egui::Context) {
         self.start(ctx);
+        self.poll_background(view, ctx);
+        if !self.enabled {
+            self.server = None;
+        }
+        if let Some(server) = &mut self.server {
+            server.set_title(&view.name);
+        }
+        self.poll_images();
+
+        // Resume a resolved library request before accepting another command.
+        // At most one command per UI tick keeps input responsive.
+        if let Some((pending, resolved)) = self.library.take_ready() {
+            self.dispatch(pending, Some(&resolved), view, ctx);
+        } else if let Some(pending) = self
+            .server
+            .as_ref()
+            .and_then(|s| s.requests.try_recv().ok())
+        {
+            self.dispatch(pending, None, view, ctx);
+        }
+    }
+
+    fn poll_background(&mut self, view: &mut MapView, ctx: &egui::Context) {
         self.poll_sketch(view, ctx);
         self.playtest_runs.poll(ctx);
         self.batches.poll(ctx);
@@ -297,776 +313,23 @@ impl AgentUi {
         for (call, result) in self.library.poll() {
             self.record_result(&call, result);
         }
-        if !self.enabled {
-            self.server = None;
-        }
-        if let Some(server) = &mut self.server {
-            server.set_title(&view.name);
-        }
+    }
+
+    fn poll_images(&mut self) {
         while let Some(done) = self.worker.as_ref().and_then(|(_, r)| r.try_recv().ok()) {
-            if let Some(request) = done.call.arguments["request_id"].as_str() {
+            if let Some(request) = done.pending.call.arguments["request_id"].as_str() {
                 self.state
-                    .update_result(&done.call.client, request, done.result.clone());
+                    .update_result(&done.pending.call.client, request, done.result.clone());
             }
-            let _ = done.reply.send(done.result);
+            let _ = done.pending.reply.send(done.result);
         }
         while let Some(done) = self
             .atlas_worker
             .as_ref()
             .and_then(|(_, r)| r.try_recv().ok())
         {
-            let _ = done.reply.send(done.result);
+            let _ = done.pending.reply.send(done.result);
         }
-        // Process at most one queued command per UI tick to keep input responsive.
-        let (pending, resolved) = match self.library.take_ready() {
-            Some((pending, resolved)) => (Some(pending), Some(resolved)),
-            None => (
-                self.server
-                    .as_ref()
-                    .and_then(|s| s.requests.try_recv().ok()),
-                None,
-            ),
-        };
-        let Some(Pending { call, reply }) = pending else {
-            return;
-        };
-        self.last_client = call.client.clone();
-        self.recent_clients.retain(|client| client != &call.client);
-        self.recent_clients.push_front(call.client.clone());
-        self.recent_clients.truncate(32);
-        if let Some(result) = self.state.retained(&call) {
-            if call.tool == "job_get"
-                && result["error"]["code"] == "unknown_request"
-                && let Some(result) =
-                    self.files
-                        .receipt(&call.client, call.arguments["ref"].as_str().unwrap(), None)
-            {
-                let _ = reply.send(result);
-                return;
-            }
-            let _ = reply.send(result);
-            return;
-        }
-        // Write-tool request identities remain valid across editor restarts.
-        if let Some(request) = call.arguments["request_id"].as_str()
-            && let Some(result) = self.files.receipt(&call.client, request, Some(&call))
-        {
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "editor_job" {
-            let result = self.handle_job(&call, view, ctx);
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "editor_playtest_control"
-            && matches!(
-                call.arguments["op"].as_str(),
-                Some("log" | "artifacts" | "artifact_report")
-            )
-        {
-            self.playtest_runs.read(Pending { call, reply }, ctx);
-            return;
-        }
-        if matches!(
-            call.tool.as_str(),
-            "editor_playtest_launch" | "editor_playtest_control"
-        ) {
-            let result = (|| -> Result<Value> {
-                ra2_map_mcp::tools::validate(&call.tool, &call.arguments)
-                    .map_err(|error| anyhow::anyhow!("Invalid launch arguments: {error}"))?;
-                if call.tool == "editor_playtest_launch" {
-                    self.playtest_runs.launch(
-                        &call,
-                        serde_json::from_value(call.arguments.clone())?,
-                        view,
-                        self.files
-                            .journal()
-                            .context("Durable launch receipt store unavailable")?,
-                        ctx,
-                    )
-                } else {
-                    self.playtest_runs.control(
-                        &call,
-                        serde_json::from_value(call.arguments.clone())?,
-                        view,
-                        self.files
-                            .journal()
-                            .context("Durable stop receipt store unavailable")?,
-                    )
-                }
-            })()
-            .unwrap_or_else(|error| failure("playtest_launch_rejected", format!("{error:#}")));
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        if matches!(
-            call.tool.as_str(),
-            "editor_playtest_prepare" | "editor_playtest_report"
-        ) {
-            let result = (|| -> Result<Value> {
-                ra2_map_mcp::tools::validate(&call.tool, &call.arguments)
-                    .map_err(|error| anyhow::anyhow!("Invalid playtest arguments: {error}"))?;
-                match call.tool.as_str() {
-                    "editor_playtest_prepare" => {
-                        let request: ra2_map_mcp::contracts::PlaytestPrepare =
-                            serde_json::from_value(call.arguments.clone())?;
-                        self.playtest.check(
-                            &call.client,
-                            &request.settings_context_id,
-                            &view.editor.playtest_control_state(),
-                        )?;
-                        let scene = view.scene.as_ref().context("Open an editable map first")?;
-                        self.state.check_context(
-                            &call.client,
-                            &request.context_ref,
-                            &view.editor,
-                            scene,
-                        )?;
-                        self.playtest_runs.start(
-                            &call,
-                            view,
-                            self.preference
-                                .parent()
-                                .context("Editor settings directory unavailable")?
-                                .join("agent-playtests"),
-                            ctx,
-                        )
-                    }
-                    "editor_playtest_report" => self.playtest_runs.report(
-                        &call.client,
-                        serde_json::from_value(call.arguments.clone())?,
-                    ),
-                    _ => self.playtest_runs.job(
-                        &call.client,
-                        serde_json::from_value(call.arguments.clone())?,
-                    ),
-                }
-            })()
-            .unwrap_or_else(|error| failure("playtest_preparation_rejected", format!("{error:#}")));
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        if matches!(
-            call.tool.as_str(),
-            "editor_playtest_state" | "editor_playtest_edit"
-        ) {
-            let result = self
-                .playtest
-                .handle(&call, view, ctx)
-                .unwrap_or_else(|error| {
-                    failure("playtest_settings_rejected", format!("{error:#}"))
-                });
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "editor_validate" {
-            let result = self
-                .validate_snapshot(&call, view, ctx)
-                .unwrap_or_else(|error| failure("validation_rejected", format!("{error:#}")));
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "editor_validation_report" {
-            let result = ra2_map_mcp::tools::validate(&call.tool, &call.arguments)
-                .map_err(|error| anyhow::anyhow!("Invalid validation report arguments: {error}"))
-                .and_then(|()| {
-                    let request: ra2_map_mcp::contracts::ValidationReport =
-                        serde_json::from_value(call.arguments.clone())?;
-                    self.batches.report(&call.client, request)
-                })
-                .unwrap_or_else(|error| {
-                    failure("validation_report_rejected", format!("{error:#}"))
-                });
-            let _ = reply.send(result);
-            return;
-        }
-        if resolved.is_none() && mission_library::needs_resolution(&call) {
-            match self.files.journal() {
-                Some(journal) => self.library.submit(
-                    Pending { call, reply },
-                    None,
-                    self.preference.parent().unwrap(),
-                    journal,
-                    ctx,
-                ),
-                None => {
-                    let _ = reply.send(failure(
-                        "library_unavailable",
-                        "Durable receipt store unavailable",
-                    ));
-                }
-            }
-            return;
-        }
-        if matches!(
-            call.tool.as_str(),
-            "editor_mission_library_state" | "editor_mission_library_edit"
-        ) {
-            let captured = (|| -> Result<Option<Box<ra2_map_document::document::MapDocument>>> {
-                if let Err(error) = ra2_map_mcp::tools::validate(&call.tool, &call.arguments) {
-                    anyhow::bail!("Invalid library arguments: {error}");
-                }
-                if call.tool == "editor_mission_library_edit" {
-                    let request: ra2_map_mcp::contracts::MissionLibraryEdit =
-                        serde_json::from_value(call.arguments.clone())?;
-                    if let ra2_map_mcp::contracts::MissionLibraryOperation::SaveCurrent {
-                        document_context_id,
-                        ..
-                    } = request.operation
-                    {
-                        ensure!(
-                            !view.loading
-                                && !view.sprite_library_pending
-                                && !view.editor.gesture_active()
-                                && !view.editor.refresh
-                                && !view.editor.structural_refresh_pending()
-                                && !view.editor.saving
-                                && view.pending.is_none()
-                                && !view.editing_blocked()
-                                && view.editor.check_property_draft(),
-                            "Finish the active edit or wait for map loading before saving a template"
-                        );
-                        if self
-                            .documents
-                            .check_context(&call.client, &document_context_id, view)
-                            .is_err()
-                        {
-                            let scene =
-                                view.scene.as_ref().context("Open an editable map first")?;
-                            self.state.check_context(
-                                &call.client,
-                                &document_context_id,
-                                &view.editor,
-                                scene,
-                            )?;
-                        }
-                        return Ok(Some(Box::new(
-                            view.editor
-                                .document()
-                                .context("Open an editable map first")?
-                                .fork(),
-                        )));
-                    }
-                }
-                Ok(None)
-            })();
-            match captured {
-                Ok(document) => match self.files.journal() {
-                    Some(journal) => self.library.submit(
-                        Pending { call, reply },
-                        document,
-                        self.preference.parent().unwrap(),
-                        journal,
-                        ctx,
-                    ),
-                    None => {
-                        let _ = reply.send(failure(
-                            "library_unavailable",
-                            "Durable receipt store unavailable",
-                        ));
-                    }
-                },
-                Err(error) => {
-                    let _ = reply.send(failure("library_rejected", format!("{error:#}")));
-                }
-            }
-            return;
-        }
-        if call.tool.starts_with("editor_extension_") {
-            let result = (|| -> Result<Value> {
-                ra2_map_mcp::tools::validate(&call.tool, &call.arguments)
-                    .map_err(|error| anyhow::anyhow!("{error}"))?;
-                let journal = self
-                    .files
-                    .journal()
-                    .context("Durable operation receipt store unavailable")?;
-                view.agent_extension_call(&call, ctx, journal)
-            })()
-            .unwrap_or_else(|error| failure("editor_operation_rejected", format!("{error:#}")));
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        if matches!(
-            call.tool.as_str(),
-            "editor_map_view_state"
-                | "editor_map_view_edit"
-                | "editor_map_ui_view_state"
-                | "editor_map_ui_view_edit"
-                | "editor_map_ui_view_image"
-                | "editor_composition_state"
-                | "editor_composition_edit"
-                | "editor_mission_graph_state"
-                | "editor_mission_graph_edit"
-        ) {
-            self.application_request = Some(Pending { call, reply });
-            return;
-        }
-        if call.tool == "file_apply" {
-            let result = self
-                .files
-                .apply(&call, view)
-                .unwrap_or_else(|e| failure("file_rejected", format!("{e:#}")));
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "editor_apply_sketch" {
-            let result = self
-                .apply_sketch(&call, view, ctx)
-                .unwrap_or_else(|e| failure("sketch_rejected", format!("{e:#}")));
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "editor_sketch" {
-            let result = (|| -> Result<Value> {
-                ra2_map_mcp::tools::validate(&call.tool, &call.arguments)
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
-                ensure!(
-                    !view.loading
-                        && view.pending.is_none()
-                        && !view.editor.structural_refresh_pending(),
-                    "Wait for the current map to finish loading"
-                );
-                let scene = view.scene.as_ref().context("Open an editable map first")?;
-                let query: SketchQuery = serde::Deserialize::deserialize(&call.arguments)?;
-                view.editor.sketch_snapshot(
-                    scene,
-                    query.region_id.as_deref(),
-                    query.sketch_id.as_deref(),
-                )
-            })()
-            .unwrap_or_else(|e| failure("sketch_unavailable", format!("{e:#}")));
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "editor_get_state" {
-            let mut result = json!({
-                "status":if view.loading {"loading"} else if view.scene.is_some() {"ready"} else {"no_document"},
-                "instance_id":self.server.as_ref().map(|server|&server.endpoint.instance_id),
-                "version":env!("CARGO_PKG_VERSION"),"protocol":ra2_map_mcp::PROTOCOL,
-                "map":view.scene.as_ref().map(|scene|json!({"name":view.editor.document_name(),"source_name":scene.source.name,"target":view.editor.target(),"title":scene.source.title,"theater":scene.source.header.theater,"resource_revision":scene.revision.id()})),
-                "document":view.editor.document().map(|document|json!({"document_id":document.id.to_string(),"revision":document.edit_revision().to_string(),"dirty":view.editor.dirty(),"target":view.editor.target(),"undo_token":document.history_token(false),"redo_token":document.history_token(true)})),
-                "selection":{"cells":view.editor.agent_selection()},
-                "busy":{"loading":view.loading,"assets":view.sprite_library_pending,"gesture":view.editor.gesture_active(),"refresh":view.editor.refresh||view.editor.structural_refresh_pending(),"dialog":view.editing_blocked(),"saving":view.editor.saving},
-                "sketch":view.scene.as_ref().and_then(|scene|view.editor.sketch_revision(scene)).map(|id|json!({"active":view.editor.sketch.active,
-                    "dirty":view.editor.sketch.dirty(),"has_visible_marks":view.editor.sketch.has_visible_marks(),"sketch_id":id,
-                    "read":{"tool":"query_map","kind":"sketch"}})),
-                "last_error":view.error,
-                "help_tool":"help"
-            });
-            result["retention"] = self.state.retention();
-            if call.arguments["capture_context"] == true {
-                let application = self.documents.capture(&call.client, view);
-                result["application_context_id"] = application["context_id"].clone();
-                result["application_context"] = application;
-                result["context"] = if let Some(scene) = view.scene.as_ref().filter(|_| {
-                    !view.loading
-                        && !view.sprite_library_pending
-                        && !view.editor.structural_refresh_pending()
-                }) {
-                    let mut arguments = json!({});
-                    if let Some(scope) = call.arguments.get("scope") {
-                        arguments["scope"] = scope.clone();
-                    }
-                    self.state.handle(
-                        &Call {
-                            client: call.client.clone(),
-                            tool: "editor_get_context".into(),
-                            arguments,
-                        },
-                        &mut view.editor,
-                        scene,
-                    )
-                } else {
-                    failure(
-                        "context_unavailable",
-                        "Wait for an editable map to finish loading",
-                    )
-                };
-            }
-            let _ = reply.send(result);
-            return;
-        }
-        if matches!(
-            call.tool.as_str(),
-            "editor_random_state" | "editor_random_edit"
-        ) {
-            let result = self
-                .random
-                .handle(&call, view)
-                .unwrap_or_else(|error| failure("random_draft_rejected", format!("{error:#}")));
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "plan_status" {
-            let result = if self
-                .documents
-                .owns(&call.client, call.arguments["ref"].as_str().unwrap())
-            {
-                self.documents
-                    .status(&call.client, call.arguments["ref"].as_str().unwrap(), view)
-            } else {
-                self.state.plan_status(
-                    &call.client,
-                    call.arguments["ref"].as_str().unwrap(),
-                    view.editor.document(),
-                    view.scene.as_ref(),
-                )
-            };
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "plan_discard"
-            && self
-                .documents
-                .owns(&call.client, call.arguments["ref"].as_str().unwrap_or(""))
-        {
-            let discard = Call {
-                client: call.client.clone(),
-                tool: "edit_discard".into(),
-                arguments: json!({"plan_id":call.arguments["ref"],"generation":1,"request_id":identity("discard")}),
-            };
-            let result = self
-                .documents
-                .discard(&discard, view)
-                .unwrap_or_else(|e| failure("candidate_rejected", format!("{e:#}")));
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "map_structure_report" {
-            let result = self
-                .documents
-                .structure_report(&call)
-                .unwrap_or_else(|error| failure("structure_report_rejected", format!("{error:#}")));
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "map_inspect"
-            && call.arguments["candidate"]["plan_id"]
-                .as_str()
-                .is_some_and(|id| self.state.owns_plan(&call.client, id))
-        {
-            let result = if let Some(scene) = view.scene.as_ref() {
-                self.state.handle(&call, &mut view.editor, scene)
-            } else {
-                failure("no_map", "Open an editable map first")
-            };
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "editor_get_context"
-            && call.arguments["candidate"]["plan_id"]
-                .as_str()
-                .is_some_and(|id| self.state.owns_plan(&call.client, id))
-        {
-            let result = view
-                .scene
-                .as_ref()
-                .context("Open an editable map first")
-                .and_then(|scene| {
-                    let identity = serde_json::from_value(call.arguments["candidate"].clone())?;
-                    self.state.capture_candidate_context_scoped(
-                        &call.client,
-                        &identity,
-                        call.arguments.get("scope"),
-                        &view.editor,
-                        scene,
-                    )
-                })
-                .unwrap_or_else(|error| failure("context_rejected", format!("{error:#}")));
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "editor_terrain_atlas" {
-            let prepared = (|| -> Result<_> {
-                ra2_map_mcp::tools::validate(&call.tool, &call.arguments)
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
-                if let Some(snapshot) = self.documents.terrain_atlas(&call, view, ctx) {
-                    return snapshot;
-                }
-                ensure!(
-                    !view.loading
-                        && !view.sprite_library_pending
-                        && !view.editor.refresh
-                        && !view.editor.structural_refresh_pending()
-                        && view.pending.is_none(),
-                    "Wait for the current scene to finish loading"
-                );
-                let request = serde_json::from_value(call.arguments.clone())?;
-                let scene = view.scene.as_ref().context("Open an editable map first")?;
-                self.state
-                    .terrain_atlas(&call.client, &request, &view.editor, scene)
-            })();
-            match prepared {
-                Ok(snapshot) => {
-                    let job = terrain_atlas::Request {
-                        snapshot,
-                        call,
-                        reply,
-                    };
-                    if let Some((worker, _)) = &self.atlas_worker {
-                        if let Err(error) = worker.try_send(job) {
-                            let (mpsc::TrySendError::Full(job)
-                            | mpsc::TrySendError::Disconnected(job)) = error;
-                            let _ = job
-                                .reply
-                                .send(failure("image_queue_busy", "Retry terrain_atlas shortly"));
-                        }
-                    } else {
-                        let _ = job.reply.send(failure(
-                            "image_unavailable",
-                            "Terrain atlas worker unavailable",
-                        ));
-                    }
-                }
-                Err(error) => {
-                    let _ = reply.send(ra2_map_scene::terrain_catalog::failure(error));
-                }
-            }
-            return;
-        }
-        if self.documents.handles_shadow(&call) {
-            let result = match &resolved {
-                Some(resolved) => self
-                    .documents
-                    .handle_shadow_resolved(&call, resolved, view, ctx),
-                None => self.documents.handle_shadow(&call, view, ctx),
-            }
-            .unwrap_or_else(|error| failure("candidate_rejected", format!("{error:#}")));
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "editor_image" {
-            match self
-                .documents
-                .shadow_picture(&call, view)
-                .unwrap_or_else(|| {
-                    if self.state.owns_context(&call.client,call.arguments["context_id"].as_str().unwrap_or("")) {
-                        (|| -> Result<_> {
-                            let request: ra2_map_mcp::contracts::EditorImage = serde_json::from_value(call.arguments.clone())?;
-                            let scene = view.scene.as_ref().context("Open an editable map first")?;
-                            let picture = self.state.image(&call.client,&request,&view.editor,scene)?;
-                            let source = view.asset_preview_source().context("Map image resources unavailable")?;
-                            let result = json!({"preview_status":"pending","applied":false,"candidate_ref":request.candidate.as_ref().map(|c| &c.plan_id)});
-                            Ok((picture,source,result))
-                        })()
-                    } else { self.documents.picture(&call, view) }
-                })
-            {
-                Ok((picture, source, result)) => {
-                    let job = Render {
-                        picture,
-                        source,
-                        call,
-                        result,
-                        reply,
-                    };
-                    if let Some((worker, _)) = &self.worker {
-                        if let Err(error) = worker.try_send(job) {
-                            let (mpsc::TrySendError::Full(job)
-                            | mpsc::TrySendError::Disconnected(job)) = error;
-                            let _ = job
-                                .reply
-                                .send(failure("image_queue_busy", "Retry editor_image shortly"));
-                        }
-                    } else {
-                        let _ = job
-                            .reply
-                            .send(failure("image_unavailable", "Image worker is unavailable"));
-                    }
-                }
-                Err(error) => {
-                    let _ = reply.send(failure("image_rejected", format!("{error:#}")));
-                }
-            }
-            return;
-        }
-        if call.tool == "editor_query"
-            && self.documents.owns(
-                &call.client,
-                call.arguments["candidate"]["plan_id"]
-                    .as_str()
-                    .unwrap_or(""),
-            )
-        {
-            let result = self
-                .documents
-                .query_candidate(&call, view)
-                .unwrap_or_else(|e| failure("query_rejected", format!("{e:#}")));
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "editor_query" && call.arguments["query"]["kind"] == "recoveries" {
-            let result = self
-                .documents
-                .recoveries(&call, view)
-                .unwrap_or_else(|e| failure("query_rejected", format!("{e:#}")));
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "document_edit"
-            || call.tool == "map_structure_edit"
-            || matches!(
-                call.tool.as_str(),
-                "edit_status" | "edit_apply" | "edit_discard"
-            ) && self.documents.owns(
-                &call.client,
-                call.arguments["plan_id"].as_str().unwrap_or(""),
-            )
-        {
-            let result = match call.tool.as_str() {
-                "document_edit" => self.documents.prepare(&call, view, ctx),
-                "map_structure_edit" => self.documents.prepare_structure(&call, view, ctx),
-                "edit_status" => Ok(self.documents.status(
-                    &call.client,
-                    call.arguments["plan_id"].as_str().unwrap(),
-                    view,
-                )),
-                "edit_apply" => self.documents.apply(&call, view, ctx),
-                "edit_discard" => self.documents.discard(&call, view),
-                _ => unreachable!(),
-            }
-            .unwrap_or_else(|e| failure("document_rejected", format!("{e:#}")));
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "edit_status" {
-            let result = self.state.plan_status(
-                &call.client,
-                call.arguments["plan_id"].as_str().unwrap(),
-                view.editor.document(),
-                view.scene.as_ref(),
-            );
-            let _ = reply.send(result);
-            return;
-        }
-        if call.tool == "file_prepare"
-            && matches!(
-                call.arguments["operation"]["op"].as_str(),
-                Some("export_loaded_original" | "export_preview_pack")
-            )
-        {
-            let result = (|| -> Result<Value> {
-                ensure!(
-                    !view.loading
-                        && !view.sprite_library_pending
-                        && !view.editor.gesture_active()
-                        && !view.editor.refresh
-                        && !view.editor.structural_refresh_pending()
-                        && view.pending.is_none(),
-                    "Finish the active edit or wait for map loading, then retry"
-                );
-                let id = call.arguments["context_id"].as_str().unwrap();
-                if self
-                    .documents
-                    .check_context(&call.client, id, view)
-                    .is_err()
-                {
-                    let scene = view.scene.as_ref().context("Open a map first")?;
-                    self.state
-                        .check_context(&call.client, id, &view.editor, scene)?;
-                }
-                self.files.prepare(&call, view, ctx)
-            })()
-            .unwrap_or_else(|e| failure("file_rejected", format!("{e:#}")));
-            self.record_result(&call, result.clone());
-            let _ = reply.send(result);
-            return;
-        }
-        let Some(scene) = view.scene.as_ref() else {
-            let _ = reply.send(failure("no_map", "Open an editable map first"));
-            return;
-        };
-        let terrain_path_call = view.editor.terrain_path_candidate_allowed()
-            && !view.workbench.canvas_drag.active()
-            && (matches!(
-                call.tool.as_str(),
-                "editor_get_context"
-                    | "editor_query"
-                    | "map_inspect"
-                    | "terrain_edit"
-                    | "edit_apply"
-                    | "edit_discard"
-                    | "history_step"
-            ) || (call.arguments["parent"].is_object()
-                && matches!(
-                    call.tool.as_str(),
-                    "map_settings_edit"
-                        | "mission_edit"
-                        | "objects_edit"
-                        | "terrain_edit"
-                        | "region_edit"
-                        | "map_ui_edit"
-                )));
-        if view.loading
-            || view.sprite_library_pending
-            || (call.tool == "history_step" && view.editor.saving)
-            || (view.editor.gesture_active() && !terrain_path_call)
-            || view.editor.refresh
-            || view.editor.structural_refresh_pending()
-            || view.pending.is_some()
-        {
-            let _ = reply.send(failure(
-                "editor_busy",
-                "Finish the active edit or wait for map loading, then retry",
-            ));
-            return;
-        }
-        let writes = matches!(
-            call.tool.as_str(),
-            "plan_create"
-                | "plan_revise"
-                | "plan_apply"
-                | "history_step"
-                | "edit_apply"
-                | "edit_discard"
-                | "map_settings_edit"
-                | "mission_edit"
-                | "objects_edit"
-                | "terrain_edit"
-                | "region_edit"
-                | "map_ui_edit"
-        );
-        if writes && (view.editing_blocked() || !view.editor.check_property_draft()) {
-            let _ = reply.send(failure(
-                "editor_busy",
-                "Finish or close the active editor dialog before applying Agent edits",
-            ));
-            return;
-        }
-        let result = if call.tool == "file_prepare" {
-            let result = self
-                .state
-                .check_context(
-                    &call.client,
-                    call.arguments["context_id"].as_str().unwrap(),
-                    &view.editor,
-                    scene,
-                )
-                .and_then(|_| self.files.prepare(&call, view, ctx))
-                .unwrap_or_else(|e| failure("file_rejected", format!("{e:#}")));
-            self.record_result(&call, result.clone());
-            result
-        } else {
-            self.state.handle_resolved(
-                &call,
-                resolved.as_ref().unwrap_or(&call),
-                &mut view.editor,
-                scene,
-            )
-        };
-        let _ = reply.send(result);
     }
 
     pub(crate) fn windows(&mut self, _view: &mut MapView, ctx: &egui::Context) {
