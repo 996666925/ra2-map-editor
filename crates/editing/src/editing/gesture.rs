@@ -1,6 +1,7 @@
 //! Pointer-driven map edits, frozen gesture inputs, and canvas previews.
 use super::*;
-use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
+
+mod click;
 
 /// A small content identity without cloning or serializing potentially map-sized cell sets.
 pub(super) fn interaction_cells(cells: impl IntoIterator<Item = Cell>) -> String {
@@ -54,12 +55,7 @@ impl GestureState {
     /// Tool payloads are the source of truth; no parallel busy flag is maintained.
     fn kind(&self) -> Option<GestureKind> {
         let owners = [
-            (
-                self.stroke
-                    .as_ref()
-                    .is_some_and(|stroke| stroke.settings().tool.brush()),
-                GestureKind::Brush,
-            ),
+            (self.stroke.is_some(), GestureKind::Brush),
             (self.object_brush.active(), GestureKind::Object),
             (self.fill.active(), GestureKind::Fill),
             (self.flatten.active(), GestureKind::Flatten),
@@ -157,22 +153,11 @@ impl Editor {
     pub fn brush_modifiers(&mut self, modifiers: egui::Modifiers) {
         self.gesture.brush_ctrl = modifiers.ctrl || modifiers.command;
         self.gesture.brush_shift = modifiers.shift;
-        let height = match self.gesture.kind() {
-            Some(GestureKind::Brush) => self
-                .gesture
-                .stroke
-                .as_ref()
-                .map(BrushStroke::settings)
-                .is_some_and(|settings| {
-                    settings.tool == Tool::Terrain
-                        && settings.mode.edits_height()
-                        && settings.smooth
-                }),
-            _ => {
-                self.tool == Tool::Terrain
-                    && self.terrain_mode.edits_height()
-                    && self.smooth_heights
-            }
+        let height = if let Some(stroke) = &self.gesture.stroke {
+            let settings = stroke.settings();
+            settings.tool == Tool::Terrain && settings.mode.edits_height() && settings.smooth
+        } else {
+            self.tool == Tool::Terrain && self.terrain_mode.edits_height() && self.smooth_heights
         };
         let axis_shift = modifiers.shift && (!height || modifiers.alt);
         self.gesture
@@ -188,17 +173,14 @@ impl Editor {
     }
 
     fn uses_brush_direction(&self) -> bool {
-        if self.gesture.flatten.active() {
+        if self.gesture.flatten.active() || self.gesture.object_brush.active() {
             return true;
         }
-        if self.gesture.object_brush.active() {
-            return true;
-        }
-        let (tool, mode) = if self.gesture_active() {
-            let Some(stroke) = self.gesture.stroke.as_ref().map(BrushStroke::settings) else {
-                return false;
-            };
-            (stroke.tool, stroke.mode)
+        let (tool, mode) = if let Some(stroke) = &self.gesture.stroke {
+            let settings = stroke.settings();
+            (settings.tool, settings.mode)
+        } else if self.gesture_active() {
+            return false;
         } else {
             (self.tool, self.terrain_mode)
         };
@@ -247,558 +229,100 @@ impl Editor {
             self.sketch_pointer(at, press, down, release);
             return;
         }
+        // An in-progress gesture owns all later samples, even if the toolbar changes.
         let active = self.gesture.kind();
-        let at = if active.is_some() && self.uses_brush_direction() && (press || down || release) {
-            self.gesture.brush_direction.constrain(at, press)
-        } else {
-            at
-        };
-        match active {
-            Some(GestureKind::Object) => {
-                self.object_pointer(scene, at, press, down, release);
-                return;
-            }
-            Some(GestureKind::Fill) => {
-                self.fill_pointer(scene, at, press, down, release);
-                return;
-            }
-            Some(GestureKind::Flatten) => {
-                self.flatten_pointer(scene, at, press, down, release);
-                return;
-            }
-            Some(GestureKind::Plateau) => {
-                self.plateau_pointer(scene, at, press, down, release);
-                return;
-            }
-            Some(GestureKind::Region) => {
-                self.region_pointer(scene, at, press, down, release);
-                return;
-            }
-            Some(GestureKind::Brush) | None => {}
-        }
         if active.is_none() {
-            if press
+            if press {
+                self.capture_symmetry(scene);
+            }
+            if self.gesture.picking_height
+                && self.tool == Tool::Terrain
                 && matches!(
-                    self.tool,
-                    Tool::Terrain
-                        | Tool::Ore
-                        | Tool::Gems
-                        | Tool::Overlay
-                        | Tool::Erase
-                        | Tool::Place
-                        | Tool::Move
-                        | Tool::Clone
-                        | Tool::Paste
-                        | Tool::RegionMove
-                        | Tool::Waypoint
-                        | Tool::Tunnel
+                    self.terrain_mode,
+                    TerrainMode::Flatten | TerrainMode::HeightFill
                 )
             {
-                if self.gesture.pending_symmetry.is_none() {
-                    self.gesture.pending_symmetry =
-                        Some((self.symmetry, self.symmetry_offset(scene), self.tool));
+                if press && let Some(at) = at {
+                    self.pick_height(scene, at);
                 }
-            } else if press {
-                self.gesture.pending_symmetry = None;
-            }
-        }
-        if active.is_none()
-            && self.tool == Tool::Terrain
-            && matches!(
-                self.terrain_mode,
-                TerrainMode::Flatten | TerrainMode::HeightFill
-            )
-            && self.gesture.picking_height
-        {
-            if press && let Some(at) = at {
-                match ra2_map_scene::height_tools::sample(
-                    self.session.document.as_ref().unwrap(),
-                    scene,
-                    at,
-                ) {
-                    Ok(level) => {
-                        self.flatten_level = level;
-                        if self.terrain_mode == TerrainMode::Flatten {
-                            self.flatten_fixed = true;
-                        }
-                        self.gesture.picking_height = false;
-                        self.status =
-                            tr!(editing.picked_level_click_target_ground_hold, arg0 = level);
-                    }
-                    Err(e) => self.status = format!("{e:#}"),
-                }
-            }
-            return;
-        }
-        if active.is_none() && self.tool == Tool::Tunnel {
-            if press && !self.check_property_draft() {
                 return;
             }
-            if press && !self.gesture.tunnel_edit.has_draft() {
-                self.gesture.tunnel_edit.begin_new();
+            if press && self.tool != Tool::Select && !self.check_property_draft() {
+                return;
             }
-            if (press || down || release)
-                && let Some(at) = at
-                && let Err(error) = self
-                    .gesture
-                    .tunnel_edit
-                    .append_pointer(self.session.document.as_ref().unwrap(), at)
-            {
-                self.status = format!("{error:#}");
+            if self.tool == Tool::Tunnel {
+                self.tunnel_pointer(at, press, down, release);
+                return;
             }
-            return;
         }
-        if active.is_none() && press && self.tool != Tool::Select && !self.check_property_draft() {
-            return;
-        }
-        let at = if active.is_none() && self.uses_brush_direction() && (press || down || release) {
+
+        let at = if (press || down || release) && self.uses_brush_direction() {
             self.gesture.brush_direction.constrain(at, press)
         } else {
             at
         };
-        if active.is_none() && self.object_pointer(scene, at, press, down, release) {
-            return;
+        match active.or_else(|| self.requested_gesture()) {
+            Some(GestureKind::Object) => self.object_pointer(scene, at, press, down, release),
+            Some(GestureKind::Fill) => self.fill_pointer(scene, at, press, down, release),
+            Some(GestureKind::Flatten) => self.flatten_pointer(scene, at, press, down, release),
+            Some(GestureKind::Plateau) => self.plateau_pointer(scene, at, press, down, release),
+            Some(GestureKind::Region) => self.region_pointer(scene, at, press, down, release),
+            Some(GestureKind::Brush) => self.brush_pointer(scene, at, press, down, release),
+            None => self.click_pointer(scene, at, press, release, marker),
         }
-        if active.is_none() && self.fill_pointer(scene, at, press, down, release) {
-            return;
-        }
-        if active.is_none() && self.plateau_pointer(scene, at, press, down, release) {
-            return;
-        }
-        if active.is_none() && self.flatten_pointer(scene, at, press, down, release) {
-            return;
-        }
-        if active.is_none() && self.region_pointer(scene, at, press, down, release) {
-            return;
-        }
-        // A click picks up the object; dragging can also place it on release.
-        // Releasing the initial click in the same cell keeps click-to-place active.
-        let mut finish_move = false;
-        if active.is_none()
-            && self.tool == Tool::Move
-            && let Some(pickup) = &mut self.gesture.move_pickup
-        {
-            let left_cell = at != Some(pickup.cell);
-            finish_move = pickup.held && release && left_cell && at.is_some();
-            if release {
-                pickup.held = false;
-            }
-            if press || (!pickup.held && left_cell) {
-                self.gesture.move_pickup = None;
-            }
-        }
-        if active.is_none() && (press || finish_move) {
-            self.gesture.feedback.clear();
-            self.gesture.stroke = Some(BrushStroke::new(StrokeSettings {
-                tool: self.tool,
-                mode: self.terrain_mode,
-                erase_layers: self.erase_layers,
-                brush: self.brush,
-                radius: if self.tool == Tool::Terrain && self.terrain_mode == TerrainMode::Template
-                {
-                    1
-                } else {
-                    self.brush_size()
-                },
-                lat: self.auto_lat && !(self.gesture.brush_ctrl && self.gesture.brush_shift),
-                smooth: self.smooth_heights,
-                level: self.flatten_level,
-                height_change: self.height_change(),
-                height_origin: at,
-                height_connected: self.gesture.brush_ctrl,
-                height_steep: self.gesture.brush_shift,
-                height_vertices: self.height_vertices && self.smooth_heights,
-                height_force: self.gesture.brush_ctrl
-                    && self.gesture.brush_shift
-                    && self.smooth_heights,
-                walls: self.auto_walls,
-                overlay: self.overlay_id,
-                frame: self.overlay_frame,
-                template_level: self.template_level,
-            }));
-            if self.tool == Tool::Select {
-                if self.select_from_canvas(marker)
-                    && let Some(origin) = self
-                        .selected
-                        .and_then(|id| self.records.get(&id))
-                        .and_then(Record::cell)
-                {
-                    self.activate_tool(Tool::Move);
-                    if self.tool == Tool::Move {
-                        // A label or sprite may extend beyond the map. Prefer the
-                        // pressed cell so a stationary click never moves the record.
-                        self.gesture.move_pickup = Some(MovePickup {
-                            cell: at.unwrap_or(origin),
-                            held: !release,
-                        });
-                        if self.gesture.pending_symmetry.is_none() {
-                            self.gesture.pending_symmetry =
-                                Some((self.symmetry, self.symmetry_offset(scene), Tool::Move));
-                        }
-                    }
-                }
-            } else if self.tool == Tool::Pick {
-                if let Some(at) = at
-                    && let Some(value) = self
-                        .session
-                        .document
-                        .as_ref()
-                        .and_then(|doc| doc.terrain(at))
-                    && let Some(tile) = scene.palette.raw_ids.get(&value.tile)
-                    && let Some(index) = scene
-                        .brushes
-                        .iter()
-                        .position(|b| b.key.tile_id == *tile && b.key.sub_tile == value.sub)
-                {
-                    self.select_terrain_material(index, true);
-                }
-            } else if self.tool.brush() && at.is_some() {
-                // The brush writes below from the press-time settings snapshot.
-            } else if let Some(at) = at {
-                let result = (|| -> Result<()> {
-                    let doc = self.session.document.as_mut().unwrap();
-                    match self.tool {
-                        Tool::Waypoint => doc.waypoint(self.waypoint, at)?,
-                        Tool::Move => {
-                            let id = self
-                                .selected
-                                .context(tr!(editing.select_object_waypoint_first))?;
-                            let record = self
-                                .records
-                                .get(&id)
-                                .context(tr!(editing.selected_object_no_longer_exists))?
-                                .moved(at)?;
-                            super::object_commands::move_records(
-                                doc,
-                                scene,
-                                &[(id, record)],
-                                self.allow_overlap,
-                                self.auto_walls,
-                            )?;
-                        }
-                        Tool::Clone => {
-                            let id = self
-                                .selected
-                                .context(tr!(editing.select_object_clone_first))?;
-                            let record = self
-                                .records
-                                .get(&id)
-                                .context(tr!(editing.selected_object_no_longer_exists))?
-                                .moved(at)?;
-                            self.selected = Some(super::object_commands::copy_record(
-                                doc,
-                                scene,
-                                record,
-                                self.allow_overlap,
-                                self.auto_walls,
-                            )?);
-                        }
-                        _ => {}
-                    }
-                    Ok(())
-                })();
-                match result {
-                    Ok(()) => {
-                        self.commit(scene, self.tool.name_key());
-                        let id = self.selected;
-                        self.select(id);
-                        if self.tool == Tool::Move {
-                            self.activate_tool(Tool::Select);
-                        }
-                    }
-                    Err(e) => self.status = format!("{e:#}"),
-                }
-            }
-        }
-        // Capture settings on press: releasing over a sidebar must still finish
-        // the original tool's transaction. Deduplicate cells for height strokes.
-        if self.gesture_active() && (down || press || release) {
-            let stroke = self
-                .gesture
-                .stroke
-                .as_ref()
-                .expect("active stroke settings")
-                .settings();
-            if let Some(origin) = self.gesture.brush_direction.line_origin() {
-                let rewind = {
-                    let (stroke, document, feedback) = (
-                        &mut self.gesture.stroke,
-                        &mut self.session.document,
-                        &mut self.gesture.feedback,
-                    );
-                    let stroke = stroke.as_mut().expect("active stroke settings");
-                    stroke.remember_line_segment(document.as_ref().unwrap(), feedback);
-                    stroke.rewind_line_if_pointer_moved(
-                        document.as_mut().unwrap(),
-                        feedback,
-                        origin,
-                        at,
-                    )
-                };
-                match rewind {
-                    Ok(true) => {
-                        self.cache(scene);
-                    }
-                    Ok(false) => {}
-                    Err(error) => {
-                        self.abort_stroke(scene, error);
-                        return;
-                    }
-                }
-            } else {
-                self.gesture
-                    .stroke
-                    .as_mut()
-                    .expect("active stroke settings")
-                    .clear_line_segment();
-            }
-            if let Some(at) = at {
-                let line = self
-                    .gesture
-                    .stroke
-                    .as_mut()
-                    .expect("active stroke settings")
-                    .sample_line(Some(at));
-                let symmetry = self.gesture.pending_symmetry;
-                for center in line {
-                    for dx in 0..stroke.radius {
-                        for dy in 0..stroke.radius {
-                            let x =
-                                i32::from(center[0]) + i32::from(dx) - i32::from(stroke.radius / 2);
-                            let y =
-                                i32::from(center[1]) + i32::from(dy) - i32::from(stroke.radius / 2);
-                            if !(0..i32::from(MAX_CELL_SIDE)).contains(&x)
-                                || !(0..i32::from(MAX_CELL_SIDE)).contains(&y)
-                            {
-                                continue;
-                            }
-                            let cell = [x as u16, y as u16];
-                            if !self.session.document.as_ref().unwrap().contains_cell(cell) {
-                                continue;
-                            }
-                            if stroke.tool == Tool::Terrain {
-                                if stroke.mode.edits_height() {
-                                    self.gesture
-                                        .stroke
-                                        .as_mut()
-                                        .expect("active stroke settings")
-                                        .record(cell);
-                                    self.gesture.feedback.insert(cell);
-                                } else if let Err(e) = self.stamp_terrain_brush(scene, stroke, cell)
-                                {
-                                    self.abort_stroke(scene, e);
-                                    return;
-                                }
-                                continue;
-                            }
-                            let mirrored = symmetry.and_then(|(mode, offset, _)| {
-                                Self::mirror_cell(scene, cell, mode, offset)
-                            });
-                            for cell in std::iter::once(cell).chain(mirrored) {
-                                let doc = self.session.document.as_mut().unwrap();
-                                if doc.check_cell(cell).is_err()
-                                    || !self
-                                        .gesture
-                                        .stroke
-                                        .as_mut()
-                                        .expect("active stroke settings")
-                                        .record(cell)
-                                {
-                                    continue;
-                                }
-                                if stroke.tool == Tool::Erase && !stroke.erase_layers.overlays {
-                                    self.gesture.feedback.insert(cell);
-                                    continue;
-                                }
-                                let result = (|| -> Result<Vec<Cell>> {
-                                    match stroke.tool {
-                                        Tool::Erase => {
-                                            let mut changed = if let Some(plan) =
-                                                ra2_map_scene::bridge_tools::erase_head(
-                                                    doc, scene, cell,
-                                                )? {
-                                                plan.apply(doc)?
-                                            } else {
-                                                Vec::new()
-                                            };
-                                            doc.set(
-                                                Target::Overlay(cell),
-                                                Some(Value::Overlay(NO_OVERLAY_ID, 0)),
-                                            )?;
-                                            changed.push(cell);
-                                            Ok(changed)
-                                        }
-                                        Tool::Ore | Tool::Gems | Tool::Overlay => {
-                                            let id = match stroke.tool {
-                                                Tool::Ore => {
-                                                    scene.catalog.ore.context(tr!(editing
-                                                        .no_ore_overlay_registered_current_rules))?
-                                                }
-                                                Tool::Gems => {
-                                                    scene.catalog.gems.context(tr!(editing
-                                                        .no_gem_overlay_registered_current_rules))?
-                                                }
-                                                _ => stroke.overlay,
-                                            };
-                                            doc.set(
-                                                Target::Overlay(cell),
-                                                Some(Value::Overlay(
-                                                    id,
-                                                    if id == NO_OVERLAY_ID {
-                                                        0
-                                                    } else {
-                                                        stroke.frame
-                                                    },
-                                                )),
-                                            )?;
-                                            Ok(vec![cell])
-                                        }
-                                        _ => Ok(Vec::new()),
-                                    }
-                                })();
-                                match result {
-                                    Ok(cells) => {
-                                        for changed in cells {
-                                            self.gesture.feedback.insert(changed);
-                                            let v = doc.overlay(changed);
-                                            if v.0 == NO_OVERLAY_ID {
-                                                self.overlays.remove(&changed);
-                                            } else {
-                                                self.overlays.insert(changed, v);
-                                            }
-                                        }
-                                    }
-                                    Err(e) => {
-                                        self.abort_stroke(scene, e);
-                                        return;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                self.gesture
-                    .stroke
-                    .as_mut()
-                    .expect("active stroke settings")
-                    .sample_line(None);
-            }
-        }
-        if self.gesture_active() && (release || !down) {
-            let stroke = self.gesture.stroke.take().expect("active stroke settings");
+    }
 
-            let result = stroke.finish(
-                self.session.document.as_mut().unwrap(),
-                scene,
-                &mut self.gesture.height_edit,
-                &mut self.gesture.feedback,
-            );
-            match result {
-                Ok(summary) => {
-                    if !summary.mirrors_at_commit {
-                        // Both halves were edited during the drag, including
-                        // LAT/wall/bridge repair work. Don't reflect them again.
-                        self.gesture.pending_symmetry = None;
-                    }
-                    self.commit(scene, summary.name);
-                    self.status = tr!(
-                        common.cells,
-                        arg0 = crate::i18n::text(summary.name),
-                        arg1 = summary.feedback_count
-                    );
-                    if summary.clear_feedback {
-                        self.gesture.feedback.clear();
-                    }
-                }
-                Err(e) => self.abort_stroke(scene, e),
+    fn requested_gesture(&self) -> Option<GestureKind> {
+        match self.tool {
+            Tool::Place => Some(GestureKind::Object),
+            Tool::Region | Tool::Paste | Tool::RegionMove => Some(GestureKind::Region),
+            Tool::Terrain if self.fill_active_or_requested() => Some(GestureKind::Fill),
+            Tool::Terrain if self.terrain_mode.planned() => Some(GestureKind::Plateau),
+            Tool::Terrain if self.terrain_mode == TerrainMode::Flatten => {
+                Some(GestureKind::Flatten)
             }
+            tool if tool.brush() => Some(GestureKind::Brush),
+            _ => None,
         }
     }
-    fn stamp_terrain_brush(
-        &mut self,
-        scene: &MapScene,
-        stroke: StrokeSettings,
-        cell: Cell,
-    ) -> Result<()> {
-        let doc = self.session.document.as_mut().unwrap();
-        let brush = scene
-            .brushes
-            .get(stroke.brush)
-            .context(tr!(editing.choose_terrain))?;
-        let whole = stroke.mode == TerrainMode::Template;
-        let symmetry = self
-            .gesture
-            .pending_symmetry
-            .map(|(mode, axis, _)| (mode, axis));
-        let mut edits: BTreeMap<Cell, TerrainValue> = if whole {
-            let Some(footprint) = terrain_tools::drag_template_footprint(doc, scene, brush, cell)?
-            else {
-                return Ok(());
-            };
-            if footprint
-                .iter()
-                .any(|(at, _, _)| self.gesture.stroke.as_ref().unwrap().contains(at))
-            {
-                return Ok(());
+
+    fn capture_symmetry(&mut self, scene: &MapScene) {
+        if matches!(self.tool, Tool::Select | Tool::Region | Tool::Pick) {
+            self.gesture.pending_symmetry = None;
+        } else if self.gesture.pending_symmetry.is_none() {
+            self.gesture.pending_symmetry =
+                Some((self.symmetry, self.symmetry_offset(scene), self.tool));
+        }
+    }
+
+    fn pick_height(&mut self, scene: &MapScene, at: Cell) {
+        let doc = self.session.document.as_ref().unwrap();
+        match ra2_map_scene::height_tools::sample(doc, scene, at) {
+            Ok(level) => {
+                self.flatten_level = level;
+                if self.terrain_mode == TerrainMode::Flatten {
+                    self.flatten_fixed = true;
+                }
+                self.gesture.picking_height = false;
+                self.status = tr!(editing.picked_level_click_target_ground_hold, arg0 = level);
             }
-            terrain_tools::template_placement(doc, scene, brush, cell, stroke.template_level)?
-                .into_iter()
-                .collect()
-        } else {
-            if self.gesture.stroke.as_ref().unwrap().contains(&cell) {
-                return Ok(());
-            }
-            BTreeMap::from([(
-                cell,
-                terrain_tools::subtile_placement_at_height(
-                    doc,
-                    scene,
-                    brush,
-                    cell,
-                    stroke.template_level,
-                )?,
-            )])
-        };
-        if let Some((mode, offset)) = symmetry
-            && mode != SymmetryMode::Off
+            Err(e) => self.status = format!("{e:#}"),
+        }
+    }
+
+    fn tunnel_pointer(&mut self, at: Option<Cell>, press: bool, down: bool, release: bool) {
+        let tunnel = &mut self.gesture.tunnel_edit;
+        if press && !tunnel.has_draft() {
+            tunnel.begin_new();
+        }
+        if (press || down || release)
+            && let Some(at) = at
+            && let Err(error) = tunnel.append_pointer(self.session.document.as_ref().unwrap(), at)
         {
-            // Plan the two stamps before either is written. Never leave a
-            // partial reflected template at an edge or an overlapping stamp.
-            let reflected = edits
-                .iter()
-                .map(|(&at, &value)| {
-                    let to = Self::mirror_cell(scene, at, mode, offset)?;
-                    doc.check_cell(to).ok()?;
-                    let value = if at == to && !whole {
-                        value
-                    } else {
-                        Self::mirror_terrain_value(scene, value, at, to, mode, offset)?
-                    };
-                    Some((to, value))
-                })
-                .collect::<Option<Vec<_>>>();
-            if let Some(reflected) = reflected {
-                if reflected.iter().any(|(at, value)| {
-                    self.gesture.stroke.as_ref().unwrap().contains(at)
-                        || edits.get(at).is_some_and(|v| v != value)
-                }) {
-                    return Ok(());
-                }
-                edits.extend(reflected);
-            }
+            self.status = format!("{error:#}");
         }
-        for (at, value) in edits {
-            if !self.gesture.stroke.as_mut().unwrap().record(at) {
-                continue;
-            }
-            if doc.terrain(at) != Some(value) {
-                doc.set(Target::Terrain(at), Some(Value::Terrain(value)))?;
-                self.gesture.feedback.insert(at);
-            }
-        }
-        Ok(())
     }
+
     pub fn symmetry_offset(&self, scene: &MapScene) -> i16 {
         self.symmetry_offsets.offset(scene, self.symmetry)
     }
@@ -1063,19 +587,9 @@ impl Editor {
                 }
             }
         } else {
-            let radius = self.radius;
-            (0..radius)
-                .flat_map(|dx| (0..radius).map(move |dy| (dx, dy)))
-                .filter_map(|(dx, dy)| {
-                    let x = i32::from(at[0]) + i32::from(dx) - i32::from(radius / 2);
-                    let y = i32::from(at[1]) + i32::from(dy) - i32::from(radius / 2);
-                    if !(0..i32::from(MAX_CELL_SIDE)).contains(&x)
-                        || !(0..i32::from(MAX_CELL_SIDE)).contains(&y)
-                    {
-                        return None;
-                    }
-                    let cell = [x as u16, y as u16];
-                    doc.check_cell(cell).ok()?;
+            brush_stroke::brush_cells(at, self.radius)
+                .filter(|&cell| doc.contains_cell(cell))
+                .map(|cell| {
                     let mut level = terrain_tools::value(doc, scene, cell).level;
                     if self.terrain_mode == TerrainMode::Subtile
                         && let Some(brush) = scene.brushes.get(self.brush)
@@ -1093,7 +607,7 @@ impl Editor {
                             }
                         }
                     }
-                    Some((cell, level))
+                    (cell, level)
                 })
                 .collect()
         };
@@ -1159,38 +673,24 @@ impl Editor {
             .gesture
             .stroke
             .as_ref()
-            .filter(|_| self.gesture_active())
             .map_or(self.erase_brush_size, |stroke| stroke.settings().radius);
         let color = Color32::from_rgb(245, 150, 80);
         let world = camera.world_rect(rect);
-        for dx in 0..size {
-            for dy in 0..size {
-                let Some(x) = at[0].checked_add_signed(dx as i16 - (size / 2) as i16) else {
-                    continue;
-                };
-                let Some(y) = at[1].checked_add_signed(dy as i16 - (size / 2) as i16) else {
-                    continue;
-                };
-                let cell = [x, y];
-                if !doc.contains_cell(cell) {
-                    continue;
-                }
-                let points = if self.flat_view {
-                    crate::flat_view::points(cell, rect, camera)
-                } else {
-                    let level = terrain_tools::value(doc, scene, cell).level;
-                    let (x, y) = vera20k_core::map::terrain::iso_to_screen(cell[0], cell[1], level);
-                    let center =
-                        rect.min + (egui::pos2(x + 30., y + 15.) - world.min) * camera.zoom;
-                    [[0., -15.], [30., 0.], [0., 15.], [-30., 0.]]
-                        .map(|[x, y]| center + egui::vec2(x, y) * camera.zoom)
-                };
-                painter.add(egui::Shape::convex_polygon(
-                    points.to_vec(),
-                    color.gamma_multiply(0.12),
-                    egui::Stroke::new(1., color),
-                ));
-            }
+        for cell in brush_stroke::brush_cells(at, size).filter(|&cell| doc.contains_cell(cell)) {
+            let points = if self.flat_view {
+                crate::flat_view::points(cell, rect, camera)
+            } else {
+                let level = terrain_tools::value(doc, scene, cell).level;
+                let (x, y) = vera20k_core::map::terrain::iso_to_screen(cell[0], cell[1], level);
+                let center = rect.min + (egui::pos2(x + 30., y + 15.) - world.min) * camera.zoom;
+                [[0., -15.], [30., 0.], [0., 15.], [-30., 0.]]
+                    .map(|[x, y]| center + egui::vec2(x, y) * camera.zoom)
+            };
+            painter.add(egui::Shape::convex_polygon(
+                points.to_vec(),
+                color.gamma_multiply(0.12),
+                egui::Stroke::new(1., color),
+            ));
         }
     }
 }

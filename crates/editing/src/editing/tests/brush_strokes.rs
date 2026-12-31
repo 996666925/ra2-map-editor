@@ -63,6 +63,62 @@ fn interaction_summary_tracks_uncommitted_brush_and_tunnel_paths() {
 }
 
 #[test]
+fn off_canvas_release_commits_only_the_captured_overlay_stroke() {
+    let (mut editor, _, root) = editor();
+    let scene = terrain_scene();
+    editor.attach(&scene);
+    editor.tool = Tool::Overlay;
+    editor.overlay_id = 102;
+    editor.overlay_frame = 7;
+    editor.auto_walls = false;
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
+
+    editor.pointer(&scene, Some([20, 20]), true, true, false, None);
+    editor.tool = Tool::Region;
+    editor.overlay_id = 103;
+    editor.pointer(&scene, Some([22, 20]), false, true, false, None);
+    editor.pointer(&scene, None, false, false, true, None);
+    assert!(!editor.gesture_active());
+    assert!(editor.interaction_state()["brush"].is_null());
+    for x in 20..=22 {
+        assert_eq!(editor.document().unwrap().overlay([x, 20]), (102, 7));
+    }
+    editor.history(false, &scene);
+    assert_eq!(
+        editor.document().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    assert!(editor.document().unwrap().undo_name().is_none());
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn brush_update_error_rolls_back_earlier_samples_and_cached_overlays() {
+    let (mut editor, _, root) = editor();
+    let mut scene = terrain_scene();
+    Arc::make_mut(&mut scene.catalog).ore = Some(102);
+    editor.attach(&scene);
+    editor.tool = Tool::Ore;
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
+    editor.pointer(&scene, Some([20, 20]), true, true, false, None);
+    assert_eq!(editor.overlays[&[20, 20]].0, 102);
+
+    Arc::make_mut(&mut scene.catalog).ore = None;
+    editor.pointer(&scene, Some([21, 20]), false, false, true, None);
+    assert!(!editor.gesture_active());
+    assert!(editor.feedback().is_empty());
+    assert!(!editor.overlays.contains_key(&[20, 20]));
+    assert_eq!(
+        editor.document().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    assert!(editor.document().unwrap().undo_name().is_none());
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn completed_feedback_is_read_only_and_independent_of_gesture_activity() {
     let (mut editor, _, root) = editor();
     let mut scene = terrain_scene();

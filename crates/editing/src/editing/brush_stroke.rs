@@ -1,14 +1,17 @@
 //! State and sampling rules for a single continuous brush gesture.
-use super::{Cell, EraseLayers, Tool};
-use super::{MapScene, height_edit::HeightEdit};
+use super::{Cell, Editor, EraseLayers, MapScene, TerrainMode, Tool, height_edit::HeightEdit, tr};
 use crate::document::{EditCheckpoint, MapDocument, cell_line};
+use anyhow::Result;
 use ra2_map_scene::terrain_tools;
 use std::collections::BTreeSet;
+
+mod paint;
+pub(super) use paint::brush_cells;
 
 #[derive(Clone, Copy)]
 pub(super) struct StrokeSettings {
     pub(super) tool: Tool,
-    pub(super) mode: terrain_tools::TerrainMode,
+    pub(super) mode: TerrainMode,
     pub(super) erase_layers: EraseLayers,
     pub(super) brush: usize,
     pub(super) radius: u16,
@@ -44,15 +47,15 @@ pub(super) struct BrushStroke {
     segment: Option<SegmentCheckpoint>,
 }
 
-pub(super) struct StrokeSummary {
-    pub(super) name: &'static str,
-    pub(super) feedback_count: usize,
-    pub(super) mirrors_at_commit: bool,
-    pub(super) clear_feedback: bool,
+struct StrokeSummary {
+    name: &'static str,
+    feedback_count: usize,
+    mirrors_at_commit: bool,
+    clear_feedback: bool,
 }
 
 impl BrushStroke {
-    pub(super) fn new(settings: StrokeSettings) -> Self {
+    fn new(settings: StrokeSettings) -> Self {
         Self {
             interaction_id: ra2_map_mcp::identity("interaction"),
             settings,
@@ -70,44 +73,29 @@ impl BrushStroke {
         &self.cells
     }
 
-    pub(super) fn contains(&self, cell: &Cell) -> bool {
-        self.cells.contains(cell)
-    }
-
-    pub(super) fn record(&mut self, cell: Cell) -> bool {
-        self.cells.insert(cell)
-    }
-
     pub(super) fn clear_line_segment(&mut self) {
         self.segment = None;
     }
 
-    pub(super) fn remember_line_segment(
+    fn rewind_line_if_pointer_moved(
         &mut self,
-        document: &MapDocument,
-        feedback: &BTreeSet<Cell>,
-    ) {
-        self.segment.get_or_insert_with(|| SegmentCheckpoint {
+        document: &mut MapDocument,
+        feedback: &mut BTreeSet<Cell>,
+        origin: Option<Cell>,
+        at: Option<Cell>,
+    ) -> Result<bool> {
+        let Some(origin) = origin else {
+            self.clear_line_segment();
+            return Ok(false);
+        };
+        let segment = self.segment.get_or_insert_with(|| SegmentCheckpoint {
             document: document.edit_checkpoint(),
             cells: self.cells.clone(),
             feedback: feedback.clone(),
         });
-    }
-
-    pub(super) fn rewind_line_if_pointer_moved(
-        &mut self,
-        document: &mut MapDocument,
-        feedback: &mut BTreeSet<Cell>,
-        origin: Cell,
-        at: Option<Cell>,
-    ) -> anyhow::Result<bool> {
         if at.is_none() || self.last == at {
             return Ok(false);
         }
-        let segment = self
-            .segment
-            .as_ref()
-            .expect("constrained segment checkpoint is present");
         document.restore_edit(&segment.document)?;
         self.cells.clone_from(&segment.cells);
         feedback.clone_from(&segment.feedback);
@@ -117,7 +105,7 @@ impl BrushStroke {
 
     /// Return every grid cell between the prior sample and `at`, inclusive.
     /// Leaving the canvas resets interpolation so re-entry starts a new leg.
-    pub(super) fn sample_line(&mut self, at: Option<Cell>) -> Vec<Cell> {
+    fn sample_line(&mut self, at: Option<Cell>) -> Vec<Cell> {
         let Some(at) = at else {
             self.last = None;
             return Vec::new();
@@ -129,19 +117,16 @@ impl BrushStroke {
 
     /// Apply the final document edits for this gesture before the Editor
     /// creates its single undo transaction and publishes cache/UI effects.
-    pub(super) fn finish(
+    fn finish(
         self,
         document: &mut MapDocument,
         scene: &MapScene,
         height_edit: &mut HeightEdit,
         feedback: &mut BTreeSet<Cell>,
-    ) -> anyhow::Result<StrokeSummary> {
+    ) -> Result<StrokeSummary> {
         let settings = self.settings;
         if settings.tool == Tool::Terrain {
-            let planned_height = matches!(
-                settings.mode,
-                terrain_tools::TerrainMode::Raise | terrain_tools::TerrainMode::Lower
-            );
+            let planned_height = matches!(settings.mode, TerrainMode::Raise | TerrainMode::Lower);
             if planned_height {
                 let plan = height_edit
                     .plan(document, scene, &self.cells, settings.into())
@@ -188,5 +173,113 @@ impl BrushStroke {
             mirrors_at_commit: settings.tool == Tool::Terrain && settings.mode.edits_height(),
             clear_feedback: settings.tool == Tool::Erase,
         })
+    }
+}
+
+impl Editor {
+    pub(super) fn brush_pointer(
+        &mut self,
+        scene: &MapScene,
+        at: Option<Cell>,
+        press: bool,
+        down: bool,
+        release: bool,
+    ) {
+        // Keep the press-time settings through release, including off-canvas releases.
+        let mut stroke = match self.gesture.stroke.take() {
+            Some(stroke) => stroke,
+            None if press => self.begin_brush(at),
+            None => return,
+        };
+        if (press || down || release)
+            && let Err(error) = self.update_brush(scene, &mut stroke, at)
+        {
+            self.abort_stroke(scene, error);
+            return;
+        }
+        if down && !release {
+            self.gesture.stroke = Some(stroke);
+        } else if let Err(error) = self.finish_brush(scene, stroke) {
+            self.abort_stroke(scene, error);
+        }
+    }
+
+    fn begin_brush(&mut self, at: Option<Cell>) -> BrushStroke {
+        self.gesture.feedback.clear();
+        BrushStroke::new(StrokeSettings {
+            tool: self.tool,
+            mode: self.terrain_mode,
+            erase_layers: self.erase_layers,
+            brush: self.brush,
+            radius: if self.tool == Tool::Terrain && self.terrain_mode == TerrainMode::Template {
+                1
+            } else {
+                self.brush_size()
+            },
+            lat: self.auto_lat && !(self.gesture.brush_ctrl && self.gesture.brush_shift),
+            smooth: self.smooth_heights,
+            level: self.flatten_level,
+            height_change: self.height_change(),
+            height_origin: at,
+            height_connected: self.gesture.brush_ctrl,
+            height_steep: self.gesture.brush_shift,
+            height_vertices: self.height_vertices && self.smooth_heights,
+            height_force: self.gesture.brush_ctrl
+                && self.gesture.brush_shift
+                && self.smooth_heights,
+            walls: self.auto_walls,
+            overlay: self.overlay_id,
+            frame: self.overlay_frame,
+            template_level: self.template_level,
+        })
+    }
+
+    fn update_brush(
+        &mut self,
+        scene: &MapScene,
+        stroke: &mut BrushStroke,
+        at: Option<Cell>,
+    ) -> Result<()> {
+        if stroke.rewind_line_if_pointer_moved(
+            self.session.document.as_mut().unwrap(),
+            &mut self.gesture.feedback,
+            self.gesture.brush_direction.line_origin(),
+            at,
+        )? {
+            self.cache(scene);
+        }
+        stroke.paint(
+            self.session.document.as_mut().unwrap(),
+            scene,
+            at,
+            self.gesture
+                .pending_symmetry
+                .map(|(mode, offset, _)| (mode, offset)),
+            &mut self.gesture.feedback,
+            &mut self.overlays,
+        )
+    }
+
+    fn finish_brush(&mut self, scene: &MapScene, stroke: BrushStroke) -> Result<()> {
+        let summary = stroke.finish(
+            self.session.document.as_mut().unwrap(),
+            scene,
+            &mut self.gesture.height_edit,
+            &mut self.gesture.feedback,
+        )?;
+        if !summary.mirrors_at_commit {
+            // Both halves were already edited, including LAT, wall and bridge repairs.
+            self.gesture.pending_symmetry = None;
+        }
+        self.commit(scene, summary.name);
+        self.status = tr!(
+            common.cells,
+            arg0 = crate::i18n::text(summary.name),
+            arg1 = summary.feedback_count
+        );
+        if summary.clear_feedback {
+            self.gesture.feedback.clear();
+        }
+        Ok(())
     }
 }

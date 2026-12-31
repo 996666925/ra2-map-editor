@@ -260,13 +260,10 @@ impl Editor {
         press: bool,
         down: bool,
         release: bool,
-    ) -> bool {
-        if !self.fill_active_or_requested() {
-            return false;
-        }
+    ) {
         if self.terrain_mode == TerrainMode::IceFill && scene.palette.bundled_ice_sets.is_none() {
             self.sync_ice_tool(scene);
-            return true;
+            return;
         }
         if press && let Some(at) = at {
             let shape = self.fill_shape();
@@ -332,7 +329,6 @@ impl Editor {
                 }
             }
         }
-        true
     }
 
     pub(super) fn fill_preview(

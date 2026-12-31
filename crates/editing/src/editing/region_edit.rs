@@ -378,7 +378,7 @@ impl Editor {
         press: bool,
         down: bool,
         release: bool,
-    ) -> bool {
+    ) {
         if matches!(self.tool, Tool::Paste | Tool::RegionMove) && self.gesture.region.drag.is_none()
         {
             if press
@@ -387,10 +387,7 @@ impl Editor {
             {
                 self.status = tr!(editing.not_changed_e, e = format!("{:#}", e));
             }
-            return true;
-        }
-        if self.tool != Tool::Region && self.gesture.region.drag.is_none() {
-            return false;
+            return;
         }
         if press && let Some(at) = at {
             self.select(None);
@@ -460,7 +457,6 @@ impl Editor {
                 arg0 = self.gesture.region.cells.len()
             );
         }
-        true
     }
     pub(super) fn region_options(&mut self, ui: &mut egui::Ui, scene: &MapScene) {
         let mut layers = self.gesture.region.layers;

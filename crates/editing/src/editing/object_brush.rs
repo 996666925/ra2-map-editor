@@ -126,12 +126,7 @@ impl Editor {
         press: bool,
         down: bool,
         release: bool,
-    ) -> bool {
-        if self.gesture.object_brush.gesture.is_none()
-            && (self.tool != Tool::Place || self.gesture_active())
-        {
-            return false;
-        }
+    ) {
         if press && at.is_some() && self.gesture.object_brush.gesture.is_none() {
             if !scene
                 .catalog
@@ -140,7 +135,7 @@ impl Editor {
                 .is_some_and(|types| types.contains(&self.type_id))
             {
                 self.status = tr!(editing.object_type_not_registered_current_rulesmd).into();
-                return true;
+                return;
             }
             self.gesture.feedback.clear();
             self.gesture.object_brush.segment = None;
@@ -170,7 +165,7 @@ impl Editor {
             });
         }
         if self.gesture.object_brush.gesture.is_none() {
-            return true;
+            return;
         }
         let mut changed = false;
         if down || press || release {
@@ -193,7 +188,7 @@ impl Editor {
                         .restore_edit(&segment.document)
                     {
                         self.abort_stroke(scene, e);
-                        return true;
+                        return;
                     }
                     self.gesture.object_brush.gesture = Some(segment.gesture.clone());
                     self.gesture.feedback = segment.feedback.clone();
@@ -275,7 +270,7 @@ impl Editor {
                 );
                 if let Err(error) = result {
                     self.abort_stroke(scene, error);
-                    return true;
+                    return;
                 }
             }
             self.gesture.pending_symmetry = None;
@@ -298,7 +293,6 @@ impl Editor {
         } else if changed {
             self.cache(scene);
         }
-        true
     }
 
     /// Pending objects are visible while the published scene still represents

@@ -119,6 +119,7 @@ fn direct_drag_and_click_moves_share_history_and_preserve_all_record_fields() {
         // Drag previews leave the document untouched until mouse-up.
         e.pointer(&scene, Some([20, 20]), true, true, false, Some(id));
         assert_eq!(e.tool, Tool::Move, "{section}");
+        assert!(e.interaction_state()["brush"].is_null());
         e.pointer(&scene, Some([23, 20]), false, true, false, None);
         assert_eq!(
             e.session
@@ -132,6 +133,7 @@ fn direct_drag_and_click_moves_share_history_and_preserve_all_record_fields() {
         );
         e.pointer(&scene, Some([24, 20]), false, false, true, None);
         assert_eq!(e.tool, Tool::Select, "{section}");
+        assert!(e.interaction_state()["brush"].is_null());
         assert_eq!(e.records[&id], original_record.moved([24, 20]).unwrap());
         let after = e
             .session

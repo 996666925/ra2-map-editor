@@ -302,16 +302,11 @@ impl Editor {
     }
 
     pub(super) fn raise_lower_preview_active(&self) -> bool {
-        self.gesture
-            .stroke
-            .as_ref()
-            .filter(|_| self.gesture_active())
-            .is_some_and(|stroke| {
-                let s = stroke.settings();
-                s.tool == Tool::Terrain && matches!(s.mode, TerrainMode::Raise | TerrainMode::Lower)
-            })
-            || self.tool == Tool::Terrain
-                && matches!(self.terrain_mode, TerrainMode::Raise | TerrainMode::Lower)
+        self.gesture.stroke.as_ref().is_some_and(|stroke| {
+            let s = stroke.settings();
+            s.tool == Tool::Terrain && matches!(s.mode, TerrainMode::Raise | TerrainMode::Lower)
+        }) || self.tool == Tool::Terrain
+            && matches!(self.terrain_mode, TerrainMode::Raise | TerrainMode::Lower)
     }
 
     pub(super) fn raise_lower_plan(
@@ -324,29 +319,14 @@ impl Editor {
             .document
             .as_ref()
             .ok_or_else(|| tr!(terrain.open_map_first).to_owned())?;
-        let (settings, cells) = if let Some(stroke) = self
-            .gesture
-            .stroke
-            .as_ref()
-            .filter(|_| self.gesture_active())
-        {
+        let (settings, cells) = if let Some(stroke) = self.gesture.stroke.as_ref() {
             (Settings::from(stroke.settings()), stroke.cells().clone())
         } else {
-            let mut cells = BTreeSet::new();
-            if let Some(center) = at {
-                for dx in 0..self.radius {
-                    for dy in 0..self.radius {
-                        let x = i32::from(center[0]) + i32::from(dx) - i32::from(self.radius / 2);
-                        let y = i32::from(center[1]) + i32::from(dy) - i32::from(self.radius / 2);
-                        if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) {
-                            let at = [x, y];
-                            if doc.check_cell(at).is_ok() {
-                                cells.insert(at);
-                            }
-                        }
-                    }
-                }
-            }
+            let cells = at
+                .into_iter()
+                .flat_map(|center| brush_stroke::brush_cells(center, self.radius))
+                .filter(|&cell| doc.contains_cell(cell))
+                .collect();
             (
                 Settings {
                     mode: self.terrain_mode,
@@ -466,7 +446,6 @@ impl Editor {
                     .gesture
                     .stroke
                     .as_ref()
-                    .filter(|_| self.gesture_active())
                     .map_or(self.terrain_mode, |stroke| stroke.settings().mode);
                 (
                     tr!(

@@ -86,6 +86,7 @@ fn selecting_without_a_brush_does_not_create_an_active_gesture() {
     editor.pointer(&scene, Some([20, 20]), true, false, true, None);
 
     assert!(!editor.gesture_active());
+    assert!(editor.interaction_state()["brush"].is_null());
     drop(editor);
     std::fs::remove_dir_all(root).unwrap();
 }

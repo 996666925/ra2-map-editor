@@ -163,12 +163,7 @@ impl Editor {
         press: bool,
         down: bool,
         release: bool,
-    ) -> bool {
-        if !self.gesture.flatten.active()
-            && !(self.tool == Tool::Terrain && self.terrain_mode == TerrainMode::Flatten)
-        {
-            return false;
-        }
+    ) {
         if press && let Some(at) = at {
             let doc = self.session.document.as_ref().unwrap();
             let force = self.smooth_heights && self.gesture.brush_ctrl && self.gesture.brush_shift;
@@ -189,7 +184,6 @@ impl Editor {
                 terrain_tools::value(doc, scene, at).level
             };
             self.flatten_level = level;
-            self.gesture.stroke = None;
             self.gesture.flatten.cancel();
             self.gesture.flatten.gesture = Some(Gesture {
                 interaction_id: ra2_map_mcp::identity("interaction"),
@@ -230,7 +224,7 @@ impl Editor {
                         Ok(cells) => g.cells.extend(cells),
                         Err(e) => {
                             self.abort_stroke(scene, e);
-                            return true;
+                            return;
                         }
                     }
                 }
@@ -265,7 +259,6 @@ impl Editor {
                 }
             }
         }
-        true
     }
 
     pub(super) fn flatten_preview(

@@ -892,12 +892,7 @@ impl Editor {
         press: bool,
         down: bool,
         release: bool,
-    ) -> bool {
-        if self.gesture.plateau.gesture.is_none()
-            && !(self.tool == Tool::Terrain && self.terrain_mode.planned())
-        {
-            return false;
-        }
+    ) {
         if let Some(g) = self.gesture.plateau.gesture.as_mut()
             && g.cut.is_some()
         {
@@ -905,7 +900,7 @@ impl Editor {
                 g.path.push(at);
                 self.finish_plateau(scene);
             }
-            return true;
+            return;
         }
         if let Some(g) = self.gesture.plateau.gesture.as_mut()
             && click_polyline(g.mode)
@@ -923,7 +918,7 @@ impl Editor {
                     g.path.push(at);
                     g.path_change_id = ra2_map_mcp::identity("terrain-path-change");
                 }
-                return true;
+                return;
             }
             if press && let Some(at) = at {
                 if g.mode == TerrainMode::WaterPolyline && at == g.start {
@@ -940,11 +935,11 @@ impl Editor {
                     }
                 }
             }
-            return true;
+            return;
         }
         if press && let Some(at) = at {
             let Some(doc) = self.session.document.as_ref() else {
-                return true;
+                return;
             };
             let two_point_cut = self.two_point_cut_selected();
             let ramp = self.two_point_ramp_selected().then_some(RampOptions {
@@ -956,7 +951,7 @@ impl Editor {
             let cut = if two_point_cut {
                 if let Err(error) = doc.check_cell(at) {
                     self.status = crate::i18n::text(&error.to_string()).into();
-                    return true;
+                    return;
                 }
                 self.status = tr!(terrain.move_pointer_so_line_crosses_cliff).into();
                 Some(CutDraft {
@@ -1023,7 +1018,7 @@ impl Editor {
                     && !release,
             });
             if click_polyline(self.terrain_mode) || two_point_cut {
-                return true;
+                return;
             }
         }
         if let Some(g) = self.gesture.plateau.gesture.as_mut() {
@@ -1046,7 +1041,6 @@ impl Editor {
                 self.finish_plateau(scene);
             }
         }
-        true
     }
 
     pub fn cliff_polyline_reference_level(&self, scene: &MapScene, at: Cell) -> u8 {
