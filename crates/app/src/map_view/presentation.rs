@@ -1,9 +1,13 @@
 //! Semantic commands for the map canvas that do not edit the document.
 use super::*;
 use anyhow::ensure;
-use ra2_map_mcp::contracts::{MapDisplayOption, MapViewMode, MapViewOperation};
+use display::DisplayOptions;
+use ra2_map_mcp::contracts::{MapViewMode, MapViewOperation};
 use ra2_map_scene::terrain_tools::MAX_TERRAIN_LEVEL;
 use serde_json::{Value, json};
+mod display;
+#[cfg(test)]
+mod display_tests;
 #[cfg(test)]
 mod quick_actions_tests;
 mod selection;
@@ -44,39 +48,12 @@ struct Presentation {
     selected: Option<u64>,
     symmetry: Option<ra2_map_mcp::contracts::SymmetryConfiguration>,
     mode: MapViewMode,
-    flags: [bool; 11],
+    display: DisplayOptions,
     camera: crate::camera::MapCamera,
     fit: bool,
     tool: crate::editing::Tool,
 }
-const OPTIONS: [MapDisplayOption; 11] = [
-    MapDisplayOption::Overlays,
-    MapDisplayOption::Objects,
-    MapDisplayOption::Waypoints,
-    MapDisplayOption::TaskLabels,
-    MapDisplayOption::BaseNodes,
-    MapDisplayOption::Tunnels,
-    MapDisplayOption::MapBoundaries,
-    MapDisplayOption::Remap,
-    MapDisplayOption::Lighting,
-    MapDisplayOption::FlatHeights,
-    MapDisplayOption::FlatTemplates,
-];
-fn option_index(option: MapDisplayOption) -> usize {
-    match option {
-        MapDisplayOption::Overlays => 0,
-        MapDisplayOption::Objects => 1,
-        MapDisplayOption::Waypoints => 2,
-        MapDisplayOption::TaskLabels => 3,
-        MapDisplayOption::BaseNodes => 4,
-        MapDisplayOption::Tunnels => 5,
-        MapDisplayOption::MapBoundaries => 6,
-        MapDisplayOption::Remap => 7,
-        MapDisplayOption::Lighting => 8,
-        MapDisplayOption::FlatHeights => 9,
-        MapDisplayOption::FlatTemplates => 10,
-    }
-}
+
 fn finite(point: [f32; 2]) -> Result<egui::Pos2> {
     ensure!(
         point
@@ -152,19 +129,7 @@ impl Presentation {
             } else {
                 MapViewMode::Isometric
             },
-            flags: [
-                editor.layers[0],
-                editor.layers[1],
-                editor.layers[2],
-                editor.task_labels,
-                editor.base_nodes_visible,
-                editor.tunnels_visible,
-                editor.map_boundaries,
-                editor.remap,
-                editor.lighting,
-                view.workbench.flat_view.heights,
-                view.workbench.flat_view.templates,
-            ],
+            display: DisplayOptions::read(view),
             camera: crate::camera::MapCamera {
                 center: view.center,
                 zoom: view.zoom,
@@ -216,25 +181,24 @@ impl Presentation {
                     "Agent clipboard exceeds 4096 selected cells"
                 );
                 let layers = &self.region_options.layers;
+                let requested = ra2_map_document::region::RegionLayers {
+                    terrain: layers.terrain,
+                    overlays: layers.overlays,
+                    objects: [
+                        layers.structures,
+                        layers.units,
+                        layers.infantry,
+                        layers.aircraft,
+                        layers.trees,
+                        layers.smudges,
+                    ],
+                    waypoints: layers.waypoints,
+                    cell_tags: layers.cell_tags,
+                };
                 let clip = ra2_map_document::region::Clipboard::capture(
                     view.editor.document().context("No editable map")?,
                     &self.selection,
-                    ra2_map_document::region::RegionLayers {
-                        terrain: layers.terrain,
-                        overlays: layers.overlays,
-                        objects: [
-                            layers.structures,
-                            layers.units,
-                            layers.infantry,
-                            layers.aircraft,
-                            layers.trees,
-                            layers.smudges,
-                        ],
-                        waypoints: layers.waypoints,
-                        cell_tags: layers.cell_tags,
-                    }
-                    .visible([self.flags[0], self.flags[1], self.flags[2]])
-                    .with_cell_tags_visible(self.flags[3]),
+                    self.display.visible_layers(requested),
                 )?;
                 crate::editing::Editor::validate_agent_clipboard_budget(&clip)?;
                 self.clipboard = Some(std::sync::Arc::new(clip));
@@ -452,9 +416,7 @@ impl Presentation {
                 crate::editing::Editor::validate_symmetry_configuration(scene, *configuration)?;
                 self.symmetry = Some(*configuration);
             }
-            MapViewOperation::Display { option, enabled } => {
-                self.flags[option_index(*option)] = *enabled
-            }
+            MapViewOperation::Display { option, enabled } => self.display.set(*option, *enabled),
             MapViewOperation::Mode { mode } => {
                 if *mode == MapViewMode::Flat {
                     ensure!(
@@ -675,7 +637,7 @@ impl Presentation {
             self.mode == MapViewMode::Flat,
             self.mode == MapViewMode::Framework,
         );
-        view.editor.layers.copy_from_slice(&self.flags[..3]);
+        self.display.publish(view);
         if let Some(configuration) = self.symmetry
             && configuration
                 != view
@@ -686,14 +648,6 @@ impl Presentation {
                 .set_symmetry_configuration(view.scene.as_ref().unwrap(), configuration)
                 .expect("validated symmetry");
         }
-        view.editor.task_labels = self.flags[3];
-        view.editor.base_nodes_visible = self.flags[4];
-        view.editor.tunnels_visible = self.flags[5];
-        view.editor.map_boundaries = self.flags[6];
-        view.editor.remap = self.flags[7];
-        view.editor.lighting = self.flags[8];
-        view.workbench.flat_view.heights = self.flags[9];
-        view.workbench.flat_view.templates = self.flags[10];
         view.center = self.camera.center;
         view.zoom = self.camera.zoom;
         view.fit = self.fit;
@@ -771,23 +725,10 @@ impl MapView {
         };
         let state = Presentation::read(self);
         let effective_region_layers = self.editor.effective_region_layers();
-        let display: serde_json::Map<String, Value> = OPTIONS
-            .into_iter()
-            .map(|option| {
-                (
-                    serde_json::to_value(option)
-                        .unwrap()
-                        .as_str()
-                        .unwrap()
-                        .into(),
-                    json!(state.flags[option_index(option)]),
-                )
-            })
-            .collect();
         json!({"available":unavailable.is_none(),"unavailable_reason":unavailable,
             "document":self.editor.document().map(|document|json!({"id":document.snapshot().document_id,"revision":document.edit_revision()})),
             "resources":self.scene.as_ref().map(|scene|scene.revision.id()),
-            "mode":state.mode,"display":display,"active_tool":format!("{:?}",state.tool),
+            "mode":state.mode,"display":state.display,"active_tool":format!("{:?}",state.tool),
             "tool_id":state.tool.agent_id(),
             "terrain_mode":self.editor.terrain_mode_id(),"tool_parameters":state.parameters,
             "height_picking":self.editor.height_picking(),
@@ -980,7 +921,7 @@ impl MapView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ra2_map_mcp::contracts::MapViewOperation::*;
+    use ra2_map_mcp::contracts::{MapDisplayOption, MapViewOperation::*};
     #[test]
     fn tunnel_draft_batches_interpolate_preserve_map_and_reject_atomically() {
         use ra2_map_mcp::contracts::{TunnelArt, TunnelConfiguration, TunnelDraftOperation as Op};
