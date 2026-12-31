@@ -1,18 +1,10 @@
 //! Shared inspection commands for the existing free 3D viewport.
-use super::scene_controls::{CameraOperation as Op, Preset, Projection, Settings, Style};
+use super::scene_controls::{CameraOperation as Op, Settings};
 use super::*;
 use ra2_map_render::asset_preview3d::Style3d;
-use ra2_map_scene::preview_camera::{
-    OrbitCamera, Preset as NativePreset, Projection as NativeProjection,
-};
+use ra2_map_scene::preview_camera::{OrbitCamera, Preset};
 use std::path::Path;
 
-fn projection(value: Projection) -> NativeProjection {
-    match value {
-        Projection::Perspective => NativeProjection::Perspective,
-        Projection::Orthographic => NativeProjection::Orthographic,
-    }
-}
 impl view3d::View3d {
     pub(super) fn inspection_part(&mut self, index: usize, visible: bool) -> Result<()> {
         ensure!(
@@ -58,12 +50,7 @@ impl view3d::View3d {
     }
     pub(super) fn inspection_settings(&self) -> Settings {
         Settings {
-            style: match self.style {
-                Style3d::Studio => Style::Studio,
-                Style3d::Unlit => Style::Unlit,
-                Style3d::Normals => Style::Normals,
-                Style3d::Game => Style::Game,
-            },
+            style: self.style,
             grid: self.grid,
             axes: self.axes,
             background_rgba: self.background,
@@ -87,7 +74,7 @@ impl view3d::View3d {
             tr!(preview.value_3d_inspection_settings_finite_within_gui)
         );
         ensure!(
-            settings.style != Style::Game
+            settings.style != Style3d::Game
                 || if self.scene.model.is_some() {
                     self.active_game().is_some()
                 } else {
@@ -95,12 +82,7 @@ impl view3d::View3d {
                 },
             tr!(preview.game_style_requires_loaded_art_model)
         );
-        self.style = match settings.style {
-            Style::Studio => Style3d::Studio,
-            Style::Unlit => Style3d::Unlit,
-            Style::Normals => Style3d::Normals,
-            Style::Game => Style3d::Game,
-        };
+        self.style = settings.style;
         self.grid = settings.grid;
         self.axes = settings.axes;
         self.background = settings.background_rgba;
@@ -109,7 +91,7 @@ impl view3d::View3d {
         self.ambient = settings.ambient;
         Ok(())
     }
-    pub(super) fn inspection_camera_command(&mut self, op: &Op, aircraft: bool) -> Result<()> {
+    pub(super) fn inspection_camera_command(&mut self, op: &Op, aircraft: bool) {
         match op {
             Op::Fit => self.reset_model_fit(),
             Op::Reset => {
@@ -120,23 +102,13 @@ impl view3d::View3d {
                 self.reset_model_fit();
             }
             Op::Preset { preset } => {
-                self.camera.preset(match preset {
-                    Preset::Game => NativePreset::Game,
-                    Preset::Isometric => NativePreset::Isometric,
-                    Preset::Front => NativePreset::Front,
-                    Preset::Back => NativePreset::Back,
-                    Preset::Left => NativePreset::Left,
-                    Preset::Right => NativePreset::Right,
-                    Preset::Top => NativePreset::Top,
-                });
+                self.camera.preset(*preset);
                 if matches!(preset, Preset::Game) && aircraft {
                     self.aircraft_game_camera();
                 }
                 self.reset_model_fit();
             }
-            Op::Projection { projection: p } => {
-                self.camera.set_projection(projection(*p));
-            }
+            Op::Projection { projection } => self.camera.set_projection(*projection),
             Op::Orbit { delta_radians } => {
                 self.camera.orbit(*delta_radians);
                 if *delta_radians != [0.; 2] {
@@ -159,7 +131,6 @@ impl view3d::View3d {
                 }
             }
         }
-        Ok(())
     }
 }
 impl Browser {

@@ -1,34 +1,12 @@
 //! Local control types used by the native 3D preview widgets.
 //! These are application state, not remote resource browsing contracts.
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Projection {
-    Perspective,
-    Orthographic,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Style {
-    Studio,
-    Unlit,
-    Normals,
-    Game,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Preset {
-    Game,
-    Isometric,
-    Front,
-    Back,
-    Left,
-    Right,
-    Top,
-}
+use ra2_map_render::asset_preview3d::Style3d;
+use ra2_map_scene::preview_camera::{Preset, Projection};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
-    pub style: Style,
+    pub style: Style3d,
     pub grid: bool,
     pub axes: bool,
     pub background_rgba: [f32; 4],

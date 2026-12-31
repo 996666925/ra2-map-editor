@@ -458,17 +458,28 @@ fn collapsing_settings_expands_canvas_without_changing_frame_or_camera() {
     let mut h = layout_harness([1024., 768.], 1.25, 192);
     h.run();
     let before = assert_viewport(&h, 500.);
-    let frame = h.state().browser.view3d.as_ref().unwrap().frame;
+    let view = h.state_mut().browser.view3d.as_mut().unwrap();
+    view.inspection_camera_command(
+        &scene_controls::CameraOperation::Orbit {
+            delta_radians: [0.3, -0.2],
+        },
+        false,
+    );
+    let camera = view.camera.clone();
+    let frame = view.frame;
     h.get_by_label(tr!(common.preview_settings)).click();
     h.run();
     let after = assert_viewport(&h, 500.);
     assert!(after.width() > before.width() + 200.);
     assert_eq!(before.y_range(), after.y_range());
-    assert_eq!(h.state().browser.view3d.as_ref().unwrap().frame, frame);
+    let view = h.state().browser.view3d.as_ref().unwrap();
+    assert_eq!(view.frame, frame);
+    assert_eq!(view.camera, camera);
     assert!(h.query_by_label(tr!(model.model_dependencies)).is_none());
     h.get_by_label(tr!(common.preview_settings)).click();
     h.run();
     assert_eq!(assert_viewport(&h, 500.), before);
+    assert_eq!(h.state().browser.view3d.as_ref().unwrap().camera, camera);
 }
 
 #[test]

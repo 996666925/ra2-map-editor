@@ -334,12 +334,13 @@ impl Browser {
             })
     }
 
-    pub(super) fn aircraft_inspector(&mut self, ui: &mut egui::Ui) {
-        use ra2_map_render::asset_preview3d::Style3d;
+    /// Return whether the user requested ART mode with the aircraft camera.
+    pub(super) fn aircraft_inspector(&mut self, ui: &mut egui::Ui) -> bool {
         use vera20k_core::rules::locomotor_type::LocomotorKind;
         let Some((locomotor, no_shadow)) = self.aircraft_inspector_context() else {
-            return;
+            return false;
         };
+        let mut apply_pose = false;
         let available =
             self.view3d.as_ref().is_some_and(|v| v.game.is_some()) && !self.game_model_pending();
         let active = view3d::aircraft_game_active(self.view3d.as_ref());
@@ -350,19 +351,12 @@ impl Browser {
                 ui.small(tr!(object_preview.these_static_inspection_inputs_they_do));
                 if !active {
                     ui.small(tr!(object_preview.current_view_does_not_apply_aircraft));
-                    if ui
+                    apply_pose = ui
                         .add_enabled(
                             available,
                             egui::Button::new(tr!(object_preview.apply_aircraft_pose)),
                         )
-                        .clicked()
-                    {
-                        self.set_game_model_mode(true);
-                        if let Some(view) = &mut self.view3d {
-                            view.style = Style3d::Game;
-                            view.aircraft_game_camera();
-                        }
-                    }
+                        .clicked();
                 }
                 self.aircraft_placement_inspector(ui);
                 let map_placement = self
@@ -458,6 +452,7 @@ impl Browser {
                     }
                 }
             });
+        apply_pose
     }
 
     pub(super) fn select_aircraft(&mut self, id: &str) {
