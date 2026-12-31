@@ -479,6 +479,23 @@ impl Snapshot {
         if self.changes.is_empty() {
             return Ok(self.base.raw.bytes.to_vec());
         }
+        // Other tools (e.g. terrain raise and region paste) can invalidate a deck
+        // without using the bridge tool. Catch conflicts before a save or playtest.
+        if self
+            .base
+            .raw
+            .entries(crate::bridge_layers::SPANS)
+            .next()
+            .is_some()
+            || self
+                .changes
+                .keys()
+                .any(|k| matches!(k, Target::IniNew(s, _) if s == crate::bridge_layers::SPANS))
+        {
+            let mut doc = MapDocument::new(self.base.clone());
+            doc.changes.clone_from(&self.changes);
+            crate::bridge_layers::Layers::read(&doc)?.validate(&doc)?;
+        }
         let base = &self.base;
         let mut records = BTreeMap::new();
         let mut packs = BTreeMap::new();
@@ -1169,6 +1186,7 @@ impl MapDocument {
                 Some(Value::Record(record)) => Some(record),
                 _ => None,
             };
+            crate::bridge_layers::record_change(self, &old, new)?;
             crate::startup_garrison::record_change(self, &old, new)?;
         }
         if let Target::Record(id) = &target {

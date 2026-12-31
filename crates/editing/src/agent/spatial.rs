@@ -917,6 +917,7 @@ pub(super) fn terrain_with_path(
                 end,
                 kind,
                 repair_huts,
+                multilevel,
                 ..
             } => {
                 let kind = match kind {
@@ -925,15 +926,22 @@ pub(super) fn terrain_with_path(
                     BridgeKind::LowConcrete => bridge_tools::BridgeKind::LowConcrete,
                     BridgeKind::LowWood => bridge_tools::BridgeKind::LowWood,
                 };
-                let plan = bridge_tools::plan(doc, scene, *start, *end, kind)?;
-                let huts = if *repair_huts {
-                    bridge_tools::repair_hut_records(doc, scene, *start, *end, kind)?
+                if *multilevel {
+                    let (preview, transaction) = bridge_tools::plan_layers(
+                        doc, scene, *start, *end, kind, *repair_huts, None,
+                    )?;
+                    transaction.apply(doc, &preview.plan)?;
                 } else {
-                    Vec::new()
-                };
-                apply(doc, plan)?;
-                for hut in huts {
-                    doc.insert_record(hut)?;
+                    let plan = bridge_tools::plan(doc, scene, *start, *end, kind)?;
+                    let huts = if *repair_huts {
+                        bridge_tools::repair_hut_records(doc, scene, *start, *end, kind)?
+                    } else {
+                        Vec::new()
+                    };
+                    apply(doc, plan)?;
+                    for hut in huts {
+                        doc.insert_record(hut)?;
+                    }
                 }
             }
             TerrainOperation::BridgeErase { cell } => {

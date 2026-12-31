@@ -220,6 +220,8 @@ pub struct VisualScene {
     pub lamps: Option<Arc<Lamps>>,
     pub(crate) profile: Option<ra2_map_document::lighting::Profile>,
     static_draws: usize,
+    /// Highest intact surface for the one-bit HIGH flag on authored units.
+    pub(crate) deck_levels: Arc<HashMap<Cell, i16>>,
     terrain_draws: Arc<HashMap<Cell, u32>>,
     terrain_end: u32,
     // Body and turret own separate pass ranges so other records can sort
@@ -322,6 +324,7 @@ impl VisualScene {
         let schemes = color_scheme::parse_color_schemes(&scene.catalog.rules);
         let mut tiles = std::mem::take(&mut out.terrain_cache);
         if let Some(old) = previous.filter(|_| !terrain_changed) {
+            out.deck_levels = old.deck_levels.clone();
             out.draws.extend_from_slice(&old.draws[..old.static_draws]);
             out.terrain_draws = old.terrain_draws.clone();
             out.terrain_end = old.terrain_end;
@@ -386,8 +389,34 @@ impl VisualScene {
         out.terrain_cache = tiles;
         let mut cache = std::mem::take(&mut out.surface_cache);
         if previous.is_none() || terrain_changed {
-            for cell in &scene.cells {
+            let native = scene.cells.iter().map(|cell| {
                 let (id, state) = doc.overlay([cell.rx, cell.ry]);
+                (cell, id, state, None)
+            });
+            let mut elevated = Vec::new();
+            use ra2_map_document::bridge_layers::{Condition, Layers};
+            if let Ok(layers) = Layers::read(&doc) {
+                let levels = Arc::make_mut(&mut out.deck_levels);
+                for (at, id, state, z) in layers.art() {
+                    let Some(&cell) = cell_map.get(&at) else {
+                        continue;
+                    };
+                    let span_level = i16::from(z);
+                    elevated.push((cell, id, state, Some(span_level)));
+                }
+                for (&id, span) in &layers.spans {
+                    for row in 0..=span.last() {
+                        if layers.condition(id, row) != Condition::Missing {
+                            for at in span.cells(row) {
+                                let level = levels.entry(at).or_default();
+                                *level = (*level).max(i16::from(span.level));
+                            }
+                        }
+                    }
+                }
+                elevated.sort_by_key(|(cell, _, _, level)| (*level, cell.ry, cell.rx));
+            }
+            for (cell, id, state, explicit) in native.chain(elevated) {
                 let Some(name) = scene
                     .catalog
                     .overlays
@@ -420,10 +449,13 @@ impl VisualScene {
                     0.
                 };
                 let (level, deck_shift) = if bridge {
-                    let base = resolved
-                        .cell(cell.rx, cell.ry)
-                        .map_or(cell.z, |cell| cell.high_bridge_art_base_level());
-                    let level = crate::bridge_tools::deck_level(base);
+                    let level = explicit.unwrap_or_else(|| {
+                        let base = resolved
+                            .cell(cell.rx, cell.ry)
+                            .map_or(cell.z, |cell| cell.high_bridge_art_base_level());
+                        crate::bridge_tools::deck_level(base)
+                    });
+                    let base = (level - crate::bridge_tools::deck_level(0)) as u8;
                     let delta = i16::from(cell.z as i8) - i16::from(base as i8);
                     (
                         level,
@@ -546,7 +578,9 @@ impl VisualScene {
                         let slope = resolved.cell(at[0], at[1]).map_or(0, |c| c.slope_type);
                         let ground_z = crate::terrain_tools::ground_world_z(at, cell.z, slope);
                         let deck = if high {
-                            resolved.corrected_high_bridge_deck_level((at[0], at[1]))
+                            out.deck_levels.get(&at).copied().or_else(|| {
+                                resolved.corrected_high_bridge_deck_level((at[0], at[1]))
+                            })
                         } else {
                             None
                         };

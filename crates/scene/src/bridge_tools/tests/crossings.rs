@@ -140,3 +140,192 @@ fn double_bridge_crossings_still_reject_blockers_and_modified_overlay_ids() {
     assert!(plan(&doc, &scene, [86, 55], [86, 79], BridgeKind::LowWood).is_err());
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
 }
+
+#[test]
+fn multilayer_crossing_preserves_ground_other_deck_and_hut_ownership() {
+    use ra2_map_document::bridge_layers::{Condition, Layers, Span};
+    let (mut doc, scene) = setup();
+    for (a, b) in [([60, 60], [79, 74]), ([94, 60], [108, 74])] {
+        cliff_tools::plan(&doc, &scene, cliff_tools::rectangle(a, b), 4)
+            .unwrap()
+            .apply(&mut doc)
+            .unwrap();
+    }
+    let upper = Span {
+        wood: true,
+        start: [86, 55],
+        end: [86, 79],
+        level: 12,
+    };
+    let upper_id = Layers::add(&mut doc, upper).unwrap();
+    Layers::read(&doc)
+        .unwrap()
+        .bind(&mut doc, [89, 54], upper_id, false)
+        .unwrap();
+    doc.set(Target::Overlay([86, 67]), Some(Value::Overlay(27, 3)))
+        .unwrap();
+    doc.commit("upper");
+    let before = doc.snapshot().bytes().unwrap();
+    let (preview, transaction) = plan_layers(
+        &doc,
+        &scene,
+        [94, 67],
+        [80, 67],
+        BridgeKind::HighConcrete,
+        true,
+        None,
+    )
+    .unwrap();
+    assert_eq!(transaction.huts.len(), 2);
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    transaction.apply(&mut doc, &preview.plan).unwrap();
+    doc.commit("lower bridge");
+    assert_eq!(doc.overlay([86, 67]), (27, 3));
+    let data = Layers::read(&doc).unwrap();
+    assert_eq!(data.spans.len(), 2);
+    let (&id, &span) = data.spans.iter().find(|(_, s)| s.level == 8).unwrap();
+    assert_eq!(data.huts.len(), 3);
+    assert_eq!(data.huts[&[89, 54]].id, upper_id);
+    for (idx, hut) in transaction.huts.iter().enumerate() {
+        let binding = &data.huts[&hut.cell().unwrap()];
+        assert_eq!((binding.id, binding.far), (id, idx == 1));
+    }
+    assert!(erase_head(&doc, &scene, span.bank(false)).is_err());
+    let after = doc.snapshot().bytes().unwrap();
+    doc.undo();
+    assert_eq!(doc.snapshot().bytes().unwrap(), before);
+    doc.redo();
+    assert_eq!(doc.snapshot().bytes().unwrap(), after);
+    let row = 86 - span.start[0];
+    data.set_condition(&mut doc, id, row, Condition::Missing)
+        .unwrap();
+    data.set_condition(&mut doc, upper_id, 12, Condition::Damaged)
+        .unwrap();
+    doc.commit("gap");
+    let (source, _) = ra2_map_document::source::SourceMap::parse(
+        "layers.map".into(),
+        "test".into(),
+        doc.snapshot().bytes().unwrap(),
+    )
+    .unwrap();
+    let mut reopened = MapDocument::new(source.edit_base.unwrap());
+    let data = Layers::read(&reopened).unwrap();
+    data.validate(&reopened).unwrap();
+    assert_eq!(data.spans[&id], span);
+    assert_eq!(data.condition(id, row), Condition::Missing);
+    assert_eq!(
+        data.art()
+            .filter(|(p, ..)| *p == [86, 67])
+            .collect::<Vec<_>>(),
+        [([86, 67], 238, 15, 12)]
+    );
+    let hut = reopened
+        .record_iter()
+        .find(|(_, r)| r.type_id() == "CABHUT")
+        .unwrap()
+        .0;
+    let mut moved = reopened.record(hut).unwrap().clone();
+    let old = moved.cell().unwrap();
+    let new = [old[0], old[1] + 1];
+    let mut fields = moved.fields();
+    fields[4] = new[1].to_string();
+    moved.value = fields.join(",").into_bytes();
+    reopened
+        .set(Target::Record(hut), Some(Value::Record(moved)))
+        .unwrap();
+    let bindings = Layers::read(&reopened).unwrap().huts;
+    assert!(!bindings.contains_key(&old));
+    assert_eq!(bindings[&new].id, id);
+    reopened.set(Target::Record(hut), None).unwrap();
+    assert!(!Layers::read(&reopened).unwrap().huts.contains_key(&new));
+    data.remove(&mut reopened, id).unwrap();
+    let other = Layers::read(&reopened).unwrap();
+    assert_eq!(other.spans.len(), 1);
+    assert_eq!(other.huts.len(), 1);
+    assert_eq!(other.condition(upper_id, 12), Condition::Damaged);
+    assert_eq!(reopened.overlay([86, 67]), (27, 3));
+}
+
+#[test]
+fn multilayer_reserves_broken_lanes_and_rejects_native_or_low_clearance() {
+    use ra2_map_document::bridge_layers::{Condition, Layers, Span};
+    let (mut doc, _scene) = setup();
+    let low = Span {
+        wood: false,
+        start: [72, 67],
+        end: [96, 67],
+        level: 8,
+    };
+    let id = Layers::add(&mut doc, low).unwrap();
+    Layers::read(&doc)
+        .unwrap()
+        .set_condition(&mut doc, id, 14, Condition::Missing)
+        .unwrap();
+    let upper = Span {
+        wood: true,
+        start: [86, 55],
+        end: [86, 79],
+        level: 11,
+    };
+    let mut invalid = doc.fork();
+    Layers::add(&mut invalid, upper).unwrap();
+    assert!(Layers::read(&invalid).unwrap().validate(&invalid).is_err());
+    assert!(invalid.snapshot().bytes().is_err());
+    Layers::add(&mut doc, Span { level: 12, ..upper }).unwrap();
+    let layers = Layers::read(&doc).unwrap();
+    layers.validate(&doc).unwrap();
+    for (at, overlay) in [([86, 67], 24), ([86, 67], 74), ([75, 70], 24)] {
+        let mut scratch = doc.fork();
+        scratch
+            .set(Target::Overlay(at), Some(Value::Overlay(overlay, 0)))
+            .unwrap();
+        assert!(layers.validate(&scratch).is_err());
+        assert!(scratch.snapshot().bytes().is_err());
+    }
+}
+
+#[test]
+fn multilayer_huts_do_not_take_over_existing_retail_huts() {
+    let (mut doc, scene) = setup();
+    for (a, b) in [([60, 60], [79, 74]), ([94, 60], [108, 74])] {
+        cliff_tools::plan(&doc, &scene, cliff_tools::rectangle(a, b), 4)
+            .unwrap()
+            .apply(&mut doc)
+            .unwrap();
+    }
+    let (a, b, kind) = ([80, 67], [94, 67], BridgeKind::HighConcrete);
+    let retail = repair_hut_records(&doc, &scene, a, b, kind).unwrap();
+    doc.insert_records(retail.clone()).unwrap();
+    doc.commit("existing repair huts");
+    assert!(
+        repair_hut_records(&doc, &scene, a, b, kind)
+            .unwrap()
+            .is_empty()
+    );
+    let (preview, transaction) = plan_layers(&doc, &scene, a, b, kind, true, None).unwrap();
+    transaction.apply(&mut doc, &preview.plan).unwrap();
+    let layers = Layers::read(&doc).unwrap();
+    assert_eq!(layers.huts.len(), 2);
+    for record in &retail {
+        assert!(!layers.huts.contains_key(&record.cell().unwrap()));
+    }
+    // Conversely, rebuilding a native bridge must not count the hut bound
+    // to a different VERA span as its own repair building.
+    doc.commit("two new huts");
+    doc.undo();
+    let upper = ra2_map_document::bridge_layers::Span {
+        wood: true,
+        start: [72, 53],
+        end: [72, 60],
+        level: 12,
+    };
+    let id = Layers::add(&mut doc, upper).unwrap();
+    Layers::read(&doc)
+        .unwrap()
+        .bind(&mut doc, retail[0].cell().unwrap(), id, true)
+        .unwrap();
+    assert_eq!(
+        repair_hut_records(&doc, &scene, a, b, kind).unwrap().len(),
+        1
+    );
+}

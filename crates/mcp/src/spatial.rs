@@ -492,6 +492,9 @@ pub enum TerrainOperation {
         kind: BridgeKind,
         #[serde(default)]
         repair_huts: bool,
+        /// Store this high bridge and its huts as VERA span rows. Enable for both decks of a crossing.
+        #[serde(default)]
+        multilevel: bool,
         #[serde(default)]
         symmetry: Option<crate::contracts::SymmetryConfiguration>,
     },

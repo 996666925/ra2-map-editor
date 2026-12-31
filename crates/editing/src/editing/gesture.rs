@@ -956,6 +956,27 @@ impl Editor {
         if self.tool != Tool::Terrain {
             return;
         }
+        if self.terrain_mode == TerrainMode::Bridge
+            && self.bridge_layers
+            && self.bridge_kind.high()
+            && !self.gesture_active()
+            && let Some(doc) = self.session.document.as_ref()
+            && let Some((span, row)) = self.ui_state.layer_selection.row(doc)
+        {
+            let world = camera.world_rect(rect);
+            for at in span.cells(row) {
+                let level = if self.flat_view { 0 } else { span.level };
+                let (x, y) = vera20k_core::map::terrain::iso_to_screen(at[0], at[1], level);
+                let center = rect.min + (egui::pos2(x + 30., y + 15.) - world.min) * camera.zoom;
+                let points = [[0., -15.], [30., 0.], [0., 15.], [-30., 0.]]
+                    .map(|[dx, dy]| center + egui::vec2(dx, dy) * camera.zoom);
+                painter.add(egui::Shape::convex_polygon(
+                    points.to_vec(),
+                    Color32::from_rgba_unmultiplied(25, 200, 240, 45),
+                    egui::Stroke::new(1.5, Color32::from_rgb(53, 223, 255)),
+                ));
+            }
+        }
         if self.gesture.flatten.active() {
             self.flatten_preview(painter, scene, labels, camera);
             return;

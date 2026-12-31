@@ -144,6 +144,7 @@ pub struct Editor {
     road_style: ra2_map_scene::road_tools::RoadStyle,
     pub bridge_kind: ra2_map_scene::bridge_tools::BridgeKind,
     bridge_repair_huts: bool,
+    bridge_layers: bool,
     pub auto_walls: bool,
     pub overlay_frame: u8,
     pub overlay_id: u16,
@@ -322,6 +323,7 @@ impl Editor {
             road_style: Default::default(),
             bridge_kind: Default::default(),
             bridge_repair_huts: false,
+            bridge_layers: false,
             auto_walls: true,
             overlay_frame: 11,
             overlay_id: 0,
@@ -1777,6 +1779,7 @@ impl Editor {
         }
     }
 }
+mod bridge_layers;
 mod cliff_edit;
 mod editing_ui;
 mod fill_edit;

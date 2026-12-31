@@ -136,6 +136,7 @@ impl Path {
             high_left: self.configuration.high_side == TerrainSide::Left,
             bridge: ra2_map_scene::bridge_tools::BridgeKind::HighConcrete,
             bridge_repair_huts: false,
+            bridge_layers: false,
             road: match self.configuration.road_style {
                 AgentRoadStyle::Paved => RoadStyle::Paved,
                 AgentRoadStyle::Dirt => RoadStyle::Dirt,

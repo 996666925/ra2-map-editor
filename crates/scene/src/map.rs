@@ -813,6 +813,18 @@ fn load_scene_bytes_controlled_with_sprite_mode(
         message: tr!(map.static_editor_preview_shp_vxl_picture).into(),
         cell: None,
     }];
+    if let Ok(base) = &source.edit_base {
+        let doc = ra2_map_document::document::MapDocument::new(base.clone());
+        if let Err(error) = ra2_map_document::bridge_layers::Layers::read(&doc)
+            .and_then(|layers| layers.validate(&doc))
+        {
+            diagnostics.push(Diagnostic {
+                code: "VERA_BRIDGE_SPANS",
+                message: format!("{error:#}"),
+                cell: None,
+            });
+        }
+    }
     let playfield = PlayfieldBounds::from_map_header(&map.header);
     if let Err(error) = install.activate_scenario_theater(&map) {
         diagnostics.push(Diagnostic {
@@ -1051,8 +1063,17 @@ pub(crate) fn sprite_plan(
         }
     };
     if let Ok(base) = &source.edit_base {
-        for record in MapDocument::new(base.clone()).records().values() {
+        let doc = MapDocument::new(base.clone());
+        for record in doc.records().values() {
             add_record(record);
+        }
+        if let Ok(layers) = ra2_map_document::bridge_layers::Layers::read(&doc) {
+            for (at, id, state, _) in layers.art() {
+                if let Some(name) = catalog.overlays.get(usize::from(id)) {
+                    plan.overlay_frames
+                        .insert((name.clone(), overlay_sprite_frame(true, state, at)));
+                }
+            }
         }
     }
     for (_, record) in included {

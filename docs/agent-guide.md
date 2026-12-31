@@ -160,6 +160,16 @@ MCP 有 15 个工具，上下文、请求 ID 和异步轮询由桥接程序管�
 3. 直接调用 `edit_*` 工具，内联传入 `scope`（支持 `'whole_map'`、`'selection'` 或 `{rectangle: [[x1,y1],[x2,y2]]}`），默认立即应用（`mode='apply'`）；需要分步预览时传 `mode='preview'` 并用 `manage_document(op='apply_preview', preview_id=...)` 提交。
 4. 地图修改可用 Ctrl+Z 或 `manage_document(op='undo')` 撤销。
 
+### 架设 VERA 多层高桥
+
+在 edit_terrain 的 bridge 操作中显式传入以下字段。起止点选择同高的两岸，桥面高度由桥头决定。
+
+```json
+{"op":"bridge","start":[20,32],"end":[44,32],"kind":"concrete","multilevel":true,"repair_huts":true}
+```
+
+第二座桥也要传入 `"multilevel":true`，可使用 `"kind":"wood"`。交叉处两桥至少相隔 4 层。启用 `repair_huts` 会在两端安排小屋并分别绑定到新桥。省略 `multilevel` 沿用原版桥梁格式，低桥不支持多层。
+
 ### 查询地形素材
 
 先调用 `query_map` 查询素材：

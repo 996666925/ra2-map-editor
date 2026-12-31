@@ -499,3 +499,172 @@ fn eraser_removes_whole_bridgeheads_and_undoes_the_complete_drag() {
         }
     }
 }
+
+#[test]
+fn multilayer_bridge_gesture_commits_preview_and_both_huts_as_one_edit() {
+    use ra2_map_document::bridge_layers::Layers;
+    use ra2_map_scene::cliff_tools;
+    let fixture = ra2_map_assets::test_support::Fixture::with_joining();
+    let scene = scene_from_fixture(&fixture, 4);
+    let (mut e, _, root) = editor();
+    e.attach(&scene);
+    let doc = e.session.document.as_mut().unwrap();
+    for (a, b) in [([28, 28], [39, 42]), ([52, 28], [65, 42])] {
+        cliff_tools::plan(doc, &scene, cliff_tools::rectangle(a, b), 4)
+            .unwrap()
+            .apply(doc)
+            .unwrap();
+    }
+    doc.commit("banks");
+    let before = doc.snapshot().bytes().unwrap();
+    e.activate_terrain_mode(TerrainMode::Bridge);
+    e.bridge_kind = bridge_tools::BridgeKind::HighWood;
+    e.bridge_repair_huts = true;
+    e.bridge_layers = true;
+    let (a, b) = ([37, 35], [56, 35]);
+    e.pointer(&scene, Some(a), true, true, false, None);
+    e.pointer(&scene, Some(b), false, true, false, None);
+    let preview = e.plateau_preview_plan(&scene, b).unwrap();
+    assert!(!preview.overlays.is_empty());
+    e.bridge_layers = false;
+    e.pointer(&scene, Some(b), false, false, true, None);
+    let doc = e.session.document.as_ref().unwrap();
+    let layers = Layers::read(doc).unwrap();
+    assert_eq!(layers.huts.len(), 2, "{}", e.status);
+    assert_eq!(layers.art().count(), preview.overlays.len());
+    assert!(
+        preview
+            .overlays
+            .keys()
+            .all(|&at| doc.overlay(at).0 == NO_OVERLAY_ID)
+    );
+    e.history(false, &scene);
+    assert_eq!(
+        e.session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn multilayer_bridge_panel_edits_only_selected_span_and_keeps_the_hut() {
+    use egui_kittest::kittest::Queryable as _;
+    use ra2_map_document::bridge_layers::{Condition, Layers, Span};
+    let fixture = ra2_map_assets::test_support::Fixture::with_joining();
+    let scene = scene_from_fixture(&fixture, 4);
+    let (mut e, _, root) = editor();
+    e.attach(&scene);
+    e.activate_terrain_mode(TerrainMode::Bridge);
+    e.bridge_kind = bridge_tools::BridgeKind::HighConcrete;
+    let doc = e.session.document.as_mut().unwrap();
+    let low = Layers::add(
+        doc,
+        Span {
+            wood: false,
+            start: [32, 35],
+            end: [45, 35],
+            level: 8,
+        },
+    )
+    .unwrap();
+    let high = Layers::add(
+        doc,
+        Span {
+            wood: true,
+            start: [32, 35],
+            end: [32, 46],
+            level: 12,
+        },
+    )
+    .unwrap();
+    let hut = doc
+        .insert_record(Record {
+            section: "Structures".into(),
+            key: String::new(),
+            value: b"Neutral,CABHUT,256,31,32,0,None,0,0,1,0,None,None,None,0,0,0".to_vec(),
+            coordinate_radix: 1000,
+            derelict: false,
+        })
+        .unwrap();
+    Layers::read(doc)
+        .unwrap()
+        .bind(doc, [31, 32], low, false)
+        .unwrap();
+    doc.commit("crossing");
+    let mut harness = egui_kittest::Harness::<Editor>::builder()
+        .with_context_setup(|ctx| {
+            ctx.add_font_provider(Arc::new(
+                egui_system_font_provider::SystemFontProvider::new(),
+            ));
+        })
+        .with_accessibility_check(false)
+        .with_size([320., 620.])
+        .build_ui_state(|ui, e| e.bridge_layer_options(ui, &scene), e);
+    harness.run();
+    assert!(harness.query_by_label("删除桥身").is_none());
+    harness.get_by_label("多层高桥（VERA）").click();
+    harness.run();
+    for (label, state) in [
+        ("受损", Condition::Damaged),
+        ("完好", Condition::Intact),
+        ("断开", Condition::Missing),
+    ] {
+        harness.get_by_label(label).click();
+        harness.run();
+        let doc = harness.state().session.document.as_ref().unwrap();
+        let data = Layers::read(doc).unwrap();
+        assert_eq!(data.condition(low, 0), state);
+        assert_eq!(data.condition(high, 0), Condition::Intact);
+        assert_eq!(data.huts.len(), 1);
+        assert_eq!(
+            harness.state().ui_state.layer_selection.row(doc),
+            Some((data.spans[&low], 0))
+        );
+    }
+    harness.get_by_label("解除绑定").click();
+    harness.run();
+    assert!(
+        Layers::read(harness.state().session.document.as_ref().unwrap())
+            .unwrap()
+            .huts
+            .is_empty()
+    );
+    harness.state_mut().history(false, &scene);
+    harness.run();
+    let before = harness
+        .state()
+        .session
+        .document
+        .as_ref()
+        .unwrap()
+        .snapshot()
+        .bytes()
+        .unwrap();
+    harness.get_by_label("删除桥身").click();
+    harness.run();
+    let doc = harness.state().session.document.as_ref().unwrap();
+    let data = Layers::read(doc).unwrap();
+    assert!(data.huts.is_empty() && doc.record(hut).is_some());
+    assert_eq!(data.spans.keys().copied().collect::<Vec<_>>(), vec![high]);
+    harness.state_mut().history(false, &scene);
+    assert_eq!(
+        harness
+            .state()
+            .session
+            .document
+            .as_ref()
+            .unwrap()
+            .snapshot()
+            .bytes()
+            .unwrap(),
+        before
+    );
+    drop(harness);
+    std::fs::remove_dir_all(root).unwrap();
+}
