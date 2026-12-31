@@ -458,9 +458,7 @@ impl Presentation {
             MapViewOperation::Mode { mode } => {
                 if *mode == MapViewMode::Flat {
                     ensure!(
-                        !view.workbench.management.open
-                            && !view.workbench.mission.open
-                            && !view.workbench.mission.picking(),
+                        view.workbench.allows_flat_view(),
                         "Finish the map-management or mission workspace before switching to flat mode"
                     );
                     if !self.tool.available_in_flat() {

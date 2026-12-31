@@ -238,6 +238,68 @@ fn framework_and_flat_modes_are_mutually_exclusive_and_keep_other_tools() {
 }
 
 #[test]
+fn flat_mode_follows_tool_shortcuts_but_sketch_preserves_the_underlying_tool() {
+    use crate::editing::Tool;
+
+    let (mut view, _, root) = flat_authoring_view();
+    let ctx = egui::Context::default();
+    let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
+    flat_frame(&mut view, &ctx, None, None, None);
+
+    for (key, tool) in [
+        (egui::Key::V, Tool::Select),
+        (egui::Key::I, Tool::Pick),
+        (egui::Key::T, Tool::Tunnel),
+        (egui::Key::B, Tool::Terrain),
+    ] {
+        flat_frame(&mut view, &ctx, None, None, Some(key));
+        assert_eq!(view.editor.tool, tool);
+        assert!(view.editor.flat_view);
+    }
+    flat_frame(&mut view, &ctx, None, None, Some(egui::Key::R));
+    assert_eq!(view.editor.tool, Tool::Region);
+    assert!(!view.editor.flat_view);
+
+    view.editor.sketch.active = true;
+    // Check both entry and the next frame, when the flat projection is already active.
+    for _ in 0..2 {
+        flat_frame(&mut view, &ctx, None, None, None);
+        assert!(view.editor.sketch.active && view.editor.flat_view);
+        assert_eq!(view.editor.tool, Tool::Region);
+    }
+
+    flat_frame(&mut view, &ctx, None, None, Some(egui::Key::F2));
+    assert!(!view.editor.sketch.active && view.editor.flat_view);
+    assert_eq!(view.editor.tool, Tool::Terrain);
+    assert_eq!(
+        view.editor.document().unwrap().snapshot().bytes().unwrap(),
+        before
+    );
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn mission_workspace_leaves_flat_mode_and_blocks_its_shortcut_until_closed() {
+    let (mut view, _, root) = flat_authoring_view();
+    let ctx = egui::Context::default();
+    flat_frame(&mut view, &ctx, None, None, None);
+    assert!(view.editor.flat_view);
+
+    view.workbench.mission.open = true;
+    flat_frame(&mut view, &ctx, None, None, None);
+    assert!(!view.editor.flat_view);
+    flat_frame(&mut view, &ctx, None, None, Some(egui::Key::F2));
+    assert!(!view.editor.flat_view);
+    view.workbench.mission.open = false;
+    flat_frame(&mut view, &ctx, None, None, Some(egui::Key::F2));
+    assert!(view.editor.flat_view);
+
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn framework_workspace_shows_matching_palette_in_compact_and_desktop_windows() {
     let (mut view, mut scene, root) = flat_authoring_view();
     if let Some(directory) = std::env::var_os("RA2_FRAMEWORK_GAME_DIR") {

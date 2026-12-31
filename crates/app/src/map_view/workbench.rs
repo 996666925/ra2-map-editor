@@ -47,6 +47,10 @@ pub(super) struct Workbench {
 }
 
 impl Workbench {
+    pub(super) fn allows_flat_view(&self) -> bool {
+        !self.management.open && !self.mission.open && !self.mission.picking()
+    }
+
     pub(super) fn reset_scene_panels(&mut self) {
         self.hierarchy = Default::default();
         self.inspector = Default::default();

@@ -1,160 +1,169 @@
-//! Terrain hit testing and the map pass underneath the editor's guides.
+//! The map canvas coordinates view controls, navigation and one drawing path per frame.
 use super::{
-    CutPreview, MapScene, Target, TerrainGpu, navigation::DragFrame, workbench::Workbench,
+    CutPreview, MapScene, MapView, Target, TerrainGpu, map_management, navigation::DragFrame,
+    presentation, workbench::Workbench,
 };
-use crate::{camera::MapCamera, document::Cell, editing::Editor};
+use crate::{
+    camera::MapCamera,
+    document::Cell,
+    editing::{Editor, MarkerLabels, Tool},
+};
 use eframe::{egui, egui_wgpu};
-use std::sync::Arc;
 
-#[derive(Default)]
-pub(super) struct Hit {
-    pub hover_pos: Option<egui::Pos2>,
-    pub hover: Option<usize>,
-    pub pointer_at: Option<Cell>,
+mod controls;
+mod input;
+mod overlays;
+mod terrain;
+mod viewport;
+
+use controls::Mode;
+use input::Hit;
+use terrain::TerrainPass;
+use viewport::Viewport;
+
+struct Canvas<'a> {
+    scene: &'a MapScene,
+    editor: &'a mut Editor,
+    workbench: &'a mut Workbench,
+    center: &'a mut egui::Pos2,
+    zoom: &'a mut f32,
+    fit: &'a mut bool,
+    editing: bool,
+    loading_stage: Option<&'static str>,
 }
 
-impl Workbench {
-    pub(super) fn canvas_hit(
+impl MapView {
+    pub(super) fn canvas_inner(
         &mut self,
-        editor: &Editor,
-        scene: &MapScene,
-        camera: &MapCamera,
-        response: &egui::Response,
-        editing: bool,
-    ) -> Hit {
-        let rect = response.rect;
-        let (primary_press, held_or_released) = response.ctx.input(|i| {
-            (
-                i.pointer.primary_pressed(),
-                i.pointer.primary_down() || i.pointer.primary_released(),
-            )
-        });
-        let continuing_drag =
-            editing && editor.tracks_projected_drag() && !primary_press && held_or_released;
-        let drag_pos = continuing_drag
-            .then(|| response.ctx.input(|i| i.pointer.interact_pos()))
-            .flatten()
-            .filter(|&pos| !editor.fill_brushing() || rect.contains(pos));
-        let mut pick = |p| {
-            let world = camera.world_point(rect, p);
-            if editor.flat_view {
-                self.flat_view.pick(world)
-            } else if let Some(at) = editor.flatten_hover(scene, world) {
-                self.flat_view.prepare(scene);
-                self.flat_view.cell_index(at)
-            } else {
-                scene.pick(world)
-            }
+        ui: &mut egui::Ui,
+        state: Option<&egui_wgpu::RenderState>,
+    ) {
+        let Some(scene) = &self.scene else {
+            return;
         };
-        let hover_pos = response.hover_pos();
-        let hover = hover_pos.and_then(&mut pick);
-        let drag_hit = if hover_pos.is_some() {
-            hover
-        } else {
-            drag_pos.and_then(pick)
+        if self.scene_preparing() {
+            self.loading_ui_frames += 1;
+        }
+        let editing = ui.is_enabled() && !self.editing_blocked();
+        let loading_stage = self.loading.then(|| self.stage_label());
+        let mut canvas = Canvas {
+            scene,
+            editor: &mut self.editor,
+            workbench: &mut self.workbench,
+            center: &mut self.center,
+            zoom: &mut self.zoom,
+            fit: &mut self.fit,
+            editing,
+            loading_stage,
         };
-        let cliff_polyline = editor.cliff_polyline_selected();
-        let projected_cliff_start = cliff_polyline && !editor.gesture_active();
-        // Keep the projection plane fixed for off-map cliff vertices so
-        // returning to the first point still closes a draft over uneven land.
-        if let Some(index) = drag_hit
-            && (!cliff_polyline || projected_cliff_start)
-            && (continuing_drag || primary_press && response.contains_pointer())
+        let Some(mode) = canvas.controls(ui, &self.name, &mut self.status) else {
+            return;
+        };
+        let viewport = canvas.navigate(ui, mode, self.selected);
+        if canvas.workbench.management.presenting_layers()
+            && canvas.draw_layers(ui, &viewport, state, &self.directory, &mut self.status)
         {
-            self.drag_level = scene.cells[index].z;
+            canvas.layer_outline(&viewport);
+            return;
         }
-        // Ongoing gestures and cliff polyline starts also accept points on
-        // empty canvas. Picking for selection still uses actual terrain.
-        let drag_at = drag_hit.map(|i| [scene.cells[i].rx, scene.cells[i].ry]);
-        let pointer_at = drag_at.or_else(|| {
-            let draft_pos = hover_pos
-                .filter(|_| editing && (projected_cliff_start || editor.tracks_projected_hover()));
-            let mut world = camera.world_point(rect, drag_pos.or(draft_pos)?);
-            if !editor.flat_view {
-                let level = if projected_cliff_start {
-                    let flat = editor.projected_drag_cell(world)?;
-                    editor.cliff_polyline_reference_level(scene, flat)
-                } else {
-                    self.drag_level
-                };
-                world.y += f32::from(level as i8) * vera20k_core::map::terrain::HEIGHT_STEP;
-                if projected_cliff_start && primary_press && response.contains_pointer() {
-                    self.drag_level = level;
-                }
-            }
-            editor.projected_drag_cell(world)
-        });
-        Hit {
-            hover_pos,
-            hover,
-            pointer_at,
+        if canvas.editor.sketch.active {
+            self.hover = canvas.sketch(&viewport);
+            return;
         }
+        let terrain =
+            canvas.draw_background(ui, &viewport, self.gpu.as_ref(), state, &mut self.target);
+        if canvas.workbench.management.presenting_layers() {
+            canvas.layer_outline(&viewport);
+            return;
+        }
+
+        let hit = canvas.map_input(&viewport, &mut self.selected);
+        self.hover = hit.hover;
+        canvas.edit(
+            &viewport,
+            hit,
+            self.selected,
+            terrain,
+            &mut self.cut_preview,
+        );
     }
 }
 
-pub(super) struct TerrainPass<'a> {
-    pub slot: egui::layers::ShapeIdx,
-    pub gpu: &'a Arc<TerrainGpu>,
-    pub state: &'a egui_wgpu::RenderState,
-    pub target: &'a Arc<Target>,
-    pub rect: egui::Rect,
-    pub world: egui::Rect,
-    pub drag: DragFrame,
-}
-
-impl TerrainPass<'_> {
-    /// A just-committed cut can still be waiting for scene publication.
-    /// Keep that patch visible even when the user immediately starts panning.
-    pub(super) fn paint(
-        &self,
-        painter: &egui::Painter,
-        scene: &MapScene,
-        editor: &mut Editor,
-        pointer_at: Option<Cell>,
+impl Canvas<'_> {
+    fn edit(
+        &mut self,
+        view: &Viewport,
+        hit: Hit,
+        selected: Option<usize>,
+        terrain: Option<TerrainPass<'_>>,
         cut_preview: &mut Option<CutPreview>,
-    ) -> bool {
-        let Self {
-            slot,
-            gpu,
-            state,
-            target,
-            rect,
-            world,
-            drag,
-        } = *self;
-        let patch = if let Some(plan) = editor.cut_terrain_preview(scene, pointer_at) {
-            if cut_preview.as_ref().is_none_or(|cached| {
-                cached.plan.as_ptr() != Arc::as_ptr(&plan)
-                    || cached.target.as_ptr() != Arc::as_ptr(target)
-            }) {
-                *cut_preview = scene
-                    .visual
-                    .terrain_preview(&scene.palette, &plan.edits)
-                    .and_then(|preview| {
-                        gpu.prepare_terrain_preview(&state.device, &state.queue, target, preview)
-                            .ok()
-                    })
-                    .map(|gpu| CutPreview {
-                        plan: Arc::downgrade(&plan),
-                        target: Arc::downgrade(target),
-                        gpu,
-                    });
-            }
-            cut_preview.as_ref().map(|cached| cached.gpu.clone())
-        } else {
-            if !editor.gesture_active() {
-                *cut_preview = None;
-            }
-            None
+    ) {
+        let mut labels = MarkerLabels::new(view.rect);
+        let scene = self.scene;
+        let mut draw_preview = |editor: &mut Editor, labels: &mut MarkerLabels| {
+            let replaced = terrain.as_ref().is_some_and(|pass| {
+                pass.paint(&view.painter, scene, editor, hit.pointer_at, cut_preview)
+            });
+            editor.draw_terrain_preview(
+                &view.painter,
+                scene,
+                labels,
+                &view.camera,
+                hit.pointer_at,
+                replaced,
+            );
         };
-        let replaced = patch.is_some();
-        let options = editor.view_options();
-        let callback = if drag == DragFrame::Panning && !replaced {
-            gpu.pan_callback(&state.device, rect, target.clone(), world, options)
-        } else {
-            gpu.preview_callback(rect, target.clone(), world, options, patch)
-        };
-        painter.set(slot, callback);
-        replaced
+        let after_pointer = preview_after_pointer(self.editor);
+        if !after_pointer {
+            draw_preview(self.editor, &mut labels);
+        }
+        let tunnels = self
+            .editor
+            .prepare_tunnels(&view.painter, scene, &mut labels, &view.camera);
+        if self.editor.flat_view {
+            self.flat_feedback(view);
+            if view.can_edit {
+                view.dispatch_pointer(self.editor, scene, &hit, None);
+            }
+            if after_pointer {
+                draw_preview(self.editor, &mut labels);
+            }
+            self.flat_labels(view, &hit, selected, &mut labels);
+            tunnels.paint(&view.painter, &mut labels);
+            return;
+        }
+
+        let markers = self.mission_overlays(view, &hit, &mut labels, tunnels);
+        if view.can_edit && !markers.consumed {
+            if view.pressed_here() {
+                self.editor
+                    .region_modifiers(view.response.ctx.input(|i| i.modifiers));
+            }
+            view.dispatch_pointer(self.editor, scene, &hit, markers.object);
+        }
+        if after_pointer {
+            draw_preview(self.editor, &mut labels);
+        }
+        if view.can_edit && !self.editor.gesture_active() {
+            if view.response.secondary_clicked() && markers.object.is_some() {
+                self.editor.select_from_canvas(markers.object);
+            }
+            view.response
+                .context_menu(|ui| self.editor.context_actions(ui, scene));
+        }
+        self.region_guides(view, &hit, selected, markers.selecting, &mut labels);
     }
+}
+
+// These guides need the current press or drag sample. Other previews precede tool input.
+fn preview_after_pointer(editor: &Editor) -> bool {
+    use ra2_map_scene::terrain_tools::TerrainMode;
+    editor.tool == Tool::Erase
+        || editor.rectangular_plateau_cut_selected()
+        || editor.fill_brushing()
+        || (editor.tool == Tool::Terrain
+            && matches!(
+                editor.terrain_mode,
+                TerrainMode::ShoreRepair | TerrainMode::CliffRepair
+            ))
 }
