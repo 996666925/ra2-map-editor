@@ -64,34 +64,64 @@ fn options(scene: &MapScene, remaps: &[MissionPackageRemap]) -> Result<Options> 
     }
     Ok(options)
 }
-fn preview_rows(preview: &mission::portable::Preview) -> Vec<Json> {
-    let mut rows = vec![
-        json!({"kind":"summary","root":preview.root,"allocation_count":preview.allocations.len(),"requirement_count":preview.requirements.len(),"unresolved_count":preview.unresolved.len(),"ready":preview.unresolved.is_empty()}),
-    ];
-    rows.extend(preview.allocations.iter().map(
-        |a| json!({"kind":"allocation","category":a.kind,"source":a.source,"target":a.target}),
-    ));
-    rows.extend(preview.requirements.iter().map(|r| json!({"kind":"requirement","source":reference(r),"resolved":!preview.unresolved.contains(r),"issue":preview.issues.iter().find(|i|i.requirement==*r).map(|i|&i.message)})));
-    rows
+fn allocation_row(allocation: &mission::portable::Allocation) -> Json {
+    json!({
+        "kind": "allocation", "category": allocation.kind,
+        "source": allocation.source, "target": allocation.target,
+    })
 }
-pub(super) fn export(document: &MapDocument, trigger: &str) -> Result<Vec<Json>> {
+
+pub(super) fn export(page: &mut query::Page, document: &MapDocument, trigger: &str) -> Result<()> {
     let package = Package::export(document, trigger)?;
     let bytes = package.to_bytes()?;
-    let encoded = STANDARD.encode(&bytes);
-    let chunks = encoded.len().div_ceil(32768);
-    Ok(encoded.as_bytes().chunks(32768).enumerate().map(|(index,data)|json!({"chunk":index,"chunks":chunks,"data_base64":std::str::from_utf8(data).unwrap(),"byte_length":bytes.len(),"root":package.root(),"name":package.name(),"package_version":package.version(),"format":"r2logic","encoding":"concatenate_base64_chunks"})).collect())
+    // Align on complete three-byte groups so only the final chunk can carry padding.
+    const CHUNK_BYTES: usize = 32_768 / 4 * 3;
+    let chunks = bytes.chunks(CHUNK_BYTES);
+    let count = chunks.len();
+    page.extend(chunks.enumerate(), |(index, data)| {
+        json!({
+            "chunk": index, "chunks": count, "data_base64": STANDARD.encode(data),
+            "byte_length": bytes.len(), "root": package.root(), "name": package.name(),
+            "package_version": package.version(), "format": "r2logic",
+            "encoding": "concatenate_base64_chunks",
+        })
+    });
+    Ok(())
 }
+
 pub(super) fn preview(
+    page: &mut query::Page,
     document: &MapDocument,
     scene: &MapScene,
     encoded: &str,
     remaps: &[MissionPackageRemap],
-) -> Result<Vec<Json>> {
+) -> Result<()> {
     let package = decode(encoded)?;
-    Ok(preview_rows(
-        &package.preview(document, &options(scene, remaps)?)?,
-    ))
+    let preview = package.preview(document, &options(scene, remaps)?)?;
+    page.push(|| {
+        json!({
+            "kind": "summary", "root": preview.root,
+            "allocation_count": preview.allocations.len(),
+            "requirement_count": preview.requirements.len(),
+            "unresolved_count": preview.unresolved.len(),
+            "ready": preview.unresolved.is_empty(),
+        })
+    });
+    page.extend(&preview.allocations, allocation_row);
+    page.extend(&preview.requirements, |requirement| {
+        let issue = preview
+            .issues
+            .iter()
+            .find(|i| i.requirement == *requirement);
+        json!({
+            "kind": "requirement", "source": reference(requirement),
+            "resolved": !preview.unresolved.contains(requirement),
+            "issue": issue.map(|i| &i.message),
+        })
+    });
+    Ok(())
 }
+
 pub(super) fn import(
     document: &mut MapDocument,
     scene: &MapScene,
@@ -102,10 +132,14 @@ pub(super) fn import(
     let options = options(scene, remaps)?;
     let preview = package.preview(document, &options)?;
     let id = package.import(document, &options)?;
-    Ok(
-        json!({"id":id,"allocations":preview_rows(&preview).into_iter().filter(|r|r["kind"]=="allocation").collect::<Vec<_>>(),"external_mappings":remaps.len(),"spatial_bindings_imported":false}),
-    )
+    Ok(json!({
+        "id": id,
+        "allocations": preview.allocations.iter().map(allocation_row).collect::<Vec<_>>(),
+        "external_mappings": remaps.len(),
+        "spatial_bindings_imported": false,
+    }))
 }
+
 pub(super) fn inline(
     document: &mut MapDocument,
     scene: &MapScene,

@@ -69,6 +69,20 @@ fn physical_ini_duplicates_preserve_bytes_candidate_identity_retry_history_and_r
         let c = context(&mut agent, &mut editor, &scene);
         let rows = entries(&mut agent, &mut editor, &scene, &c, "Custom", None);
         assert_eq!(rows.len(), 5);
+        for offset in [0, 1, 4] {
+            let page = invoke(
+                &mut agent,
+                &mut editor,
+                &scene,
+                "editor_query",
+                json!({
+                    "context_id": c["context_ref"], "offset": offset, "limit": 1,
+                    "query": {"kind": "ini_entries", "section": "Custom"},
+                }),
+            );
+            assert_eq!(page["items"], json!([rows[offset]]));
+            assert_eq!(page["total"], rows.len());
+        }
         let xs: Vec<_> = rows.iter().filter(|row| row["key"] == "X").collect();
         assert_eq!(xs.len(), 3);
         assert_eq!(

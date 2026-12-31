@@ -4,6 +4,7 @@ use ra2_map_document::mission;
 mod diagnostics;
 mod inspect;
 mod physical_ini;
+mod query_pages;
 mod retention;
 mod terrain_discovery;
 
@@ -954,6 +955,21 @@ fn included_objects_are_queryable_but_never_alias_writable_root_records() {
             .iter()
             .all(|f| f["writable"] == false && f["source"] == "resolved_include")
     );
+    let page = invoke(
+        &mut agent,
+        &mut editor,
+        &scene,
+        "editor_query",
+        json!({
+            "context_id": c["context_ref"], "offset": 3, "limit": 2,
+            "query": {"kind": "object_properties", "object_id": id},
+        }),
+    );
+    assert_eq!(
+        page["items"],
+        json!([fields["items"][3], fields["items"][4]])
+    );
+    assert_eq!(page["total"], fields["total"]);
     let before = doc(&editor).unwrap().snapshot().bytes().unwrap();
     let bad=agent.handle(&Call {client:"test".into(),tool:"objects_edit".into(),arguments:json!({"context_id":c["context_ref"],"request_id":"modify-include","mode":"apply","operations":[{"op":"move","object_id":id,"at":[21,20]}]})},&mut editor,&scene);
     assert!(bad.get("error").is_some(), "{bad}");

@@ -21,6 +21,7 @@ const DEFAULT_EDIT_NAME: HistoryName = HistoryName::Localized {
 mod diagnostics;
 mod domains;
 mod mission_reuse;
+mod query;
 mod spatial;
 mod terrain_discovery;
 
@@ -685,13 +686,17 @@ impl Agent {
             .as_ref()
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         let document = MapDocument::new(base.clone());
-        let items = domains::query(&document, scene, &request.query)?;
-        let total = items.len();
-        let offset = request.offset as usize;
-        let limit = usize::from(request.limit);
-        Ok(
-            json!({"items":items.into_iter().skip(offset).take(limit).collect::<Vec<_>>(),"total":total,"next_offset":(offset.saturating_add(limit)<total).then_some(offset.saturating_add(limit)),"candidate":request.candidate,"snapshot_id":request.candidate.as_ref().map(|p|format!("{}:{}",p.plan_id,p.generation)),"resource_revision":scene.revision.id(),"source":"exact_prepared_document","document_id":null,"document_revision":null}),
-        )
+        let mut result = query::run(&document, scene, request)?;
+        result["snapshot_id"] = json!(
+            request
+                .candidate
+                .as_ref()
+                .map(|p| format!("{}:{}", p.plan_id, p.generation))
+        );
+        result["source"] = json!("exact_prepared_document");
+        result["document_id"] = Json::Null;
+        result["document_revision"] = Json::Null;
+        Ok(result)
     }
     pub fn check_context(
         &self,
@@ -1081,13 +1086,10 @@ impl Agent {
                 } else {
                     document
                 };
-                let items = domains::query(source, scene, &request.query)?;
-                let total = items.len();
-                let offset = request.offset as usize;
-                let limit = usize::from(request.limit);
-                Ok(
-                    json!({"items":items.into_iter().skip(offset).take(limit).collect::<Vec<_>>(),"total":total,"next_offset":(offset.saturating_add(limit)<total).then_some(offset.saturating_add(limit)),"document_id":document.id.to_string(),"document_revision":document.edit_revision().to_string(),"candidate":request.candidate,"resource_revision":scene.revision.id()}),
-                )
+                let mut result = query::run(source, scene, &request)?;
+                result["document_id"] = json!(document.id.to_string());
+                result["document_revision"] = json!(document.edit_revision().to_string());
+                Ok(result)
             }
             "job_get" => {
                 let id = arg(a, "ref")?;

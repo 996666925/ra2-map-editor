@@ -119,10 +119,7 @@ fn draft_commands_use_actual_selection_redraw_and_gui_route_interpolation() {
     draw_test_tunnel(&mut e, &scene, vec![[20, 20], [21, 20], [22, 20]]);
     let bytes = e.document().unwrap().snapshot().bytes().unwrap();
     let history = e.document().unwrap().history_token(false);
-    let key = query(e.document().unwrap())[0]["key"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let key = rows(e.document().unwrap())[0].key.clone();
     let mut draft = e.tunnel_draft();
     draft
         .plan_operation(

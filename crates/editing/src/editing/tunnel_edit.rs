@@ -41,7 +41,7 @@ const DIRECTION_NAMES: [&str; 8] = [
 ];
 
 #[derive(Clone, Debug)]
-struct TunnelRecord {
+pub(crate) struct TunnelRecord {
     target: Target,
     key: String,
     entry: Cell,
@@ -139,7 +139,7 @@ struct PortalPiece {
 }
 
 #[derive(Clone, Debug)]
-struct TunnelArtFamily {
+pub(crate) struct TunnelArtFamily {
     group_id: u16,
     name: String,
     x_axis: PortalPiece,
@@ -530,12 +530,28 @@ pub(crate) fn delete(
     };
     delete_tunnel(doc, scene, &selected, reciprocal)
 }
-pub(crate) fn query(doc: &MapDocument) -> Vec<serde_json::Value> {
-    rows(doc).iter().map(|r|serde_json::json!({"key":r.key,"entry":r.entry,"exit":r.exit,"entry_direction":r.direction,"exit_facing":r.exit_facing,"steps":r.steps,"path":route(r.entry,&r.steps),"generated_reverse_key":r.reverse.as_ref().map(|(_,key)|key),"error":r.error,"raw_bytes":doc.ini_value("Tubes",&r.key)})).collect()
+
+impl TunnelRecord {
+    pub(crate) fn query_value(&self, doc: &MapDocument) -> serde_json::Value {
+        serde_json::json!({
+            "key": self.key, "entry": self.entry, "exit": self.exit,
+            "entry_direction": self.direction, "exit_facing": self.exit_facing,
+            "steps": self.steps, "path": route(self.entry, &self.steps),
+            "generated_reverse_key": self.reverse.as_ref().map(|(_, key)| key),
+            "error": self.error, "raw_bytes": doc.ini_value("Tubes", &self.key),
+        })
+    }
 }
-pub(crate) fn art_families(scene: &MapScene) -> Vec<serde_json::Value> {
-    tunnel_art_families(scene).iter().map(|f|serde_json::json!({"id":f.group_id,"name":f.name,"x_tile":f.x_axis.tile_id,"y_tile":f.y_axis.tile_id})).collect()
+
+impl TunnelArtFamily {
+    pub(crate) fn query_value(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.group_id, "name": self.name,
+            "x_tile": self.x_axis.tile_id, "y_tile": self.y_axis.tile_id,
+        })
+    }
 }
+
 pub(crate) fn value_cells(value: &[u8]) -> BTreeSet<Cell> {
     let row = parse_record(
         Target::IniNew("Tubes".into(), String::new()),
@@ -626,7 +642,7 @@ fn portal_anchor(scene: &MapScene, tile_id: u16, width: u16, height: u16) -> Opt
         .and_then(|index| u8::try_from(index).ok())
 }
 
-fn tunnel_art_families(scene: &MapScene) -> Vec<TunnelArtFamily> {
+pub(crate) fn tunnel_art_families(scene: &MapScene) -> Vec<TunnelArtFamily> {
     let mut groups = BTreeMap::<u16, (String, Vec<u16>)>::new();
     for (&tile_id, group) in &scene.palette.groups {
         if group.category == TerrainCategory::Tunnel {
@@ -1046,7 +1062,7 @@ fn physical_rows(doc: &MapDocument) -> Vec<TunnelRecord> {
         .collect()
 }
 
-fn rows(doc: &MapDocument) -> Vec<TunnelRecord> {
+pub(crate) fn rows(doc: &MapDocument) -> Vec<TunnelRecord> {
     let mut entries = physical_rows(doc);
     let mut by_key = BTreeMap::new();
     for row in &entries {
@@ -1541,7 +1557,15 @@ impl TunnelEdit {
                 "path_valid":validation.is_ok(),"path_error":validation.err().map(|e|e.to_string()),
                 "validation_scope":"path only; portal, entry conflicts and dependencies validated by terrain_edit.tunnel"})
         });
-        serde_json::json!({"configuration":self.configuration(),"selected_key":selected,"draft":draft,"art_families":art_families(scene),"max_path_steps":99})
+        let families: Vec<_> = tunnel_art_families(scene)
+            .iter()
+            .map(TunnelArtFamily::query_value)
+            .collect();
+        serde_json::json!({
+            "configuration": self.configuration(), "selected_key": selected,
+            "draft": draft, "art_families": families,
+            "max_path_steps": 99,
+        })
     }
     /// Plan against an isolated clone. Publication is owned by the application batch.
     pub fn plan_operation(

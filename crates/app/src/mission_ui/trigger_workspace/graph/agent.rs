@@ -7,9 +7,26 @@ use ra2_map_mcp::contracts::{
 use serde_json::{Value, json};
 
 const MAX_PAGE_BYTES: usize = 4800;
-fn identity(node: &NodeKey) -> Value {
-    json!({"kind":if node.0==Kind::Trigger {"trigger"}else{"variable"},"id":bounded(&node.1,96)})
+
+/// The page identity depends on the synchronized model and the actual GUI page.
+struct AgentView {
+    model: Arc<Model>,
+    prepared: Arc<PreparedView>,
+    snapshot_id: String,
 }
+
+fn node_kind(key: &NodeKey) -> &'static str {
+    if key.0 == Kind::Trigger {
+        "trigger"
+    } else {
+        "variable"
+    }
+}
+
+fn identity(node: &NodeKey) -> Value {
+    json!({"kind": node_kind(node), "id": bounded(&node.1, 96)})
+}
+
 fn bounded(text: &str, max: usize) -> Value {
     let mut result = String::new();
     let mut bytes = 0;
@@ -22,11 +39,53 @@ fn bounded(text: &str, max: usize) -> Value {
         bytes += cost;
     }
     let truncated = result.len() < text.len();
-    json!({"text":result,"truncated":truncated})
+    json!({"text": result, "truncated": truncated})
 }
+
 fn node_value(node: &Node, index: usize, snapshot: &str) -> Value {
-    json!({"node":{"snapshot_id":snapshot,"index":index},"kind":if node.key.0==Kind::Trigger {"trigger"}else{"variable"},"id":bounded(&node.id,96),"name":bounded(&node.name,96),"defined":node.defined,"color":node.color.map(|c|format!("{c:?}")),"tags":node.tags.iter().take(4).map(|t|bounded(t,32)).collect::<Vec<_>>(),"tags_total":node.tags.len()})
+    let tags: Vec<_> = node
+        .tags
+        .iter()
+        .take(4)
+        .map(|tag| bounded(tag, 32))
+        .collect();
+    json!({
+        "node": {"snapshot_id": snapshot, "index": index},
+        "kind": node_kind(&node.key),
+        "id": bounded(&node.id, 96),
+        "name": bounded(&node.name, 96),
+        "defined": node.defined,
+        "color": node.color.map(|c| format!("{c:?}")),
+        "tags": tags,
+        "tags_total": node.tags.len(),
+    })
 }
+
+fn edge_value(model: &Model, index: usize, snapshot: &str) -> Value {
+    let edge = &model.edges[index];
+    let (relation, tag) = match &edge.relation {
+        Relation::Direct => ("direct", None),
+        Relation::ViaTag(tag) => ("via_tag", Some(bounded(tag, 32))),
+        Relation::Linked => ("linked", None),
+        Relation::Read => ("read", None),
+        Relation::Write => ("write", None),
+    };
+    let source = NodeKey::new(edge.source.kind, &edge.source.id);
+    let node = model
+        .lookup
+        .get(&source)
+        .map(|index| json!({"snapshot_id": snapshot, "index": index}));
+    json!({
+        "index": index,
+        "from": node_value(&model.nodes[edge.from], edge.from, snapshot),
+        "to": node_value(&model.nodes[edge.to], edge.to, snapshot),
+        "relation": relation,
+        "tag": tag,
+        "source": {"node": node, "event": edge.source.event, "row": edge.source.row},
+        "opcode": edge.opcode,
+    })
+}
+
 fn vector(value: [f32; 2]) -> Result<egui::Vec2> {
     ensure!(
         value
@@ -60,10 +119,10 @@ impl GraphState {
         self.fit = false;
         self.reset_camera = true;
     }
-    pub(in crate::mission_ui) fn agent_snapshot(&mut self, doc: &MapDocument) -> Value {
+
+    fn agent_view(&mut self, doc: &MapDocument) -> AgentView {
         let model = synchronize(doc, self);
         let prepared = prepare(self, &model);
-        let view = &prepared.view;
         let page_identity = json!([
             doc.id.to_string(),
             doc.edit_revision().to_string(),
@@ -75,18 +134,70 @@ impl GraphState {
             self.node_page,
             self.edge_page
         ]);
-        let snapshot =
+        let snapshot_id =
             vera20k_core::util::sha256::sha256_hex(&serde_json::to_vec(&page_identity).unwrap());
-        json!({"document_id":doc.id.to_string(),"revision":doc.edit_revision().to_string(),"snapshot_id":snapshot,"query":self.query.chars().take(128).collect::<String>(),"query_truncated":self.query.chars().count()>128,"query_utf8_bytes":self.query.len(),"query_digest":vera20k_core::util::sha256::sha256_hex(self.query.as_bytes()),"focus_index":self.focus.as_ref().and_then(|n|model.lookup.get(n)),"selected_index":self.selected.as_ref().and_then(|n|model.lookup.get(n)),"focus":self.focus.as_ref().map(identity),"selected":self.selected.as_ref().map(identity),"direction":match self.direction{Direction::Upstream=>"upstream",Direction::Downstream=>"downstream",Direction::Both=>"both"},"camera":{"zoom":self.zoom,"pan_points":[self.pan.x,self.pan.y],"fit":self.fit,"reset_pending":self.reset_camera},"gui_page":{"node_page":view.node_page,"node_pages":view.node_pages,"edge_page":view.edge_page,"edge_pages":view.edge_pages,"nodes":view.nodes.len(),"edges":view.edges.len()},"counts":{"all_nodes":model.nodes.len(),"all_edges":model.edges.len(),"candidates":view.candidate_count,"matches":view.matches,"available_edges":view.edge_count,"boundary_edges":view.boundary_edges,"invalid_lists":model.invalid_lists,"unresolved_tags":model.unresolved_tags},"semantics":"read_only_references_not_execution_order_or_boolean_logic"})
+        AgentView {
+            model,
+            prepared,
+            snapshot_id,
+        }
     }
+
+    pub(in crate::mission_ui) fn agent_snapshot(&mut self, doc: &MapDocument) -> Value {
+        let AgentView {
+            model,
+            prepared,
+            snapshot_id,
+        } = self.agent_view(doc);
+        let view = &prepared.view;
+        let query: String = self.query.chars().take(128).collect();
+        let direction = match self.direction {
+            Direction::Upstream => "upstream",
+            Direction::Downstream => "downstream",
+            Direction::Both => "both",
+        };
+        json!({
+            "document_id": doc.id.to_string(),
+            "revision": doc.edit_revision().to_string(),
+            "snapshot_id": snapshot_id,
+            "query": query,
+            "query_truncated": query.len() < self.query.len(),
+            "query_utf8_bytes": self.query.len(),
+            "query_digest": vera20k_core::util::sha256::sha256_hex(self.query.as_bytes()),
+            "focus_index": self.focus.as_ref().and_then(|n| model.lookup.get(n)),
+            "selected_index": self.selected.as_ref().and_then(|n| model.lookup.get(n)),
+            "focus": self.focus.as_ref().map(identity),
+            "selected": self.selected.as_ref().map(identity),
+            "direction": direction,
+            "camera": {
+                "zoom": self.zoom, "pan_points": [self.pan.x, self.pan.y],
+                "fit": self.fit, "reset_pending": self.reset_camera,
+            },
+            "gui_page": {
+                "node_page": view.node_page, "node_pages": view.node_pages,
+                "edge_page": view.edge_page, "edge_pages": view.edge_pages,
+                "nodes": view.nodes.len(), "edges": view.edges.len(),
+            },
+            "counts": {
+                "all_nodes": model.nodes.len(), "all_edges": model.edges.len(),
+                "candidates": view.candidate_count, "matches": view.matches,
+                "available_edges": view.edge_count, "boundary_edges": view.boundary_edges,
+                "invalid_lists": model.invalid_lists, "unresolved_tags": model.unresolved_tags,
+            },
+            "semantics": "read_only_references_not_execution_order_or_boolean_logic",
+        })
+    }
+
     pub(in crate::mission_ui) fn agent_pages(
         &mut self,
         doc: &MapDocument,
         request: &MissionGraphState,
     ) -> Result<Value> {
-        let state = self.agent_snapshot(doc);
-        let model = synchronize(doc, self);
-        let prepared = prepare(self, &model);
+        let AgentView {
+            model,
+            prepared,
+            snapshot_id,
+        } = self.agent_view(doc);
         let mut result = json!({});
         let mut used_bytes = 2;
         for (name, page, edges) in [
@@ -95,7 +206,7 @@ impl GraphState {
         ] {
             let Some(page) = page else { continue };
             ensure!(
-                page.snapshot_id == state["snapshot_id"].as_str().unwrap(),
+                page.snapshot_id == snapshot_id,
                 "Graph changed; read editor_mission_graph_state before paging"
             );
             let indexes = if edges {
@@ -105,20 +216,11 @@ impl GraphState {
             };
             let (offset, end) = page_bounds(page, indexes.len())?;
             let mut items = Vec::new();
-            let mut delivered = offset;
             for &index in &indexes[offset..end] {
                 let item = if edges {
-                    let edge = &model.edges[index];
-                    let (relation, tag) = match &edge.relation {
-                        Relation::Direct => ("direct", None),
-                        Relation::ViaTag(tag) => ("via_tag", Some(bounded(tag, 32))),
-                        Relation::Linked => ("linked", None),
-                        Relation::Read => ("read", None),
-                        Relation::Write => ("write", None),
-                    };
-                    json!({"index":index,"from":node_value(&model.nodes[edge.from],edge.from,&page.snapshot_id),"to":node_value(&model.nodes[edge.to],edge.to,&page.snapshot_id),"relation":relation,"tag":tag,"source":{"node":model.lookup.get(&NodeKey::new(edge.source.kind,&edge.source.id)).map(|index|json!({"snapshot_id":page.snapshot_id,"index":index})),"event":edge.source.event,"row":edge.source.row},"opcode":edge.opcode})
+                    edge_value(&model, index, &snapshot_id)
                 } else {
-                    let mut value = node_value(&model.nodes[index], index, &page.snapshot_id);
+                    let mut value = node_value(&model.nodes[index], index, &snapshot_id);
                     value["index"] = json!(index);
                     value["layout_cell"] = json!(prepared.cells.get(&index));
                     value
@@ -130,9 +232,16 @@ impl GraphState {
                 }
                 used_bytes += size;
                 items.push(item);
-                delivered += 1;
             }
-            result[name] = json!({"snapshot_id":page.snapshot_id,"offset":offset,"total":indexes.len(),"next_offset":(delivered<indexes.len()).then_some(delivered),"max_page_item_bytes":MAX_PAGE_BYTES,"items":items});
+            let delivered = offset + items.len();
+            result[name] = json!({
+                "snapshot_id": snapshot_id,
+                "offset": offset,
+                "total": indexes.len(),
+                "next_offset": (delivered < indexes.len()).then_some(delivered),
+                "max_page_item_bytes": MAX_PAGE_BYTES,
+            });
+            result[name]["items"] = Value::Array(items);
         }
         Ok(result)
     }
@@ -141,16 +250,16 @@ impl GraphState {
         doc: &MapDocument,
         operation: &GraphOperation,
     ) -> Result<GraphTarget> {
-        let mut state = self.clone();
-        let snapshot = state.agent_snapshot(doc);
-        let model = synchronize(doc, &mut state);
+        let AgentView {
+            model, snapshot_id, ..
+        } = self.clone().agent_view(doc);
         let target = match operation {
             GraphOperation::OpenDefinition { node } => {
-                model.nodes[resolve_node(&model, &snapshot, node)?].target()
+                model.nodes[resolve_node(&model, &snapshot_id, node)?].target()
             }
             GraphOperation::LocateSource { edge } => {
                 ensure!(
-                    snapshot["snapshot_id"] == edge.snapshot_id,
+                    snapshot_id == edge.snapshot_id,
                     "Graph edge snapshot changed; read edges again"
                 );
                 model
@@ -175,10 +284,12 @@ impl GraphState {
         doc: &MapDocument,
         operation: &GraphOperation,
     ) -> Result<()> {
-        let snapshot = self.clone().agent_snapshot(doc);
         let mut next = self.clone();
-        let model = synchronize(doc, &mut next);
-        let prepared = prepare(&mut next, &model);
+        let AgentView {
+            model,
+            prepared,
+            snapshot_id,
+        } = next.agent_view(doc);
         match operation {
             GraphOperation::Search { query } => {
                 ensure!(query.len() <= 1024, "Graph search exceeds UTF8 budget");
@@ -198,7 +309,7 @@ impl GraphState {
             GraphOperation::Focus { node } | GraphOperation::Select { node } => {
                 let selected = node
                     .as_ref()
-                    .map(|node| resolve_node(&model, &snapshot, node))
+                    .map(|node| resolve_node(&model, &snapshot_id, node))
                     .transpose()?;
                 if matches!(operation, GraphOperation::Focus { .. }) {
                     if let Some(index) = selected {
@@ -287,7 +398,7 @@ impl GraphState {
         Ok(())
     }
 }
-fn resolve_node(model: &Model, snapshot: &Value, node: &GraphNode) -> Result<usize> {
+fn resolve_node(model: &Model, snapshot_id: &str, node: &GraphNode) -> Result<usize> {
     match node {
         GraphNode::Identity(node) => {
             let key = NodeKey::new(
@@ -305,7 +416,7 @@ fn resolve_node(model: &Model, snapshot: &Value, node: &GraphNode) -> Result<usi
         }
         GraphNode::Index(node) => {
             ensure!(
-                snapshot["snapshot_id"] == node.snapshot_id,
+                snapshot_id == node.snapshot_id,
                 "Graph node snapshot changed; read graph nodes again"
             );
             ensure!(
