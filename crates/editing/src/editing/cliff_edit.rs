@@ -7,6 +7,7 @@ use ra2_map_scene::cliff_tools::{self, PlateauPlan};
 use ra2_map_scene::road_tools::{self, RoadStyle};
 use ra2_map_scene::shore_tools;
 use std::sync::Weak;
+mod preview;
 mod ramp;
 mod road_route;
 mod terrain_path;
@@ -54,8 +55,13 @@ fn closed_high_cliff(mode: TerrainMode, path: &[Cell], high_left: bool) -> bool 
 pub(super) struct PlateauEdit {
     gesture: Option<Gesture>,
     committed_patch: Option<CommittedPatch>,
-    preview: Option<Preview>,
+    cache: PlanCache,
     draw_order: PreviewDrawOrder,
+}
+
+#[derive(Default)]
+struct PlanCache {
+    preview: Option<Preview>,
     road_draft: road_route::Draft,
 }
 
@@ -283,7 +289,7 @@ impl PlateauEdit {
         )
     }
     pub(super) fn invalidate_preview(&mut self) {
-        self.preview = None;
+        self.cache.preview = None;
     }
     pub fn active(&self) -> bool {
         self.gesture.is_some()
@@ -317,35 +323,27 @@ impl PlateauEdit {
         let Some(plan) = active else {
             return Some(previous.plan.clone());
         };
-        let patch = self.preview.as_mut()?.layered_patch.get_or_insert_with(|| {
-            let mut edits = previous.plan.edits.clone();
-            edits.extend(&plan.edits);
-            Arc::new(PlateauPlan {
-                edits,
-                overlays: BTreeMap::new(),
-                cliffs: Vec::new(),
-                interior: BTreeSet::new(),
-                base: plan.base,
-            })
-        });
+        let patch = self
+            .cache
+            .preview
+            .as_mut()?
+            .layered_patch
+            .get_or_insert_with(|| {
+                let mut edits = previous.plan.edits.clone();
+                edits.extend(&plan.edits);
+                Arc::new(PlateauPlan {
+                    edits,
+                    overlays: BTreeMap::new(),
+                    cliffs: Vec::new(),
+                    interior: BTreeSet::new(),
+                    base: plan.base,
+                })
+            });
         Some(patch.clone())
     }
     pub(super) fn road_draft_end(&self) -> Option<Cell> {
         let g = self.gesture.as_ref()?;
         (g.mode == TerrainMode::RoadPolyline).then(|| *g.path.last().unwrap())
-    }
-
-    fn displayed_plan(
-        &self,
-        result: std::result::Result<Arc<PlateauPlan>, String>,
-    ) -> Option<Arc<PlateauPlan>> {
-        result.ok().or_else(|| {
-            if self.road_draft_end().is_some() {
-                self.road_draft.last_valid_plan()
-            } else {
-                self.preview.as_ref()?.bridge_draft.clone()
-            }
-        })
     }
 
     fn generate(
@@ -355,10 +353,31 @@ impl PlateauEdit {
         at: Cell,
         cut: CutOptions,
     ) -> std::result::Result<Arc<PlateauPlan>, String> {
-        let g = self
+        let gesture = self
             .gesture
             .as_mut()
             .ok_or(tr!(terrain.press_drag_draw_plateau))?;
+        self.cache.generate(gesture, doc, scene, at, cut)
+    }
+}
+
+impl PlanCache {
+    fn fallback(&self, mode: TerrainMode) -> Option<&Arc<PlateauPlan>> {
+        match mode {
+            TerrainMode::RoadPolyline => self.road_draft.last_valid_plan(),
+            TerrainMode::Bridge => self.preview.as_ref()?.bridge_draft.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn generate(
+        &mut self,
+        g: &mut Gesture,
+        doc: &MapDocument,
+        scene: &MapScene,
+        at: Cell,
+        cut: CutOptions,
+    ) -> std::result::Result<Arc<PlateauPlan>, String> {
         let (symmetry, offset) = g.symmetry;
         let mirror = |at| {
             Editor::mirror_cell(scene, at, symmetry, offset)
@@ -700,8 +719,8 @@ impl Editor {
             if g.path.len() > 1 {
                 g.path.pop();
                 g.path_change_id = ra2_map_mcp::identity("terrain-path-change");
-                self.gesture.plateau.preview = None;
-                self.gesture.plateau.road_draft.truncate(g.path.len());
+                self.gesture.plateau.cache.preview = None;
+                self.gesture.plateau.cache.road_draft.truncate(g.path.len());
             } else {
                 self.cancel_active(scene);
             }
@@ -726,6 +745,7 @@ impl Editor {
         let bridge_repair_huts = if mode == TerrainMode::Bridge {
             self.gesture
                 .plateau
+                .cache
                 .preview
                 .as_ref()
                 .map(|preview| preview.bridge_repair_huts.clone())
@@ -1014,7 +1034,7 @@ impl Editor {
                 if (down || press || release)
                     && brush.sample(self.session.document.as_ref().unwrap(), at)
                 {
-                    self.gesture.plateau.preview = None;
+                    self.gesture.plateau.cache.preview = None;
                 }
             } else if (down || press || release)
                 && let Some(at) = at
@@ -1054,743 +1074,6 @@ impl Editor {
                     cliff_authoring::infer_base(doc, scene, at)
                 }
             }),
-        }
-    }
-
-    pub(super) fn plateau_preview(
-        &mut self,
-        painter: &egui::Painter,
-        scene: &MapScene,
-        labels: &mut MarkerLabels,
-        camera: &crate::camera::MapCamera,
-        at: Cell,
-        replaces_terrain: bool,
-    ) {
-        let rect = labels.viewport;
-        let Some(doc) = self.session.document.as_ref() else {
-            return;
-        };
-        let world = camera.world_rect(rect);
-        let cell_center = |at: Cell, level: u8| {
-            let (x, y) = vera20k_core::map::terrain::iso_to_screen(
-                at[0],
-                at[1],
-                if self.flat_view { 0 } else { level },
-            );
-            rect.min + (egui::pos2(x + 30., y + 15.) - world.min) * camera.zoom
-        };
-        let cell_points = |at: Cell, level: u8| {
-            let center = cell_center(at, level);
-            rect.expand(60. * camera.zoom).contains(center).then(|| {
-                let points = [[0., -15.], [30., 0.], [0., 15.], [-30., 0.]]
-                    .map(|[x, y]| center + egui::vec2(x, y) * camera.zoom);
-                (center, points)
-            })
-        };
-        let brush_guide = |cell, color: Color32| {
-            let level = terrain_tools::value(doc, scene, cell).level;
-            if let Some((_, points)) = cell_points(cell, level) {
-                painter.add(egui::Shape::convex_polygon(
-                    points.to_vec(),
-                    color.gamma_multiply(0.08),
-                    egui::Stroke::new(1., color.gamma_multiply(0.6)),
-                ));
-            }
-        };
-        let valid_color = Color32::from_rgb(80, 220, 170);
-        if self.gesture.plateau.gesture.is_none() {
-            if matches!(
-                self.terrain_mode,
-                TerrainMode::ShoreRepair | TerrainMode::CliffRepair
-            ) {
-                let width = if self.terrain_mode == TerrainMode::CliffRepair {
-                    self.cliff_brush_width
-                } else {
-                    self.shore_brush_width
-                };
-                for cell in RepairBrush::footprint(doc, at, width) {
-                    brush_guide(cell, valid_color);
-                }
-            }
-            labels.terrain_hint(
-                painter,
-                if self.gesture.picking_height {
-                    tr!(terrain.click_cliff_ground_cell_pick_height)
-                } else if self.two_point_ramp_selected() {
-                    tr!(terrain.ramp_drag_hint)
-                } else if self.two_point_cut_selected() {
-                    tr!(terrain.start_low_ground_below_cliff)
-                } else if self.terrain_mode == TerrainMode::CliffPolyline {
-                    tr!(terrain.click_inside_outside_map_add_vertices)
-                } else if self.terrain_mode == TerrainMode::WaterPolyline {
-                    tr!(terrain.click_add_vertices_click_start_press)
-                } else if self.terrain_mode == TerrainMode::RoadPolyline {
-                    tr!(terrain.click_drag_add_road_segments_enter)
-                } else {
-                    crate::i18n::text(self.terrain_mode.name())
-                },
-                Color32::LIGHT_GREEN,
-            );
-            return;
-        }
-        let gesture = self.gesture.plateau.gesture.as_ref().unwrap();
-        let mode = gesture.mode;
-        if gesture.ramp.is_some() && at == gesture.start {
-            brush_guide(at, valid_color);
-            labels.terrain_hint(painter, tr!(terrain.ramp_drag_hint), valid_color);
-            return;
-        }
-        if at == gesture.start
-            && gesture
-                .cut
-                .as_ref()
-                .is_some_and(|draft| draft.is_current(doc, scene))
-        {
-            let surface = cell_center(at, terrain_tools::value(doc, scene, at).level);
-            painter.circle_filled(surface, 3., valid_color);
-            labels.terrain_hint(
-                painter,
-                tr!(terrain.move_pointer_so_line_crosses_cliff),
-                Color32::LIGHT_GREEN,
-            );
-            return;
-        }
-        let starting_road = self.gesture.plateau.gesture.as_ref().is_some_and(|g| {
-            g.mode == TerrainMode::RoadPolyline
-                && g.path.len() == 1
-                && g.road_endpoint(at) == g.start
-        });
-        let result = self
-            .gesture
-            .plateau
-            .generate(doc, scene, at, self.cliff_cut);
-        let error = result
-            .as_ref()
-            .err()
-            .filter(|_| !starting_road)
-            .map(|e| crate::i18n::text(e).to_owned());
-        let plan = self.gesture.plateau.displayed_plan(result);
-        let road_draft = self.gesture.plateau.road_draft_end().is_some();
-        let guide_color = if error.is_none() {
-            valid_color
-        } else {
-            Color32::LIGHT_RED
-        };
-        let color = if road_draft { valid_color } else { guide_color };
-        if let Some(brush) = self
-            .gesture
-            .plateau
-            .gesture
-            .as_ref()
-            .and_then(|g| g.repair_brush.as_ref())
-        {
-            for &cell in &brush.cells {
-                brush_guide(cell, guide_color);
-            }
-        }
-        let outline = |painter: &egui::Painter, at: Cell, level: u8| {
-            let Some((center, points)) = cell_points(at, level) else {
-                return;
-            };
-            painter.add(egui::Shape::convex_polygon(
-                points.to_vec(),
-                if self.flat_view && !self.framework {
-                    crate::flat_view::height_color(level)
-                } else {
-                    color.gamma_multiply(0.10)
-                },
-                egui::Stroke::new(1., color),
-            ));
-            if self.flat_view && camera.zoom >= 0.65 {
-                painter.text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    (level as i8).to_string(),
-                    egui::FontId::monospace(11.),
-                    color,
-                );
-            }
-        };
-        match plan {
-            Some(plan) => {
-                let subtile_preview = matches!(
-                    mode,
-                    TerrainMode::HeightFill | TerrainMode::CliffHeightRepair
-                ) || plan.cliffs.iter().any(|stamp| !stamp.fits(doc, scene));
-                if self.framework && !replaces_terrain {
-                    for &(at, value) in self.gesture.plateau.draw_order.edits(&plan) {
-                        self.ui_state.framework_textures.draw(
-                            painter,
-                            scene,
-                            crate::framework_view::View {
-                                rect,
-                                camera,
-                                flat: self.flat_view,
-                            },
-                            at,
-                            value,
-                            Color32::from_white_alpha(210),
-                        );
-                    }
-                } else if !self.flat_view && !replaces_terrain {
-                    // Filled water and restored ground are part of the ghost too.
-                    let stamped: BTreeSet<_> =
-                        plan.cliffs.iter().map(|s| (s.tile, s.origin)).collect();
-                    for &(at, v) in self.gesture.plateau.draw_order.edits(&plan) {
-                        let Some(&tile) = scene.palette.raw_ids.get(&v.tile) else {
-                            continue;
-                        };
-                        if subtile_preview {
-                            let key = vera20k_core::map::theater::TileKey {
-                                tile_id: tile,
-                                sub_tile: v.sub,
-                                variant: 0,
-                            };
-                            let Some(image) = scene.palette.images.get(&key) else {
-                                continue;
-                            };
-                            let (x, y) =
-                                vera20k_core::map::terrain::iso_to_screen(at[0], at[1], v.level);
-                            let origin = egui::pos2(
-                                x + image.info.offset[0] as f32,
-                                y + image.info.offset[1] as f32,
-                            );
-                            let target = egui::Rect::from_min_size(
-                                rect.min + (origin - world.min) * camera.zoom,
-                                egui::vec2(image.info.width as f32, image.info.height as f32)
-                                    * camera.zoom,
-                            );
-                            if target.intersects(rect)
-                                && let Some(texture) = terrain_ui::subtile_texture(
-                                    &mut self.ui_state,
-                                    painter.ctx(),
-                                    scene,
-                                    key,
-                                )
-                            {
-                                painter.image(
-                                    texture.id(),
-                                    target,
-                                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                                    Color32::from_white_alpha(180),
-                                );
-                            }
-                            continue;
-                        }
-                        let Some(t) = scene.palette.templates.get(&(tile, 0)) else {
-                            continue;
-                        };
-                        if t.width != 1 || t.height != 1 || stamped.contains(&(tile, at)) {
-                            continue;
-                        }
-                        let Some(image) = scene.palette.previews.get(&(tile, 0)) else {
-                            continue;
-                        };
-                        let origin = egui::pos2(
-                            (f32::from(at[0]) - f32::from(at[1])) * 30.,
-                            f32::from(at[0] + at[1]) * 15. - f32::from(v.level) * 15.,
-                        ) + egui::vec2(
-                            image.info.offset[0] as f32,
-                            image.info.offset[1] as f32,
-                        );
-                        let target = egui::Rect::from_min_size(
-                            rect.min + (origin - world.min) * camera.zoom,
-                            egui::vec2(image.info.width as f32, image.info.height as f32)
-                                * camera.zoom,
-                        );
-                        if target.intersects(rect)
-                            && let Some(texture) = terrain_ui::template_texture(
-                                &mut self.ui_state,
-                                painter.ctx(),
-                                scene,
-                                vera20k_core::map::theater::TileKey {
-                                    tile_id: tile,
-                                    sub_tile: 0,
-                                    variant: 0,
-                                },
-                            )
-                        {
-                            painter.image(
-                                texture.id(),
-                                target,
-                                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                                Color32::from_white_alpha(180),
-                            );
-                        }
-                    }
-                }
-                for (&at, v) in &plan.edits {
-                    outline(painter, at, v.level);
-                }
-                if !self.flat_view && !self.framework && !replaces_terrain && !subtile_preview {
-                    let mut stamps: Vec<_> = plan.cliffs.iter().collect();
-                    stamps.sort_by_key(|s| {
-                        (u32::from(s.origin[0]) + u32::from(s.origin[1]), s.origin[0])
-                    });
-                    for stamp in stamps {
-                        let key = vera20k_core::map::theater::TileKey {
-                            tile_id: stamp.tile,
-                            sub_tile: 0,
-                            variant: 0,
-                        };
-                        if let Some(texture) = terrain_ui::template_texture(
-                            &mut self.ui_state,
-                            painter.ctx(),
-                            scene,
-                            key,
-                        ) {
-                            let image = &scene.palette.previews[&(stamp.tile, 0)];
-                            let origin = egui::pos2(
-                                (f32::from(stamp.origin[0]) - f32::from(stamp.origin[1])) * 30.,
-                                f32::from(stamp.origin[0] + stamp.origin[1]) * 15.
-                                    - f32::from(stamp.base) * 15.,
-                            ) + egui::vec2(
-                                image.info.offset[0] as f32,
-                                image.info.offset[1] as f32,
-                            );
-                            let target = egui::Rect::from_min_size(
-                                rect.min + (origin - world.min) * camera.zoom,
-                                egui::vec2(image.info.width as f32, image.info.height as f32)
-                                    * camera.zoom,
-                            );
-                            if target.intersects(rect) {
-                                painter.image(
-                                    texture.id(),
-                                    target,
-                                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                                    Color32::from_white_alpha(180),
-                                );
-                            }
-                        }
-                    }
-                }
-                let mut overlays: Vec<_> = plan.overlays.iter().collect();
-                overlays.sort_by_key(|(at, _)| (u32::from(at[0]) + u32::from(at[1]), at[0]));
-                for (&at, &(id, frame)) in overlays {
-                    let high = vera20k_core::rules::overlay_types::is_high_bridge_index(id);
-                    let level = if high || error.is_some() {
-                        self.gesture
-                            .plateau
-                            .preview
-                            .as_ref()
-                            .and_then(|p| p.bridge_levels.get(&at).copied())
-                            .unwrap_or(plan.base)
-                    } else {
-                        plan.edits
-                            .get(&at)
-                            .copied()
-                            .unwrap_or_else(|| terrain_tools::value(doc, scene, at))
-                            .level
-                    };
-                    let lift = vera20k_core::util::lepton::BRIDGE_DECK_HEIGHT_LEVELS as u8;
-                    outline(painter, at, level + if high { lift } else { 0 });
-                    if self.flat_view {
-                        continue;
-                    }
-                    if let Some(name) = scene.catalog.overlays.get(usize::from(id))
-                        && let Some(im) = scene.sprites.overlay_frames.get(&(name.clone(), frame))
-                    {
-                        let (x, y) = vera20k_core::map::terrain::iso_to_screen(at[0], at[1], level);
-                        let bias = if high {
-                            if frame >= 9 { -31. } else { -16. }
-                        } else {
-                            0.
-                        };
-                        let position =
-                            ra2_map_scene::visual::sprite_position([x + 30., y + 15. + bias], im);
-                        let target = egui::Rect::from_min_size(
-                            rect.min + (position - world.min) * camera.zoom,
-                            egui::vec2(im.info.width as f32, im.info.height as f32) * camera.zoom,
-                        );
-                        if target.intersects(rect) {
-                            let texture = editing_ui::map_sprite_texture(
-                                &mut self.ui_state.map_sprites,
-                                painter.ctx(),
-                                im,
-                            );
-                            painter.image(
-                                texture,
-                                target,
-                                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                                if error.is_some() {
-                                    Color32::from_rgba_unmultiplied(255, 160, 160, 180)
-                                } else {
-                                    Color32::from_white_alpha(180)
-                                },
-                            );
-                        }
-                    }
-                }
-                let g = self.gesture.plateau.gesture.as_ref().unwrap();
-                let heights = if let Some(options) = g.ramp_options() {
-                    let end = options
-                        .end_level
-                        .unwrap_or_else(|| terrain_tools::value(doc, scene, at).level);
-                    let info = tr!(
-                        terrain.ramp_profile,
-                        start = g.base,
-                        end = end,
-                        width = options.width
-                    );
-                    if options.steep {
-                        format!("{info} · {}", tr!(terrain.ramp_steep_active))
-                    } else {
-                        info
-                    }
-                } else if g.mode == TerrainMode::CliffHeightRepair {
-                    tr!(
-                        terrain.low_ground_level_preserve_existing_cliff,
-                        arg0 = plan.base
-                    )
-                } else if g.mode == TerrainMode::HeightFill {
-                    tr!(
-                        terrain.target_level_preserve_existing_cliffs,
-                        arg0 = plan.base
-                    )
-                } else if g.mode == TerrainMode::CliffPolyline && plan.base < g.base {
-                    tr!(terrain.pit_exterior_floor, arg0 = g.base, arg1 = plan.base)
-                } else if g.mode == TerrainMode::CliffPolyline && !plan.interior.is_empty() {
-                    tr!(
-                        terrain.plateau_exterior_interior,
-                        arg0 = g.base,
-                        arg1 = plan.base + 4
-                    )
-                } else if g.mode == TerrainMode::CliffRepair {
-                    tr!(terrain.connect_gap_using_direction_height_adjacent).into()
-                } else if g.mode == TerrainMode::ShoreRepair {
-                    let adjusted = plan
-                        .edits
-                        .iter()
-                        .filter(|(at, new)| {
-                            use ra2_map_scene::shore_tools::wet;
-                            wet(scene, **new) != wet(scene, terrain_tools::value(doc, scene, **at))
-                        })
-                        .count();
-                    if adjusted == 0 {
-                        tr!(terrain.preserves_shoreline).into()
-                    } else {
-                        tr!(terrain.adjusts_shoreline_cells, arg0 = adjusted)
-                    }
-                } else if g.mode.joining() {
-                    tr!(terrain.connect_terrain_original_height).into()
-                } else if g.mode == TerrainMode::Bridge && !g.bridge.high() {
-                    tr!(terrain.deck_ground_level, arg0 = plan.base)
-                } else {
-                    tr!(
-                        terrain.low_ground_high_ground_levels,
-                        arg0 = plan.base,
-                        arg1 = plan.base + 4
-                    )
-                };
-                labels.terrain_hint(
-                    painter,
-                    &error
-                        .as_ref()
-                        .map(|e| {
-                            if road_draft {
-                                return e.clone();
-                            }
-                            tr!(
-                                terrain.preview_deck_rows_e_red_blocks,
-                                arg0 = plan.overlays.len() / 3,
-                                e = e
-                            )
-                        })
-                        .unwrap_or_else(|| {
-                            if g.ramp.is_some() {
-                                tr!(
-                                    terrain.ramp_preview,
-                                    profile = heights,
-                                    count = plan.edits.len()
-                                )
-                            } else if g.cut.is_some() {
-                                tr!(
-                                    terrain.cut_level_cells_changed_click_second,
-                                    arg0 = self.cliff_cut.height(plan.base),
-                                    arg1 = plan.edits.len()
-                                )
-                            } else if g.mode == TerrainMode::CliffPolyline {
-                                format!(
-                                    "{heights} · {}",
-                                    tr!(terrain.click_inside_outside_map_add_vertices)
-                                )
-                            } else if g.mode == TerrainMode::WaterPolyline {
-                                tr!(terrain.click_add_vertices_click_start_press).into()
-                            } else if g.mode == TerrainMode::RoadPolyline {
-                                tr!(terrain.click_drag_add_road_segments_enter).into()
-                            } else {
-                                tr!(
-                                    terrain.cells_changed_terrain_templates_release,
-                                    arg0 = plan.edits.len() + plan.overlays.len(),
-                                    arg1 = plan.cliffs.len(),
-                                    arg2 = heights
-                                )
-                            }
-                        }),
-                    if error.is_some() {
-                        Color32::LIGHT_RED
-                    } else {
-                        Color32::LIGHT_GREEN
-                    },
-                );
-                if let Some(preview) = &self.gesture.plateau.preview
-                    && !preview.bridge_repair_huts.is_empty()
-                {
-                    // Reserve both bridgeheads (and their mirrors) before placing captions.
-                    let mut anchors = Vec::new();
-                    for record in &preview.bridge_repair_huts {
-                        let Some(at) = record.cell() else { continue };
-                        let level = plan
-                            .edits
-                            .get(&at)
-                            .copied()
-                            .unwrap_or_else(|| terrain_tools::value(doc, scene, at))
-                            .level;
-                        let center = cell_center(at, level);
-                        if rect.contains(center) {
-                            let anchor =
-                                egui::Rect::from_center_size(center, egui::Vec2::splat(12.));
-                            labels.reserve(anchor);
-                            anchors.push(anchor);
-                        }
-                    }
-                    for anchor in anchors {
-                        let center = anchor.center();
-                        if let Some(bounds) = labels.place(anchor, egui::vec2(32., 22.), false) {
-                            labels.leader(painter, center, bounds.center(), valid_color);
-                            MarkerLabels::caption(
-                                painter,
-                                bounds,
-                                egui::Align2::CENTER_CENTER,
-                                tr!(terrain.r),
-                                valid_color,
-                            );
-                        }
-                        object_markers::preview_handle(painter, center, 1., valid_color);
-                    }
-                }
-            }
-            None => {
-                let g = self.gesture.plateau.gesture.as_ref().unwrap();
-                match g.mode {
-                    TerrainMode::RampEntrance if g.ramp.is_some() => {}
-                    // The cut tools draw their own guide on the original terrain below.
-                    TerrainMode::PlateauCut => {}
-                    TerrainMode::Plateau
-                    | TerrainMode::CliffHeightRepair
-                    | TerrainMode::Water
-                    | TerrainMode::LandFill
-                    | TerrainMode::CoastalCliff => {
-                        for cell in cliff_tools::rectangle(g.start, at) {
-                            outline(painter, cell, g.base);
-                        }
-                    }
-                    TerrainMode::WaterPolyline
-                    | TerrainMode::RoadPolyline
-                    | TerrainMode::ShoreRepair
-                    | TerrainMode::CliffRepair => {}
-                    _ => {
-                        for (a, b) in g
-                            .path
-                            .iter()
-                            .chain(std::iter::once(&at))
-                            .zip(g.path.iter().skip(1).chain(std::iter::once(&at)))
-                        {
-                            for cell in cell_line(*a, *b) {
-                                outline(painter, cell, g.base);
-                            }
-                        }
-                    }
-                }
-                labels.terrain_hint(
-                    painter,
-                    &error.unwrap_or_else(|| {
-                        if starting_road {
-                            tr!(terrain.click_drag_add_road_segments_enter).into()
-                        } else {
-                            tr!(terrain.cannot_generate_preview).into()
-                        }
-                    }),
-                    guide_color,
-                );
-            }
-        }
-        if let Some(g) = self.gesture.plateau.gesture.as_ref()
-            && let Some(options) = g.ramp
-        {
-            let end_level = options
-                .end_level
-                .unwrap_or_else(|| terrain_tools::value(doc, scene, at).level);
-            let start = cell_center(g.start, g.base);
-            let end = cell_center(at, end_level);
-            let guide = egui::Stroke::new(2., guide_color);
-            painter.extend(egui::Shape::dashed_line(&[start, end], guide, 6., 3.));
-            for (cell, point) in [(g.start, start), (at, end)] {
-                let surface = cell_center(cell, terrain_tools::value(doc, scene, cell).level);
-                if surface != point {
-                    painter.line_segment([surface, point], egui::Stroke::new(1., guide_color));
-                    painter.circle_filled(surface, 2., guide_color);
-                }
-            }
-            painter.circle_stroke(start, 5., guide);
-            painter.circle_filled(end, 4., guide_color);
-        }
-        if let Some(g) = self.gesture.plateau.gesture.as_ref()
-            && g.mode == TerrainMode::Road
-        {
-            let point = |at: Cell| {
-                let level = if self.flat_view {
-                    0
-                } else {
-                    terrain_tools::value(doc, scene, at).level
-                };
-                let (x, y) = vera20k_core::map::terrain::iso_to_screen(at[0], at[1], level);
-                rect.min + (egui::pos2(x + 30., y + 15.) - world.min) * camera.zoom
-            };
-            let end = if g.shift {
-                road_tools::axis_endpoint(g.start, at)
-            } else {
-                at
-            };
-            painter.extend(egui::Shape::dashed_line(
-                &[point(g.start), point(end)],
-                egui::Stroke::new(1.5, color),
-                6.,
-                4.,
-            ));
-        }
-        if let Some(g) = self.gesture.plateau.gesture.as_ref()
-            && click_polyline(g.mode)
-        {
-            let water = g.mode == TerrainMode::WaterPolyline;
-            let road = g.mode == TerrainMode::RoadPolyline;
-            let at = if road { g.road_endpoint(at) } else { at };
-            let position = |at: Cell| {
-                let (x, y) = vera20k_core::map::terrain::iso_to_screen(
-                    at[0],
-                    at[1],
-                    if self.flat_view {
-                        0
-                    } else if water || road {
-                        terrain_tools::value(doc, scene, at).level
-                    } else {
-                        g.base
-                    },
-                );
-                rect.min + (egui::pos2(x + 30., y + 15.) - world.min) * camera.zoom
-            };
-            let mut path = g.path.clone();
-            if path.last() != Some(&at) {
-                path.push(at);
-            }
-            if water && g.path.len() >= 3 {
-                painter.extend(egui::Shape::dashed_line(
-                    &[position(*g.path.last().unwrap()), position(g.start)],
-                    egui::Stroke::new(2., color),
-                    6.,
-                    4.,
-                ));
-            }
-            for (i, ab) in path.windows(2).enumerate() {
-                let a = position(ab[0]);
-                let b = position(ab[1]);
-                if i + 1 < g.path.len() {
-                    painter.line_segment([a, b], egui::Stroke::new(2., Color32::YELLOW));
-                } else if !water || at != g.start || g.path.len() < 3 {
-                    painter.extend(egui::Shape::dashed_line(
-                        &[a, b],
-                        egui::Stroke::new(2., if road { guide_color } else { Color32::YELLOW }),
-                        6.,
-                        4.,
-                    ));
-                }
-                if !water && !road && a.distance(b) > 12. {
-                    let d = (b - a).normalized();
-                    let normal = egui::vec2(d.y, -d.x) * if g.high_left { 1. } else { -1. };
-                    painter.arrow(
-                        a + (b - a) * 0.5,
-                        normal * 18.,
-                        egui::Stroke::new(2., color),
-                    );
-                }
-            }
-            for (i, &vertex) in g.path.iter().enumerate() {
-                painter.circle_stroke(
-                    position(vertex),
-                    if i == 0 { 6. } else { 3. },
-                    egui::Stroke::new(2., Color32::YELLOW),
-                );
-            }
-        }
-        if let Some(rectangle_start) =
-            self.gesture.plateau.gesture.as_ref().and_then(|g| {
-                (g.mode == TerrainMode::PlateauCut && g.cut.is_none()).then_some(g.start)
-            })
-        {
-            // The cut result is projected at its new heights. Keep the drag
-            // rectangle on the unchanged surface so its corners track the mouse.
-            let [min_x, min_y] = [rectangle_start[0].min(at[0]), rectangle_start[1].min(at[1])];
-            let [max_x, max_y] = [rectangle_start[0].max(at[0]), rectangle_start[1].max(at[1])];
-            let stroke = egui::Stroke::new(2., Color32::YELLOW);
-            let surface_level = |cell| terrain_tools::value(doc, scene, cell).level;
-            let edge = |cell, a: usize, b: usize| {
-                if let Some((_, points)) = cell_points(cell, surface_level(cell)) {
-                    painter.line_segment([points[a], points[b]], stroke);
-                }
-            };
-            // Diamond vertices are ordered top, right, bottom, left.
-            for x in min_x..=max_x {
-                edge([x, min_y], 0, 1);
-                edge([x, max_y], 2, 3);
-            }
-            for y in min_y..=max_y {
-                edge([min_x, y], 3, 0);
-                edge([max_x, y], 1, 2);
-            }
-            for cell in [rectangle_start, at] {
-                let center = cell_center(cell, surface_level(cell));
-                painter.circle_filled(center, 3., stroke.color);
-            }
-        }
-        if let Some(g) = self.gesture.plateau.gesture.as_ref()
-            && let Some(draft) = &g.cut
-        {
-            let level = draft.base().map_or(g.base, |base| base + 4);
-            let start = cell_center(g.start, level);
-            let end = cell_center(at, level);
-            let guide = egui::Stroke::new(1.25, guide_color);
-            let projection = egui::Stroke::new(1., guide_color.gamma_multiply(0.55));
-            for (cell, point) in [(g.start, start), (at, end)] {
-                let surface = cell_center(cell, terrain_tools::value(doc, scene, cell).level);
-                painter.circle_filled(surface, 3., guide_color);
-                if surface != point {
-                    painter.extend(egui::Shape::dashed_line(
-                        &[surface, point],
-                        projection,
-                        3.,
-                        3.,
-                    ));
-                }
-            }
-            let direction = end - start;
-            let length = direction.length();
-            if length > 0. {
-                painter.line_segment([start, end], guide);
-                let along = direction / length;
-                let right = egui::vec2(-along.y, along.x);
-                let cut_normal = if self.cliff_cut.side == CutSide::Left {
-                    -right
-                } else {
-                    right
-                };
-                let midpoint = start.lerp(end, 0.5);
-                let tick = cut_normal * (length / 3.).min(6.);
-                let offsets: &[f32] = if length >= 24. { &[-9., 0., 9.] } else { &[0.] };
-                for &offset in offsets {
-                    let mark = midpoint + along * offset;
-                    painter.line_segment([mark, mark + tick], guide);
-                }
-            }
         }
     }
 

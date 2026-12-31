@@ -332,20 +332,20 @@ impl TerrainPathDraft {
 
     fn generate(&mut self, doc: &MapDocument, scene: &MapScene) -> Result<Arc<PlateauPlan>> {
         let path = self.path.as_ref().context("No terrain path draft exists")?;
-        let mut edit = PlateauEdit {
-            gesture: Some(path.gesture()),
-            road_draft: self.road.clone(),
-            ..PlateauEdit::default()
+        let mut cache = PlanCache {
+            road_draft: std::mem::take(&mut self.road),
+            ..Default::default()
         };
-        let result = edit
+        let result = cache
             .generate(
+                &mut path.gesture(),
                 doc,
                 scene,
                 *path.points.last().unwrap(),
                 CutOptions::default(),
             )
             .map_err(anyhow::Error::msg);
-        self.road = edit.road_draft;
+        self.road = cache.road_draft;
         result
     }
 
@@ -502,7 +502,7 @@ impl Editor {
                 base: gesture.base,
                 points: gesture.path.clone(),
             }),
-            road: self.gesture.plateau.road_draft.clone(),
+            road: self.gesture.plateau.cache.road_draft.clone(),
         }
     }
 
@@ -512,7 +512,10 @@ impl Editor {
             self.terrain_mode = mode(path.configuration.mode);
             self.gesture.plateau = PlateauEdit {
                 gesture: Some(path.gesture()),
-                road_draft: draft.road,
+                cache: PlanCache {
+                    road_draft: draft.road,
+                    ..Default::default()
+                },
                 ..PlateauEdit::default()
             };
             let (mode, offset) = symmetry(&path.configuration);

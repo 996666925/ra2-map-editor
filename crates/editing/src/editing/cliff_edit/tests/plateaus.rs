@@ -103,6 +103,70 @@ fn plateau_preview_is_cached_and_matches_release_even_after_tool_and_height_chan
 }
 
 #[test]
+fn plateau_templates_follow_the_camera_and_yield_to_the_terrain_pass() {
+    let (mut editor, ctx, root) = editor();
+    let scene = scene();
+    editor.attach(&scene);
+    editor.activate_terrain_mode(TerrainMode::Plateau);
+    let end = [38, 38];
+    editor.pointer(&scene, Some([30, 30]), true, true, false, None);
+    let plan = editor.plateau_preview_plan(&scene, end).unwrap();
+    let stamp = &plan.cliffs[0];
+    let image = &scene.palette.previews[&(stamp.tile, 0)];
+    let [x, y] = stamp.origin.map(f32::from);
+    let origin = egui::pos2((x - y) * 30., (x + y - f32::from(stamp.base)) * 15.)
+        + egui::vec2(image.info.offset[0] as f32, image.info.offset[1] as f32);
+    let rect = egui::Rect::from_min_size(egui::pos2(40., 60.), egui::vec2(900., 600.));
+    for zoom in [0.5, 1.25] {
+        let camera = crate::camera::MapCamera {
+            center: origin + egui::vec2(60., 30.),
+            zoom,
+        };
+        let expected = egui::Rect::from_min_size(
+            rect.min + (origin - camera.world_rect(rect).min) * zoom,
+            egui::vec2(image.info.width as f32, image.info.height as f32) * zoom,
+        );
+        for replaces_terrain in [false, true] {
+            let frame = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+                editor.plateau_preview(
+                    ui.painter(),
+                    &scene,
+                    &mut MarkerLabels::new(rect),
+                    &camera,
+                    end,
+                    replaces_terrain,
+                );
+            });
+            let ghosts: Vec<_> = frame
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Mesh(mesh)
+                        if mesh
+                            .vertices
+                            .iter()
+                            .all(|v| v.color == Color32::from_white_alpha(180)) =>
+                    {
+                        Some(mesh.calc_bounds())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if replaces_terrain {
+                assert!(ghosts.is_empty());
+            } else {
+                assert!(ghosts.contains(&expected));
+            }
+            assert!(frame.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Path(p) if p.closed && p.points.len() == 4)
+            ));
+        }
+    }
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn outline_release_includes_final_point_and_escape_cancels_without_history() {
     let (mut e, ctx, root) = editor();
     let scene = scene();
@@ -414,7 +478,7 @@ fn plateau_cut_two_click_draft_updates_settings_and_is_one_history_entry() {
         egui::Shape::Text(t) if t.galley.text().contains("点击第二点提交")
     )));
     assert!(
-        e.gesture.plateau.preview.is_none(),
+        e.gesture.plateau.cache.preview.is_none(),
         "a stationary first point needs no plan"
     );
     e.pointer(&scene, Some(end), false, true, false, None);

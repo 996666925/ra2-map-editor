@@ -51,9 +51,8 @@ impl Draft {
             .find_map(|(index, result)| result.as_ref().ok().map(|plan| (index + 2, plan)))
     }
 
-    pub(super) fn last_valid_plan(&self) -> Option<Arc<PlateauPlan>> {
-        self.last_valid()
-            .map(|(_, candidate)| Arc::clone(&candidate.plan))
+    pub(super) fn last_valid_plan(&self) -> Option<&Arc<PlateauPlan>> {
+        self.last_valid().map(|(_, candidate)| &candidate.plan)
     }
 
     pub(super) fn truncate(&mut self, vertices: usize) {

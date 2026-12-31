@@ -274,6 +274,7 @@ fn bridge_option_adds_two_neutral_repair_huts_in_the_same_undo_step() {
         editor
             .gesture
             .plateau
+            .cache
             .preview
             .as_ref()
             .unwrap()

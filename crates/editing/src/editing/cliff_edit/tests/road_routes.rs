@@ -280,8 +280,43 @@ fn road_route_hover_keeps_confirmed_diagonal_and_displays_it_behind_an_error() {
     assert!(result.is_err());
     assert!(Arc::ptr_eq(
         &confirmed,
-        &editor.gesture.plateau.displayed_plan(result).unwrap()
+        editor
+            .gesture
+            .plateau
+            .cache
+            .fallback(TerrainMode::RoadPolyline)
+            .unwrap()
     ));
+
+    let frame = crate::test_support::run_ui(&ctx, Default::default(), |ui| {
+        let camera = crate::camera::MapCamera {
+            center: object_markers::cell_center(first, 4),
+            zoom: 0.5,
+        };
+        editor.terrain_preview(ui.painter(), &scene, ui.max_rect(), &camera, Some(blocked));
+    });
+    let mut confirmed_cells = 0;
+    let mut invalid_segments = 0;
+    for shape in &frame.shapes {
+        match &shape.shape {
+            egui::Shape::Path(path)
+                if path.closed
+                    && path.points.len() == 4
+                    && path.fill == Color32::from_rgb(80, 220, 170).gamma_multiply(0.10) =>
+            {
+                confirmed_cells += 1;
+            }
+            egui::Shape::LineSegment { stroke, .. } if stroke.color == Color32::LIGHT_RED => {
+                invalid_segments += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(confirmed_cells, confirmed.edits.len());
+    assert!(
+        invalid_segments > 0,
+        "the blocked leg should have a red guide"
+    );
 
     // A blocked click stays editable. Removing it restores the exact draft
     // before it, including the already resolved staircase.
