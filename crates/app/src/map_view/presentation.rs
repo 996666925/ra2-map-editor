@@ -25,6 +25,11 @@ pub(super) fn set_mode(
     editor.set_framework(framework);
 }
 
+struct ViewAccess {
+    unavailable_reason: Option<&'static str>,
+    terrain_path_edit_only: bool,
+}
+
 struct Presentation {
     terrain_path: crate::editing::TerrainPathDraft,
     terrain_path_changed: bool,
@@ -511,23 +516,31 @@ impl Presentation {
         source: ra2_map_mcp::contracts::MapPickSource,
     ) -> Result<()> {
         use ra2_map_mcp::contracts::MapPickSource;
+        use ra2_map_mcp::spatial::ObjectSection;
         let document = view.editor.document().context("No editable map")?;
         document.check_cell(cell)?;
         let scene = view.scene.as_ref().context("No map is open")?;
         if source != MapPickSource::Terrain {
-            let mut objects = view.editor.records().values().filter(|record| {
-                record.cell() == Some(cell)
-                    && matches!(
-                        record.section.as_str(),
-                        "Structures" | "Units" | "Infantry" | "Aircraft" | "Terrain" | "Smudge"
-                    )
+            let mut objects = view.editor.records().values().filter_map(|record| {
+                if record.cell() != Some(cell) {
+                    return None;
+                }
+                let section = match record.section.as_str() {
+                    "Structures" => ObjectSection::Structures,
+                    "Units" => ObjectSection::Units,
+                    "Infantry" => ObjectSection::Infantry,
+                    "Aircraft" => ObjectSection::Aircraft,
+                    "Terrain" => ObjectSection::Terrain,
+                    "Smudge" => ObjectSection::Smudge,
+                    _ => return None,
+                };
+                Some((record, section))
             });
-            if let Some(record) = objects.next() {
+            if let Some((record, section)) = objects.next() {
                 ensure!(
                     objects.next().is_none(),
                     "Multiple objects share this cell; use object_material or pick with source terrain"
                 );
-                let section = serde_json::from_value(json!(record.section))?;
                 self.plan(
                     view,
                     &MapViewOperation::ObjectMaterial {
@@ -535,10 +548,7 @@ impl Presentation {
                         type_id: record.type_id(),
                     },
                 )?;
-                if matches!(
-                    record.section.as_str(),
-                    "Structures" | "Units" | "Infantry" | "Aircraft"
-                ) {
+                if !matches!(section, ObjectSection::Terrain | ObjectSection::Smudge) {
                     self.plan(
                         view,
                         &MapViewOperation::PlacementOwner {
@@ -681,9 +691,8 @@ impl MapView {
         &self,
         request: &ra2_map_mcp::contracts::ClipboardPage,
     ) -> Result<Value> {
-        let summary = self.editor.region_clipboard_summary();
         ensure!(
-            summary["content_id"].as_str() == Some(request.content_id.as_str()),
+            self.editor.region_clipboard_content_id() == Some(request.content_id.as_str()),
             "Clipboard identity changed; read editor_map_view_state again"
         );
         ensure!(
@@ -707,36 +716,47 @@ impl MapView {
             json!({"content_id":request.content_id,"offset":start,"utf8_bytes":text.len(),"text":&text[start..end],"next_offset":(end < text.len()).then_some(end)}),
         )
     }
-    pub(crate) fn agent_view_state(&self) -> Value {
+    fn agent_view_access(&self) -> ViewAccess {
         let terrain_path_edit_only = self.editor.terrain_path_candidate_allowed();
-        let unavailable = if self.loading {
+        let unavailable_reason = if self.loading {
             Some("map_loading")
         } else if self.scene.is_none() || self.editor.document().is_none() {
             Some("no_map")
-        } else if self.editing_blocked() || self.workbench.management.open {
+        } else if self.editing_blocked() {
             Some("finish_current_workspace_or_dialog")
-        } else if (self.workspace_locked()
-            && !(terrain_path_edit_only && !self.editor.object_properties_dirty()))
-            || self.workbench.canvas_drag.active()
+        } else if self.workbench.canvas_drag.active()
+            || self.editor.object_properties_dirty()
+            || (self.editor.gesture_active() && !terrain_path_edit_only)
         {
             Some("finish_gesture_or_property_draft")
         } else {
             None
         };
+        ViewAccess {
+            unavailable_reason,
+            terrain_path_edit_only,
+        }
+    }
+
+    pub(crate) fn agent_view_state(&self) -> Value {
+        let ViewAccess {
+            unavailable_reason,
+            terrain_path_edit_only,
+        } = self.agent_view_access();
         let state = Presentation::read(self);
         let effective_region_layers = self.editor.effective_region_layers();
-        json!({"available":unavailable.is_none(),"unavailable_reason":unavailable,
-            "document":self.editor.document().map(|document|json!({"id":document.snapshot().document_id,"revision":document.edit_revision()})),
+        json!({"available":unavailable_reason.is_none(),"unavailable_reason":unavailable_reason,
+            "document":self.editor.document().map(|document|json!({"id":document.id,"revision":document.edit_revision()})),
             "resources":self.scene.as_ref().map(|scene|scene.revision.id()),
             "mode":state.mode,"display":state.display,"active_tool":format!("{:?}",state.tool),
             "tool_id":state.tool.agent_id(),
             "terrain_mode":self.editor.terrain_mode_id(),"tool_parameters":state.parameters,
-            "height_picking":self.editor.height_picking(),
+            "height_picking":state.height_picking,
             "interaction":self.editor.interaction_state(),
             "terrain_path":self.scene.as_ref().zip(self.editor.document()).map(|(scene,doc)|state.terrain_path.state(doc,scene)),
             "terrain_path_edit_only":terrain_path_edit_only,
             "allowed_operations":terrain_path_edit_only.then_some(["terrain_path","cancel_interaction"]),
-            "tunnel":self.scene.as_ref().zip(self.editor.document()).map(|(scene,doc)|self.editor.tunnel_draft().state(doc,scene)),
+            "tunnel":self.scene.as_ref().zip(self.editor.document()).map(|(scene,doc)|state.tunnel.state(doc,scene)),
             "region_options":state.region_options,"effective_region_layers":effective_region_layers,
             "terrain_options":state.terrain_options,"supported_road_styles":self.scene.as_ref().map(crate::editing::Editor::supported_road_styles),
             "clipboard":self.editor.region_clipboard_summary(),
@@ -776,18 +796,16 @@ impl MapView {
                     && !self.editor.object_properties_dirty(),
                 "Finish the dialog, property draft or camera drag before cancelling a map interaction"
             );
-            if self.editor.interaction_state()["active"] == true {
+            if self.editor.interaction_active() {
                 self.editor.cancel_operation(self.scene.as_ref().unwrap());
             }
             return Ok(());
         }
-        let state = self.agent_view_state();
-        ensure!(
-            state["available"] == true,
-            "Map view unavailable: {}",
-            state["unavailable_reason"]
-        );
-        if self.editor.terrain_path_candidate_allowed()
+        let access = self.agent_view_access();
+        if let Some(reason) = access.unavailable_reason {
+            anyhow::bail!("Map view unavailable: {reason:?}");
+        }
+        if access.terrain_path_edit_only
             || operations
                 .iter()
                 .any(|operation| matches!(operation, MapViewOperation::TerrainPath { .. }))
@@ -1175,13 +1193,15 @@ mod tests {
         .unwrap();
         let before = view.agent_view_state();
         assert_eq!(before["clipboard"]["cells"], 2);
+        let content_id = before["clipboard"]["content_id"].as_str().unwrap();
+        assert_eq!(view.editor.region_clipboard_content_id(), Some(content_id));
         let text = view.editor.region_clipboard_text().unwrap().to_owned();
         let mut combined = String::new();
         let mut offset = 0;
         loop {
             let page = view
                 .agent_clipboard_page(&ClipboardPage {
-                    content_id: before["clipboard"]["content_id"].as_str().unwrap().into(),
+                    content_id: content_id.into(),
                     offset,
                     limit: 17,
                 })
@@ -1235,6 +1255,16 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(view.agent_view_state()["clipboard"]["present"], false);
+        assert_eq!(view.editor.region_clipboard_content_id(), None);
+        assert_eq!(view.editor.region_clipboard_text(), None);
+        assert!(
+            view.agent_clipboard_page(&ClipboardPage {
+                content_id: content_id.into(),
+                offset: 0,
+                limit: 17,
+            })
+            .is_err()
+        );
         view.agent_view_edit(&[
             ClipboardImport { text: text.clone() },
             Tool {

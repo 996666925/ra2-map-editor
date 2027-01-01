@@ -15,12 +15,18 @@ enum SelectionOp {
     Add,
     Subtract,
 }
+
+/// The payload, page text and identity always refer to the same copy.
+struct RegionClipboard {
+    data: std::sync::Arc<Clipboard>,
+    text: String,
+    content_id: String,
+}
+
 #[derive(Default)]
 pub(super) struct RegionEdit {
     pub cells: BTreeSet<Cell>,
-    pub(super) clipboard: Option<std::sync::Arc<Clipboard>>,
-    clipboard_text: Option<std::sync::Arc<str>>,
-    clipboard_summary: serde_json::Value,
+    clipboard: Option<RegionClipboard>,
     pub layers: RegionLayers,
     custom: bool,
     op: SelectionOp,
@@ -72,6 +78,10 @@ fn clear_tile(scene: &MapScene) -> i32 {
 }
 
 impl RegionEdit {
+    pub(super) fn clipboard(&self) -> Option<&Clipboard> {
+        self.clipboard.as_ref().map(|clip| clip.data.as_ref())
+    }
+
     pub(super) fn interaction_summary(&self) -> Option<serde_json::Value> {
         let drag = self.drag.as_ref()?;
         Some(
@@ -225,7 +235,7 @@ impl Editor {
             }
             if matches!(action, Action::Paste) {
                 ensure!(
-                    self.gesture.region.clipboard.is_some(),
+                    self.gesture.region.clipboard().is_some(),
                     tr!(editing.copy_region_first)
                 );
                 self.tool = Tool::Paste;
@@ -241,16 +251,16 @@ impl Editor {
             }
             let offset = self.symmetry_offset(scene);
             let layers = self.region_operation_layers();
-            let clip = Clipboard::capture(
+            let clip = std::sync::Arc::new(Clipboard::capture(
                 self.session
                     .document
                     .as_ref()
                     .context(tr!(common.no_editable_map))?,
                 &self.gesture.region.cells,
                 layers,
-            )?;
+            )?);
             if matches!(action, Action::Copy | Action::Cut) {
-                self.publish_region_clipboard(Some(std::sync::Arc::new(clip.clone())));
+                self.publish_region_clipboard(Some(clip.clone()));
             }
             if matches!(action, Action::Cut | Action::Delete) {
                 self.gesture.pending_symmetry = Some((self.symmetry, offset, Tool::Erase));
@@ -312,8 +322,7 @@ impl Editor {
         let mut clip = self
             .gesture
             .region
-            .clipboard
-            .as_deref()
+            .clipboard()
             .context(tr!(editing.copy_region_first))?
             .clone();
         clip.layers = clip
@@ -483,7 +492,7 @@ impl Editor {
             ] {
                 let enabled = !self.gesture_active()
                     && if matches!(action, Action::Paste) {
-                        self.gesture.region.clipboard.is_some()
+                        self.gesture.region.clipboard().is_some()
                     } else {
                         !self.gesture.region.cells.is_empty()
                     };
@@ -591,7 +600,7 @@ impl Editor {
             &mut self.allow_overlap,
             tr!(editing.allow_overlapping_objects),
         );
-        if let Some(clip) = &self.gesture.region.clipboard {
+        if let Some(clip) = self.gesture.region.clipboard() {
             ui.small(tr!(
                 editing.clipboard_cells_objects,
                 arg0 = clip.cells.len(),
@@ -1203,17 +1212,40 @@ impl Editor {
 const CLIPBOARD_PREFIX: &str = "RA2MAP_REGION_V1\n";
 impl Editor {
     pub fn region_clipboard(&self) -> Option<std::sync::Arc<Clipboard>> {
-        self.gesture.region.clipboard.clone()
+        self.gesture
+            .region
+            .clipboard
+            .as_ref()
+            .map(|clip| clip.data.clone())
     }
     pub fn region_clipboard_summary(&self) -> serde_json::Value {
-        if self.gesture.region.clipboard.is_none() {
-            serde_json::json!({"present":false})
-        } else {
-            self.gesture.region.clipboard_summary.clone()
-        }
+        let Some(clip) = &self.gesture.region.clipboard else {
+            return serde_json::json!({"present":false});
+        };
+        serde_json::json!({
+            "present": true,
+            "content_id": clip.content_id,
+            "utf8_bytes": clip.text.len(),
+            "cells": clip.data.cells.len(),
+            "records": clip.data.records.len(),
+            "theater": clip.data.theater,
+            "resource_profile": clip.data.resource_profile,
+            "layers": Self::region_layer_contract(clip.data.layers),
+        })
+    }
+    pub fn region_clipboard_content_id(&self) -> Option<&str> {
+        self.gesture
+            .region
+            .clipboard
+            .as_ref()
+            .map(|clip| clip.content_id.as_str())
     }
     pub fn region_clipboard_text(&self) -> Option<&str> {
-        self.gesture.region.clipboard_text.as_deref()
+        self.gesture
+            .region
+            .clipboard
+            .as_ref()
+            .map(|clip| clip.text.as_str())
     }
     pub fn encode_region_clipboard(clip: &Clipboard) -> Result<String> {
         Ok(format!(
@@ -1223,24 +1255,19 @@ impl Editor {
     }
     pub fn publish_region_clipboard(&mut self, clip: Option<std::sync::Arc<Clipboard>>) {
         use sha2::{Digest, Sha256};
-        let region = &mut self.gesture.region;
-        let text = clip
-            .as_ref()
-            .map(|clip| Self::encode_region_clipboard(clip).expect("clipboard serialization"));
-        if text.as_deref() == region.clipboard_text.as_deref()
-            && clip.is_some() == region.clipboard.is_some()
-        {
+        let encoded = clip.map(|data| {
+            let text = Self::encode_region_clipboard(&data).expect("clipboard serialization");
+            (data, text)
+        });
+        if encoded.as_ref().map(|(_, text)| text.as_str()) == self.region_clipboard_text() {
             return;
         }
-        region.clipboard_summary = match (&clip, &text) {
-            (Some(clip), Some(text)) => serde_json::json!({"present":true,
-                "content_id":format!("{:x}",Sha256::digest(text.as_bytes())),"utf8_bytes":text.len(),
-                "cells":clip.cells.len(),"records":clip.records.len(),"theater":clip.theater,
-                "resource_profile":clip.resource_profile,"layers":Self::region_layer_contract(clip.layers)}),
-            _ => serde_json::json!({"present":false}),
-        };
-        region.clipboard_text = text.map(std::sync::Arc::from);
-        region.clipboard = clip;
+        let region = &mut self.gesture.region;
+        region.clipboard = encoded.map(|(data, text)| RegionClipboard {
+            content_id: format!("{:x}", Sha256::digest(text.as_bytes())),
+            data,
+            text,
+        });
         region.invalidate_preview();
     }
     pub fn validate_agent_clipboard_budget(clip: &Clipboard) -> Result<()> {
@@ -1254,12 +1281,9 @@ impl Editor {
         );
         Ok(())
     }
-    pub(super) fn export_region_clipboard(&mut self, ctx: &egui::Context) {
-        if let Some(clip) = &self.gesture.region.clipboard {
-            match Self::encode_region_clipboard(clip) {
-                Ok(text) => ctx.copy_text(text),
-                Err(e) => self.status = e.to_string(),
-            }
+    pub(super) fn export_region_clipboard(&self, ctx: &egui::Context) {
+        if let Some(text) = self.region_clipboard_text() {
+            ctx.copy_text(text.to_owned());
         }
     }
     pub(super) fn import_region_clipboard(&mut self, text: &str) -> Result<()> {

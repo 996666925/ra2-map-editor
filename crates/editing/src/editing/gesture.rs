@@ -108,22 +108,31 @@ impl Editor {
                 .is_some_and(|pickup| Some(pickup.cell) == at)
     }
 
-    /// Actual transient owners, including tunnel drafts which are not pointer-busy gestures.
-    pub fn interaction_state(&self) -> serde_json::Value {
-        use serde_json::json;
-        let kind = self.gesture.kind().map(|kind| match kind {
-            GestureKind::Brush => "brush",
-            GestureKind::Object => "object_brush",
-            GestureKind::Fill => "fill",
-            GestureKind::Flatten => "flatten",
-            GestureKind::Plateau => "terrain_path",
-            GestureKind::Region => "region_selection",
-        });
-        let active = kind.is_some()
+    /// Cancel also handles drafts and tool handoffs that do not lock the canvas.
+    pub fn interaction_active(&self) -> bool {
+        self.gesture_active()
             || self.gesture.tunnel_edit.has_draft()
             || self.gesture.picking_height
-            || self.tool == Tool::Move;
-        json!({"active":active,"gesture":kind,
+            || self.tool == Tool::Move
+    }
+
+    /// The agent uses this snapshot to reject commands for changed or replaced gestures.
+    pub fn interaction_state(&self) -> serde_json::Value {
+        use serde_json::json;
+        let kind = if self.sketch.drawing() {
+            Some("sketch")
+        } else {
+            self.gesture.kind().map(|kind| match kind {
+                GestureKind::Brush => "brush",
+                GestureKind::Object => "object_brush",
+                GestureKind::Fill => "fill",
+                GestureKind::Flatten => "flatten",
+                GestureKind::Plateau => "terrain_path",
+                GestureKind::Region => "region_selection",
+            })
+        };
+        json!({"active":self.interaction_active(),"gesture":kind,
+            "sketch":self.sketch.interaction_summary(),
             "brush":self.gesture.stroke.as_ref().map(|stroke|json!({"id":stroke.interaction_id,"cells":stroke.cells().len(),"content_id":interaction_cells(stroke.cells().iter().copied())})),
             "object_brush":self.gesture.object_brush.interaction_summary(),
             "fill":self.gesture.fill.interaction_summary(),

@@ -525,6 +525,7 @@ impl Editor {
 
     pub fn terrain_path_candidate_allowed(&self) -> bool {
         self.has_polyline_draft()
+            && !self.sketch.drawing()
             && self.tool == Tool::Terrain
             && !self.gesture.picking_height
             && self

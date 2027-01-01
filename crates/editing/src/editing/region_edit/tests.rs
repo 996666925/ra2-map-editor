@@ -1270,16 +1270,7 @@ fn hidden_object_layers_are_not_copied_or_cut_and_boundary_failure_is_atomic() {
     editor.layers[1] = false;
     editor.auto_lat = false;
     editor.region_action(&scene, Action::Cut);
-    assert!(
-        editor
-            .gesture
-            .region
-            .clipboard
-            .as_ref()
-            .unwrap()
-            .records
-            .is_empty()
-    );
+    assert!(editor.region_clipboard().unwrap().records.is_empty());
     assert!(
         editor
             .session
@@ -1344,7 +1335,7 @@ fn native_clipboard_events_copy_and_paste_complete_region_data_and_focus_protect
         })
         .unwrap();
     assert!(text.starts_with(CLIPBOARD_PREFIX));
-    editor.gesture.region.clipboard = None;
+    editor.publish_region_clipboard(None);
     let _ = crate::test_support::run_ui(
         &ctx,
         egui::RawInput {
@@ -1354,17 +1345,7 @@ fn native_clipboard_events_copy_and_paste_complete_region_data_and_focus_protect
         |ui| editor.shortcuts(ui.ctx(), &scene),
     );
     assert_eq!(editor.tool, Tool::Paste);
-    assert_eq!(
-        editor
-            .gesture
-            .region
-            .clipboard
-            .as_ref()
-            .unwrap()
-            .cells
-            .len(),
-        1
-    );
+    assert_eq!(editor.region_clipboard().unwrap().cells.len(), 1);
     editor.tool = Tool::Region;
     let mut value = String::from("text");
     let _ = crate::test_support::run_ui(
@@ -1559,7 +1540,7 @@ fn cell_tag_clipboards_preserve_legacy_payloads_and_respect_hidden_layer_on_past
     editor.commit(&scene, "tag fixture");
     editor.gesture.region.cells.insert([20, 20]);
     editor.region_action(&scene, Action::Copy);
-    let clip = editor.gesture.region.clipboard.as_ref().unwrap();
+    let clip = editor.region_clipboard().unwrap();
     assert_eq!(
         clip.cells[0].cell_tag.as_deref(),
         Some(b"TAG_SHARED".as_slice())

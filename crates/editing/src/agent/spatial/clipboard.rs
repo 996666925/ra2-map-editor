@@ -21,9 +21,8 @@ pub(in crate::agent) fn freeze_clipboard(
     let clipboard = editor
         .region_clipboard()
         .context("Copy or import a region first")?;
-    let summary = editor.region_clipboard_summary();
-    let actual = summary["content_id"]
-        .as_str()
+    let actual = editor
+        .region_clipboard_content_id()
         .context("Clipboard identity is missing")?;
     ensure!(
         requested.iter().all(|id| id.as_str() == actual),

@@ -174,13 +174,7 @@ impl Editor {
         self.pointer(scene, Some([69, 94]), false, false, true, None);
         ensure!(self.gesture.region.cells.len() == 50, "框选末帧漏格");
         self.region_action(scene, Action::Copy);
-        let clip = self
-            .gesture
-            .region
-            .clipboard
-            .as_ref()
-            .context("复制失败")?
-            .clone();
+        let clip = self.region_clipboard().context("复制失败")?;
         ensure!(clip.records.len() >= 7, "混合对象未复制完整");
         ensure!(
             clip.cells

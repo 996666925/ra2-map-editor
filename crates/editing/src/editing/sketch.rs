@@ -144,6 +144,7 @@ struct Draft {
 }
 
 struct Stroke {
+    interaction_id: String,
     start: Cell,
     last: Cell,
     cells: BTreeSet<Cell>,
@@ -256,6 +257,17 @@ impl SketchState {
     }
     pub fn drawing(&self) -> bool {
         self.stroke.is_some()
+    }
+    pub(super) fn interaction_summary(&self) -> Option<serde_json::Value> {
+        let stroke = self.stroke.as_ref()?;
+        // Outlines can retrace the same cells in a different order.
+        let content = stroke.cells.iter().chain(&stroke.path).copied();
+        Some(serde_json::json!({
+            "id": stroke.interaction_id,
+            "start": stroke.start, "last": stroke.last,
+            "cells": stroke.cells.len(),
+            "content_id": super::gesture::interaction_cells(content),
+        }))
     }
     pub fn is_empty(&self) -> bool {
         self.draft.paint.is_empty() && self.draft.roads.is_empty()
@@ -543,6 +555,7 @@ impl SketchState {
                 return;
             }
             self.stroke = Some(Stroke {
+                interaction_id: ra2_map_mcp::identity("interaction"),
                 start,
                 last: start,
                 cells: BTreeSet::new(),

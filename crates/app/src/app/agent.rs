@@ -973,6 +973,83 @@ mod tests {
         drop(view);
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn cancel_interaction_only_discards_the_captured_sketch_stroke() {
+        let ctx = egui::Context::default();
+        let (mut view, root) = crate::test_support::map_view();
+        let scene = crate::test_support::terrain_scene();
+        view.editor.attach(&scene);
+        view.scene = Some(scene);
+        view.editor.sketch.active = true;
+        let mut surface = Surface::default();
+        let read = call("editor_map_view_state", json!({}));
+        let cancel = |capture: &Value| {
+            call(
+                "editor_map_view_edit",
+                json!({
+                    "context_id":capture["view_context_id"],
+                    "request_id":identity("cancel"),
+                    "operations":[{"op":"cancel_interaction"}]
+                }),
+            )
+        };
+        let before = view.editor.document().unwrap().snapshot().bytes().unwrap();
+        let history = view.editor.document().unwrap().history_token(false);
+        view.editor.sketch_pointer(Some([19, 20]), true, true, true);
+        assert!(!view.editor.sketch.is_empty());
+        let committed = view.editor.sketch_id();
+        let idle = surface.handle_view(&read, &mut view, &ctx).unwrap();
+        assert_eq!(idle["state"]["interaction"]["active"], false);
+
+        view.editor
+            .sketch_pointer(Some([20, 20]), true, true, false);
+        let first = surface.handle_view(&read, &mut view, &ctx).unwrap();
+        assert_eq!(first["state"]["available"], false);
+        assert_eq!(first["state"]["interaction"]["active"], true);
+        assert_eq!(first["state"]["interaction"]["gesture"], "sketch");
+        view.editor
+            .sketch_pointer(Some([21, 20]), false, true, false);
+        assert!(
+            surface
+                .handle_view(&cancel(&first), &mut view, &ctx)
+                .is_err()
+        );
+        assert!(view.editor.sketch.drawing());
+
+        // A replacement stroke can cover the same cells as the original press.
+        view.editor.cancel_operation(view.scene.as_ref().unwrap());
+        view.editor
+            .sketch_pointer(Some([20, 20]), true, true, false);
+        assert!(
+            surface
+                .handle_view(&cancel(&first), &mut view, &ctx)
+                .is_err()
+        );
+        assert!(view.editor.sketch.drawing());
+        let current = surface.handle_view(&read, &mut view, &ctx).unwrap();
+        let result = surface
+            .handle_view(&cancel(&current), &mut view, &ctx)
+            .unwrap();
+        assert_eq!(result["changed"], true);
+        assert_eq!(result["context"]["state"], idle["state"]);
+        assert!(view.editor.sketch.active);
+        assert!(!view.editor.sketch.drawing());
+        view.editor
+            .sketch_pointer(Some([21, 20]), false, false, true);
+        assert_eq!(view.editor.sketch_id(), committed);
+        assert_eq!(
+            view.editor.document().unwrap().snapshot().bytes().unwrap(),
+            before
+        );
+        assert_eq!(
+            view.editor.document().unwrap().history_token(false),
+            history
+        );
+        drop(view);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn cancel_interaction_uses_gui_rollback_and_rejects_old_or_mixed_requests() {
         let ctx = egui::Context::default();

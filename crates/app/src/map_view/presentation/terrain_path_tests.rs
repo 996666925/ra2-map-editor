@@ -124,6 +124,38 @@ fn all_terrain_paths_publish_complete_frozen_editable_gui_drafts_without_map_his
 }
 
 #[test]
+fn sketch_stroke_blocks_path_edits_and_cancels_without_discarding_the_path() {
+    let (mut view, root) = setup();
+    view.agent_view_edit(&[op(Op::New {
+        start: [20, 20],
+        configuration: configuration(TerrainPathMode::RoadPolyline),
+    })])
+    .unwrap();
+    view.editor.sketch.active = true;
+    let before = view.agent_view_state();
+    assert_eq!(before["terrain_path_edit_only"], true);
+    view.editor
+        .sketch_pointer(Some([21, 20]), true, true, false);
+    let drawing = view.agent_view_state();
+    assert_eq!(drawing["available"], false);
+    assert_eq!(drawing["terrain_path_edit_only"], false);
+    assert_eq!(drawing["interaction"]["gesture"], "sketch");
+    let err = view
+        .agent_view_edit(&[op(Op::Append {
+            points: vec![[22, 20]],
+        })])
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!("Map view unavailable: {}", drawing["unavailable_reason"])
+    );
+    view.agent_view_edit(&[ViewOp::CancelInteraction]).unwrap();
+    assert_eq!(view.agent_view_state(), before);
+    drop(view);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn active_terrain_path_batches_roll_back_late_failures_and_reject_unrelated_operations() {
     let (mut view, root) = setup();
     view.agent_view_edit(&[

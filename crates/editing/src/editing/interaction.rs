@@ -132,7 +132,7 @@ impl Editor {
             tool,
             selected,
             region_empty,
-            self.gesture.region.clipboard.is_some(),
+            self.gesture.region.clipboard().is_some(),
         )
     }
     pub fn validate_planned_tool_activation(
@@ -341,7 +341,7 @@ impl Editor {
             (
                 super::region_edit::Action::Paste,
                 tr!(editing.paste_copied_region_ctrl_v),
-                self.gesture.region.clipboard.is_some(),
+                self.gesture.region.clipboard().is_some(),
             ),
         ] {
             if ui
