@@ -435,7 +435,10 @@ impl Editor {
             .into_iter()
             .filter(|runtime| runtime.phase == "running")
         {
-            let folder = tr!(common.log_entry, arg0 = runtime.folder.display());
+            let folder = tr!(
+                common.log_entry,
+                arg0 = crate::labels::path(&runtime.folder)
+            );
             let launch_id = runtime.launch_id;
             ui.add(egui::Label::new(&folder).truncate())
                 .on_hover_text(&folder);

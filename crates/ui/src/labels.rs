@@ -1,5 +1,39 @@
 //! Display text only. INI keys, resource IDs and editable values stay unchanged.
 use std::borrow::Cow;
+use std::path::{Component, Path, Prefix};
+
+/// Display canonical Windows paths in Explorer notation. Keep the original
+/// path for I/O and comparisons, including when reopening recent maps.
+pub fn path(value: impl AsRef<Path>) -> String {
+    let path = value.as_ref();
+    let text = path.to_string_lossy();
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        match prefix.kind() {
+            Prefix::VerbatimDisk(_) => return text[r"\\?\".len()..].to_owned(),
+            Prefix::VerbatimUNC(_, _) => return format!(r"\\{}", &text[r"\\?\UNC\".len()..]),
+            _ => {}
+        }
+    }
+    text.into_owned()
+}
+
+#[test]
+fn path_labels_only_simplify_windows_drive_and_share_prefixes() {
+    for name in [
+        r"H:\map\测试.yrm",
+        r"\\server\share\test.map",
+        r"\\?\Volume{abc}\map",
+        "XMP03T4.MAP",
+    ] {
+        assert_eq!(path(name), name);
+    }
+    for (raw, display) in [
+        (r"\\?\C:\maps\example.yrm", r"C:\maps\example.yrm"),
+        (r"\\?\UNC\server\share\测试.yrm", r"\\server\share\测试.yrm"),
+    ] {
+        assert_eq!(path(raw), if cfg!(windows) { display } else { raw });
+    }
+}
 
 /// Keep unfamiliar extension fields readable under their original name.
 pub fn field(key: &str) -> &str {

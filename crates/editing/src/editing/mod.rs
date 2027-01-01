@@ -787,7 +787,7 @@ impl Editor {
                         Ok(count) => tr!(
                             editing.published_map_count_resource_files_path,
                             count = count,
-                            path = path.display()
+                            path = crate::labels::path(&path)
                         ),
                         Err(e) => tr!(editing.failed_publish_map_error, error = format!("{e:#}")),
                     };
@@ -799,7 +799,7 @@ impl Editor {
                             editing.exported,
                             arg0 = size[0],
                             arg1 = size[1],
-                            arg2 = path.display()
+                            arg2 = crate::labels::path(&path)
                         ),
                         Err(e) => tr!(common.export_failed, error = format!("{:#}", e)),
                     };
@@ -935,7 +935,7 @@ impl Editor {
                     let message = tr!(
                         editing.playtest_exited_code_log,
                         code = code,
-                        arg0 = process.folder.display()
+                        arg0 = crate::labels::path(&process.folder)
                     );
                     self.process = None;
                     self.set_playtest_status(message);
@@ -1065,7 +1065,7 @@ impl Editor {
                     self.saved = true;
                     self.status = tr!(
                         editing.saved,
-                        arg0 = path.display(),
+                        arg0 = crate::labels::path(&path),
                         arg1 = if still_dirty {
                             tr!(editing.newer_changes_remain)
                         } else {
@@ -1186,7 +1186,7 @@ impl Editor {
                 }
                 self.set_playtest_status(tr!(
                     editing.playtest_launched_log,
-                    arg0 = process.folder.display()
+                    arg0 = crate::labels::path(&process.folder)
                 ));
                 self.last_playtest = Some(process.runtime.clone());
                 self.process = Some(process);

@@ -740,6 +740,29 @@ fn start_screen_filters_recent_maps_and_opens_an_explicit_source() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(windows)]
+#[test]
+fn recent_map_path_label_keeps_original_open_target() {
+    let (mut view, root) = view();
+    let raw = r"\\?\C:\maps\example.yrm";
+    let label = r"C:\maps\example.yrm";
+    view.workbench
+        .home
+        .remember(MapInput::Disk { path: raw.into() });
+    let mut h = egui_kittest::Harness::<MapView>::builder()
+        .with_context_setup(setup)
+        .with_accessibility_check(false)
+        .with_size([980., 600.])
+        .build_ui_state(|ui, view| view.start_screen(ui, "D:/YR"), view);
+    h.run();
+    assert!(h.query_by_label(raw).is_none());
+    h.get_by_label(label).click();
+    h.run_steps(3);
+    assert_eq!(h.state().name, raw);
+    drop(h);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn action_bar_keeps_tools_on_one_row_and_terrain_menu_activates_brush() {
     use crate::i18n::{self, Language, tr};

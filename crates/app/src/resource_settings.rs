@@ -158,12 +158,12 @@ fn source_list(ui: &mut egui::Ui, title: &str, items: &mut Vec<ResourcePath>, mi
                             action = Some((index, 0));
                         }
                     });
-                    let path = item.path.display().to_string();
+                    let path = crate::labels::path(&item.path);
                     ui.add(egui::Label::new(&path).wrap()).on_hover_text(&path);
                     egui::CollapsingHeader::new(tr!(settings.advanced_path_options))
                         .id_salt("resource-path-options")
                         .show(ui, |ui| {
-                            let mut edited_path = item.path.display().to_string();
+                            let mut edited_path = path;
                             if ui
                                 .add_sized(
                                     [ui.available_width(), ui.spacing().interact_size.y],
@@ -361,7 +361,7 @@ fn list(ui: &mut egui::Ui, title: &str, items: &mut Vec<ResourcePath>, mix: bool
         for (index, item) in items.iter_mut().enumerate() {
             ui.push_id(index, |ui| {
                 ui.group(|ui| {
-                    let mut path = item.path.display().to_string();
+                    let mut path = crate::labels::path(&item.path);
                     if ui
                         .add_sized(
                             [ui.available_width(), ui.spacing().interact_size.y],

@@ -512,15 +512,28 @@ pub fn right_to_left<R>(
     )
 }
 
+/// Only replace the underlying path when the user edits the displayed text.
+pub fn path_input<'a>(value: &'a mut String, hint: &'a str) -> impl egui::Widget + 'a {
+    move |ui: &mut egui::Ui| {
+        let mut text = crate::labels::path(&*value);
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .desired_width(f32::INFINITY)
+                .hint_text(hint),
+        );
+        if response.changed() {
+            *value = text;
+        }
+        response
+    }
+}
+
 pub fn path_entry(ui: &mut egui::Ui, value: &mut String, hint: &str, browse: &str) -> bool {
     ui.horizontal(|ui| {
         let width = (ui.available_width() - 76.).max(100.);
-        ui.add_sized(
-            [width, 24.],
-            egui::TextEdit::singleline(value).hint_text(hint),
-        )
-        .accessible_name(hint)
-        .on_hover_text(value.as_str());
+        ui.add_sized([width, 24.], path_input(value, hint))
+            .accessible_name(hint)
+            .on_hover_text(crate::labels::path(&*value));
         ui.add_sized([68., 24.], egui::Button::new(browse))
             .clicked()
     })
@@ -935,6 +948,30 @@ pub fn button_with_height(
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, name)
     });
     response.accessible_name(name)
+}
+
+#[cfg(windows)]
+#[test]
+fn path_input_keeps_original_until_edited() {
+    use egui_kittest::kittest::Queryable as _;
+    let raw = r"\\?\C:\maps\example.yrm";
+    let mut h = egui_kittest::Harness::<String>::builder().build_ui_state(
+        |ui, value| {
+            path_entry(ui, value, "Map", "Browse");
+        },
+        raw.to_owned(),
+    );
+    h.get_by_label("Map").focus();
+    h.run();
+    assert_eq!(
+        h.get_by_label("Map").value().as_deref(),
+        Some(r"C:\maps\example.yrm")
+    );
+    assert_eq!(h.state(), raw);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_label("Map").type_text("other.map");
+    h.run();
+    assert_eq!(h.state(), "other.map");
 }
 
 #[cfg(all(test, feature = "ui-test-video"))]

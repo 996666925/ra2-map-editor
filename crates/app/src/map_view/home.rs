@@ -24,6 +24,7 @@ impl Home {
 
     fn list(&mut self, ui: &mut egui::Ui, directory: &str) -> Option<MapInput> {
         let mut open = None;
+        let directory = crate::labels::path(directory);
         let needle = self.filter.trim().to_lowercase();
         ui.horizontal(|ui| {
             ui.add_space(9.);
@@ -48,7 +49,9 @@ impl Home {
                 ui.spacing_mut().item_spacing.y = 7.;
                 let mut any = false;
                 for input in &self.recent {
-                    let name = input.name();
+                    let name = input
+                        .disk_path()
+                        .map_or_else(|| input.name(), crate::labels::path);
                     if !name.to_lowercase().contains(&needle) {
                         continue;
                     }
@@ -59,9 +62,11 @@ impl Home {
                             name.as_str(),
                             tr!(workspace.local_map),
                         ),
-                        MapInput::Archive { .. } => {
-                            (name.as_str(), directory, tr!(workspace.archive_map))
-                        }
+                        MapInput::Archive { .. } => (
+                            name.as_str(),
+                            directory.as_str(),
+                            tr!(workspace.archive_map),
+                        ),
                         MapInput::Bundled { .. } => (
                             name.as_str(),
                             tr!(common.editor_title),

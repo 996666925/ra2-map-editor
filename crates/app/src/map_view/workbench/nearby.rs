@@ -297,8 +297,8 @@ impl MapView {
                 tr!(map.nearby_title),
                 tr!(common.close),
             );
-            ui.add(egui::Label::new(state.map.display().to_string()).truncate())
-                .on_hover_text(state.map.display().to_string());
+            let map = crate::labels::path(&state.map);
+            ui.add(egui::Label::new(&map).truncate()).on_hover_text(map);
             if state.worker.is_some() {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -428,7 +428,7 @@ impl NearbyAssets {
                             [width, 26.],
                             egui::Checkbox::new(&mut choice.selected, name.as_ref()),
                         )
-                        .on_hover_text(asset.path.display().to_string());
+                        .on_hover_text(crate::labels::path(&asset.path));
                         theme::right_to_left(ui, |ui| {
                             ui.small(file_size(asset.size));
                             match asset.kind {

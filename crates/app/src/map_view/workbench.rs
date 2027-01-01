@@ -608,15 +608,17 @@ impl MapView {
     }
 
     pub fn document_name(&self, ui: &mut egui::Ui) {
-        let target_name = self.editor.target().map(|p| p.display().to_string());
-        let name = target_name
-            .as_deref()
-            .or_else(|| self.scene.as_ref().map(|scene| scene.source.name.as_str()))
-            .unwrap_or(tr!(common.no_map_open));
-        let filename = Path::new(name)
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy();
+        let name = self
+            .editor
+            .target()
+            .map(PathBuf::as_path)
+            .or_else(|| {
+                self.scene
+                    .as_ref()
+                    .map(|scene| Path::new(&scene.source.name))
+            })
+            .unwrap_or_else(|| Path::new(tr!(common.no_map_open)));
+        let filename = name.file_name().unwrap_or_default().to_string_lossy();
         let caption = if self.editor.dirty() {
             format!("*{filename}")
         } else {
@@ -634,7 +636,7 @@ impl MapView {
             )
             .truncate(),
         )
-        .on_hover_text(name);
+        .on_hover_text(crate::labels::path(name));
     }
 
     pub fn toolbox(&mut self, ui: &mut egui::Ui) {
@@ -889,7 +891,10 @@ impl MapView {
             )
             .and_then(|prepared| prepared.apply())
             {
-                Ok(_) => tr!(map.original_source_exported, arg0 = path.display()),
+                Ok(_) => tr!(
+                    map.original_source_exported,
+                    arg0 = crate::labels::path(&path)
+                ),
                 Err(e) => tr!(common.export_failed, error = format!("{:#}", e)),
             };
         }
@@ -898,11 +903,10 @@ impl MapView {
         use ra2_map_assets::map_resources::MapResources;
 
         let workbench = &mut self.workbench;
-        ui.add(
-            egui::TextEdit::singleline(&mut workbench.resource_map)
-                .desired_width(f32::INFINITY)
-                .hint_text(tr!(map.example_xmp03t4_map_local_file_path)),
-        );
+        ui.add(theme::path_input(
+            &mut workbench.resource_map,
+            tr!(map.example_xmp03t4_map_local_file_path),
+        ));
         let mut browse_map = false;
         let mut load_map = false;
         ui.horizontal(|ui| {
@@ -1301,8 +1305,9 @@ impl MapView {
                             let mut restore = None;
                             let mut discard = None;
                             for (index, entry) in self.editor.recoveries.iter().enumerate() {
-                                ui.add(egui::Label::new(&entry.meta.name).truncate())
-                                    .on_hover_text(&entry.meta.name);
+                                let name = crate::labels::path(&entry.meta.name);
+                                ui.add(egui::Label::new(&name).truncate())
+                                    .on_hover_text(name);
                                 ui.horizontal(|ui| {
                                     if ui.button(tr!(common.reset)).clicked() {
                                         restore = Some(entry.path.clone());

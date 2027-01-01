@@ -94,10 +94,10 @@ impl Browser {
                 && (source.resources.is_some()
                     || source.directory != std::path::Path::new(directory.trim()))
             {
-                ui.label(source.directory.display().to_string());
+                ui.label(crate::labels::path(&source.directory));
             }
             if let Some(path) = &self.mix.file {
-                ui.label(path.display().to_string());
+                ui.label(crate::labels::path(path));
             }
             theme::field(ui, tr!(common.theater), &source.theater);
         }
@@ -143,11 +143,10 @@ impl Browser {
         ui.separator();
         let label = ui.label(tr!(preview.game_directory));
         let input = ui
-            .add(
-                egui::TextEdit::singleline(directory)
-                    .desired_width(f32::INFINITY)
-                    .hint_text(tr!(preview.yuri_revenge_game_directory)),
-            )
+            .add(theme::path_input(
+                directory,
+                tr!(preview.yuri_revenge_game_directory),
+            ))
             .labelled_by(label.id);
         let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.horizontal(|ui| {
