@@ -47,6 +47,23 @@ fn operation(mut input: Json) -> TerrainOperation {
     serde_json::from_value(input).unwrap()
 }
 
+fn apply_terrain(
+    doc: &mut MapDocument,
+    scene: &MapScene,
+    op: &TerrainOperation,
+    cells: &BTreeSet<Cell>,
+) -> Result<()> {
+    terrain_with_path(
+        doc,
+        scene,
+        std::slice::from_ref(op),
+        cells,
+        ProtectionPolicy::PreserveMission,
+        None,
+    )?;
+    Ok(())
+}
+
 fn invoke(
     agent: &mut Agent,
     editor: &mut Editor,
@@ -158,6 +175,181 @@ fn explicit_symmetry_and_legacy_requests_share_the_same_bounded_contract() {
 }
 
 #[test]
+fn height_fill_requires_a_source_seed_in_scope_even_when_expansion_is_allowed() {
+    let (_fixture, scene, mut editor, root) = setup();
+    let before = editor.document().unwrap().snapshot().bytes().unwrap();
+    let mut agent = Agent::default();
+    let context = invoke(
+        &mut agent,
+        &mut editor,
+        &scene,
+        "editor_get_context",
+        json!({"scope":{"cells":[[60,40]]}}),
+    );
+    // The seed is on the reflected side. Even a no-op fill must reject it
+    // before the preceding ice edit can be published.
+    for mode in [None, Some("off"), Some("vertical"), Some("horizontal")] {
+        let mut fill = json!({"op":"height_fill","seed":[40,60],"level":4});
+        if let Some(mode) = mode {
+            fill["symmetry"] = json!({"mode":mode,"horizontal_offset":0,"vertical_offset":0});
+        }
+        let result = invoke(
+            &mut agent,
+            &mut editor,
+            &scene,
+            "terrain_edit",
+            json!({
+                "context_id":context["context_ref"],
+                "request_id":mode.unwrap_or("omitted"),
+                "mode":"apply",
+                "scope_policy":"expand",
+                "operations":[{"op":"ice_growth","enabled":true},fill]
+            }),
+        );
+        let error = &result["error"];
+        assert_eq!(error["operation_index"], 1, "{result}");
+        assert_eq!(error["op"], "height_fill");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("Height fill seed must be inside the frozen scope"),
+            "{result}"
+        );
+        assert_eq!(
+            editor.document().unwrap().snapshot().bytes().unwrap(),
+            before
+        );
+        assert!(agent.plans.is_empty());
+    }
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn height_fill_follows_source_connectivity_and_only_reflects_the_resolved_cells() {
+    let (_fixture, scene, editor, root) = setup();
+    let mut baseline = editor.document().unwrap().fork();
+    let seed = [60, 40];
+    let neighbor = [61, 40];
+    for at in [seed, neighbor] {
+        let mut value = baseline.terrain(at).unwrap();
+        value.level = 2;
+        baseline
+            .set(Target::Terrain(at), Some(Value::Terrain(value)))
+            .unwrap();
+    }
+    let cells = BTreeSet::from([seed]);
+    let input = json!({"op":"height_fill","seed":seed,"level":6});
+    let mut expected = baseline.fork();
+    ra2_map_scene::height_tools::fill(&baseline, &scene, seed, 6)
+        .unwrap()
+        .apply(&mut expected)
+        .unwrap();
+    assert_eq!(expected.terrain(neighbor).unwrap().level, 6);
+    let mut off = input.clone();
+    off["symmetry"] = json!({"mode":"off","horizontal_offset":3,"vertical_offset":5});
+    for plain in [input.clone(), off] {
+        let mut doc = baseline.fork();
+        let op = serde_json::from_value(plain).unwrap();
+        apply_terrain(&mut doc, &scene, &op, &cells).unwrap();
+        assert_eq!(
+            doc.snapshot().bytes().unwrap(),
+            expected.snapshot().bytes().unwrap()
+        );
+    }
+
+    // The reflected side is flat to the edge, so flooding from a second seed would fail.
+    for [x, y] in [seed, neighbor] {
+        let value = expected.terrain([x, y]).unwrap();
+        expected
+            .set(Target::Terrain([y, x]), Some(Value::Terrain(value)))
+            .unwrap();
+    }
+    let mut actual = baseline.fork();
+    apply_terrain(&mut actual, &scene, &operation(input), &cells).unwrap();
+    assert_eq!(
+        actual.snapshot().bytes().unwrap(),
+        expected.snapshot().bytes().unwrap()
+    );
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn height_changes_apply_once_on_the_axis_and_mirror_the_source_level() {
+    let (_fixture, scene, editor, root) = setup();
+    let source = [60, 40];
+    let reflected = [40, 60];
+    let axis = [60, 60];
+    let cells = BTreeSet::from([source, axis]);
+    for (mode, change, expected) in [
+        ("raise", json!({"op":"step","steps":1}), 5),
+        ("lower", json!({"op":"step","steps":2}), 2),
+        ("set", json!({"op":"to","level":7}), 7),
+    ] {
+        let mut doc = editor.document().unwrap().fork();
+        let mut value = doc.terrain(reflected).unwrap();
+        value.level = 10;
+        doc.set(Target::Terrain(reflected), Some(Value::Terrain(value)))
+            .unwrap();
+        let op = operation(json!({"op":"height","mode":mode,"change":change,"auto_lat":false}));
+        apply_terrain(&mut doc, &scene, &op, &cells).unwrap();
+        for at in [source, reflected, axis] {
+            assert_eq!(doc.terrain(at).unwrap().level, expected, "{mode} at {at:?}");
+        }
+    }
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn no_op_height_fill_still_validates_the_whole_mirrored_scope() {
+    let (_fixture, scene, editor, root) = setup();
+    let mut doc = editor.document().unwrap().fork();
+    let seed = [60, 40];
+    let op = serde_json::from_value(json!({
+        "op":"height_fill","seed":seed,"level":4,
+        "symmetry":{"mode":"vertical","horizontal_offset":0,"vertical_offset":5}
+    }))
+    .unwrap();
+    apply_terrain(&mut doc, &scene, &op, &BTreeSet::from([seed])).unwrap();
+    let err = apply_terrain(&mut doc, &scene, &op, &BTreeSet::from([seed, [1, 80]])).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("Terrain input cannot map completely"),
+        "{err}"
+    );
+    assert!(doc.pending_targets().next().is_none());
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn mirrored_stamp_includes_unchanged_source_tiles() {
+    let (_fixture, scene, editor, root) = setup();
+    let at = [60, 40];
+    let reflected = [40, 60];
+    let cells = BTreeSet::from([at]);
+    for whole in [true, false] {
+        let mut doc = editor.document().unwrap().fork();
+        let input = json!({
+            "op":"stamp","tile_id":0,"cell":at,"whole_template":whole,
+            "base_level":5,"auto_lat":false
+        });
+        let plain = serde_json::from_value(input.clone()).unwrap();
+        apply_terrain(&mut doc, &scene, &plain, &cells).unwrap();
+        let stamped = doc.terrain(at).unwrap();
+        assert_eq!(stamped.level, 5);
+        assert_ne!(doc.terrain(reflected), Some(stamped));
+        apply_terrain(&mut doc, &scene, &operation(input), &cells).unwrap();
+        assert_eq!(doc.terrain(reflected), Some(stamped));
+    }
+    drop(editor);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn water_paths_fit_the_combined_logical_shape_and_publish_one_exact_candidate() {
     for (kind, path) in [
         (
@@ -238,7 +430,7 @@ fn raised_closed_cliff_and_plateau_match_the_gui_joint_contour() {
         editor.history(false, &scene);
         let mut actual = editor.document().unwrap().fork();
         let cells = ra2_map_scene::cliff_tools::rectangle(start, end);
-        assert!(apply_explicit(&mut actual, &scene, &op, &cells).unwrap());
+        apply_terrain(&mut actual, &scene, &op, &cells).unwrap();
         assert_eq!(actual.snapshot().bytes().unwrap(), gui);
         drop(editor);
         let _ = std::fs::remove_dir_all(root);
@@ -299,7 +491,7 @@ fn high_bridge_uses_both_directional_heads_and_rejects_a_blocked_reflected_deck(
         .unwrap();
     low.commit("block reflected low deck");
     let before = low.snapshot().bytes().unwrap();
-    let result = apply_explicit(
+    let result = apply_terrain(
         &mut low,
         &scene,
         &operation(json!({"op":"bridge","start":[90,55],"end":[104,55],"kind":"low_wood"})),
@@ -322,16 +514,14 @@ fn explicit_axes_validate_both_offsets_and_reject_unsupported_contours_before_wr
         json!({"op":"cliff_polyline","path":[[60,60],[74,60],[74,74],[60,74],[60,60]],"base":4,"high_left":true}),
         json!({"op":"plateau","base":4,"cut":true}),
     ] {
-        assert!(apply_explicit(&mut doc, &scene, &operation(input), &cells).is_err());
+        assert!(apply_terrain(&mut doc, &scene, &operation(input), &cells).is_err());
         assert_eq!(doc.snapshot().bytes().unwrap(), before);
     }
     let invalid: TerrainOperation = serde_json::from_value(
         json!({"op":"water","symmetry":{"mode":"off","horizontal_offset":80,"vertical_offset":0}}),
     )
     .unwrap();
-    assert!(apply_explicit(&mut doc, &scene, &invalid, &cells).is_err());
-    let off:TerrainOperation=serde_json::from_value(json!({"op":"plateau","base":4,"cut":true,"symmetry":{"mode":"off","horizontal_offset":0,"vertical_offset":0}})).unwrap();
-    assert!(!apply_explicit(&mut doc, &scene, &off, &cells).unwrap());
+    assert!(apply_terrain(&mut doc, &scene, &invalid, &cells).is_err());
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
     drop(editor);
     let _ = std::fs::remove_dir_all(root);
@@ -356,7 +546,7 @@ fn mirrored_roads_keep_parent_edits_outside_the_operation_and_reflect_resolved_r
     .1
     .apply(&mut expected)
     .unwrap();
-    apply_explicit(
+    apply_terrain(
         &mut doc,
         &scene,
         &operation(json!({"op":"road","path":path,"style":"paved"})),
@@ -377,7 +567,10 @@ fn mirrored_roads_keep_parent_edits_outside_the_operation_and_reflect_resolved_r
 fn low_bridge_repair_huts_match_the_gui_joint_placement() {
     let (_fixture, scene, mut editor, root) = setup();
     let mut expected = editor.document().unwrap().fork();
-    apply_explicit(&mut expected,&scene,&operation(json!({"op":"bridge","start":[90,55],"end":[104,55],"kind":"low_wood","repair_huts":true})),&BTreeSet::from([[90,55]])).unwrap();
+    let bridge = operation(json!({
+        "op":"bridge","start":[90,55],"end":[104,55],"kind":"low_wood","repair_huts":true
+    }));
+    apply_terrain(&mut expected, &scene, &bridge, &BTreeSet::from([[90, 55]])).unwrap();
     assert_eq!(
         expected
             .record_iter()
@@ -416,14 +609,14 @@ fn shifted_water_axes_expand_inputs_before_fitting_and_reject_unmappable_cells()
         .apply(&mut expected)
         .unwrap();
     let op:TerrainOperation=serde_json::from_value(json!({"op":"water","symmetry":{"mode":"vertical","horizontal_offset":0,"vertical_offset":5}})).unwrap();
-    apply_explicit(&mut doc, &scene, &op, &cells).unwrap();
+    apply_terrain(&mut doc, &scene, &op, &cells).unwrap();
     assert_eq!(
         doc.snapshot().bytes().unwrap(),
         expected.snapshot().bytes().unwrap()
     );
     let before = doc.snapshot().bytes().unwrap();
     let edge:TerrainOperation=serde_json::from_value(json!({"op":"water","symmetry":{"mode":"vertical","horizontal_offset":0,"vertical_offset":79}})).unwrap();
-    assert!(apply_explicit(&mut doc, &scene, &edge, &BTreeSet::from([[1, 80]])).is_err());
+    assert!(apply_terrain(&mut doc, &scene, &edge, &BTreeSet::from([[1, 80]])).is_err());
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
     drop(editor);
     let _ = std::fs::remove_dir_all(root);
@@ -480,7 +673,7 @@ fn ordinary_ground_mirrors_the_source_fill_result_including_height_and_prior_bat
     let before_prior_reflected = doc.terrain(prior_reflected).unwrap();
     let cells = BTreeSet::from([source]);
     let op = operation(json!({"op":"ground","material":material,"auto_lat":false}));
-    assert!(apply_explicit(&mut doc, &scene, &op, &cells).unwrap());
+    apply_terrain(&mut doc, &scene, &op, &cells).unwrap();
     assert_eq!(doc.terrain(reflected).unwrap().level, 2);
     assert_eq!(doc.terrain(prior).unwrap(), prior_value);
     assert_eq!(
@@ -498,7 +691,7 @@ fn ordinary_ground_rejects_an_invalid_explicit_axis_without_writes() {
     let mut doc = editor.document().unwrap().fork();
     let before = doc.snapshot().bytes().unwrap();
     let op: TerrainOperation = serde_json::from_value(json!({"op":"ground","material":1,"symmetry":{"mode":"vertical","horizontal_offset":0,"vertical_offset":80}})).unwrap();
-    assert!(apply_explicit(&mut doc, &scene, &op, &BTreeSet::from([[79, 40]])).is_err());
+    assert!(apply_terrain(&mut doc, &scene, &op, &BTreeSet::from([[79, 40]])).is_err());
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
     drop(editor);
     let _ = std::fs::remove_dir_all(root);
@@ -517,7 +710,7 @@ fn ordinary_overlay_and_erase_apply_the_reflected_logical_selection_once() {
         .position(|id| id == &type_id)
         .unwrap() as u16;
     let mut doc = editor.document().unwrap().fork();
-    apply_explicit(
+    apply_terrain(
         &mut doc,
         &scene,
         &operation(json!({"op":"overlay","type_id":type_id,"frame":3,"auto_walls":false})),
@@ -533,7 +726,7 @@ fn ordinary_overlay_and_erase_apply_the_reflected_logical_selection_once() {
         Some(Value::Overlay(overlay_id, 0)),
     )
     .unwrap();
-    apply_explicit(
+    apply_terrain(
         &mut doc,
         &scene,
         &operation(json!({"op":"remove_overlays","auto_walls":false})),
@@ -542,7 +735,7 @@ fn ordinary_overlay_and_erase_apply_the_reflected_logical_selection_once() {
     .unwrap();
     assert_eq!(doc.overlay(source), (NO_OVERLAY_ID, 0));
     assert_eq!(doc.overlay(reflected), (NO_OVERLAY_ID, 0));
-    apply_explicit(
+    apply_terrain(
         &mut doc,
         &scene,
         &operation(json!({"op":"erase","layers":{"terrain":true},"auto_walls":false})),
@@ -563,7 +756,7 @@ fn ice_growth_mirrors_the_frozen_selection_and_rejects_an_unmappable_edge_atomic
     let reflected = [40, 60];
     let op = operation(json!({"op":"ice_growth","enabled":true}));
     let mut doc = editor.document().unwrap().fork();
-    assert!(apply_explicit(&mut doc, &scene, &op, &BTreeSet::from([source])).unwrap());
+    apply_terrain(&mut doc, &scene, &op, &BTreeSet::from([source])).unwrap();
     assert_eq!(doc.terrain(source).unwrap().ice, 1);
     assert_eq!(doc.terrain(reflected).unwrap().ice, 1);
 
@@ -573,7 +766,7 @@ fn ice_growth_mirrors_the_frozen_selection_and_rejects_an_unmappable_edge_atomic
         "symmetry":{"mode":"vertical","horizontal_offset":0,"vertical_offset":80}
     }))
     .unwrap();
-    assert!(apply_explicit(&mut doc, &scene, &invalid, &BTreeSet::from([[79, 40]])).is_err());
+    assert!(apply_terrain(&mut doc, &scene, &invalid, &BTreeSet::from([[79, 40]])).is_err());
     assert_eq!(doc.snapshot().bytes().unwrap(), before);
     drop(editor);
     let _ = std::fs::remove_dir_all(root);
@@ -605,7 +798,8 @@ fn graded_ramp_publishes_exact_profiles_and_rejects_a_blocked_reflection() {
         .unwrap()
         .apply(&mut expected)
         .unwrap();
-    publish_once(&mut editor, &scene, operation(input), &expected);
+    let mirrored = operation(input);
+    publish_once(&mut editor, &scene, mirrored.clone(), &expected);
 
     let mut blocked = editor.document().unwrap().fork();
     blocked
@@ -613,12 +807,11 @@ fn graded_ramp_publishes_exact_profiles_and_rejects_a_blocked_reflection() {
         .unwrap();
     let before = blocked.snapshot().bytes().unwrap();
     assert!(
-        graded_ramp(
-            &blocked,
+        apply_terrain(
+            &mut blocked,
             &scene,
-            [start, end],
-            options,
-            Some(configuration())
+            &mirrored,
+            &BTreeSet::from([start, end])
         )
         .is_err()
     );
@@ -654,15 +847,13 @@ fn ramp_mirrors_the_planned_directional_terrain_delta() {
     }))
     .unwrap();
     let mut actual = baseline.fork();
-    assert!(
-        apply_explicit(
-            &mut actual,
-            &scene,
-            &operation,
-            &BTreeSet::from([start, end])
-        )
-        .unwrap()
-    );
+    apply_terrain(
+        &mut actual,
+        &scene,
+        &operation,
+        &BTreeSet::from([start, end]),
+    )
+    .unwrap();
     let mut mirrored = 0;
     for target in source.pending_targets() {
         let Target::Terrain(at) = *target else {

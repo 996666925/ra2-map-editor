@@ -391,6 +391,7 @@ pub enum TerrainOperation {
     /// Use for standalone height edits or repairs, not as a second step after
     /// Plateau or a closed CliffPolyline, which already fill their interiors.
     HeightFill {
+        /// The seed must be inside the frozen scope even when scope_policy=expand.
         seed: [u16; 2],
         #[schemars(range(max = 127))]
         level: u8,
