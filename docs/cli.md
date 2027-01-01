@@ -78,7 +78,9 @@ target/release/ra2-map-editor.exe --profile my-mod.json --map mission.map
 
 ### 地图附加素材
 
-在「资源与地图来源 → 地图附加素材」中添加额外目录或 MIX，用上下按钮调整优先级，然后点击「保存资源配置并刷新」。可用「导入资源配置…」复用已有 JSON 配置，导入的相对路径以配置文件所在目录为基准。配置保存在地图旁的 .assets.json 文件，打开、拖入、CLI 校验、导出、试玩均自动读取，仍需选择基础 YR 游戏资源目录。
+在「资源与地图来源 → 地图附加素材」中添加额外目录或 MIX，用上下按钮调整优先级，然后点击「保存资源配置并刷新」。可用「导入资源配置…」复用已有 JSON 配置，导入的相对路径以配置文件所在目录为基准。配置保存在地图旁的 `.assets.json` 文件，打开、拖入、CLI 校验、导出、试玩均自动读取，仍需选择基础 YR 游戏资源目录。
+
+用 `--map` 在窗口中打开本地地图时，也可以[导入同目录素材](user-guide.md#导入同目录素材)。无窗口批处理不会自动搜索地图旁的素材。请先保存资源配置，或按下面的格式准备 JSON。以 `Campus.yrm` 为例，窗口导入的散文件和 INI 使用 `Campus.yrm.assets/local/` 中的副本，选中的 MIX 通过 `archives` 引用原文件。
 
 例如，`Campus.yrm.assets.json` 可以写成：
 
@@ -106,7 +108,7 @@ target/release/ra2-map-editor.exe --profile my-mod.json --map mission.map
 
 路径 base 可为 map（地图所在目录，默认）、game（当前游戏目录）或 editor（当前编辑器目录），也支持绝对路径。ini 支持 rules、art、ai、sound、eva、theme、modes（游戏模式）以及 temperate、snow、urban、newurban、desert、lunar 六种地形 INI 入口；这是完整入口替换，相关 include 文件仍按上述顺序搜索。入口只填写 `.ini` 文件名，文件所在目录由素材文件夹提供。在界面的“INI 文件”中可为每个入口独立勾选“增量 INI”，与对应的原版入口合并；JSON 中使用 `incremental_ini` 数组列出要合并的入口。未设置的入口沿用引擎默认值。ares 支持 auto、on、off，解析后的同一模式传递给试玩和高清预览。
 
-新增的自定义 MIX 应显式加入归档列表。保存、另存为、CLI publish 保留素材配置，尽量使用相对输出地图位置的路径（包括同盘兄弟目录）。发布保留引用，不自动复制素材；共享时请同时带上配置和素材目录。
+新增的自定义 MIX 应显式加入归档列表。保存、另存为和 CLI `publish` 保留素材配置，尽量使用相对输出地图位置的路径（包括同盘兄弟目录）。CLI `publish` 保留引用，不自动复制素材。共享时请同时带上配置、素材目录和引用的 MIX。窗口中的[发布地图](user-guide.md#发布地图)会将生效的附加素材打入 ZIP。
 
 外部资源适配全部位于编辑器工程，引擎源码不作修改。编辑器使用引擎现有的 INI 入口接口选择规则、美术、AI、音效、语音、音乐及游戏模式的真实文件名，原版 INI 仍可被 include 独立引用；试玩通过 config.toml 的 [ini] 传递相同入口。地形入口通过独立后缀文件适配。
 

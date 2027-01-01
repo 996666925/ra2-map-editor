@@ -247,18 +247,20 @@ impl MapView {
             self.status = tr!(workspace.open_create_map_first).into();
             return;
         }
-        if map_resources_only {
-            self.loader.invalidate_map_resources();
-            self.map_resources_refresh = true;
-        } else {
-            self.loader.invalidate_resources();
-            self.map_resources_refresh = false;
-        }
         self.directory = directory.clone();
         self.editor.set_directory(directory);
+        self.queue_resource_refresh(map_resources_only);
+        self.status = tr!(workspace.refreshing_assets_map_edits_history_retained).into();
+    }
+    fn queue_resource_refresh(&mut self, map_resources_only: bool) {
+        if map_resources_only {
+            self.loader.invalidate_map_resources();
+        } else {
+            self.loader.invalidate_resources();
+        }
+        self.map_resources_refresh = map_resources_only;
         self.editor.require_structural_refresh();
         self.editor.refresh = true;
-        self.status = tr!(workspace.refreshing_assets_map_edits_history_retained).into();
     }
     pub fn create(&mut self, directory: PathBuf, options: crate::new_map::NewMapOptions) {
         self.create_map(
@@ -409,6 +411,7 @@ impl MapView {
             self.status = tr!(workspace.canceled_editing_data_retained_refresh).into();
         }
         self.editor.poll(ctx);
+        self.poll_nearby_assets(ctx);
         self.poll_map_management(ctx);
         if let Some(scene) = &self.scene {
             self.workbench
@@ -576,7 +579,12 @@ impl MapView {
                 self.editor.refresh = true;
                 continue;
             }
+            let check_folder =
+                message.preview.is_none() && !message.created && message.resources.is_none();
             self.publish_loaded_map(message);
+            if check_folder && self.error.is_none() {
+                self.discover_nearby(ctx, false);
+            }
         }
         // A map result can be held back while the management canvas is being
         // dragged. Keep its completion queued until that map is published.

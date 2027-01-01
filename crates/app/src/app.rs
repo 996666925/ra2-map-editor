@@ -634,6 +634,7 @@ impl eframe::App for EditorApp {
         );
         if self.show_map {
             if self.map.scene.is_some() {
+                self.map.nearby_assets_prompt(ui);
                 egui::Panel::top("document-actions")
                     .frame(theme::action_frame())
                     .show(ui, |ui| {

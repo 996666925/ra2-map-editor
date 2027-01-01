@@ -5,6 +5,7 @@ pub mod batch_validation;
 pub mod campaign;
 pub mod cli;
 mod file_output;
+pub mod map_asset_import;
 pub(crate) mod map_input;
 pub mod map_picture;
 mod map_ui_art;

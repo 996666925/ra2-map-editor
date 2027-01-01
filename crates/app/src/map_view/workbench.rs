@@ -7,9 +7,11 @@ use egui::RichText;
 use ra2_map_document::document::{Snapshot, Target, Value};
 mod hierarchy;
 mod inspector;
+mod nearby;
 
 #[derive(Default)]
 pub(super) struct Workbench {
+    nearby: Option<nearby::NearbyAssets>,
     pub(super) home: home::Home,
     hierarchy: hierarchy::Hierarchy,
     inspector: inspector::Inspector,
@@ -175,6 +177,7 @@ impl MapView {
     pub(crate) fn finish_save(&mut self, ctx: &egui::Context) {
         let requested = self.editor.take_save_request();
         if self.workbench.management.open
+            || self.nearby_dialog_open()
             || self.editor.sketch.customizing()
             || self.pending.is_some()
             || self.loading
@@ -215,6 +218,7 @@ impl MapView {
     }
     pub(super) fn editing_blocked_except_mission(&self) -> bool {
         self.resource_committing
+            || self.nearby_dialog_open()
             || self.editor.sketch.customizing()
             || self.workbench.management.open
             || self.pending.is_some()
@@ -233,7 +237,7 @@ impl MapView {
         self.workbench.overview.as_ref().map(|texture| texture.id())
     }
     pub fn show_project_settings(&mut self) {
-        if self.resource_committing {
+        if self.nearby_dialog_open() || self.resource_committing {
             return;
         }
         self.workbench.resource_map = self.name.clone();
@@ -936,7 +940,21 @@ impl MapView {
             }
         }
         theme::section(ui, tr!(map.additional_map_assets), "");
+        let mut scan = false;
         if local_map {
+            if self.editor.target().is_some_and(|path| path == map) {
+                let clean = workbench.resource_config == workbench.resource_config_saved;
+                scan = ui
+                    .add_enabled(
+                        clean
+                            && self.editor.document().is_some()
+                            && !self.loading
+                            && !self.resource_committing,
+                        egui::Button::new(tr!(map.nearby_scan)),
+                    )
+                    .on_disabled_hover_text(tr!(map.nearby_not_ready))
+                    .clicked();
+            }
             if let Err(error) = crate::resource_settings::show(
                 ui,
                 &mut workbench.resource_config,
@@ -974,6 +992,9 @@ impl MapView {
         } else {
             ui.small(tr!(map.additional_assets_stored_assets_json_file));
         }
+        if scan {
+            self.discover_nearby(ui.ctx(), true);
+        }
         if refresh {
             let directory = PathBuf::from(directory.trim());
             if self.editor.document().is_some() {
@@ -995,6 +1016,10 @@ impl MapView {
         self.settings_dialogs(ctx, directory);
     }
     pub(super) fn settings_dialogs(&mut self, ctx: &egui::Context, directory: &mut String) {
+        if self.nearby_dialog_open() {
+            self.nearby_dialog(ctx);
+            return;
+        }
         self.random_map_window(ctx, directory);
         if let Some(scene) = &self.scene {
             self.editor.finish_property_edit(ctx, scene);

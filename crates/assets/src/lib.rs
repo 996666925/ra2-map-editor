@@ -9,6 +9,7 @@ mod chinese;
 pub mod desert_bridge;
 pub mod framework;
 pub mod infantry_appearance;
+pub mod map_asset_discovery;
 pub mod map_resources;
 pub mod map_sprites;
 #[path = "sprites_picture_png.rs"]
