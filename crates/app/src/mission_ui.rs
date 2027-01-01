@@ -37,7 +37,8 @@ fn mission_status(ui: &mut egui::Ui, message: &str) {
     // inserting a new row could otherwise move a button between press and release.
     ui.add_sized(
         [
-            ui.available_rect_before_wrap().width().max(1.),
+            // Reserve a pixel for text rounding so a long status cannot widen the window.
+            (ui.available_rect_before_wrap().width().floor() - 1.).max(1.),
             CONTROL_HEIGHT,
         ],
         egui::Label::new(message).truncate(),
@@ -103,6 +104,7 @@ pub(crate) struct MissionUi {
     completion: crate::form_edit::EditCompletion,
     edit_error: String,
     trigger: trigger_workspace::TriggerWorkspace,
+    classic_layout: bool,
 }
 impl MissionUi {
     fn mission_tools(&mut self, ui: &mut egui::Ui, editor: &mut Editor, scene: &MapScene) {
@@ -163,13 +165,13 @@ impl MissionUi {
         }
     }
     pub(crate) fn has_draft(&self) -> bool {
-        self.dirty()
+        self.dirty() || self.extra_draft()
     }
     pub(crate) fn allow_leave(&mut self) -> bool {
         if !self.campaign.allow_leave() {
             return false;
         }
-        if !self.dirty() {
+        if !self.has_draft() {
             return true;
         }
         self.open = true;
@@ -177,7 +179,7 @@ impl MissionUi {
         false
     }
     pub(crate) fn navigate(&mut self, editor: &Editor, kind: Kind, id: String) {
-        if self.dirty() {
+        if self.has_draft() {
             self.message = tr!(map.finish_cancel_mission_input_first).into();
             self.open = true;
             return;
@@ -233,6 +235,7 @@ impl MissionUi {
         scene: &MapScene,
     ) {
         self.finish_edit_inner(ctx, editor, scene, true);
+        self.finish_extra(ctx, editor, scene, true);
     }
     fn finish_edit_inner(
         &mut self,
@@ -429,6 +432,7 @@ impl MissionUi {
     ) -> Option<Cell> {
         if editor.document().is_some_and(|doc| self.document == doc.id) {
             self.finish_edit(ctx, editor, scene);
+            self.finish_extra(ctx, editor, scene, false);
         }
         self.campaign.show(ctx, editor, directory);
         if !self.open {
@@ -490,7 +494,7 @@ impl MissionUi {
         .resizable(true)
         .show(ctx, |ui| {
             control_spacing(ui);
-            if self.inline_creation_open() {
+            if self.inline_creation_open() || self.extra_draft() {
                 ui.disable();
             }
             let compact_navigation = ui.available_width() < 700.;
@@ -518,6 +522,7 @@ impl MissionUi {
                     })
                     .response
                     .accessible_name(tr!(mission.mission_category));
+                    self.classic_button(ui);
                     if ui
                         .add_enabled(self.can_go_back(), egui::Button::new(tr!(mission.go_back)))
                         .clicked()
@@ -548,6 +553,7 @@ impl MissionUi {
                 });
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
+                    self.classic_button(ui);
                     if ui
                         .add_enabled(self.can_go_back(), egui::Button::new(tr!(mission.go_back)))
                         .clicked()
@@ -575,7 +581,11 @@ impl MissionUi {
             }
             ui.separator();
             if self.kind == Kind::Trigger {
-                jump = self.trigger_workspace(ui, editor, scene, cell);
+                jump = if self.classic_layout {
+                    self.show_classic(ui, editor, scene)
+                } else {
+                    self.trigger_workspace(ui, editor, scene, cell)
+                };
                 return;
             }
             egui::ScrollArea::vertical()
@@ -737,7 +747,9 @@ impl MissionUi {
             ui.small(tr!(mission.capability_notes_refer_pinned_vera20k_source));
         });
         self.finish_edit(ctx, editor, scene);
-        if !self.edit_error.is_empty() && !open {
+        if self.extra_draft() && !open {
+            self.open = true;
+        } else if !self.edit_error.is_empty() && !open {
             self.message = self.edit_error.clone();
             self.open = true;
         } else {

@@ -5,6 +5,7 @@ use ra2_map_document::document::MapDocument;
 use serde_json::json;
 
 mod browser;
+mod classic;
 mod difficulty;
 mod graph;
 mod inline;
@@ -17,6 +18,7 @@ mod reuse;
 
 #[derive(Default)]
 pub(super) struct TriggerWorkspace {
+    classic: classic::State,
     template: Template,
     logic: logic::LogicState,
     organizer: organizer::Organizer,
@@ -76,8 +78,11 @@ impl MissionUi {
         ]);
         state["workspace"] = json!({"document_current":current,"definition":current.then(||json!({"kind":format!("{:?}",self.kind),"id":self.selected.chars().take(96).collect::<String>(),"id_truncated":self.selected.chars().count()>96})),"section":self.trigger.section,"instruction_rows":self.trigger.logic.selected,"dirty":self.dirty(),"inline_open":self.trigger.inline.is_some(),"picking":self.picking(),"back_available":self.can_go_back(),"identity":vera20k_core::util::sha256::sha256_hex(&serde_json::to_vec(&form).unwrap())});
         state["window_open"] = serde_json::json!(self.open);
-        state["graph_page_open"] =
-            serde_json::json!(self.kind == Kind::Trigger && self.trigger.section == Some("Graph"));
+        state["graph_page_open"] = serde_json::json!(
+            self.kind == Kind::Trigger
+                && !self.classic_layout
+                && self.trigger.section == Some("Graph")
+        );
         state
     }
     pub(crate) fn agent_graph_pages(
@@ -108,7 +113,7 @@ impl MissionUi {
     ) -> anyhow::Result<()> {
         use ra2_map_mcp::contracts::GraphOperation;
         anyhow::ensure!(
-            !self.dirty() && self.trigger.inline.is_none() && !self.picking(),
+            !self.has_draft() && self.trigger.inline.is_none() && !self.picking(),
             "Finish mission form inputs, inline creation or map picking before navigation"
         );
         let doc = editor
@@ -147,6 +152,7 @@ impl MissionUi {
         }
         match operation {
             GraphOperation::Show => {
+                self.classic_layout = false;
                 if self.kind != Kind::Trigger {
                     let id = mission::ids(editor.document().unwrap(), Kind::Trigger)
                         .first()

@@ -567,3 +567,205 @@ fn empty_map_allows_template_import_and_graph_on_narrow_windows() {
         cleanup(h);
     }
 }
+
+#[test]
+fn classic_empty_map_keeps_new_available() {
+    let mut h = workspace([580., 700.]);
+    let state = h.state_mut();
+    authoring::delete(
+        state.editor.document_mut_for_test().unwrap(),
+        &state.form.selected,
+    )
+    .unwrap();
+    state.editor.commit(&state.scene, "empty trigger list");
+    state.form.selected.clear();
+    state.form.load(&state.editor);
+    state.form.classic_layout = true;
+    h.run();
+    assert!(
+        h.get_by_label(tr!(triggers.classic_split))
+            .accesskit_node()
+            .is_disabled()
+    );
+    click(&mut h, tr!(common.new));
+    assert!(!h.state().form.selected.is_empty());
+    assert!(
+        !h.get_by_role_and_label(egui::accesskit::Role::TextInput, tr!(triggers.trigger_name))
+            .accesskit_node()
+            .is_disabled()
+    );
+    cleanup(h);
+}
+
+// The widget can be correctly positioned while the visible glyph is off-center.
+#[cfg(feature = "ui-test-video")]
+fn check_classic_icons(h: &mut Harness) {
+    use egui::accesskit::Role;
+    let image = h.render().unwrap();
+    let check = |center: egui::Pos2| {
+        let mut bounds = egui::Rect::NOTHING;
+        // Exclude the border and any preceding text in a full-width combo.
+        for y in center.y as u32 - 9..=center.y as u32 + 9 {
+            for x in center.x as u32 - 8..=center.x as u32 + 10 {
+                if image.get_pixel(x, y)[0] > 95 {
+                    bounds.extend_with(egui::pos2(x as f32 + 0.5, y as f32 + 0.5));
+                }
+            }
+        }
+        assert!(bounds.is_positive(), "missing icon at {center:?}");
+        let offset = (bounds.center() - center).abs();
+        assert!(
+            offset.x <= 1. && offset.y <= 1.,
+            "icon at {center:?} shifted by {offset:?}"
+        );
+    };
+    for node in h.query_all_by_role(Role::ComboBox) {
+        check(node.rect().right_center() - egui::vec2(CONTROL_HEIGHT / 2., 0.));
+    }
+    for label in ["▲", "▼", "→"] {
+        for node in h.query_all_by_role_and_label(Role::Button, label) {
+            check(node.rect().center());
+        }
+    }
+}
+
+#[cfg(feature = "ui-test-video")]
+fn check_classic_text(h: &mut Harness, search: Option<&str>) {
+    use egui::accesskit::Role;
+    let image = h.render().unwrap();
+    // When a popup is open the other inputs are partially obscured.
+    for node in h.query_all_by_role(Role::TextInput) {
+        let label = node.accesskit_node().label().unwrap_or_default();
+        if search.is_some_and(|name| name != label) {
+            continue;
+        }
+        let r = node.rect().shrink(2.);
+        let mut ink = egui::Rect::NOTHING;
+        for y in r.top().round() as u32..r.bottom().round() as u32 {
+            for x in r.left().round() as u32..r.right().round() as u32 {
+                let [red, _, blue, _] = image.get_pixel(x, y).0;
+                if red > 95 && red.abs_diff(blue) < 22 {
+                    ink.extend_with(egui::pos2(x as f32 + 0.5, y as f32 + 0.5));
+                }
+            }
+        }
+        assert!(
+            (ink.center().y - r.center().y).abs() <= 1.5,
+            "{label}: text {ink:?} not centered in {r:?}"
+        );
+    }
+}
+
+#[test]
+fn classic_layout_audit() {
+    use egui::accesskit::Role;
+    for (lang, language) in [
+        ("zh", crate::i18n::Language::Chinese),
+        ("en", crate::i18n::Language::English),
+    ] {
+        let _language = crate::i18n::enter(language);
+        for size in [[580., 700.], [1280., 900.]] {
+            let mut h = fixture(size);
+            let state = h.state_mut();
+            let doc = state.editor.document_mut_for_test().unwrap();
+            let id = &state.form.selected;
+            let header = doc.ini_text("Triggers", "AUDIT0000");
+            doc.set_ini("Triggers", id, Some(header.into_bytes()))
+                .unwrap();
+            let events = [81, 13, 19].map(|code| mission::schema::row(true, code).unwrap());
+            doc.set_ini(
+                "Events",
+                id,
+                Some(mission::encode_list(&events).into_bytes()),
+            )
+            .unwrap();
+            let mut rows = mission::decode_list(&doc.ini_text("Actions", id), false).unwrap();
+            for (row, code) in rows.iter_mut().skip(1).zip([132, 129, 131, 54, 34, 33]) {
+                *row = mission::schema::row(false, code).unwrap();
+            }
+            doc.set_ini(
+                "Actions",
+                id,
+                Some(mission::encode_list(&rows).into_bytes()),
+            )
+            .unwrap();
+            state.editor.commit(&state.scene, "classic fixture");
+            state.form.load(&state.editor);
+            state.form.classic_layout = true;
+            let before = bytes(&h);
+            h.run();
+            let name = format!("{lang}-{}-classic", size[0]);
+            snapshot(&mut h, &name, size);
+            #[cfg(feature = "ui-test-video")]
+            check_classic_icons(&mut h);
+            #[cfg(feature = "ui-test-video")]
+            check_classic_text(&mut h, None);
+            for icon in ["▲", "▼"] {
+                let arrow = h.get_by_role_and_label(Role::Button, icon).rect();
+                assert!(arrow.width() >= CONTROL_HEIGHT - 0.5);
+            }
+            let field = h
+                .get_by_role_and_label(Role::TextInput, tr!(triggers.trigger))
+                .rect();
+            let jump = h
+                .query_all_by_role_and_label(Role::Button, "→")
+                .map(|node| node.rect())
+                .max_by(|a, b| a.top().total_cmp(&b.top()))
+                .unwrap();
+            assert!(jump.width() >= CONTROL_HEIGHT - 0.5);
+            assert!(jump.bottom() + 2. < field.top());
+            let current = tr!(triggers.classic_current);
+            let search = tr!(common.search_field, arg0 = current);
+            h.get_by_role_and_label(Role::ComboBox, current).click();
+            h.run();
+            snapshot(&mut h, &format!("{name}-popup"), size);
+            #[cfg(feature = "ui-test-video")]
+            check_classic_text(&mut h, Some(&search));
+            let input = h.get_by_role_and_label(Role::TextInput, &search);
+            assert!(input.is_focused());
+            input.click();
+            h.run();
+            // Keep the mouse pointer out of the text pixels while typing.
+            h.get_by_role_and_label(Role::ComboBox, current).hover();
+            replace(&mut h, &search, "AUDIT0017");
+            snapshot(&mut h, &format!("{name}-filtered"), size);
+            #[cfg(feature = "ui-test-video")]
+            check_classic_text(&mut h, Some(&search));
+            h.key_press(egui::Key::Escape);
+            h.run();
+            h.get_by_role_and_label(Role::ComboBox, current).click();
+            h.run();
+            assert_eq!(
+                h.get_by_role_and_label(Role::TextInput, &search)
+                    .value()
+                    .unwrap_or_default(),
+                ""
+            );
+            h.key_press(egui::Key::Escape);
+            h.run();
+            h.state_mut().form.trigger.logic.selected[1] = 1;
+            h.run();
+            snapshot(&mut h, &format!("{name}-params"), size);
+            #[cfg(feature = "ui-test-video")]
+            check_classic_text(&mut h, None);
+            assert_eq!(bytes(&h), before);
+            if size[0] == 580. {
+                let first = format!(
+                    "[0] 53 {}",
+                    crate::i18n::text(mission::schema::opcode(false, 53).unwrap().name)
+                );
+                h.get_by_role_and_label(Role::Button, &first)
+                    .click_modifiers(egui::Modifiers::SHIFT);
+                h.run();
+                click(&mut h, "▼");
+                let form = &h.state().form;
+                assert_eq!(form.trigger.logic.checked[1], [1, 2].into_iter().collect());
+                let moved = mission::decode_list(&form.draft["Actions"], false).unwrap();
+                assert_eq!(&moved[1..=2], &rows[..=1]);
+                click(&mut h, "▲");
+                assert_eq!(bytes(&h), before);
+            }
+            cleanup(h);
+        }
+    }
+}

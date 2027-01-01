@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(super) struct LogicState {
     pub selected: [usize; 2],
-    checked: [BTreeSet<usize>; 2],
+    pub(super) checked: [BTreeSet<usize>; 2],
     clipboard: Option<Snippet>,
     notice: String,
     record: Option<(u64, String)>,
@@ -251,7 +251,11 @@ pub(super) fn show(
     // space under every instruction in the common editing path.
     target
 }
-fn selected_indices(checked: &BTreeSet<usize>, selected: usize, count: usize) -> Vec<usize> {
+pub(super) fn selected_indices(
+    checked: &BTreeSet<usize>,
+    selected: usize,
+    count: usize,
+) -> Vec<usize> {
     if checked.is_empty() {
         (selected < count).then_some(selected).into_iter().collect()
     } else {

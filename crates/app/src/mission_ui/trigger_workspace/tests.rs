@@ -1469,3 +1469,166 @@ mod browser_tests;
 
 #[path = "ui_audit_tests.rs"]
 mod ui_audit_tests;
+
+#[test]
+fn classic_layout_switch_and_edit() {
+    for size in [[1280., 900.], [760., 800.], [580., 700.]] {
+        let mut h = workspace(size);
+        let before = bytes(&h);
+        h.run();
+        click(&mut h, "经典布局");
+        assert!(h.state().form.classic_layout);
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "当前触发");
+        h.get_by_label("事件列表");
+        h.get_by_label("行为列表");
+        assert_eq!(before, bytes(&h));
+        #[cfg(feature = "ui-test-video")]
+        {
+            let root =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/trigger-workspace");
+            std::fs::create_dir_all(&root).unwrap();
+            h.render()
+                .unwrap()
+                .save(root.join(format!("classic-{}.png", size[0])))
+                .unwrap();
+        }
+        replace(&mut h, "触发器名称", "Classic");
+        click(&mut h, "默认布局");
+        assert!(!h.state().form.classic_layout);
+        let state = h.state();
+        let doc = state.editor.document().unwrap();
+        assert_eq!(
+            mission::csv(&doc.ini_text("Triggers", &state.form.selected))[2],
+            "Classic"
+        );
+        let state = h.state_mut();
+        state.editor.history(false, &state.scene);
+        assert_eq!(before, bytes(&h));
+        cleanup(h);
+    }
+}
+
+#[test]
+fn classic_split_and_undo() {
+    let mut h = workspace([1100., 850.]);
+    let before = bytes(&h);
+    let id = h.state().form.selected.clone();
+    h.run();
+    click(&mut h, "经典布局");
+    click(&mut h, "拆分");
+    let state = h.state();
+    let doc = state.editor.document().unwrap();
+    let new = &state.form.selected;
+    assert_ne!(&id, new);
+    assert_eq!(
+        mission::decode_list(&doc.ini_text("Actions", &id), false).unwrap()[0],
+        mission::action(53, new)
+    );
+    assert_eq!(mission::csv(&doc.ini_text("Triggers", new))[3], "1");
+    assert_eq!(doc.ini_text("Events", new), "1,13,0,0");
+    assert_eq!(
+        mission::decode_list(&doc.ini_text("Actions", new), false).unwrap()[0][0],
+        "67"
+    );
+    click(&mut h, "撤销");
+    assert_eq!(before, bytes(&h));
+    cleanup(h);
+}
+
+#[test]
+fn classic_new_and_select_instructions() {
+    use egui::accesskit::Role;
+    let mut h = workspace([1080., 850.]);
+    h.run();
+    click(&mut h, "经典布局");
+    click(&mut h, "新建");
+    let id = h.state().form.selected.clone();
+    for (index, label, choice) in [(0, "事件类型", "13 "), (1, "行为类型", "53 启用触发器")]
+    {
+        h.query_all_by_role_and_label(Role::Button, "添加")
+            .nth(index)
+            .unwrap()
+            .click();
+        h.run();
+        h.get_by_role_and_label(Role::ComboBox, label).click();
+        h.run();
+        replace(&mut h, &format!("搜索{label}"), choice.trim());
+        let title = if index == 0 {
+            format!(
+                "13 {}",
+                crate::i18n::text(mission::schema::opcode(true, 13).unwrap().name)
+            )
+        } else {
+            choice.to_owned()
+        };
+        h.get_by_label(&title).click();
+        h.run();
+    }
+    let doc = h.state().editor.document().unwrap();
+    for (key, code) in [("Events", "13"), ("Actions", "53")] {
+        let rows = mission::decode_list(&doc.ini_text(key, &id), key == "Events").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][0], code);
+    }
+    let before = bytes(&h);
+    replace(&mut h, "触发器名称", "Bad,Name");
+    click(&mut h, "新建");
+    assert_eq!(bytes(&h), before);
+    assert_eq!(h.state().form.selected, id);
+    click(&mut h, "取消本次输入");
+    click(&mut h, "多开编辑器");
+    assert_eq!(
+        h.query_all_by_role_and_label(Role::ComboBox, "当前触发")
+            .count(),
+        2
+    );
+    assert_eq!(bytes(&h), before);
+    cleanup(h);
+}
+
+#[test]
+fn classic_repeat_mode_updates_all_linked_tags_and_split_inherits_it() {
+    use egui::accesskit::Role;
+    let mut h = workspace([1140., 860.]);
+    let state = h.state_mut();
+    let id = state.form.selected.clone();
+    let doc = state.editor.document_mut_for_test().unwrap();
+    doc.set_ini(
+        "Tags",
+        "TESTTAG",
+        Some(format!("1,Other,{id}").into_bytes()),
+    )
+    .unwrap();
+    state.editor.commit(&state.scene, "second tag");
+    state.form.load(&state.editor);
+    let before = bytes(&h);
+    h.run();
+    click(&mut h, "经典布局");
+    h.get_by_role_and_label(Role::ComboBox, tr!(triggers.classic_all_tags))
+        .click();
+    h.run();
+    h.get_by_label("2 - 任一满足，重复").click();
+    h.run();
+    let doc = h.state().editor.document().unwrap();
+    let tags = authoring::tags(doc, &id);
+    assert_eq!(tags.len(), 2);
+    assert!(
+        tags.iter()
+            .all(|t| doc.ini_text("Tags", t).starts_with("2,"))
+    );
+    click(&mut h, "拆分");
+    let state = h.state();
+    let new = &state.form.selected;
+    let doc = state.editor.document().unwrap();
+    let rows = mission::decode_list(&doc.ini_text("Actions", new), false).unwrap();
+    assert_eq!(rows[1], mission::action(54, new));
+    assert!(
+        doc.ini_text("Tags", &authoring::tags(doc, new)[0])
+            .starts_with("2,")
+    );
+    click(&mut h, "撤销");
+    assert_eq!(h.state().form.selected, id);
+    click(&mut h, "撤销");
+    assert_eq!(bytes(&h), before);
+    cleanup(h);
+}
