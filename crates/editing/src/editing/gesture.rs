@@ -477,6 +477,7 @@ impl Editor {
         let rect = labels.viewport;
         self.set_framework(self.framework);
         self.gesture.terrain_hover = at;
+        self.draw_local_generator(painter, scene, rect, camera);
         self.paint_symmetry_axis(painter, scene, rect, camera);
         if self.session.document.is_some() && self.raise_lower_preview_active() {
             self.raise_lower_preview(painter, scene, labels, camera, at);

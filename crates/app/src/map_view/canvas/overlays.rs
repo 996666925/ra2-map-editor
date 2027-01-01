@@ -10,11 +10,28 @@ pub(super) struct MarkerHit {
 
 impl Canvas<'_> {
     pub(super) fn flat_feedback(&self, view: &Viewport) {
-        for &cell in self.editor.feedback() {
-            view.painter.add(egui::Shape::closed_line(
-                crate::flat_view::points(cell, view.rect, &view.camera).to_vec(),
-                egui::Stroke::new(1., egui::Color32::LIGHT_GREEN),
-            ));
+        let generator = self.editor.local_generator_cells(self.scene);
+        let cleared = self.editor.local_generator_cleared(self.scene);
+        for &cell in generator.unwrap_or_else(|| self.editor.feedback()) {
+            let points = crate::flat_view::points(cell, view.rect, &view.camera).to_vec();
+            if cleared.is_some_and(|cells| cells.contains(&cell)) {
+                view.painter.add(egui::Shape::convex_polygon(
+                    points,
+                    egui::Color32::from_rgba_unmultiplied(255, 140, 30, 105),
+                    egui::Stroke::new(2., egui::Color32::from_rgb(255, 160, 50)),
+                ));
+            } else if generator.is_some() {
+                view.painter.add(egui::Shape::convex_polygon(
+                    points,
+                    egui::Color32::from_rgba_unmultiplied(30, 210, 255, 105),
+                    egui::Stroke::new(2., egui::Color32::from_rgb(90, 235, 255)),
+                ));
+            } else {
+                view.painter.add(egui::Shape::closed_line(
+                    points,
+                    egui::Stroke::new(1., egui::Color32::LIGHT_GREEN),
+                ));
+            }
         }
     }
 

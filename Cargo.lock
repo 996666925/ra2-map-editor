@@ -4822,6 +4822,7 @@ dependencies = [
  "ra2-map-mcp",
  "ra2-map-scene",
  "ra2-map-ui",
+ "rand",
  "rfd",
  "serde",
  "serde_json",

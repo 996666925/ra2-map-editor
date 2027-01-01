@@ -3,6 +3,31 @@ use std::{collections::HashMap, sync::OnceLock};
 
 /// Resolve recognized stock names to the preferred Chinese terminology.
 pub(crate) fn stock_object_name(id: &str, name: &str) -> Option<&'static str> {
+    // Numbered scenery often has no UIName. Keep custom rule names intact.
+    let stem = id.trim_end_matches(|c: char| c.is_ascii_digit());
+    if stem.len() < id.len() {
+        let base = name
+            .trim()
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .trim_end_matches([' ', '#']);
+        if let Some(label) = include_str!("stock_scenery_zh.tsv")
+            .lines()
+            .find_map(|line| {
+                let mut fields = line.splitn(3, '\t');
+                let key = fields.next()?;
+                let label = fields.next()?;
+                let aliases = fields.next()?;
+                (key.eq_ignore_ascii_case(stem)
+                    && (id.eq_ignore_ascii_case(name.trim())
+                        || aliases
+                            .split('|')
+                            .any(|alias| alias.eq_ignore_ascii_case(base))))
+                .then_some(label)
+            })
+        {
+            return Some(label);
+        }
+    }
     include_str!("stock_names_zh.tsv").lines().find_map(|line| {
         let mut fields = line.splitn(3, '\t');
         let key = fields.next()?;

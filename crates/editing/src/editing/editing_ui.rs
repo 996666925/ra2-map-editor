@@ -196,6 +196,7 @@ impl Editor {
             ui.small(tr!(editing.terrain_tiles_appear_separate_panel_select));
             return;
         };
+        local_generator::panel(self, ui, scene);
         ui.add_space(4.);
         theme::section(ui, tr!(editing.symmetry), "");
         let mut configuration = self.symmetry_configuration(scene);

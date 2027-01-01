@@ -107,6 +107,7 @@ pub struct Editor {
     pub remap: bool,
     pub layers: [bool; 3],
     ui_state: editing_ui::EditorUi,
+    local_generator: local_generator::State,
     session: document_session::DocumentSession,
     gesture: gesture::GestureState,
     pub tool: Tool,
@@ -282,6 +283,7 @@ impl Editor {
             map_boundaries: true,
             remap: true,
             ui_state: Default::default(),
+            local_generator: Default::default(),
             session: document_session::DocumentSession::default(),
             gesture: Default::default(),
             tool: Tool::Select,
@@ -1792,6 +1794,7 @@ pub(crate) mod region_edit;
 pub(crate) mod object_commands;
 pub(crate) mod object_edit;
 
+mod local_generator;
 mod object_markers;
 
 pub(crate) mod tunnel_edit;

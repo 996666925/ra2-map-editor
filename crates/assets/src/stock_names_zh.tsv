@@ -141,3 +141,11 @@ CAOILD	科技钻油井	Tech Oil Derrick|Oil Derrick
 CAHOSP	科技医院	Tech Hospital|Hospital
 CAMACH	科技机器商店	Tech Machine Shop|Machine Shop
 CAPOWR	科技电厂	Tech Power Plant|Civilian Power Plant
+GASAND	沙袋	Sandbags
+CRATE	补给箱	Goodie Crate
+WCRATE	水上补给箱	Water Crate
+CAFNCB	黑色围栏	Fence Black
+CAFNCW	白色围栏	Fence White
+CAFNCP	战俘营围栏	Fence Prison Camp
+CAKRMW	克里姆林宫围墙	Kremlen Walls
+RUBBLE_OVERLAY	系统占位（请勿使用）	SYSTEM OVERLAY !! DO NOT USE

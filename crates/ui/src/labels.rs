@@ -141,6 +141,15 @@ pub fn terrain(name: &str) -> Cow<'_, str> {
     if crate::i18n::selected_language() != crate::i18n::Language::Chinese {
         return Cow::Borrowed(name);
     }
+    if let Some(label) = include_str!("terrain_names_zh.tsv")
+        .lines()
+        .find_map(|line| {
+            let (original, label) = line.split_once('\t')?;
+            original.eq_ignore_ascii_case(name.trim()).then_some(label)
+        })
+    {
+        return Cow::Borrowed(label);
+    }
     let mut translated = String::new();
     for word in name.split_whitespace() {
         let lower = word.to_ascii_lowercase();

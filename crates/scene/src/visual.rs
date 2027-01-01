@@ -25,6 +25,42 @@ use vera20k_core::{
     util::lepton::{BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS},
 };
 
+/// Resolve the same frame and vertical offset for map draws and placement previews.
+pub fn overlay_art(
+    scene: &MapScene,
+    id: u16,
+    state: u8,
+    at: Cell,
+) -> Option<(&Arc<DecodedImage>, f32, bool)> {
+    let name = scene
+        .catalog
+        .overlays
+        .get(usize::from(id))
+        .filter(|_| id != NO_OVERLAY_ID)?;
+    let bridge = vera20k_core::rules::overlay_types::is_high_bridge_index(id)
+        && ["BRIDGE1", "BRIDGEB1", "BRIDGE2", "BRIDGEB2"]
+            .iter()
+            .any(|n| name.eq_ignore_ascii_case(n));
+    let frame = crate::map::overlay_sprite_frame(bridge, state, at);
+    let image = scene.sprites.overlay_frames.get(&(name.clone(), frame))?;
+    let flags = scene.catalog.rules.section_or_empty(name);
+    let y_bias = if bridge {
+        if (9..=17).contains(&state) {
+            -31.
+        } else {
+            -16.
+        }
+    } else if flags.read_bool("Tiberium", false)
+        || flags.read_bool("Wall", false)
+        || flags.read_bool("Crate", false)
+    {
+        -12.
+    } else {
+        0.
+    };
+    Some((image, y_bias, bridge))
+}
+
 /// World-space sprite anchor shared by committed objects, placement ghosts
 /// and selection bounds. Terrain elevation and bridges are applied once.
 pub fn object_anchor(
@@ -388,36 +424,10 @@ impl VisualScene {
         if previous.is_none() || terrain_changed {
             for cell in &scene.cells {
                 let (id, state) = doc.overlay([cell.rx, cell.ry]);
-                let Some(name) = scene
-                    .catalog
-                    .overlays
-                    .get(usize::from(id))
-                    .filter(|_| id != NO_OVERLAY_ID)
+                let Some((image, y_bias, bridge)) =
+                    overlay_art(scene, id, state, [cell.rx, cell.ry])
                 else {
                     continue;
-                };
-                let bridge = vera20k_core::rules::overlay_types::is_high_bridge_index(id)
-                    && ["BRIDGE1", "BRIDGEB1", "BRIDGE2", "BRIDGEB2"]
-                        .iter()
-                        .any(|n| name.eq_ignore_ascii_case(n));
-                let frame = crate::map::overlay_sprite_frame(bridge, state, [cell.rx, cell.ry]);
-                let Some(image) = scene.sprites.overlay_frames.get(&(name.clone(), frame)) else {
-                    continue;
-                };
-                let flags = scene.catalog.rules.section_or_empty(name);
-                let y_bias = if bridge {
-                    if (9..=17).contains(&state) {
-                        -31.
-                    } else {
-                        -16.
-                    }
-                } else if flags.read_bool("Tiberium", false)
-                    || flags.read_bool("Wall", false)
-                    || flags.read_bool("Crate", false)
-                {
-                    -12.
-                } else {
-                    0.
                 };
                 let (level, deck_shift) = if bridge {
                     let base = resolved

@@ -381,15 +381,34 @@ impl Editor {
         let world = camera.world_rect(rect);
         let zoom = camera.zoom;
         let project = |point: Pos2| rect.min + (point - world.min) * zoom;
-        for &at in &self.gesture.feedback {
+        let generator = self.local_generator_cells(scene);
+        let cleared = self.local_generator_cleared(scene);
+        let generator_preview = generator.is_some();
+        for &at in generator.unwrap_or(&self.gesture.feedback) {
+            let removes = cleared.is_some_and(|cells| cells.contains(&at));
             let center = project(cell_center(at, terrain_tools::value(doc, scene, at).level));
             if rect.expand(50.).contains(center) {
                 let points = [[0., -15.], [30., 0.], [0., 15.], [-30., 0.]]
                     .map(|[x, y]| center + vec2(x, y) * zoom);
                 painter.add(egui::Shape::convex_polygon(
                     points.to_vec(),
-                    Color32::from_rgba_unmultiplied(70, 220, 180, 55),
-                    egui::Stroke::new(1., Color32::LIGHT_GREEN),
+                    if removes {
+                        Color32::from_rgba_unmultiplied(255, 140, 30, 95)
+                    } else if generator_preview {
+                        Color32::from_rgba_unmultiplied(30, 210, 255, 18)
+                    } else {
+                        Color32::from_rgba_unmultiplied(70, 220, 180, 55)
+                    },
+                    egui::Stroke::new(
+                        1.,
+                        if removes {
+                            Color32::from_rgb(255, 160, 50)
+                        } else if generator_preview {
+                            Color32::from_rgb(90, 235, 255)
+                        } else {
+                            Color32::LIGHT_GREEN
+                        },
+                    ),
                 ));
             }
         }
