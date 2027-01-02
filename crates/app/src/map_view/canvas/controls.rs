@@ -1,3 +1,4 @@
+use super::super::analysis::Layer;
 use super::{Canvas, Editor, Tool, Workbench, presentation};
 use crate::{i18n::tr, ui_theme as theme};
 use eframe::egui;
@@ -48,6 +49,10 @@ impl Mode {
         }
         let editor = &mut *canvas.editor;
         let sketch = self == Self::Sketch;
+        if editor.flat_view != (self == Self::Flat || sketch) {
+            // A held pointer now projects onto a different cell.
+            canvas.workbench.analysis.cancel_drag();
+        }
         if sketch != editor.sketch.active {
             editor.sketch.active = sketch;
             editor.sketch.cancel();
@@ -76,13 +81,11 @@ impl Canvas<'_> {
         name: &str,
         status: &mut String,
     ) -> Option<Mode> {
-        if self.editing {
+        if self.editing && !self.analysis_shortcuts(ui.ctx()) {
             self.editor.shortcuts(ui.ctx(), self.scene);
         }
-        if self.editor.flat_view && !self.flat_supported() && !self.editor.sketch.active {
-            crate::flat_view::set_enabled(self.editor, self.scene, self.center, false);
-        }
-        let mut mode = Mode::current(self.editor, self.workbench);
+        let current = Mode::current(self.editor, self.workbench);
+        let mut mode = current;
         match self.toolbar(ui, &mut mode) {
             Some(OpenWorkspace::Management) => {
                 if let Some(doc) = self.editor.document()
@@ -106,14 +109,99 @@ impl Canvas<'_> {
             });
             return None;
         }
-        if self.workbench.management.presenting_layers() && mode != Mode::Sketch {
+        // Measurement can temporarily use flat view with an isometric tool.
+        // Both the toolbar and F9 can end it before we apply the projection.
+        let leave_flat = current == Mode::Flat && mode == Mode::Flat && !self.flat_supported();
+        if leave_flat || (self.workbench.management.presenting_layers() && mode != Mode::Sketch) {
             mode = Mode::Isometric;
         }
         Some(mode)
     }
 
     fn flat_supported(&self) -> bool {
-        self.editor.tool.available_in_flat() && self.workbench.allows_flat_view()
+        (self.editor.tool.available_in_flat() || self.workbench.analysis.picking)
+            && self.workbench.allows_flat_view()
+    }
+
+    fn analysis_enabled(&self) -> bool {
+        self.editing
+            && self.loading_stage.is_none()
+            && !self.editor.gesture_active()
+            && !self.editor.object_properties_dirty()
+            && self.editor.document().is_some()
+            && !self.editor.sketch.active
+            && self.workbench.allows_flat_view()
+    }
+
+    fn analysis_shortcuts(&mut self, ctx: &egui::Context) -> bool {
+        use crate::editing::interaction::{TERRAIN_KEYS, TOOL_KEYS};
+        use egui::{Key, Modifiers};
+        if ctx.text_edit_focused() || crate::form_edit::popup_open(ctx) {
+            return self.workbench.analysis.picking;
+        }
+        let enabled = self.analysis_enabled();
+        let a = &mut self.workbench.analysis;
+        if enabled && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F8)) {
+            a.toggle_layer();
+            ctx.request_repaint();
+            return true;
+        }
+        if enabled && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F9)) {
+            a.toggle_measure();
+            ctx.request_repaint();
+            return true;
+        }
+        if !a.picking {
+            return false;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            a.back();
+            ctx.request_repaint();
+            return true;
+        }
+        if ctx.input(|i| {
+            i.modifiers.is_none()
+                && (TOOL_KEYS.iter().any(|(k, _, _)| i.key_pressed(*k))
+                    || TERRAIN_KEYS.iter().any(|(k, _, _)| i.key_pressed(*k))
+                    || self.editor.tool == Tool::Terrain && i.key_pressed(Key::F5))
+        }) {
+            a.keep();
+            return false;
+        }
+        let (undo, redo) = ctx.input(|i| {
+            (
+                i.modifiers.command && !i.modifiers.shift && i.key_pressed(Key::Z),
+                i.modifiers.command
+                    && (i.key_pressed(Key::Y) || i.modifiers.shift && i.key_pressed(Key::Z)),
+            )
+        });
+        if undo || redo {
+            self.editor.history(redo, self.scene);
+        }
+        true
+    }
+
+    fn analysis_buttons(&mut self, ui: &mut egui::Ui, mode: Mode) {
+        ui.separator();
+        ui.add_enabled_ui(self.analysis_enabled() && mode != Mode::Sketch, |ui| {
+            let a = &mut self.workbench.analysis;
+            if ui
+                .selectable_label(a.layer != Layer::Off, tr!(analysis.passability))
+                .on_hover_text(tr!(analysis.mask_hint))
+                .clicked()
+            {
+                a.toggle_layer();
+                ui.ctx().request_repaint();
+            }
+            if ui
+                .selectable_label(a.measuring(), tr!(analysis.measure))
+                .on_hover_text(format!("F9 · {}", a.measure_action()))
+                .clicked()
+            {
+                a.toggle_measure();
+                ui.ctx().request_repaint();
+            }
+        });
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, mode: &mut Mode) -> Option<OpenWorkspace> {
@@ -138,6 +226,7 @@ impl Canvas<'_> {
                                 self.workbench.management.toolbar(ui);
                             } else {
                                 action = self.mode_buttons(ui, mode);
+                                self.analysis_buttons(ui, *mode);
                             }
                             self.map_title(ui);
                             self.zoom_controls(ui);

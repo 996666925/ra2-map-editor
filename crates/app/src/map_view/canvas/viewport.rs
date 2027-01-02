@@ -60,6 +60,13 @@ impl Canvas<'_> {
             mode.shortcuts(ui.ctx());
         }
         mode.apply(ui.ctx(), self);
+        if let Some(at) = self.workbench.analysis.focus.take() {
+            *self.center = self
+                .workbench
+                .analysis
+                .center_at(self.scene, self.editor.flat_view, at);
+            *self.fit = false;
+        }
 
         let map_bounds = self.map_bounds();
         if keyboard && (response.hovered() || response.has_focus()) {
@@ -109,9 +116,22 @@ impl Canvas<'_> {
         if pointer.pressed && response.contains_pointer() {
             response.request_focus();
         }
-        let cancel = self.editing && self.cancel_requested(response);
+        let measuring = self.workbench.analysis.picking;
+        let cancel = self.editing
+            && if measuring {
+                self.workbench
+                    .canvas_drag
+                    .cancel_requested(response, self.workbench.pan_motion)
+            } else {
+                self.cancel_requested(response)
+            };
         if cancel {
-            self.editor.cancel_operation(self.scene);
+            if measuring {
+                self.workbench.analysis.back();
+                ui.ctx().request_repaint();
+            } else {
+                self.editor.cancel_operation(self.scene);
+            }
         }
         let mut camera = if std::mem::take(self.fit) {
             MapCamera::fit(map_bounds, size)

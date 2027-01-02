@@ -15,6 +15,7 @@ pub(crate) fn sections() -> Vec<Section> {
                 tr!(help.scroll_zoom_around_pointer_home_fit),
                 tr!(help.f2_toggle_flat_2d_terrain_heights),
                 tr!(help.ctrl_f_framework_view_simplifies_canvas),
+                tr!(analysis.shortcuts),
                 tr!(help.f_locate_selected_object_cell_click),
             ]
             .into_iter()

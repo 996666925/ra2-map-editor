@@ -38,6 +38,7 @@ impl MapView {
         ui: &mut egui::Ui,
         state: Option<&egui_wgpu::RenderState>,
     ) {
+        self.sync_analysis(ui.ctx());
         let Some(scene) = &self.scene else {
             return;
         };
@@ -59,6 +60,13 @@ impl MapView {
         let Some(mode) = canvas.controls(ui, &self.name, &mut self.status) else {
             return;
         };
+        if mode == Mode::Sketch
+            || canvas.workbench.management.open
+            || canvas.workbench.mission.open
+            || canvas.workbench.mission.picking()
+        {
+            canvas.workbench.analysis.keep();
+        }
         let viewport = canvas.navigate(ui, mode, self.selected);
         if canvas.workbench.management.presenting_layers()
             && canvas.draw_layers(ui, &viewport, state, &self.directory, &mut self.status)
@@ -77,6 +85,13 @@ impl MapView {
             return;
         }
 
+        if canvas.workbench.analysis.open
+            && canvas.workbench.allows_flat_view()
+            && canvas.analysis_overlay(&viewport, terrain.as_ref(), &mut self.cut_preview)
+        {
+            self.hover = None;
+            return;
+        }
         let hit = canvas.map_input(&viewport, &mut self.selected);
         self.hover = hit.hover;
         canvas.edit(
@@ -90,6 +105,77 @@ impl MapView {
 }
 
 impl Canvas<'_> {
+    fn analysis_overlay(
+        &mut self,
+        view: &Viewport,
+        terrain: Option<&TerrainPass<'_>>,
+        cut_preview: &mut Option<CutPreview>,
+    ) -> bool {
+        let a = &mut self.workbench.analysis;
+        let picking = a.picking;
+        let ctx = &view.response.ctx;
+        let flat = self.editor.flat_view;
+        let active = view.can_edit
+            && !view.pointer.space
+            && ctx.input(|i| i.focused)
+            && !crate::form_edit::popup_open(ctx)
+            && self.loading_stage.is_none();
+        let last_hover = a.hover;
+        let pos = view.response.hover_pos().filter(|_| active);
+        let handle = pos
+            .filter(|_| a.accepts_handles())
+            .and_then(|pos| a.handle_at(&view.camera, view.rect, self.scene, flat, pos));
+        let cell = pos.and_then(|pos| {
+            a.pick_at(
+                self.scene,
+                flat.then_some(&self.workbench.flat_view),
+                view.camera.world_point(view.rect, pos),
+            )
+        });
+        a.update_hover(cell, pos, handle);
+        if picking {
+            if let Some(pass) = terrain {
+                pass.paint(&view.painter, self.scene, self.editor, None, cut_preview);
+            }
+            if !flat {
+                let mut labels = MarkerLabels::new(view.rect);
+                self.editor.draw_markers(
+                    &view.painter,
+                    self.scene,
+                    &mut labels,
+                    &view.camera,
+                    None,
+                );
+            }
+            a.pointer(
+                self.scene,
+                self.editor,
+                pos.filter(|_| view.pressed_here()),
+                active && view.pointer.down,
+                active && view.pointer.release,
+            );
+            if pos.is_some() {
+                ctx.set_cursor_icon(a.cursor());
+            }
+            if last_hover != a.hover || view.pointer.release {
+                ctx.request_repaint();
+            }
+        }
+        a.paint(&view.painter, &view.camera, view.rect, self.scene, flat);
+        let prompted = active && a.paint_prompt(&view.painter, view.rect, pos);
+        if !prompted
+            && let Some(at) = a.hover
+            && a.grid.is_some()
+            && !view.pointer.down
+            && !self.editor.gesture_active()
+        {
+            view.response
+                .clone()
+                .on_hover_text_at_pointer(a.pointer_hint(at));
+        }
+        picking
+    }
+
     fn edit(
         &mut self,
         view: &Viewport,

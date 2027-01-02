@@ -642,6 +642,7 @@ impl Workspace {
             return;
         }
         let materials_available = !kind.interface && view.terrain_materials_available();
+        let (had_analysis, was_measuring) = view.analysis_mode();
         let layout = &mut self.layouts[kind.index()];
         layout.sync_visibility(materials_available);
         let rect = ui.available_rect_before_wrap();
@@ -659,7 +660,12 @@ impl Workspace {
             layout.tree.ui(&mut behavior, ui)
         });
         behavior.view.finish_workspace_frame();
-        if behavior.located {
+        let (analysis_open, measuring) = behavior.view.analysis_mode();
+        if !kind.interface && ((!had_analysis && analysis_open) || (!was_measuring && measuring)) {
+            layout.reveal(Pane::Tools);
+            layout.reveal(Pane::Map);
+            ui.ctx().request_repaint();
+        } else if behavior.located {
             // In a compact layout the inspector shares the hierarchy's tab strip.
             // Respect explicitly hidden panels and keep the map visible if the
             // user has docked the inspector together with it.

@@ -11,6 +11,7 @@ pub mod height_tools;
 pub mod ice_tools;
 pub mod local_terrain;
 pub mod map;
+pub mod navigation;
 pub mod placement;
 pub mod radar;
 pub mod random_map;

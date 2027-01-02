@@ -11,6 +11,7 @@ mod nearby;
 
 #[derive(Default)]
 pub(super) struct Workbench {
+    pub(super) analysis: analysis::Analysis,
     nearby: Option<nearby::NearbyAssets>,
     pub(super) home: home::Home,
     hierarchy: hierarchy::Hierarchy,
@@ -54,6 +55,7 @@ impl Workbench {
     }
 
     pub(super) fn reset_scene_panels(&mut self) {
+        self.analysis = Default::default();
         self.hierarchy = Default::default();
         self.inspector = Default::default();
     }
@@ -551,10 +553,14 @@ impl MapView {
             let play_width = theme::icon_button_width(ui, tr!(common.playtest), 62.);
             let publish_width = theme::icon_button_width(ui, tr!(common.publish_map), 88.);
             let actions_width = play_width + publish_width + ui.spacing().item_spacing.x;
+            let before = (self.editor.tool, self.editor.terrain_mode);
             ui.add_enabled_ui(!self.editing_blocked(), |ui| {
                 ui.set_max_width((ui.available_width() - actions_width).max(0.));
                 self.editor.quick_tools(ui, toolbar_button_height)
             });
+            if before != (self.editor.tool, self.editor.terrain_mode) {
+                self.workbench.analysis.keep();
+            }
             // Center the run controls on wide monitors. When tools need the
             // space, keep the complete group against the right edge.
             if ui.next_widget_position().x + 12. < toolbar_center - actions_width * 0.5 {
@@ -639,6 +645,11 @@ impl MapView {
         .on_hover_text(crate::labels::path(name));
     }
 
+    pub(crate) fn analysis_mode(&self) -> (bool, bool) {
+        let analysis = &self.workbench.analysis;
+        (analysis.open, analysis.measuring())
+    }
+
     pub fn toolbox(&mut self, ui: &mut egui::Ui) {
         if self.workbench.management.open {
             egui::ScrollArea::vertical()
@@ -662,8 +673,29 @@ impl MapView {
                 "tool-workspace-scroll",
                 std::mem::discriminant(&self.editor.tool),
                 self.editor.terrain_mode.name(),
+                self.workbench.analysis.open,
+                self.workbench.analysis.measuring(),
             ))
-            .show(ui, |ui| self.editor.toolbox(ui, self.scene.as_ref()));
+            .show(ui, |ui| {
+                let a = &mut self.workbench.analysis;
+                if a.open
+                    && let Some(scene) = &self.scene
+                {
+                    a.panel_header(ui);
+                    if a.open && !a.folded {
+                        ui.add_enabled_ui(
+                            !self.editor.gesture_active()
+                                && !self.editor.object_properties_dirty()
+                                && !self.loading,
+                            |ui| a.panel(ui, scene, &self.editor),
+                        );
+                        ui.separator();
+                    }
+                }
+                if !a.picking {
+                    self.editor.toolbox(ui, self.scene.as_ref());
+                }
+            });
     }
     pub(crate) fn terrain_materials_available(&self) -> bool {
         self.scene.is_some()
@@ -820,7 +852,22 @@ impl MapView {
                 },
             );
             ui.label(RichText::new(text).size(12.).color(color));
-            if let Some(cell) = self.hover.and_then(|i| self.scene.as_ref()?.cells.get(i)) {
+            let analysis = &self.workbench.analysis;
+            if analysis.picking
+                && let Some(at) = analysis.hover
+            {
+                ui.separator();
+                let [x, y] = at.cell;
+                let height = analysis
+                    .grid
+                    .as_ref()
+                    .and_then(|g| g.node(at))
+                    .map(|n| n.height);
+                ui.monospace(match height {
+                    Some(z) => format!("X {x:03}   Y {y:03}   Z {z}"),
+                    None => format!("X {x:03}   Y {y:03}"),
+                });
+            } else if let Some(cell) = self.hover.and_then(|i| self.scene.as_ref()?.cells.get(i)) {
                 ui.separator();
                 ui.monospace(format!(
                     "X {:03}   Y {:03}   Z {}",
@@ -828,7 +875,15 @@ impl MapView {
                 ));
             }
             ui.separator();
-            if self.scene.is_some() {
+            if self.workbench.analysis.open && self.workbench.allows_flat_view() {
+                let summary = self.workbench.analysis.summary();
+                ui.add_sized(
+                    [ui.available_width().clamp(36., 290.), 20.],
+                    egui::Label::new(RichText::new(&summary).size(12.).color(theme::ACCENT))
+                        .truncate(),
+                )
+                .on_hover_text(summary);
+            } else if self.scene.is_some() {
                 ui.label(
                     RichText::new(format!(
                         "{} {}",

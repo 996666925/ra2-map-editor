@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub(crate) mod agent;
+mod analysis;
 mod canvas;
 mod home;
 #[cfg(test)]
@@ -253,6 +254,7 @@ impl MapView {
         self.status = tr!(workspace.refreshing_assets_map_edits_history_retained).into();
     }
     fn queue_resource_refresh(&mut self, map_resources_only: bool) {
+        self.workbench.analysis.retry();
         if map_resources_only {
             self.loader.invalidate_map_resources();
         } else {

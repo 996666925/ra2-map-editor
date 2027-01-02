@@ -149,6 +149,7 @@ fn canvas_frame_button(
     );
 }
 
+mod analysis;
 mod bridges;
 mod canvas_modes;
 mod cliffs;
