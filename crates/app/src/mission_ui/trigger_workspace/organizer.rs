@@ -830,7 +830,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fa2sp_prefixes_build_paths_without_changing_plain_or_invalid_names() {
+    fn bracketed_prefixes_build_paths_without_changing_plain_or_invalid_names() {
         assert_eq!(group_name("[A.B]Arrival"), (vec!["A", "B"], "Arrival"));
         assert_eq!(
             group_name("[第一组.第二组]增援"),

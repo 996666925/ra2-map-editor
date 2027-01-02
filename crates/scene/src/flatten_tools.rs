@@ -492,7 +492,7 @@ pub fn plan(
     plan_with_steep(doc, scene, selected, target, smooth, false)
 }
 
-/// Shift steep mode uses orthogonal vertex constraints, as FA2sp does,
+/// Shift steep mode uses orthogonal vertex constraints,
 /// allowing the stock two-level corner slopes along diagonals.
 pub fn plan_with_steep(
     doc: &MapDocument,

@@ -1,5 +1,5 @@
-//! The classic layout uses FA2sp's three groups and column proportions inside
-//! the same mission window and theme as the regular trigger workspace.
+//! The classic layout arranges three groups in the same mission window
+//! and theme as the regular trigger workspace.
 use super::*;
 use crate::ui_theme;
 use egui::{Rect, Ui, vec2};

@@ -2,6 +2,85 @@ use super::*;
 use crate::test_support::{editor, terrain_scene};
 
 #[test]
+fn region_ore_values_track_selection_map_rules_and_history() {
+    use egui_kittest::kittest::Queryable as _;
+    use vera20k_core::rules::ini_parser::IniFile;
+
+    let (mut e, _, root) = editor();
+    let mut scene = terrain_scene();
+    Arc::make_mut(&mut scene.catalog).rules = IniFile::from_str(
+        "[Riparius]\nValue=25\n[Cruentus]\nValue=50\n[Vinifera]\nValue=10\n[Aboreus]\nValue=5\n",
+    );
+    scene.catalog = scene
+        .catalog
+        .with_map_ini(&IniFile::from_str("[Cruentus]\nValue=70\n"));
+    e.attach(&scene);
+    e.activate_tool(Tool::Region);
+    let doc = e.session.document.as_mut().unwrap();
+    for (x, id, data) in [(20, 102, 4), (21, 27, 3), (22, 146, 2), (23, 166, 1)] {
+        doc.set(Target::Overlay([x, 20]), Some(Value::Overlay(id, data)))
+            .unwrap();
+    }
+    doc.commit("ore");
+    let bytes = doc.snapshot().bytes().unwrap();
+    let check = |e: &mut Editor, total: i64, selected: Option<i64>, parts: &[&str]| {
+        let harness = crate::test_support::harness()
+            .with_context_setup(|ctx| {
+                crate::ui_theme::install(ctx);
+                ctx.add_font_provider(Arc::new(
+                    egui_system_font_provider::SystemFontProvider::new(),
+                ));
+            })
+            .with_size(egui::vec2(290., 900.))
+            .build_ui(|ui| e.tool_options(ui, &scene));
+        harness.get_by_label(&format!("全图矿产价值：{total}"));
+        if let Some(value) = selected {
+            harness.get_by_label(&format!("选区矿产价值：{value}"));
+        } else {
+            assert!(harness.query_by_label_contains("选区矿产价值").is_none());
+        }
+        for part in ["矿石：100", "宝石：210", "矿石 3：20", "矿石 4：5"] {
+            assert_eq!(
+                harness.query_by_label(part).is_some(),
+                parts.contains(&part)
+            );
+        }
+    };
+    check(&mut e, 335, None, &[]);
+    e.pointer(&scene, Some([20, 20]), true, true, false, None);
+    check(&mut e, 335, Some(100), &[]);
+    e.pointer(&scene, Some([22, 20]), false, false, true, None);
+    check(
+        &mut e,
+        335,
+        Some(330),
+        &["矿石：100", "宝石：210", "矿石 3：20"],
+    );
+    e.gesture.region.op = SelectionOp::Subtract;
+    e.pointer(&scene, Some([21, 20]), true, false, true, None);
+    e.gesture.region.layers.overlays = false;
+    check(&mut e, 335, Some(120), &["矿石：100", "矿石 3：20"]);
+    assert_eq!(e.document().unwrap().snapshot().bytes().unwrap(), bytes);
+    let doc = e.session.document.as_mut().unwrap();
+    doc.set(
+        Target::Overlay([20, 20]),
+        Some(Value::Overlay(NO_OVERLAY_ID, 0)),
+    )
+    .unwrap();
+    doc.commit("remove ore");
+    check(&mut e, 235, Some(20), &[]);
+    e.history(false, &scene);
+    check(&mut e, 335, Some(120), &["矿石：100", "矿石 3：20"]);
+    e.history(true, &scene);
+    check(&mut e, 235, Some(20), &[]);
+    e.gesture.region.op = SelectionOp::Replace;
+    e.pointer(&scene, Some([20, 20]), true, false, true, None);
+    check(&mut e, 235, Some(0), &[]);
+    drop(e);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn interaction_cancel_restores_predrag_region_selection_and_clipboard() {
     let (mut e, _, root) = editor();
     let scene = terrain_scene();

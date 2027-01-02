@@ -807,6 +807,13 @@ impl Catalog {
             })
             .collect();
     }
+    const ORE_SECTIONS: [&'static str; 4] = ["Riparius", "Cruentus", "Vinifera", "Aboreus"];
+
+    /// Unit prices for ore, gems, ore 3 and ore 4, in that order.
+    pub fn ore_values(&self) -> [i32; 4] {
+        Self::ORE_SECTIONS.map(|name| self.rules.section_or_empty(name).read_int("Value", 0))
+    }
+
     /// Merge only rule/type sections, never the map's placed [Terrain] records.
     pub fn with_map(self: &Arc<Self>, bytes: &[u8]) -> Arc<Self> {
         let Ok(map) = IniFile::from_bytes(bytes) else {
@@ -833,7 +840,10 @@ impl Catalog {
             "VoxelAnims",
         ];
         let custom = map.section_names().iter().any(|s| {
-            registries.iter().any(|r| r.eq_ignore_ascii_case(s))
+            registries
+                .iter()
+                .chain(&Self::ORE_SECTIONS)
+                .any(|r| r.eq_ignore_ascii_case(s))
                 || self
                     .object_types
                     .values()

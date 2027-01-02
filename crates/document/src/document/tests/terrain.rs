@@ -113,6 +113,34 @@ fn sparse_terrain_edit_keeps_all_eleven_bytes_duplicate_and_sentinel_tail() {
 }
 
 #[test]
+fn overlay_iter_combines_packed_and_pending_overlays_once_inside_size() {
+    let mut doc = document();
+    for (x, id) in [(2, 102), (3, 27), (4, 127)] {
+        doc.set(Target::Overlay([x, 2]), Some(Value::Overlay(id, 3)))
+            .unwrap();
+    }
+    doc.commit("resources");
+    let bytes = doc.snapshot().bytes().unwrap();
+    let map = map_file::load_from_bytes(bytes.clone()).unwrap();
+    let mut doc = MapDocument::new(Baseline::parse(Arc::from(bytes), &map).unwrap());
+    doc.set(
+        Target::Overlay([2, 2]),
+        Some(Value::Overlay(NO_OVERLAY_ID, 0)),
+    )
+    .unwrap();
+    doc.set(Target::Overlay([3, 2]), Some(Value::Overlay(27, 8)))
+        .unwrap();
+    doc.set(Target::Overlay([3, 3]), Some(Value::Overlay(147, 4)))
+        .unwrap();
+    let mut entries: Vec<_> = doc.overlay_iter().collect();
+    entries.sort();
+    assert_eq!(
+        entries,
+        [([3, 2], 27, 8), ([3, 3], 147, 4), ([4, 2], 127, 3)]
+    );
+}
+
+#[test]
 fn overlay_changes_preserve_unedited_raw_ids_and_frames() {
     let mut doc = document();
     doc.set(Target::Overlay([2, 2]), Some(Value::Overlay(250, 197)))

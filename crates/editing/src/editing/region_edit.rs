@@ -6,6 +6,7 @@ use ra2_map_document::region::{self, Clipboard, RegionLayers};
 use ra2_map_scene::placement;
 use vera20k_core::map::cell_index::MAX_CELL_SIDE;
 use vera20k_core::rules::overlay_types::NO_OVERLAY_ID;
+mod ore;
 pub(crate) mod transfer;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -33,6 +34,7 @@ pub(super) struct RegionEdit {
     drag: Option<SelectionDrag>,
     input_op: Option<SelectionOp>,
     revision: u64,
+    ore: ore::OreStats,
     preview: Option<Preview>,
 }
 struct SelectionDrag {
@@ -482,6 +484,11 @@ impl Editor {
         } else {
             ui.label(tr!(editing.selection_cells, arg0 = count));
         }
+        if let Some(doc) = &self.session.document {
+            let region = &mut self.gesture.region;
+            region.ore.update(doc, region.revision, &region.cells);
+            region.ore.show(ui, scene.catalog.ore_values(), count > 0);
+        }
         ui.horizontal_wrapped(|ui| {
             for (label, action) in [
                 (tr!(common.copy), Action::Copy),
@@ -554,7 +561,9 @@ impl Editor {
                     ] {
                         ui.selectable_value(&mut op, choice, name);
                     }
-                });
+                })
+                .response
+                .accessible_name(tr!(editing.selection_mode));
         }
         egui::CollapsingHeader::new(tr!(editing.affected_data_layers))
             .id_salt("region-affected-layers")

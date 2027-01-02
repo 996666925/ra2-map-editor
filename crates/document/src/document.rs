@@ -1082,6 +1082,34 @@ impl MapDocument {
             _ => (NO_OVERLAY_ID, 0),
         }
     }
+    /// Nonempty overlays inside Size, including pending edits. Skip empty
+    /// packed slots before doing any coordinate conversions or change lookups.
+    pub fn overlay_iter(&self) -> impl Iterator<Item = (Cell, OverlayId, u8)> {
+        let side = usize::from(self.base.header.cell_grid().side());
+        let original = self
+            .base
+            .overlay
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, &id)| {
+                if id == NO_OVERLAY_ID {
+                    return None;
+                }
+                let at = [(i % side) as u16, (i / side) as u16];
+                (self.contains_cell(at) && !self.changes.contains_key(&Target::Overlay(at)))
+                    .then(|| (at, id, self.base.frames.get(i).copied().unwrap_or(0)))
+            });
+        let edited = self
+            .changes
+            .range(Target::Overlay([0; 2])..=Target::Overlay([u16::MAX; 2]))
+            .filter_map(|(target, value)| match (target, value) {
+                (Target::Overlay(at), Some(Value::Overlay(id, frame))) if *id != NO_OVERLAY_ID => {
+                    Some((*at, *id, *frame))
+                }
+                _ => None,
+            });
+        original.chain(edited)
+    }
     fn assign(&mut self, target: Target, value: Option<Value>) {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         if value == self.base.value(&target) {

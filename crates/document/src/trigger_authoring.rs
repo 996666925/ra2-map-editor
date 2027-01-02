@@ -155,7 +155,7 @@ pub struct BatchEdit {
     pub owner: Option<String>,
     pub enabled: Option<bool>,
     pub difficulties: Option<[bool; 3]>,
-    /// FA2sp path without brackets, e.g. `A.B`; empty removes the group prefix.
+    /// Group path without brackets, e.g. `A.B`. An empty path removes the group prefix.
     pub group: Option<String>,
 }
 

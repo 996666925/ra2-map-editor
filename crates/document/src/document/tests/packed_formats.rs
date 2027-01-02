@@ -98,6 +98,7 @@ fn baseline_uses_native_packed_stops_and_preserves_short_overlay_values() {
     assert_eq!(doc.overlay([0, 0]), (7, 4));
     assert_eq!(doc.overlay([1, 0]), (9, 0));
     assert_eq!(doc.overlay([2, 0]), (NO_OVERLAY_ID, 0));
+    assert_eq!(doc.overlay_iter().count(), 0, "both slots are outside Size");
 }
 
 #[test]
