@@ -5,8 +5,10 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use ra2_map_i18n::tr;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use vera20k_core::map::playfield::PlayfieldBounds;
+
+const CLASSIC_STARTS: u8 = 8;
 
 /// TeamType House selector for a VERA player start (A through DP).
 pub fn house_token(slot: u32) -> Option<String> {
@@ -33,9 +35,9 @@ pub fn house_slot(value: &str) -> Option<u8> {
 pub fn indices(declared: Option<u8>, starts: impl IntoIterator<Item = u8>) -> Vec<u8> {
     let starts: BTreeSet<_> = starts.into_iter().filter(|&n| n < MAX_PLAYERS).collect();
     let limit = declared
-        .filter(|n| (9..=MAX_PLAYERS).contains(n))
+        .filter(|n| (CLASSIC_STARTS + 1..=MAX_PLAYERS).contains(n))
         .filter(|&n| (0..n).all(|slot| starts.contains(&slot)))
-        .unwrap_or(8);
+        .unwrap_or(CLASSIC_STARTS);
     starts.into_iter().filter(|&n| n < limit).collect()
 }
 
@@ -44,7 +46,7 @@ pub fn indices(declared: Option<u8>, starts: impl IntoIterator<Item = u8>) -> Ve
 #[derive(Default)]
 pub struct PlayerSlots {
     declared: Option<u8>,
-    occupied: Vec<u8>,
+    occupied: BTreeMap<u8, (u64, Cell)>,
 }
 
 impl PlayerSlots {
@@ -60,14 +62,14 @@ impl PlayerSlots {
             .ok();
         let occupied = doc
             .record_iter()
-            .filter_map(|(_, r)| {
+            .filter_map(|(id, r)| {
                 if r.section != "Waypoints" {
                     return None;
                 }
                 let slot = Self::slot(&r.key)?;
-                r.cell()
-                    .is_some_and(|at| at != [0, 0] && doc.terrain(at).is_some())
-                    .then_some(slot)
+                // A valid cell can use the map's default terrain without a Pack5 entry.
+                let at = r.cell()?;
+                (at != [0, 0] && doc.contains_cell(at)).then_some((slot, (id, at)))
             })
             .collect();
         Self { declared, occupied }
@@ -79,7 +81,13 @@ impl PlayerSlots {
     }
 
     pub fn including(&self, incoming: impl IntoIterator<Item = u8>) -> Vec<u8> {
-        indices(self.declared, self.occupied.iter().copied().chain(incoming))
+        indices(self.declared, self.occupied.keys().copied().chain(incoming))
+    }
+
+    fn configured_count(&self) -> u8 {
+        self.declared
+            .filter(|n| (2..=MAX_PLAYERS).contains(n))
+            .unwrap_or_else(|| self.including([]).len().max(2) as u8)
     }
 }
 
@@ -87,7 +95,13 @@ pub fn from_document(doc: &MapDocument) -> Vec<u8> {
     PlayerSlots::read(doc).including([])
 }
 
-/// Keep existing positions, fill missing slots and remove only excess starts.
+/// Map settings use the declared count even when the engine still recognizes
+/// additional classic start waypoints. Fall back to the starts on legacy maps.
+pub fn configured_count(doc: &MapDocument) -> u8 {
+    PlayerSlots::read(doc).configured_count()
+}
+
+/// Reducing the count only changes map metadata, even on maps with gaps.
 /// The caller owns the history transaction; failed changes leave it intact.
 pub fn set_count(doc: &mut MapDocument, count: u8) -> Result<()> {
     ensure!(
@@ -97,72 +111,10 @@ pub fn set_count(doc: &mut MapDocument, count: u8) -> Result<()> {
             max = MAX_PLAYERS
         )
     );
+    let slots = PlayerSlots::read(doc);
     doc.atomic(|doc| {
-        let old = from_document(doc);
-        let records = doc.records();
-        let mut positions = Vec::new();
-        let mut missing = Vec::new();
-        for slot in 0..count {
-            let position = records
-                .values()
-                .find(|r| r.section == "Waypoints" && r.key == slot.to_string())
-                .and_then(|r| r.cell())
-                .filter(|&at| at != [0, 0] && doc.terrain(at).is_some());
-            if let Some(at) = position {
-                positions.push(at);
-            } else {
-                missing.push(slot);
-            }
-        }
-        if !missing.is_empty() {
-            let header = &doc.base.header;
-            let bounds = PlayfieldBounds::from_map_header(header);
-            let side = header.cell_grid().side();
-            let mut candidates = Vec::new();
-            for x in 1..side {
-                for y in 1..side {
-                    let at = [x, y];
-                    if let Some(terrain) = doc.terrain(at)
-                        && bounds.contains_geometry_packed(i32::from(x), i32::from(y))
-                        && bounds.contains_height_aware_packed(
-                            i32::from(x),
-                            i32::from(y),
-                            terrain.level as i8,
-                            0,
-                        )
-                        && !positions.contains(&at)
-                    {
-                        candidates.push(at);
-                    }
-                }
-            }
-            for slot in missing {
-                let at = candidates
-                    .iter()
-                    .copied()
-                    .max_by_key(|&at| {
-                        positions
-                            .iter()
-                            .map(|&other| distance(at, other))
-                            .min()
-                            .unwrap_or(0)
-                    })
-                    .context(tr!(map.insufficient_spawn_points))?;
-                doc.waypoint(u32::from(slot), at)?;
-                positions.push(at);
-                candidates.retain(|&candidate| candidate != at);
-            }
-        }
-        for (&id, record) in &records {
-            if record.section == "Waypoints"
-                && record
-                    .key
-                    .parse::<u8>()
-                    .ok()
-                    .is_some_and(|n| n >= count && old.contains(&n))
-            {
-                doc.set(Target::Record(id), None)?;
-            }
+        if count > slots.configured_count() {
+            fill_missing_starts(doc, &slots, count)?;
         }
         doc.set_ini("Basic", "MaxPlayers", Some(count.to_string().into_bytes()))?;
         if !doc.ini_text("RandomMap", "NumPlayers").is_empty() {
@@ -174,6 +126,74 @@ pub fn set_count(doc: &mut MapDocument, count: u8) -> Result<()> {
         }
         Ok(())
     })
+}
+
+fn fill_missing_starts(doc: &mut MapDocument, slots: &PlayerSlots, count: u8) -> Result<()> {
+    // For sparse starts, only reuse higher numbers to fill gaps in 0..count.
+    let mut surplus = (count..CLASSIC_STARTS).filter_map(|slot| slots.occupied.get(&slot).copied());
+    let mut positions = Vec::new();
+    let mut missing = Vec::new();
+    for slot in 0..count {
+        if let Some(&(_, at)) = slots.occupied.get(&slot) {
+            positions.push(at);
+        } else if let Some((id, at)) = surplus.next() {
+            // Close gaps in the required 0..count sequence before placing new starts.
+            // A zero or invalid placeholder may still own the destination key.
+            let key = slot.to_string();
+            let placeholder = doc
+                .record_iter()
+                .find(|(_, r)| r.section == "Waypoints" && r.key == key)
+                .map(|(id, _)| id);
+            if let Some(placeholder) = placeholder {
+                doc.set(Target::Record(placeholder), None)?;
+            }
+            doc.renumber_waypoint(id, u32::from(slot))?;
+            positions.push(at);
+        } else {
+            missing.push(slot);
+        }
+    }
+    if !missing.is_empty() {
+        let header = &doc.base.header;
+        let bounds = PlayfieldBounds::from_map_header(header);
+        let side = header.cell_grid().side();
+        let mut candidates = Vec::new();
+        for x in 1..side {
+            for y in 1..side {
+                let at = [x, y];
+                if doc.contains_cell(at)
+                    && bounds.contains_geometry_packed(i32::from(x), i32::from(y))
+                    && bounds.contains_height_aware_packed(
+                        i32::from(x),
+                        i32::from(y),
+                        doc.terrain(at)
+                            .map_or(header.level as i8, |t| t.level as i8),
+                        0,
+                    )
+                    && !positions.contains(&at)
+                {
+                    candidates.push(at);
+                }
+            }
+        }
+        for slot in missing {
+            let at = candidates
+                .iter()
+                .copied()
+                .max_by_key(|&at| {
+                    positions
+                        .iter()
+                        .map(|&other| distance(at, other))
+                        .min()
+                        .unwrap_or(0)
+                })
+                .context(tr!(map.insufficient_spawn_points))?;
+            doc.waypoint(u32::from(slot), at)?;
+            positions.push(at);
+            candidates.retain(|&candidate| candidate != at);
+        }
+    }
+    Ok(())
 }
 
 fn distance(a: Cell, b: Cell) -> i64 {
@@ -198,6 +218,10 @@ mod tests {
         }
         .bytes()
         .unwrap();
+        reopen(bytes)
+    }
+
+    fn reopen(bytes: Vec<u8>) -> MapDocument {
         let map = vera20k_core::map::map_file::load_from_bytes(bytes.clone()).unwrap();
         MapDocument::new(Baseline::parse(Arc::from(bytes), &map).unwrap())
     }
@@ -278,23 +302,139 @@ mod tests {
         assert_eq!(doc.snapshot().bytes().unwrap(), before);
         assert!(doc.redo());
         assert_eq!(doc.snapshot().bytes().unwrap(), expanded);
+        let all_waypoints = doc.records();
         set_count(&mut doc, 2).unwrap();
-        doc.commit("2 starts");
+        doc.commit("2 players");
         let reduced = doc.snapshot().bytes().unwrap();
         let map = vera20k_core::map::map_file::load_from_bytes(reduced.clone()).unwrap();
+        assert_eq!(configured_count(&doc), 2);
         assert_eq!(
-            map.waypoints.keys().copied().collect::<BTreeSet<_>>(),
-            BTreeSet::from([0, 1, 50])
-        );
-        assert_eq!(
-            vera20k_core::map::waypoints::skirmish_player_capacity(&map.ini),
+            map.ini.section_or_empty("Basic").read_int("MaxPlayers", 0),
             2
         );
-        assert_eq!(doc.ini_text("RandomMap", "NumPlayers"), "2");
+        assert_eq!(
+            map.ini
+                .section_or_empty("RandomMap")
+                .read_int("NumPlayers", 0),
+            2
+        );
+        assert_eq!(from_document(&doc), (0..8).collect::<Vec<_>>());
+        assert_eq!(doc.records(), all_waypoints);
+        assert_eq!(map.waypoints.len(), all_waypoints.len());
+        for old in all_waypoints.values() {
+            let number = old.key.parse::<u32>().unwrap();
+            let w = map.waypoints[&number];
+            assert_eq!(Some([w.rx, w.ry]), old.cell());
+        }
+        assert_eq!(
+            vera20k_core::map::waypoints::skirmish_player_capacity(&map.ini),
+            8
+        );
         assert!(doc.undo());
+        assert_eq!(configured_count(&doc), 30);
         assert_eq!(doc.snapshot().bytes().unwrap(), expanded);
         assert!(doc.redo());
+        assert_eq!(configured_count(&doc), 2);
         assert_eq!(doc.snapshot().bytes().unwrap(), reduced);
+    }
+
+    #[test]
+    fn reducing_and_restoring_players_only_changes_the_declared_count() {
+        let mut doc = document(10);
+        doc.waypoint(120, [22, 21]).unwrap();
+        let before = doc.records();
+        for (count, starts) in [(6, 8), (8, 8), (9, 9), (10, 10)] {
+            set_count(&mut doc, count).unwrap();
+            assert_eq!(doc.records(), before);
+            let saved = reopen(doc.snapshot().bytes().unwrap());
+            assert_eq!(configured_count(&saved), count);
+            assert_eq!(from_document(&saved), (0..starts).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn changing_count_keeps_waypoints_on_implicit_terrain() {
+        let original = document(2);
+        let pack = vera20k_core::util::lzo::compress_chunks(&[0; 4], 8192);
+        let packs = BTreeMap::from([(
+            "IsoMapPack5".into(),
+            crate::raw_ini::pack_lines(&pack, b"\r\n"),
+        )]);
+        let mut doc = reopen(original.base.raw.patch(
+            &Default::default(),
+            &packs,
+            &Default::default(),
+            true,
+        ));
+        doc.waypoint(0, [20, 24]).unwrap();
+        doc.waypoint(1, [24, 22]).unwrap();
+        doc.waypoint(50, [23, 23]).unwrap();
+        doc.commit("move waypoints");
+        let before = doc.records();
+        assert!(doc.terrain([20, 24]).is_none());
+        assert_eq!(from_document(&doc), [0, 1]);
+        set_count(&mut doc, 4).unwrap();
+        assert_eq!(from_document(&doc), [0, 1, 2, 3]);
+        for (&id, record) in &before {
+            assert_eq!(doc.record(id), Some(record));
+        }
+        let mut saved = reopen(doc.snapshot().bytes().unwrap());
+        let bounds = PlayfieldBounds::from_map_header(&saved.base.header);
+        for (_, record) in saved
+            .record_iter()
+            .filter(|(_, r)| matches!(r.key.as_str(), "2" | "3"))
+        {
+            let [x, y] = record.cell().unwrap();
+            assert!(bounds.contains_height_aware_packed(x.into(), y.into(), 14, 0));
+        }
+        let expanded = saved.records();
+        set_count(&mut saved, 2).unwrap();
+        assert_eq!(configured_count(&saved), 2);
+        assert_eq!(from_document(&saved), [0, 1, 2, 3]);
+        assert_eq!(saved.records(), expanded);
+    }
+
+    #[test]
+    fn sparse_start_numbers_reuse_positions_before_generating_new_ones() {
+        let mut doc = document(2);
+        let id = |key: &str| doc.record_iter().find(|(_, r)| r.key == key).unwrap().0;
+        let (first, second) = (id("0"), id("1"));
+        doc.renumber_waypoint(first, 7).unwrap();
+        doc.renumber_waypoint(second, 4).unwrap();
+        doc.waypoint(6, [23, 23]).unwrap();
+        doc.waypoint(50, [24, 24]).unwrap();
+        doc.set_ini("Basic", "MaxPlayers", None).unwrap();
+        doc.commit("sparse starts");
+        assert_eq!(configured_count(&doc), 3);
+        let before = doc.snapshot().bytes().unwrap();
+        let records = doc.records();
+        set_count(&mut doc, 4).unwrap();
+        doc.commit("four players");
+        assert_eq!(from_document(&doc), [0, 1, 2, 3]);
+        for (&id, record) in &records {
+            assert_eq!(doc.record(id).unwrap().cell(), record.cell());
+        }
+        let saved = reopen(doc.snapshot().bytes().unwrap());
+        assert_eq!(from_document(&saved), [0, 1, 2, 3]);
+        assert!(doc.undo());
+        assert_eq!(doc.snapshot().bytes().unwrap(), before);
+        set_count(&mut doc, 2).unwrap();
+        assert_eq!(configured_count(&doc), 2);
+        assert_eq!(from_document(&doc), [4, 6, 7]);
+        assert_eq!(doc.records(), records);
+    }
+
+    #[test]
+    fn filling_a_zero_placeholder_only_consumes_the_numbered_start() {
+        let mut bytes = document(2).snapshot().bytes().unwrap();
+        bytes.extend_from_slice(b"2=0\r\n7=23023\r\n07=24024\r\n");
+        let mut doc = reopen(bytes);
+        set_count(&mut doc, 3).unwrap();
+        let saved = reopen(doc.snapshot().bytes().unwrap());
+        assert_eq!(from_document(&saved), [0, 1, 2]);
+        assert_eq!(saved.ini_text("Waypoints", "2"), "23023");
+        assert_eq!(saved.ini_text("Waypoints", "7"), "");
+        assert_eq!(saved.ini_text("Waypoints", "07"), "24024");
     }
 
     #[test]

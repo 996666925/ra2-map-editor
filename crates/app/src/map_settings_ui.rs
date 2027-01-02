@@ -139,9 +139,7 @@ impl MapSettingsUi {
         self.original_name = self.name.clone();
         self.author = doc.ini_text("Basic", "Author");
         self.original_author = self.author.clone();
-        self.players = ra2_map_document::player_starts::from_document(doc)
-            .len()
-            .clamp(2, 30) as u8;
+        self.players = ra2_map_document::player_starts::configured_count(doc);
         self.original_players = self.players;
         self.blocked.clear();
         self.worker = None;

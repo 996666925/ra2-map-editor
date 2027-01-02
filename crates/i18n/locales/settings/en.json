@@ -435,7 +435,7 @@
     "starting_credits": "Starting credits",
     "starting_theme": "Starting theme",
     "starting_units": "Starting units",
-    "supports_2_120_starts_using_consecutive": "Supports 2–120 starts using consecutive waypoints from 0. Increasing adds missing waypoints and retains positions; decreasing removes excess starts while keeping other mission waypoints.",
+    "supports_2_120_starts_using_consecutive": "Set 2–120 players. Increasing the count fills gaps and keeps existing positions. Reducing it preserves all waypoint numbers and positions. Waypoints 0–7 remain starts. Extra starts numbered 8 or higher become ordinary waypoints.",
     "temperate_ini": "Temperate INI",
     "terrain_pack_contains_duplicate_cells": "The terrain pack contains duplicate cells.",
     "these_settings_locked_map_cannot_changed": "These settings are locked by the map and cannot be changed by the host.",

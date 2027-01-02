@@ -1399,6 +1399,22 @@ fn typed_map_information_validates_deliberate_edits_and_undoes_player_starts() {
     let bad=agent.handle(&Call{client:"test".into(),tool:"map_settings_edit".into(),arguments:json!({"context_id":applied["context"]["context_ref"],"request_id":"bad-info","mode":"apply","operations":[{"op":"author","author":"must rollback"},{"op":"information","section":"MultiplayerDialogSettings","key":"GameSpeed","value":{"op":"set","value":"7"}}]})},&mut editor,&scene);
     assert!(bad.get("error").is_some());
     assert_eq!(doc(&editor).unwrap().snapshot().bytes().unwrap(), exact);
+    let records = doc(&editor).unwrap().records();
+    invoke(
+        &mut agent,
+        &mut editor,
+        &scene,
+        "map_settings_edit",
+        json!({
+            "context_id":applied["context"]["context_ref"], "request_id":"reduce-fixed-starts",
+            "mode":"apply", "operations":[{"op":"players","count":2}]
+        }),
+    );
+    let reduced = doc(&editor).unwrap();
+    assert_eq!(reduced.ini_text("Basic", "MaxPlayers"), "2");
+    assert_eq!(reduced.records(), records);
+    editor.history(false, &scene);
+    assert_eq!(doc(&editor).unwrap().snapshot().bytes().unwrap(), exact);
     editor.history(false, &scene);
     assert_eq!(doc(&editor).unwrap().snapshot().bytes().unwrap(), before);
     drop(editor);

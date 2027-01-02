@@ -200,6 +200,19 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
     let (mut editor, _, root) = crate::test_support::editor();
     let scene = crate::test_support::terrain_scene();
     editor.attach(&scene);
+    editor
+        .edit_document(&scene, "custom waypoints", |doc| {
+            doc.waypoint(0, [16, 20])?;
+            doc.waypoint(1, [21, 19])?;
+            doc.waypoint(50, [20, 20])
+        })
+        .unwrap();
+    let waypoints = editor.document().unwrap().records();
+    let check_positions = |editor: &Editor| {
+        for (&id, record) in &waypoints {
+            assert_eq!(editor.document().unwrap().record(id), Some(record));
+        }
+    };
     let before = editor.document().unwrap().snapshot().bytes().unwrap();
     let form = MapSettingsUi {
         open: true,
@@ -249,6 +262,7 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
         ra2_map_document::player_starts::from_document(harness.state().1.document().unwrap()),
         vec![0, 1, 2, 3]
     );
+    check_positions(&harness.state().1);
     assert!(!harness.state().0.dirty());
     harness.get_by_label("撤销").click();
     harness.run();
@@ -274,6 +288,18 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
             .ini_text("Basic", "MaxPlayers"),
         "4"
     );
+    let extra_starts: Vec<_> = harness
+        .state()
+        .1
+        .marker_geometry()
+        .iter()
+        .filter(|marker| marker.player_start && !waypoints.contains_key(&marker.id))
+        .map(|marker| (marker.id, marker.cell))
+        .collect();
+    assert_eq!(extra_starts.len(), 2);
+    let doc = harness.state().1.document().unwrap();
+    let four = doc.snapshot().bytes().unwrap();
+    let records = doc.records();
     harness
         .get_by_role_and_label(egui::accesskit::Role::SpinButton, "出生点数量")
         .focus();
@@ -285,13 +311,35 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
     harness.run();
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
     harness.run();
-    assert_eq!(
-        ra2_map_document::player_starts::from_document(harness.state().1.document().unwrap()),
-        vec![0, 1]
-    );
-    assert!(!harness.state().0.dirty());
+    let (form, editor) = harness.state();
+    let doc = editor.document().unwrap();
+    assert_eq!(form.players, 2);
+    assert!(!form.dirty());
+    assert_eq!(doc.ini_text("Basic", "MaxPlayers"), "2");
+    assert_eq!(doc.records(), records);
+    let two = doc.snapshot().bytes().unwrap();
+    for (id, cell) in extra_starts {
+        let marker = editor
+            .marker_geometry()
+            .iter()
+            .find(|marker| marker.id == id)
+            .unwrap();
+        assert!(marker.waypoint && marker.player_start);
+        assert_eq!(marker.cell, cell);
+    }
+    check_positions(editor);
+    harness.get_by_label("撤销").click();
+    harness.run();
+    let (form, editor) = harness.state();
+    assert_eq!(form.players, 4);
+    assert_eq!(editor.document().unwrap().snapshot().bytes().unwrap(), four);
+    harness.get_by_label("取消撤销").click();
+    harness.run();
+    let (form, editor) = harness.state();
+    assert_eq!(form.players, 2);
+    assert_eq!(editor.document().unwrap().snapshot().bytes().unwrap(), two);
 
-    for (via_accesskit, text, expected) in [(false, "5", 5), (true, "6", 6)] {
+    for (via_accesskit, text, expected) in [(false, "5", 5), (true, "32", 32)] {
         let (role, label) = (egui::accesskit::Role::SpinButton, "出生点数量");
         harness.get_by_role_and_label(role, label).focus();
         harness.run();
@@ -315,8 +363,10 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
         );
         harness.get_by_label("地图信息").click();
         harness.run();
+        check_positions(&harness.state().1);
     }
 
+    let expanded = harness.state().1.document().unwrap().records();
     for via_accesskit in [false, true] {
         harness.state_mut().0.open = true;
         harness.run();
@@ -324,7 +374,7 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
         harness.get_by_role_and_label(input().0, input().1).focus();
         harness.run();
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-        let (text, expected) = if via_accesskit { ("3", 3) } else { ("4", 4) };
+        let (text, expected) = if via_accesskit { ("6", 6) } else { ("31", 31) };
         harness
             .get_by_role_and_label(input().0, input().1)
             .type_text(text);
@@ -339,9 +389,16 @@ fn start_count_input_commits_before_save_and_navigation_and_supports_history() {
         let (form, editor) = harness.state();
         assert!(!form.open);
         assert!(!form.dirty());
+        assert_eq!(form.players, expected);
+        let starts = expected.max(8);
+        assert_eq!(editor.document().unwrap().records(), expanded);
+        for marker in editor.marker_geometry().iter().filter(|m| m.waypoint) {
+            let number = expanded[&marker.id].key.parse::<u8>().unwrap();
+            assert_eq!(marker.player_start, number < starts);
+        }
         assert_eq!(
             ra2_map_document::player_starts::from_document(editor.document().unwrap()),
-            (0..expected).collect::<Vec<_>>()
+            (0..starts).collect::<Vec<_>>()
         );
     }
     drop(harness);

@@ -435,7 +435,7 @@
     "starting_credits": "初始资金",
     "starting_theme": "开局音乐",
     "starting_units": "初始单位数",
-    "supports_2_120_starts_using_consecutive": "支持 2～120 个出生点，对应从 0 开始的连续航点。增加时补齐缺少的航点，保留已有位置；减少时删除多余出生点，其他任务航点保留。",
+    "supports_2_120_starts_using_consecutive": "人数可设为 2～120。增加时保留已有位置并补齐缺号。减少时只更新人数，所有航点保留原编号和位置。0～7 号仍是出生点，8 号及以上的多余出生点转为普通航点。",
     "temperate_ini": "温带 INI",
     "terrain_pack_contains_duplicate_cells": "地形 Pack 含重复格子",
     "these_settings_locked_map_cannot_changed": "这些设置由地图锁定，房主不能调整。",

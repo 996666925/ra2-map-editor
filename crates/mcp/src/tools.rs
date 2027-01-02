@@ -210,7 +210,7 @@ fn all_tools() -> Vec<Value> {
         ),
         (
             "map_settings_edit",
-            "Edit map, room, production, player slots, and advanced INI settings using the GUI's validators. context_id must match the map context_ref. players sets 2..120 slots and creates, adjusts, or removes the matching start waypoints; House mission definitions are separate and use mission_edit. Query map_settings, room_options, production, or ini_entries first as needed; ini_entries preserves duplicate physical keys and returns target/raw_bytes. ini_entry changes only that selected entry and requires its expected raw bytes. ini can optionally compare against a missing entry or supplied bytes before applying the usual format-specific behavior. Byte values are limited to 480 bytes, and protected sections remain unavailable. A parent candidate commits as one history step.",
+            "Edit map, room, production, player slots, and advanced INI settings using the GUI's validators. context_id must match the map context_ref. players sets 2..120 slots and preserves waypoint positions. Reducing the count updates MaxPlayers and keeps all waypoint numbers. Waypoints 0..7 remain starts. Extra starts numbered 8 or higher become ordinary waypoints. House mission definitions are separate and use mission_edit. Query map_settings, room_options, production, or ini_entries first as needed. ini_entries preserves duplicate physical keys and returns target/raw_bytes. ini_entry changes only that selected entry and requires its expected raw bytes. ini can optionally compare against a missing entry or supplied bytes before applying the usual format-specific behavior. Byte values are limited to 480 bytes, and protected sections remain unavailable. A parent candidate commits as one history step.",
             schema::<EditRequest<SettingsOperation>>(),
             false,
         ),
@@ -509,6 +509,8 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(settings.contains("players sets 2..120 slots"));
+        assert!(settings.contains("updates MaxPlayers and keeps all waypoint numbers"));
+        assert!(settings.contains("Waypoints 0..7 remain starts"));
         assert!(settings.contains("House mission definitions are separate"));
 
         let validation = catalog
